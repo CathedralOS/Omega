@@ -273,27 +273,19 @@ machine elf_check_prev_overlap(
                 false -> VERIFY_ERR_OUT_OF_BOUNDS_REGION,
                 true -> {
                     let pt: ReadU32 = read_u32_le_at(bytes, prev, 0u64);
-                    match !pt.ok {
-                        true -> VERIFY_ERR_TRUNCATED_HEADER,
-                        false -> {
-                            match pt.value != 1u32 {
-                                true -> elf_check_prev_overlap(bytes, prev + 56u64, index, earlier + 1u64, p_offset, p_vaddr, p_filesz, p_memsz),
-                                false -> {
-                                    let po: ReadU64 = read_u64_le_at(bytes, prev, 8u64);
-                                    let pv: ReadU64 = read_u64_le_at(bytes, prev, 16u64);
-                                    let pf: ReadU64 = read_u64_le_at(bytes, prev, 32u64);
-                                    let pm: ReadU64 = read_u64_le_at(bytes, prev, 40u64);
-                                    match !(po.ok && pv.ok && pf.ok && pm.ok) {
-                                        true -> VERIFY_ERR_TRUNCATED_HEADER,
-                                        false -> {
-                                            match ranges_overlap(p_vaddr, p_memsz, pv.value, pm.value) || ranges_overlap(p_offset, p_filesz, po.value, pf.value) {
-                                                true -> VERIFY_ERR_OVERLAPPING_REGIONS,
-                                                false ->
-                                                    elf_check_prev_overlap(bytes, prev + 56u64, index, earlier + 1u64, p_offset, p_vaddr, p_filesz, p_memsz)
-                                            }
-                                        }
-                                    }
-                                }
+                    match 0u8 {
+                        _ if !pt.ok -> VERIFY_ERR_TRUNCATED_HEADER,
+                        _ if pt.value != 1u32 -> elf_check_prev_overlap(bytes, prev + 56u64, index, earlier + 1u64, p_offset, p_vaddr, p_filesz, p_memsz),
+                        _ -> {
+                            let po: ReadU64 = read_u64_le_at(bytes, prev, 8u64);
+                            let pv: ReadU64 = read_u64_le_at(bytes, prev, 16u64);
+                            let pf: ReadU64 = read_u64_le_at(bytes, prev, 32u64);
+                            let pm: ReadU64 = read_u64_le_at(bytes, prev, 40u64);
+                            match 0u8 {
+                                _ if !(po.ok && pv.ok && pf.ok && pm.ok) -> VERIFY_ERR_TRUNCATED_HEADER,
+                                _ if ranges_overlap(p_vaddr, p_memsz, pv.value, pm.value) || ranges_overlap(p_offset, p_filesz, po.value, pf.value) ->
+                                    VERIFY_ERR_OVERLAPPING_REGIONS,
+                                _ -> elf_check_prev_overlap(bytes, prev + 56u64, index, earlier + 1u64, p_offset, p_vaddr, p_filesz, p_memsz)
                             }
                         }
                     }
@@ -301,6 +293,12 @@ machine elf_check_prev_overlap(
             }
         }
     }
+}
+
+machine elf_scan_err(
+    error: u8
+) -> ElfLoadScan {
+    ElfLoadScan { error: error, load_count: 0u64, entry_covered: false }
 }
 
 machine elf_scan_program_headers(
@@ -326,102 +324,50 @@ machine elf_scan_program_headers(
             },
         true -> {
             match bytes.length >= 56u64 && ph <= bytes.length - 56u64 {
-                false -> ElfLoadScan {
-                        error: VERIFY_ERR_OUT_OF_BOUNDS_REGION,
-                        load_count: 0u64,
-                        entry_covered: false
-                    },
+                false -> elf_scan_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
                 true -> {
                     let pt: ReadU32 = read_u32_le_at(bytes, ph, 0u64);
-                    match !pt.ok {
-                        true -> ElfLoadScan {
-                                error: VERIFY_ERR_TRUNCATED_HEADER,
-                                load_count: 0u64,
-                                entry_covered: false
-                            },
-                        false -> {
-                            match pt.value != 1u32 {
-                                true -> elf_scan_program_headers(bytes, e_phoff, ph + 56u64, e_phnum, e_entry, index + 1u64, load_count, entry_covered),
-                                false -> {
-                                    let pf_r: ReadU32 = read_u32_le_at(bytes, ph, 4u64);
-                                    let po_r: ReadU64 = read_u64_le_at(bytes, ph, 8u64);
-                                    let pv_r: ReadU64 = read_u64_le_at(bytes, ph, 16u64);
-                                    let pfs_r: ReadU64 = read_u64_le_at(bytes, ph, 32u64);
-                                    let pms_r: ReadU64 = read_u64_le_at(bytes, ph, 40u64);
-                                    let pal_r: ReadU64 = read_u64_le_at(bytes, ph, 48u64);
-                                    match !(pf_r.ok && po_r.ok && pv_r.ok && pfs_r.ok && pms_r.ok && pal_r.ok) {
-                                        true -> ElfLoadScan {
-                                                error: VERIFY_ERR_TRUNCATED_HEADER,
-                                                load_count: 0u64,
-                                                entry_covered: false
-                                            },
+                    match 0u8 {
+                        _ if !pt.ok -> elf_scan_err(VERIFY_ERR_TRUNCATED_HEADER),
+                        _ if pt.value != 1u32 -> elf_scan_program_headers(bytes, e_phoff, ph + 56u64, e_phnum, e_entry, index + 1u64, load_count, entry_covered),
+                        _ -> {
+                            let pf_r: ReadU32 = read_u32_le_at(bytes, ph, 4u64);
+                            let po_r: ReadU64 = read_u64_le_at(bytes, ph, 8u64);
+                            let pv_r: ReadU64 = read_u64_le_at(bytes, ph, 16u64);
+                            let pfs_r: ReadU64 = read_u64_le_at(bytes, ph, 32u64);
+                            let pms_r: ReadU64 = read_u64_le_at(bytes, ph, 40u64);
+                            let pal_r: ReadU64 = read_u64_le_at(bytes, ph, 48u64);
+                            let p_flags: u32 = pf_r.value;
+                            let p_offset: u64 = po_r.value;
+                            let p_vaddr: u64 = pv_r.value;
+                            let p_filesz: u64 = pfs_r.value;
+                            let p_memsz: u64 = pms_r.value;
+                            let p_align: u64 = pal_r.value;
+                            let file_ok: bool8 = p_offset <= bytes.length && p_filesz <= bytes.length - p_offset;
+                            let vm_ok: bool8 = p_vaddr <= 18446744073709551615u64 - p_memsz;
+                            let align_bad: bool8 = (p_align != 0u64 && !is_power_of_two_u64(p_align)) || (p_align > 1u64 && (p_offset & (p_align - 1u64)) != (p_vaddr & (p_align - 1u64)));
+                            match 0u8 {
+                                _ if !(pf_r.ok && po_r.ok && pv_r.ok && pfs_r.ok && pms_r.ok && pal_r.ok) -> elf_scan_err(VERIFY_ERR_TRUNCATED_HEADER),
+                                // W^X: PF_W = 2, PF_X = 1.
+                                _ if (p_flags & 2u32) != 0u32 && (p_flags & 1u32) != 0u32 -> elf_scan_err(VERIFY_ERR_WRITE_EXECUTE_VIOLATION),
+                                _ if p_filesz > p_memsz || !file_ok || !vm_ok -> elf_scan_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+                                _ if align_bad -> elf_scan_err(VERIFY_ERR_INVALID_ALIGNMENT),
+                                _ -> {
+                                    let ov_err: u8 = elf_check_prev_overlap(bytes, e_phoff, index, 0u64, p_offset, p_vaddr, p_filesz, p_memsz);
+                                    match ov_err != VERIFY_OK {
+                                        true -> elf_scan_err(ov_err),
                                         false -> {
-                                            let p_flags: u32 = pf_r.value;
-                                            let p_offset: u64 = po_r.value;
-                                            let p_vaddr: u64 = pv_r.value;
-                                            let p_filesz: u64 = pfs_r.value;
-                                            let p_memsz: u64 = pms_r.value;
-                                            let p_align: u64 = pal_r.value;
-                                            // W^X: PF_W = 2, PF_X = 1.
-                                            match (p_flags & 2u32) != 0u32 && (p_flags & 1u32) != 0u32 {
-                                                true -> ElfLoadScan {
-                                                        error: VERIFY_ERR_WRITE_EXECUTE_VIOLATION,
-                                                        load_count: 0u64,
-                                                        entry_covered: false
-                                                    },
-                                                false -> {
-                                                    let file_ok: bool8 = p_offset <= bytes.length && p_filesz <= bytes.length - p_offset;
-                                                    let vm_ok: bool8 = p_vaddr <= 18446744073709551615u64 - p_memsz;
-                                                    match p_filesz > p_memsz || !file_ok || !vm_ok {
-                                                        true -> ElfLoadScan {
-                                                                error: VERIFY_ERR_OUT_OF_BOUNDS_REGION,
-                                                                load_count: 0u64,
-                                                                entry_covered: false
-                                                            },
-                                                        false -> {
-                                                            let align_bad: bool8 = (p_align != 0u64 && !is_power_of_two_u64(p_align)) || (p_align > 1u64
-                                                                && (p_offset & (p_align - 1u64)) != (p_vaddr & (p_align - 1u64)));
-                                                            match align_bad {
-                                                                true ->
-                                                                    ElfLoadScan {
-                                                                        error: VERIFY_ERR_INVALID_ALIGNMENT,
-                                                                        load_count: 0u64,
-                                                                        entry_covered: false
-                                                                    },
-                                                                false -> {
-                                                                    let ov_err: u8 = elf_check_prev_overlap(
-                                                                        bytes,
-                                                                        e_phoff,
-                                                                        index,
-                                                                        0u64,
-                                                                        p_offset,
-                                                                        p_vaddr,
-                                                                        p_filesz,
-                                                                        p_memsz
-                                                                    );
-                                                                    match ov_err != VERIFY_OK {
-                                                                        true -> ElfLoadScan { error: ov_err, load_count: 0u64, entry_covered: false },
-                                                                        false -> {
-                                                                            let covers_entry: bool8 = entry_covered || ((p_flags & 1u32) != 0u32
-                                                                                && e_entry >= p_vaddr && e_entry - p_vaddr < p_filesz);
-                                                                            elf_scan_program_headers(
-                                                                                bytes,
-                                                                                e_phoff,
-                                                                                ph + 56u64,
-                                                                                e_phnum,
-                                                                                e_entry,
-                                                                                index + 1u64,
-                                                                                load_count + 1u64,
-                                                                                covers_entry
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            let covers_entry: bool8 = entry_covered || ((p_flags & 1u32) != 0u32 && e_entry >= p_vaddr && e_entry - p_vaddr < p_filesz);
+                                            elf_scan_program_headers(
+                                                bytes,
+                                                e_phoff,
+                                                ph + 56u64,
+                                                e_phnum,
+                                                e_entry,
+                                                index + 1u64,
+                                                load_count + 1u64,
+                                                covers_entry
+                                            )
                                         }
                                     }
                                 }
@@ -468,6 +414,32 @@ machine elf_scan_section_headers(
     }
 }
 
+machine verify_elf64_sections_and_finish(
+    bytes: @[u8],
+    arch: u8,
+    load_count: u64,
+    e_entry: u64,
+    e_shoff: u64,
+    e_shentsize: u64,
+    e_shnum: u64
+) -> VerifiedImageResult
+    requires e_shnum <= 65535u64 {
+    let sh_bytes: u64 = e_shnum * 64u64;
+    match 0u8 {
+        _ if e_shnum == 0u64 -> verify_ok(VERIFIED_FORMAT_ELF64, arch, load_count, e_entry, bytes.length),
+        _ if e_shentsize != 64u64 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
+        _ if e_shoff > bytes.length -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+        _ if sh_bytes > bytes.length - e_shoff -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+        _ -> {
+            let sh_err: u8 = elf_scan_section_headers(bytes, e_shoff, e_shnum, 0u64);
+            match sh_err != VERIFY_OK {
+                true -> verify_err(sh_err),
+                false -> verify_ok(VERIFIED_FORMAT_ELF64, arch, load_count, e_entry, bytes.length)
+            }
+        }
+    }
+}
+
 /// Verify an ELF64 executable (`ET_EXEC`) or shared library (`ET_DYN`) in place.
 public machine verify_elf64_image(
     bytes: @[u8]
@@ -476,124 +448,52 @@ public machine verify_elf64_image(
         true -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         false -> {
             let magic_ok: bool8 = bytes[0u64] == 127u8 && bytes[1u64] == 69u8 && bytes[2u64] == 76u8 && bytes[3u64] == 70u8;
-            match !magic_ok {
-                true -> verify_err(VERIFY_ERR_INVALID_MAGIC),
-                false -> {
-                    // ELFCLASS64 = 2, ELFDATA2LSB = 1, EV_CURRENT = 1.
-                    match bytes[4u64] != 2u8 || bytes[5u64] != 1u8 || bytes[6u64] != 1u8 {
-                        true -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
-                        false -> {
-                            let e_type_r: ReadU16 = read_u16_le_at(bytes, 0u64, 16u64);
-                            let e_mach_r: ReadU16 = read_u16_le_at(bytes, 0u64, 18u64);
-                            let e_entry_r: ReadU64 = read_u64_le_at(bytes, 0u64, 24u64);
-                            let e_phoff_r: ReadU64 = read_u64_le_at(bytes, 0u64, 32u64);
-                            let e_shoff_r: ReadU64 = read_u64_le_at(bytes, 0u64, 40u64);
-                            let e_ehsize_r: ReadU16 = read_u16_le_at(bytes, 0u64, 52u64);
-                            let e_phentsize_r: ReadU16 = read_u16_le_at(bytes, 0u64, 54u64);
-                            let e_phnum_r: ReadU16 = read_u16_le_at(bytes, 0u64, 56u64);
-                            let e_shentsize_r: ReadU16 = read_u16_le_at(bytes, 0u64, 58u64);
-                            let e_shnum_r: ReadU16 = read_u16_le_at(bytes, 0u64, 60u64);
-                            let e_type: u16 = e_type_r.value;
-                            match e_type != 2u16 && e_type != 3u16 {
-                                true -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
-                                false -> {
-                                    let arch_ok: bool8 = e_mach_r.value == 62u16 || e_mach_r.value == 183u16;
-                                    match !arch_ok {
-                                        true -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
-                                        false -> {
-                                            let arch: u8 = match e_mach_r.value == 62u16 {
-                                                true -> |tp|::ARCH_X86_64,
-                                                false -> |tp|::ARCH_AARCH64
-                                            };
-                                            let e_ehsize: u64 = e_ehsize_r.value as u64;
-                                            let e_phentsize: u64 = e_phentsize_r.value as u64;
-                                            let e_phnum: u64 = e_phnum_r.value as u64;
-                                            let e_shentsize: u64 = e_shentsize_r.value as u64;
-                                            let e_shnum: u64 = e_shnum_r.value as u64;
-                                            match e_ehsize < 64u64 || e_phnum == 0u64 || e_phentsize != 56u64 {
-                                                true -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
-                                                false -> {
-                                                    let e_phoff: u64 = e_phoff_r.value;
-                                                    let ph_bytes: u64 = e_phnum * 56u64;
-                                                    match e_phoff <= bytes.length && ph_bytes <= bytes.length - e_phoff {
-                                                        false -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
-                                                        true -> {
-                                                            let init_covered: bool8 = e_type == 3u16 && e_entry_r.value == 0u64;
-                                                            let scan: ElfLoadScan = elf_scan_program_headers(
-                                                                bytes,
-                                                                e_phoff,
-                                                                e_phoff,
-                                                                e_phnum,
-                                                                e_entry_r.value,
-                                                                0u64,
-                                                                0u64,
-                                                                init_covered
-                                                            );
-                                                            match scan.error != VERIFY_OK {
-                                                                true -> verify_err(scan.error),
-                                                                false -> {
-                                                                    match scan.load_count == 0u64 {
-                                                                        true -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
-                                                                        false -> {
-                                                                            match !scan.entry_covered {
-                                                                                true -> verify_err(VERIFY_ERR_INVALID_ENTRY_POINT),
-                                                                                false -> {
-                                                                                    match e_shnum == 0u64 {
-                                                                                        true ->
-                                                                                            verify_ok(
-                                                                                                VERIFIED_FORMAT_ELF64,
-                                                                                                arch,
-                                                                                                scan.load_count,
-                                                                                                e_entry_r.value,
-                                                                                                bytes.length
-                                                                                            ),
-                                                                                        false -> {
-                                                                                            match e_shentsize != 64u64 {
-                                                                                                true -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
-                                                                                                false -> {
-                                                                                                    let e_shoff: u64 = e_shoff_r.value;
-                                                                                                    let sh_bytes: u64 = e_shnum * 64u64;
-                                                                                                    match e_shoff <= bytes.length && sh_bytes <= bytes.length - e_shoff {
-                                                                                                        false -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
-                                                                                                        true -> {
-                                                                                                            let sh_err: u8 = elf_scan_section_headers(
-                                                                                                                bytes,
-                                                                                                                e_shoff,
-                                                                                                                e_shnum,
-                                                                                                                0u64
-                                                                                                            );
-                                                                                                            match sh_err != VERIFY_OK {
-                                                                                                                true -> verify_err(sh_err),
-                                                                                                                false ->
-                                                                                                                    verify_ok(
-                                                                                                                        VERIFIED_FORMAT_ELF64,
-                                                                                                                        arch,
-                                                                                                                        scan.load_count,
-                                                                                                                        e_entry_r.value,
-                                                                                                                        bytes.length
-                                                                                                                    )
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            let e_type_r: ReadU16 = read_u16_le_at(bytes, 0u64, 16u64);
+            let e_mach_r: ReadU16 = read_u16_le_at(bytes, 0u64, 18u64);
+            let e_entry_r: ReadU64 = read_u64_le_at(bytes, 0u64, 24u64);
+            let e_phoff_r: ReadU64 = read_u64_le_at(bytes, 0u64, 32u64);
+            let e_shoff_r: ReadU64 = read_u64_le_at(bytes, 0u64, 40u64);
+            let e_ehsize_r: ReadU16 = read_u16_le_at(bytes, 0u64, 52u64);
+            let e_phentsize_r: ReadU16 = read_u16_le_at(bytes, 0u64, 54u64);
+            let e_phnum_r: ReadU16 = read_u16_le_at(bytes, 0u64, 56u64);
+            let e_shentsize_r: ReadU16 = read_u16_le_at(bytes, 0u64, 58u64);
+            let e_shnum_r: ReadU16 = read_u16_le_at(bytes, 0u64, 60u64);
+            let e_type: u16 = e_type_r.value;
+            let e_ehsize: u64 = e_ehsize_r.value as u64;
+            let e_phentsize: u64 = e_phentsize_r.value as u64;
+            let e_phnum: u64 = e_phnum_r.value as u64;
+            let e_phoff: u64 = e_phoff_r.value;
+            let ph_bytes: u64 = e_phnum * 56u64;
+            match 0u8 {
+                _ if !magic_ok -> verify_err(VERIFY_ERR_INVALID_MAGIC),
+                // ELFCLASS64 = 2, ELFDATA2LSB = 1, EV_CURRENT = 1.
+                _ if bytes[4u64] != 2u8 || bytes[5u64] != 1u8 || bytes[6u64] != 1u8 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
+                _ if e_type != 2u16 && e_type != 3u16 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
+                _ if e_mach_r.value != 62u16 && e_mach_r.value != 183u16 -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
+                _ if e_ehsize < 64u64 || e_phnum == 0u64 || e_phentsize != 56u64 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
+                _ if e_phoff > bytes.length -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+                _ if ph_bytes > bytes.length - e_phoff -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+                _ -> {
+                    let arch: u8 = match e_mach_r.value == 62u16 {
+                        true -> |tp|::ARCH_X86_64,
+                        false -> |tp|::ARCH_AARCH64
+                    };
+                    let init_covered: bool8 = e_type == 3u16 && e_entry_r.value == 0u64;
+                    let scan: ElfLoadScan = elf_scan_program_headers(bytes, e_phoff, e_phoff, e_phnum, e_entry_r.value, 0u64, 0u64, init_covered);
+                    match 0u8 {
+                        _ if scan.error != VERIFY_OK -> verify_err(scan.error),
+                        _ if scan.load_count == 0u64 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
+                        _ if !scan.entry_covered -> verify_err(VERIFY_ERR_INVALID_ENTRY_POINT),
+                        _ ->
+                            verify_elf64_sections_and_finish(
+                                bytes,
+                                arch,
+                                scan.load_count,
+                                e_entry_r.value,
+                                e_shoff_r.value,
+                                e_shentsize_r.value as u64,
+                                e_shnum_r.value as u64
+                            )
                     }
                 }
             }
@@ -648,6 +548,12 @@ machine pe_check_prev_overlap(
     }
 }
 
+machine pe_scan_err(
+    error: u8
+) -> PeSectionScan {
+    PeSectionScan { error: error, entry_covered: false }
+}
+
 machine pe_scan_sections(
     bytes: @[u8],
     sections_offset: u64,
@@ -671,85 +577,120 @@ machine pe_scan_sections(
         false -> PeSectionScan { error: VERIFY_OK, entry_covered: entry_covered },
         true -> {
             match bytes.length >= 40u64 && header <= bytes.length - 40u64 {
-                false -> PeSectionScan { error: VERIFY_ERR_OUT_OF_BOUNDS_REGION, entry_covered: false },
+                false -> pe_scan_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
                 true -> {
                     let vs_r: ReadU32 = read_u32_le_at(bytes, header, 8u64);
                     let va_r: ReadU32 = read_u32_le_at(bytes, header, 12u64);
                     let rs_r: ReadU32 = read_u32_le_at(bytes, header, 16u64);
                     let ro_r: ReadU32 = read_u32_le_at(bytes, header, 20u64);
                     let ch_r: ReadU32 = read_u32_le_at(bytes, header, 36u64);
-                    match !(vs_r.ok && va_r.ok && rs_r.ok && ro_r.ok && ch_r.ok) {
-                        true -> PeSectionScan { error: VERIFY_ERR_TRUNCATED_HEADER, entry_covered: false },
-                        false -> {
-                            let virtual_size: u64 = vs_r.value as u64;
-                            let virtual_address: u64 = va_r.value as u64;
-                            let raw_size: u64 = rs_r.value as u64;
-                            let raw_offset: u64 = ro_r.value as u64;
-                            let characteristics: u32 = ch_r.value;
-                            // W^X: IMAGE_SCN_MEM_WRITE = 0x8000_0000, IMAGE_SCN_MEM_EXECUTE = 0x2000_0000.
-                            match (characteristics & 2147483648u32) != 0u32 && (characteristics & 536870912u32) != 0u32 {
-                                true -> PeSectionScan {
-                                        error: VERIFY_ERR_WRITE_EXECUTE_VIOLATION,
-                                        entry_covered: false
-                                    },
+                    let virtual_size: u64 = vs_r.value as u64;
+                    let virtual_address: u64 = va_r.value as u64;
+                    let raw_size: u64 = rs_r.value as u64;
+                    let raw_offset: u64 = ro_r.value as u64;
+                    let characteristics: u32 = ch_r.value;
+                    let span_rva: u64 = max_u64(virtual_size, raw_size);
+                    let rva_ok: bool8 = virtual_address <= size_of_image && span_rva <= size_of_image - virtual_address;
+                    let raw_align_bad: bool8 = raw_size > 0u64 && (((raw_size & (file_alignment - 1u64)) != 0u64) || ((raw_offset & (file_alignment - 1u64)) != 0u64));
+                    let raw_in_file: bool8 = raw_offset <= bytes.length && raw_size <= bytes.length - raw_offset;
+                    let raw_bounds_bad: bool8 = raw_size > 0u64 && (raw_offset < size_of_headers || !raw_in_file);
+                    match 0u8 {
+                        _ if !(vs_r.ok && va_r.ok && rs_r.ok && ro_r.ok && ch_r.ok) -> pe_scan_err(VERIFY_ERR_TRUNCATED_HEADER),
+                        // W^X: IMAGE_SCN_MEM_WRITE = 0x8000_0000, IMAGE_SCN_MEM_EXECUTE = 0x2000_0000.
+                        _ if (characteristics & 2147483648u32) != 0u32 && (characteristics & 536870912u32) != 0u32 ->
+                            pe_scan_err(VERIFY_ERR_WRITE_EXECUTE_VIOLATION),
+                        _ if (virtual_address & (section_alignment - 1u64)) != 0u64 -> pe_scan_err(VERIFY_ERR_INVALID_ALIGNMENT),
+                        _ if virtual_address < size_of_headers || !rva_ok -> pe_scan_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+                        _ if raw_align_bad -> pe_scan_err(VERIFY_ERR_INVALID_ALIGNMENT),
+                        _ if raw_bounds_bad -> pe_scan_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+                        _ -> {
+                            let ov_err: u8 = pe_check_prev_overlap(bytes, sections_offset, index, 0u64, virtual_address, span_rva, raw_offset, raw_size);
+                            match ov_err != VERIFY_OK {
+                                true -> pe_scan_err(ov_err),
                                 false -> {
-                                    match (virtual_address & (section_alignment - 1u64)) != 0u64 {
-                                        true -> PeSectionScan { error: VERIFY_ERR_INVALID_ALIGNMENT, entry_covered: false },
-                                        false -> {
-                                            let span_rva: u64 = max_u64(virtual_size, raw_size);
-                                            let rva_ok: bool8 = virtual_address <= size_of_image && span_rva <= size_of_image - virtual_address;
-                                            match virtual_address < size_of_headers || !rva_ok {
-                                                true -> PeSectionScan { error: VERIFY_ERR_OUT_OF_BOUNDS_REGION, entry_covered: false },
-                                                false -> {
-                                                    let raw_align_bad: bool8 = raw_size > 0u64 && (((raw_size & (file_alignment - 1u64)) != 0u64)
-                                                        || ((raw_offset & (file_alignment - 1u64)) != 0u64));
-                                                    match raw_align_bad {
-                                                        true -> PeSectionScan { error: VERIFY_ERR_INVALID_ALIGNMENT, entry_covered: false },
-                                                        false -> {
-                                                            let raw_in_file: bool8 = raw_offset <= bytes.length && raw_size <= bytes.length - raw_offset;
-                                                            let raw_bounds_bad: bool8 = raw_size > 0u64 && (raw_offset < size_of_headers || !raw_in_file);
-                                                            match raw_bounds_bad {
-                                                                true -> PeSectionScan { error: VERIFY_ERR_OUT_OF_BOUNDS_REGION, entry_covered: false },
-                                                                false -> {
-                                                                    let ov_err: u8 = pe_check_prev_overlap(
-                                                                        bytes,
-                                                                        sections_offset,
-                                                                        index,
-                                                                        0u64,
-                                                                        virtual_address,
-                                                                        span_rva,
-                                                                        raw_offset,
-                                                                        raw_size
-                                                                    );
-                                                                    match ov_err != VERIFY_OK {
-                                                                        true -> PeSectionScan { error: ov_err, entry_covered: false },
-                                                                        false -> {
-                                                                            let covers_entry: bool8 = entry_covered || ((characteristics & 536870912u32) != 0u32
-                                                                                && entry_rva >= virtual_address && entry_rva - virtual_address < raw_size);
-                                                                            pe_scan_sections(
-                                                                                bytes,
-                                                                                sections_offset,
-                                                                                header + 40u64,
-                                                                                section_count,
-                                                                                entry_rva,
-                                                                                section_alignment,
-                                                                                file_alignment,
-                                                                                size_of_image,
-                                                                                size_of_headers,
-                                                                                index + 1u64,
-                                                                                covers_entry
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    let covers_entry: bool8 = entry_covered || ((characteristics & 536870912u32) != 0u32 && entry_rva >= virtual_address
+                                        && entry_rva - virtual_address < raw_size);
+                                    pe_scan_sections(
+                                        bytes,
+                                        sections_offset,
+                                        header + 40u64,
+                                        section_count,
+                                        entry_rva,
+                                        section_alignment,
+                                        file_alignment,
+                                        size_of_image,
+                                        size_of_headers,
+                                        index + 1u64,
+                                        covers_entry
+                                    )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_pe64_optional_and_sections(
+    bytes: @[u8],
+    optional: u64,
+    optional_size: u64,
+    section_count: u64,
+    coff_ch: u16,
+    arch: u8
+) -> VerifiedImageResult
+    requires optional <= bytes.length
+    requires section_count <= 65535u64 {
+    match 64u64 <= bytes.length - optional {
+        false -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
+        true -> {
+            let opt_magic: ReadU16 = read_u16_le_at(bytes, optional, 0u64);
+            let entry_rva_r: ReadU32 = read_u32_le_at(bytes, optional, 16u64);
+            let sect_align_r: ReadU32 = read_u32_le_at(bytes, optional, 32u64);
+            let file_align_r: ReadU32 = read_u32_le_at(bytes, optional, 36u64);
+            let sz_image_r: ReadU32 = read_u32_le_at(bytes, optional, 56u64);
+            let sz_headers_r: ReadU32 = read_u32_le_at(bytes, optional, 60u64);
+            let align_ok: bool8 = is_power_of_two_u32(sect_align_r.value) && is_power_of_two_u32(file_align_r.value) && sect_align_r.value >= file_align_r.value;
+            let size_of_headers: u64 = sz_headers_r.value as u64;
+            let size_of_image: u64 = sz_image_r.value as u64;
+            let sect_align: u64 = sect_align_r.value as u64;
+            let file_align: u64 = file_align_r.value as u64;
+            match 0u8 {
+                _ if opt_magic.value != 523u16 -> verify_err(VERIFY_ERR_INVALID_MAGIC),
+                _ if !align_ok -> verify_err(VERIFY_ERR_INVALID_ALIGNMENT),
+                _ if size_of_headers > bytes.length || size_of_image < size_of_headers -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+                _ if optional_size > bytes.length - optional -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+                _ if sect_align < 1u64 || file_align < 1u64 -> verify_err(VERIFY_ERR_INVALID_ALIGNMENT),
+                _ -> {
+                    let sections_offset: u64 = optional + optional_size;
+                    let sections_bytes: u64 = section_count * 40u64;
+                    let fits_headers: bool8 = sections_offset <= size_of_headers && sections_bytes <= size_of_headers - sections_offset;
+                    let fits_file: bool8 = sections_offset <= bytes.length && sections_bytes <= bytes.length - sections_offset;
+                    match fits_headers && fits_file {
+                        false -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+                        true -> {
+                            // IMAGE_FILE_DLL = 0x2000: only DLLs may omit an entry point (`entry_rva == 0`).
+                            let entry_rva: u64 = entry_rva_r.value as u64;
+                            let init_covered: bool8 = (coff_ch & 8192u16) != 0u16 && entry_rva == 0u64;
+                            let scan: PeSectionScan = pe_scan_sections(
+                                bytes,
+                                sections_offset,
+                                sections_offset,
+                                section_count,
+                                entry_rva,
+                                sect_align,
+                                file_align,
+                                size_of_image,
+                                size_of_headers,
+                                0u64,
+                                init_covered
+                            );
+                            match 0u8 {
+                                _ if scan.error != VERIFY_OK -> verify_err(scan.error),
+                                _ if !scan.entry_covered -> verify_err(VERIFY_ERR_INVALID_ENTRY_POINT),
+                                _ -> verify_ok(VERIFIED_FORMAT_PE64, arch, section_count, entry_rva, bytes.length)
                             }
                         }
                     }
@@ -766,135 +707,33 @@ public machine verify_pe64_image(
     match bytes.length < 64u64 {
         true -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         false -> {
-            match bytes[0u64] != 77u8 || bytes[1u64] != 90u8 {
-                true -> verify_err(VERIFY_ERR_INVALID_MAGIC),
-                false -> {
-                    let pe_off_r: ReadU32 = read_u32_le_at(bytes, 0u64, 60u64);
-                    let pe_offset: u64 = pe_off_r.value as u64;
-                    match bytes.length >= 4u64 && pe_offset <= bytes.length - 4u64 {
-                        false -> verify_err(VERIFY_ERR_INVALID_MAGIC),
+            let pe_off_r: ReadU32 = read_u32_le_at(bytes, 0u64, 60u64);
+            let pe_offset: u64 = pe_off_r.value as u64;
+            match 0u8 {
+                _ if bytes[0u64] != 77u8 || bytes[1u64] != 90u8 -> verify_err(VERIFY_ERR_INVALID_MAGIC),
+                _ if pe_offset > bytes.length - 4u64 -> verify_err(VERIFY_ERR_INVALID_MAGIC),
+                _ if bytes[pe_offset] != 80u8 || bytes[pe_offset + 1u64] != 69u8 || bytes[pe_offset + 2u64] != 0u8 || bytes[pe_offset + 3u64] != 0u8 ->
+                    verify_err(VERIFY_ERR_INVALID_MAGIC),
+                _ -> {
+                    let coff: u64 = pe_offset + 4u64;
+                    match 20u64 <= bytes.length - coff {
+                        false -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
                         true -> {
-                            let pe_sig_ok: bool8 = bytes[pe_offset] == 80u8 && bytes[pe_offset + 1u64] == 69u8 && bytes[pe_offset + 2u64] == 0u8
-                                && bytes[pe_offset + 3u64] == 0u8;
-                            match !pe_sig_ok {
-                                true -> verify_err(VERIFY_ERR_INVALID_MAGIC),
-                                false -> {
-                                    let coff: u64 = pe_offset + 4u64;
-                                    match 20u64 <= bytes.length - coff {
-                                        false -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
-                                        true -> {
-                                            let mach_r: ReadU16 = read_u16_le_at(bytes, coff, 0u64);
-                                            let sect_cnt_r: ReadU16 = read_u16_le_at(bytes, coff, 2u64);
-                                            let opt_sz_r: ReadU16 = read_u16_le_at(bytes, coff, 16u64);
-                                            let coff_ch_r: ReadU16 = read_u16_le_at(bytes, coff, 18u64);
-                                            let mach_ok: bool8 = mach_r.value == 34404u16 || mach_r.value == 43620u16;
-                                            match !mach_ok {
-                                                true -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
-                                                false -> {
-                                                    let arch: u8 = match mach_r.value == 34404u16 {
-                                                        true -> |tp|::ARCH_X86_64,
-                                                        false -> |tp|::ARCH_AARCH64
-                                                    };
-                                                    let section_count: u64 = sect_cnt_r.value as u64;
-                                                    let optional_size: u64 = opt_sz_r.value as u64;
-                                                    match section_count == 0u64 || optional_size < 112u64 {
-                                                        true -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
-                                                        false -> {
-                                                            let optional: u64 = coff + 20u64;
-                                                            match 64u64 <= bytes.length - optional {
-                                                                false -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
-                                                                true -> {
-                                                                    let opt_magic: ReadU16 = read_u16_le_at(bytes, optional, 0u64);
-                                                                    match opt_magic.value != 523u16 {
-                                                                        true -> verify_err(VERIFY_ERR_INVALID_MAGIC),
-                                                                        false -> {
-                                                                            let entry_rva_r: ReadU32 = read_u32_le_at(bytes, optional, 16u64);
-                                                                            let sect_align_r: ReadU32 = read_u32_le_at(bytes, optional, 32u64);
-                                                                            let file_align_r: ReadU32 = read_u32_le_at(bytes, optional, 36u64);
-                                                                            let sz_image_r: ReadU32 = read_u32_le_at(bytes, optional, 56u64);
-                                                                            let sz_headers_r: ReadU32 = read_u32_le_at(bytes, optional, 60u64);
-                                                                            let align_ok: bool8 = is_power_of_two_u32(sect_align_r.value) && is_power_of_two_u32(file_align_r.value)
-                                                                                && sect_align_r.value >= file_align_r.value;
-                                                                            match !align_ok {
-                                                                                true -> verify_err(VERIFY_ERR_INVALID_ALIGNMENT),
-                                                                                false -> {
-                                                                                    let size_of_headers: u64 = sz_headers_r.value as u64;
-                                                                                    let size_of_image: u64 = sz_image_r.value as u64;
-                                                                                    match size_of_headers > bytes.length || size_of_image < size_of_headers {
-                                                                                        true -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
-                                                                                        false -> {
-                                                                                            match optional_size <= bytes.length - optional {
-                                                                                                false -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
-                                                                                                true -> {
-                                                                                                    let sections_offset: u64 = optional + optional_size;
-                                                                                                    let sections_bytes: u64 = section_count * 40u64;
-                                                                                                    let fits_headers: bool8 = sections_offset <= size_of_headers
-                                                                                                        && sections_bytes <= size_of_headers - sections_offset;
-                                                                                                    let fits_file: bool8 = sections_offset <= bytes.length
-                                                                                                        && sections_bytes <= bytes.length - sections_offset;
-                                                                                                    match fits_headers && fits_file {
-                                                                                                        false -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
-                                                                                                        true -> {
-                                                                                                            // IMAGE_FILE_DLL = 0x2000: only DLLs may omit an entry point (`entry_rva == 0`).
-                                                                                                            let entry_rva: u64 = entry_rva_r.value as u64;
-                                                                                                            let init_covered: bool8 = (coff_ch_r.value & 8192u16) != 0u16
-                                                                                                                && entry_rva == 0u64;
-                                                                                                            let sect_align: u64 = sect_align_r.value as u64;
-                                                                                                            let file_align: u64 = file_align_r.value as u64;
-                                                                                                            match sect_align >= 1u64 && file_align >= 1u64 {
-                                                                                                                false ->
-                                                                                                                    verify_err(VERIFY_ERR_INVALID_ALIGNMENT),
-                                                                                                                true -> {
-                                                                                                                    let scan: PeSectionScan = pe_scan_sections(
-                                                                                                                        bytes,
-                                                                                                                        sections_offset,
-                                                                                                                        sections_offset,
-                                                                                                                        section_count,
-                                                                                                                        entry_rva,
-                                                                                                                        sect_align,
-                                                                                                                        file_align,
-                                                                                                                        size_of_image,
-                                                                                                                        size_of_headers,
-                                                                                                                        0u64,
-                                                                                                                        init_covered
-                                                                                                                    );
-                                                                                                                    match scan.error != VERIFY_OK {
-                                                                                                                        true -> verify_err(scan.error),
-                                                                                                                        false -> {
-                                                                                                                            match !scan.entry_covered {
-                                                                                                                                true ->
-                                                                                                                                    verify_err(VERIFY_ERR_INVALID_ENTRY_POINT),
-                                                                                                                                false ->
-                                                                                                                                    verify_ok(
-                                                                                                                                        VERIFIED_FORMAT_PE64,
-                                                                                                                                        arch,
-                                                                                                                                        section_count,
-                                                                                                                                        entry_rva,
-                                                                                                                                        bytes.length
-                                                                                                                                    )
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                            let mach_r: ReadU16 = read_u16_le_at(bytes, coff, 0u64);
+                            let sect_cnt_r: ReadU16 = read_u16_le_at(bytes, coff, 2u64);
+                            let opt_sz_r: ReadU16 = read_u16_le_at(bytes, coff, 16u64);
+                            let coff_ch_r: ReadU16 = read_u16_le_at(bytes, coff, 18u64);
+                            let section_count: u64 = sect_cnt_r.value as u64;
+                            let optional_size: u64 = opt_sz_r.value as u64;
+                            match 0u8 {
+                                _ if mach_r.value != 34404u16 && mach_r.value != 43620u16 -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
+                                _ if section_count == 0u64 || optional_size < 112u64 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
+                                _ -> {
+                                    let arch: u8 = match mach_r.value == 34404u16 {
+                                        true -> |tp|::ARCH_X86_64,
+                                        false -> |tp|::ARCH_AARCH64
+                                    };
+                                    verify_pe64_optional_and_sections(bytes, coff + 20u64, optional_size, section_count, coff_ch_r.value, arch)
                                 }
                             }
                         }
@@ -969,49 +808,122 @@ machine macho_check_prev_overlap(
         true -> {
             let pc_r: ReadU32 = read_u32_le_at(bytes, prev_cursor, 0u64);
             let ps_r: ReadU32 = read_u32_le_at(bytes, prev_cursor, 4u64);
-            match !(pc_r.ok && ps_r.ok) {
-                true -> VERIFY_ERR_TRUNCATED_HEADER,
-                false -> {
-                    let prev_size: u64 = ps_r.value as u64;
-                    match prev_size >= 8u64 && prev_size <= cursor - prev_cursor {
-                        false -> VERIFY_ERR_INVALID_HEADER_LAYOUT,
-                        true -> {
-                            let next_cursor: u64 = prev_cursor + prev_size;
-                            match pc_r.value != 25u32 {
-                                true -> macho_check_prev_overlap(bytes, cursor, next_cursor, cmd_index, prev_index + 1u64, vmaddr, vmsize, fileoff, filesize),
-                                false -> {
-                                    let pva: ReadU64 = read_u64_le_at(bytes, prev_cursor, 24u64);
-                                    let pvs: ReadU64 = read_u64_le_at(bytes, prev_cursor, 32u64);
-                                    let pfo: ReadU64 = read_u64_le_at(bytes, prev_cursor, 40u64);
-                                    let pfs: ReadU64 = read_u64_le_at(bytes, prev_cursor, 48u64);
-                                    match !(pva.ok && pvs.ok && pfo.ok && pfs.ok) {
-                                        true -> VERIFY_ERR_TRUNCATED_HEADER,
-                                        false -> {
-                                            match ranges_overlap(vmaddr, vmsize, pva.value, pvs.value) || ranges_overlap(
-                                                    fileoff,
-                                                    filesize,
-                                                    pfo.value,
-                                                    pfs.value
-                                                ) {
-                                                true -> VERIFY_ERR_OVERLAPPING_REGIONS,
-                                                false ->
-                                                    macho_check_prev_overlap(
-                                                        bytes,
-                                                        cursor,
-                                                        next_cursor,
-                                                        cmd_index,
-                                                        prev_index + 1u64,
-                                                        vmaddr,
-                                                        vmsize,
-                                                        fileoff,
-                                                        filesize
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
+            let prev_size: u64 = ps_r.value as u64;
+            match 0u8 {
+                _ if !(pc_r.ok && ps_r.ok) -> VERIFY_ERR_TRUNCATED_HEADER,
+                _ if prev_size < 8u64 || prev_size > cursor - prev_cursor -> VERIFY_ERR_INVALID_HEADER_LAYOUT,
+                _ -> {
+                    let next_cursor: u64 = prev_cursor + prev_size;
+                    match pc_r.value != 25u32 {
+                        true -> macho_check_prev_overlap(bytes, cursor, next_cursor, cmd_index, prev_index + 1u64, vmaddr, vmsize, fileoff, filesize),
+                        false -> {
+                            let pva: ReadU64 = read_u64_le_at(bytes, prev_cursor, 24u64);
+                            let pvs: ReadU64 = read_u64_le_at(bytes, prev_cursor, 32u64);
+                            let pfo: ReadU64 = read_u64_le_at(bytes, prev_cursor, 40u64);
+                            let pfs: ReadU64 = read_u64_le_at(bytes, prev_cursor, 48u64);
+                            match 0u8 {
+                                _ if !(pva.ok && pvs.ok && pfo.ok && pfs.ok) -> VERIFY_ERR_TRUNCATED_HEADER,
+                                _ if ranges_overlap(vmaddr, vmsize, pva.value, pvs.value) || ranges_overlap(fileoff, filesize, pfo.value, pfs.value) ->
+                                    VERIFY_ERR_OVERLAPPING_REGIONS,
+                                _ -> macho_check_prev_overlap(bytes, cursor, next_cursor, cmd_index, prev_index + 1u64, vmaddr, vmsize, fileoff, filesize)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine macho_scan_err(
+    error: u8,
+    cursor: u64
+) -> MachoCommandScan {
+    MachoCommandScan {
+        error: error,
+        segment_count: 0u64,
+        has_entry: false,
+        entry_offset: 0u64,
+        has_codesig: false,
+        cursor: cursor
+    }
+}
+
+machine macho_verify_segment_command(
+    bytes: @[u8],
+    cursor: u64,
+    cmdsize: u64,
+    cmd_index: u64
+) -> u8
+    requires cursor <= bytes.length {
+    match cmdsize < 72u64 {
+        true -> VERIFY_ERR_INVALID_HEADER_LAYOUT,
+        false -> {
+            let va_r: ReadU64 = read_u64_le_at(bytes, cursor, 24u64);
+            let vs_r: ReadU64 = read_u64_le_at(bytes, cursor, 32u64);
+            let fo_r: ReadU64 = read_u64_le_at(bytes, cursor, 40u64);
+            let fs_r: ReadU64 = read_u64_le_at(bytes, cursor, 48u64);
+            let mp_r: ReadU32 = read_u32_le_at(bytes, cursor, 56u64);
+            let ip_r: ReadU32 = read_u32_le_at(bytes, cursor, 60u64);
+            let ns_r: ReadU32 = read_u32_le_at(bytes, cursor, 64u64);
+            let vmaddr: u64 = va_r.value;
+            let vmsize: u64 = vs_r.value;
+            let fileoff: u64 = fo_r.value;
+            let filesize: u64 = fs_r.value;
+            let maxprot: u32 = mp_r.value;
+            let initprot: u32 = ip_r.value;
+            let nsects: u64 = ns_r.value as u64;
+            // W^X: VM_PROT_WRITE = 2, VM_PROT_EXECUTE = 4 (check both initprot and maxprot).
+            let wx_bad: bool8 = ((initprot & 2u32) != 0u32 && (initprot & 4u32) != 0u32) || ((maxprot & 2u32) != 0u32 && (maxprot & 4u32) != 0u32);
+            match 0u8 {
+                _ if !(va_r.ok && vs_r.ok && fo_r.ok && fs_r.ok && mp_r.ok && ip_r.ok && ns_r.ok) -> VERIFY_ERR_TRUNCATED_HEADER,
+                _ if wx_bad -> VERIFY_ERR_WRITE_EXECUTE_VIOLATION,
+                _ if filesize > vmsize || fileoff > bytes.length -> VERIFY_ERR_OUT_OF_BOUNDS_REGION,
+                _ if filesize > bytes.length - fileoff -> VERIFY_ERR_OUT_OF_BOUNDS_REGION,
+                _ if vmaddr > 18446744073709551615u64 - vmsize -> VERIFY_ERR_OUT_OF_BOUNDS_REGION,
+                _ if 72u64 + nsects * 80u64 != cmdsize -> VERIFY_ERR_INVALID_HEADER_LAYOUT,
+                _ -> {
+                    let sect_err: u8 = match cursor <= 18446744073709551500u64 && cursor + 72u64 <= bytes.length {
+                        false -> VERIFY_ERR_OUT_OF_BOUNDS_REGION,
+                        true -> macho_scan_sections(bytes, cursor + 72u64, nsects, 0u64, vmaddr, vmaddr + vmsize, fileoff, fileoff + filesize)
+                    };
+                    match 0u8 {
+                        _ if sect_err != VERIFY_OK -> sect_err,
+                        _ if cursor < 32u64 -> VERIFY_ERR_INVALID_HEADER_LAYOUT,
+                        _ -> macho_check_prev_overlap(bytes, cursor, 32u64, cmd_index, 0u64, vmaddr, vmsize, fileoff, filesize)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine macho_verify_codesig_command(
+    bytes: @[u8],
+    cursor: u64,
+    cmdsize: u64,
+    has_codesig: bool8
+) -> u8
+    requires cursor <= bytes.length {
+    match cmdsize < 16u64 || has_codesig {
+        true -> VERIFY_ERR_INVALID_CODE_SIGNATURE,
+        false -> {
+            let doff_r: ReadU32 = read_u32_le_at(bytes, cursor, 8u64);
+            let dsz_r: ReadU32 = read_u32_le_at(bytes, cursor, 12u64);
+            let dataoff: u64 = doff_r.value as u64;
+            let datasize: u64 = dsz_r.value as u64;
+            match 0u8 {
+                _ if !(doff_r.ok && dsz_r.ok) -> VERIFY_ERR_TRUNCATED_HEADER,
+                _ if datasize < 12u64 || dataoff > bytes.length -> VERIFY_ERR_INVALID_CODE_SIGNATURE,
+                _ if datasize > bytes.length - dataoff -> VERIFY_ERR_INVALID_CODE_SIGNATURE,
+                _ -> {
+                    // CS_MAGIC_EMBEDDED_SIGNATURE = 0xFADE_0CC0 = 4208856256 (big-endian)
+                    let sb_magic: ReadU32 = read_u32_be_at(bytes, dataoff, 0u64);
+                    let sb_len: ReadU32 = read_u32_be_at(bytes, dataoff, 4u64);
+                    let sb_len_u64: u64 = sb_len.value as u64;
+                    match !(sb_magic.ok && sb_len.ok) || sb_magic.value != 4208856256u32 || sb_len_u64 < 12u64 || sb_len_u64 > datasize {
+                        true -> VERIFY_ERR_INVALID_CODE_SIGNATURE,
+                        false -> VERIFY_OK
                     }
                 }
             }
@@ -1047,360 +959,90 @@ machine macho_scan_commands(
             },
         true -> {
             match 8u64 <= commands_end - cursor {
-                false ->
-                    MachoCommandScan {
-                        error: VERIFY_ERR_OUT_OF_BOUNDS_REGION,
-                        segment_count: 0u64,
-                        has_entry: false,
-                        entry_offset: 0u64,
-                        has_codesig: false,
-                        cursor: cursor
-                    },
+                false -> macho_scan_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION, cursor),
                 true -> {
                     let cmd_r: ReadU32 = read_u32_le_at(bytes, cursor, 0u64);
                     let sz_r: ReadU32 = read_u32_le_at(bytes, cursor, 4u64);
-                    match !(cmd_r.ok && sz_r.ok) {
-                        true ->
-                            MachoCommandScan {
-                                error: VERIFY_ERR_TRUNCATED_HEADER,
-                                segment_count: 0u64,
-                                has_entry: false,
-                                entry_offset: 0u64,
-                                has_codesig: false,
-                                cursor: cursor
-                            },
-                        false -> {
-                            let cmd: u32 = cmd_r.value;
-                            let cmdsize: u64 = sz_r.value as u64;
-                            match cmdsize < 8u64 || (cmdsize & 7u64) != 0u64 {
-                                true ->
-                                    MachoCommandScan {
-                                        error: VERIFY_ERR_INVALID_HEADER_LAYOUT,
-                                        segment_count: 0u64,
-                                        has_entry: false,
-                                        entry_offset: 0u64,
-                                        has_codesig: false,
-                                        cursor: cursor
-                                    },
-                                false -> {
-                                    match cmdsize <= commands_end - cursor {
+                    let cmd: u32 = cmd_r.value;
+                    let cmdsize: u64 = sz_r.value as u64;
+                    match 0u8 {
+                        _ if !(cmd_r.ok && sz_r.ok) -> macho_scan_err(VERIFY_ERR_TRUNCATED_HEADER, cursor),
+                        _ if cmdsize < 8u64 || (cmdsize & 7u64) != 0u64 -> macho_scan_err(VERIFY_ERR_INVALID_HEADER_LAYOUT, cursor),
+                        _ if cmdsize > commands_end - cursor -> macho_scan_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION, cursor),
+                        _ -> {
+                            let cmd_end: u64 = cursor + cmdsize;
+                            match 0u8 {
+                                // LC_SEGMENT_64 = 0x19 = 25
+                                _ if cmd == 25u32 -> {
+                                    let seg_err: u8 = macho_verify_segment_command(bytes, cursor, cmdsize, cmd_index);
+                                    match seg_err != VERIFY_OK {
+                                        true -> macho_scan_err(seg_err, cursor),
                                         false ->
-                                            MachoCommandScan {
-                                                error: VERIFY_ERR_OUT_OF_BOUNDS_REGION,
-                                                segment_count: 0u64,
-                                                has_entry: false,
-                                                entry_offset: 0u64,
-                                                has_codesig: false,
-                                                cursor: cursor
-                                            },
-                                        true -> {
-                                            let cmd_end: u64 = cursor + cmdsize;
-                                            // LC_SEGMENT_64 = 0x19 = 25
-                                            match cmd == 25u32 {
-                                                true -> {
-                                                    match cmdsize < 72u64 {
-                                                        true ->
-                                                            MachoCommandScan {
-                                                                error: VERIFY_ERR_INVALID_HEADER_LAYOUT,
-                                                                segment_count: 0u64,
-                                                                has_entry: false,
-                                                                entry_offset: 0u64,
-                                                                has_codesig: false,
-                                                                cursor: cursor
-                                                            },
-                                                        false -> {
-                                                            let va_r: ReadU64 = read_u64_le_at(bytes, cursor, 24u64);
-                                                            let vs_r: ReadU64 = read_u64_le_at(bytes, cursor, 32u64);
-                                                            let fo_r: ReadU64 = read_u64_le_at(bytes, cursor, 40u64);
-                                                            let fs_r: ReadU64 = read_u64_le_at(bytes, cursor, 48u64);
-                                                            let mp_r: ReadU32 = read_u32_le_at(bytes, cursor, 56u64);
-                                                            let ip_r: ReadU32 = read_u32_le_at(bytes, cursor, 60u64);
-                                                            let ns_r: ReadU32 = read_u32_le_at(bytes, cursor, 64u64);
-                                                            match !(va_r.ok && vs_r.ok && fo_r.ok && fs_r.ok && mp_r.ok && ip_r.ok && ns_r.ok) {
-                                                                true ->
-                                                                    MachoCommandScan {
-                                                                        error: VERIFY_ERR_TRUNCATED_HEADER,
-                                                                        segment_count: 0u64,
-                                                                        has_entry: false,
-                                                                        entry_offset: 0u64,
-                                                                        has_codesig: false,
-                                                                        cursor: cursor
-                                                                    },
-                                                                false -> {
-                                                                    let vmaddr: u64 = va_r.value;
-                                                                    let vmsize: u64 = vs_r.value;
-                                                                    let fileoff: u64 = fo_r.value;
-                                                                    let filesize: u64 = fs_r.value;
-                                                                    let maxprot: u32 = mp_r.value;
-                                                                    let initprot: u32 = ip_r.value;
-                                                                    let nsects: u64 = ns_r.value as u64;
-                                                                    // W^X: VM_PROT_WRITE = 2, VM_PROT_EXECUTE = 4 (check both initprot and maxprot).
-                                                                    let wx_bad: bool8 = ((initprot & 2u32) != 0u32 && (initprot & 4u32) != 0u32)
-                                                                        || ((maxprot & 2u32) != 0u32 && (maxprot & 4u32) != 0u32);
-                                                                    match wx_bad {
-                                                                        true ->
-                                                                            MachoCommandScan {
-                                                                                error: VERIFY_ERR_WRITE_EXECUTE_VIOLATION,
-                                                                                segment_count: 0u64,
-                                                                                has_entry: false,
-                                                                                entry_offset: 0u64,
-                                                                                has_codesig: false,
-                                                                                cursor: cursor
-                                                                            },
-                                                                        false -> {
-                                                                            match filesize <= vmsize && fileoff <= bytes.length && filesize <= bytes.length - fileoff
-                                                                                    && vmaddr <= 18446744073709551615u64 - vmsize {
-                                                                                false ->
-                                                                                    MachoCommandScan {
-                                                                                        error: VERIFY_ERR_OUT_OF_BOUNDS_REGION,
-                                                                                        segment_count: 0u64,
-                                                                                        has_entry: false,
-                                                                                        entry_offset: 0u64,
-                                                                                        has_codesig: false,
-                                                                                        cursor: cursor
-                                                                                    },
-                                                                                true -> {
-                                                                                    let expected_cmdsize: u64 = 72u64 + nsects * 80u64;
-                                                                                    match expected_cmdsize != cmdsize {
-                                                                                        true ->
-                                                                                            MachoCommandScan {
-                                                                                                error: VERIFY_ERR_INVALID_HEADER_LAYOUT,
-                                                                                                segment_count: 0u64,
-                                                                                                has_entry: false,
-                                                                                                entry_offset: 0u64,
-                                                                                                has_codesig: false,
-                                                                                                cursor: cursor
-                                                                                            },
-                                                                                        false -> {
-                                                                                            let sect_err: u8 = match cursor <= 18446744073709551500u64
-                                                                                                    && cursor + 72u64 <= bytes.length {
-                                                                                                false -> VERIFY_ERR_OUT_OF_BOUNDS_REGION,
-                                                                                                true ->
-                                                                                                    macho_scan_sections(
-                                                                                                        bytes,
-                                                                                                        cursor + 72u64,
-                                                                                                        nsects,
-                                                                                                        0u64,
-                                                                                                        vmaddr,
-                                                                                                        vmaddr + vmsize,
-                                                                                                        fileoff,
-                                                                                                        fileoff + filesize
-                                                                                                    )
-                                                                                            };
-                                                                                            match sect_err != VERIFY_OK {
-                                                                                                true ->
-                                                                                                    MachoCommandScan {
-                                                                                                        error: sect_err,
-                                                                                                        segment_count: 0u64,
-                                                                                                        has_entry: false,
-                                                                                                        entry_offset: 0u64,
-                                                                                                        has_codesig: false,
-                                                                                                        cursor: cursor
-                                                                                                    },
-                                                                                                false -> {
-                                                                                                    let ov_err: u8 = match cursor >= 32u64 {
-                                                                                                        true ->
-                                                                                                            macho_check_prev_overlap(
-                                                                                                                bytes,
-                                                                                                                cursor,
-                                                                                                                32u64,
-                                                                                                                cmd_index,
-                                                                                                                0u64,
-                                                                                                                vmaddr,
-                                                                                                                vmsize,
-                                                                                                                fileoff,
-                                                                                                                filesize
-                                                                                                            ),
-                                                                                                        false -> VERIFY_ERR_INVALID_HEADER_LAYOUT
-                                                                                                    };
-                                                                                                    match ov_err != VERIFY_OK {
-                                                                                                        true ->
-                                                                                                            MachoCommandScan {
-                                                                                                                error: ov_err,
-                                                                                                                segment_count: 0u64,
-                                                                                                                has_entry: false,
-                                                                                                                entry_offset: 0u64,
-                                                                                                                has_codesig: false,
-                                                                                                                cursor: cursor
-                                                                                                            },
-                                                                                                        false ->
-                                                                                                            macho_scan_commands(
-                                                                                                                bytes,
-                                                                                                                commands_end,
-                                                                                                                command_count,
-                                                                                                                cmd_index + 1u64,
-                                                                                                                cmd_end,
-                                                                                                                segment_count + 1u64,
-                                                                                                                has_entry,
-                                                                                                                entry_offset,
-                                                                                                                has_codesig
-                                                                                                            )
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    // LC_MAIN = 0x8000_0028 = 2147483688
-                                                    match cmd == 2147483688u32 {
-                                                        true -> {
-                                                            match cmdsize < 24u64 {
-                                                                true ->
-                                                                    MachoCommandScan {
-                                                                        error: VERIFY_ERR_INVALID_HEADER_LAYOUT,
-                                                                        segment_count: 0u64,
-                                                                        has_entry: false,
-                                                                        entry_offset: 0u64,
-                                                                        has_codesig: false,
-                                                                        cursor: cursor
-                                                                    },
-                                                                false -> {
-                                                                    match has_entry {
-                                                                        true ->
-                                                                            MachoCommandScan {
-                                                                                error: VERIFY_ERR_INVALID_ENTRY_POINT,
-                                                                                segment_count: 0u64,
-                                                                                has_entry: false,
-                                                                                entry_offset: 0u64,
-                                                                                has_codesig: false,
-                                                                                cursor: cursor
-                                                                            },
-                                                                        false -> {
-                                                                            let ent_r: ReadU64 = read_u64_le_at(bytes, cursor, 8u64);
-                                                                            match !ent_r.ok {
-                                                                                true ->
-                                                                                    MachoCommandScan {
-                                                                                        error: VERIFY_ERR_TRUNCATED_HEADER,
-                                                                                        segment_count: 0u64,
-                                                                                        has_entry: false,
-                                                                                        entry_offset: 0u64,
-                                                                                        has_codesig: false,
-                                                                                        cursor: cursor
-                                                                                    },
-                                                                                false ->
-                                                                                    macho_scan_commands(
-                                                                                        bytes,
-                                                                                        commands_end,
-                                                                                        command_count,
-                                                                                        cmd_index + 1u64,
-                                                                                        cmd_end,
-                                                                                        segment_count,
-                                                                                        true,
-                                                                                        ent_r.value,
-                                                                                        has_codesig
-                                                                                    )
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            // LC_CODE_SIGNATURE = 0x1d = 29
-                                                            match cmd == 29u32 {
-                                                                true -> {
-                                                                    match cmdsize < 16u64 || has_codesig {
-                                                                        true ->
-                                                                            MachoCommandScan {
-                                                                                error: VERIFY_ERR_INVALID_CODE_SIGNATURE,
-                                                                                segment_count: 0u64,
-                                                                                has_entry: false,
-                                                                                entry_offset: 0u64,
-                                                                                has_codesig: false,
-                                                                                cursor: cursor
-                                                                            },
-                                                                        false -> {
-                                                                            let doff_r: ReadU32 = read_u32_le_at(bytes, cursor, 8u64);
-                                                                            let dsz_r: ReadU32 = read_u32_le_at(bytes, cursor, 12u64);
-                                                                            match !(doff_r.ok && dsz_r.ok) {
-                                                                                true ->
-                                                                                    MachoCommandScan {
-                                                                                        error: VERIFY_ERR_TRUNCATED_HEADER,
-                                                                                        segment_count: 0u64,
-                                                                                        has_entry: false,
-                                                                                        entry_offset: 0u64,
-                                                                                        has_codesig: false,
-                                                                                        cursor: cursor
-                                                                                    },
-                                                                                false -> {
-                                                                                    let dataoff: u64 = doff_r.value as u64;
-                                                                                    let datasize: u64 = dsz_r.value as u64;
-                                                                                    let cs_in_bounds: bool8 = dataoff <= bytes.length && datasize <= bytes.length - dataoff;
-                                                                                    match datasize < 12u64 || !cs_in_bounds {
-                                                                                        true ->
-                                                                                            MachoCommandScan {
-                                                                                                error: VERIFY_ERR_INVALID_CODE_SIGNATURE,
-                                                                                                segment_count: 0u64,
-                                                                                                has_entry: false,
-                                                                                                entry_offset: 0u64,
-                                                                                                has_codesig: false,
-                                                                                                cursor: cursor
-                                                                                            },
-                                                                                        false -> {
-                                                                                            // CS_MAGIC_EMBEDDED_SIGNATURE = 0xFADE_0CC0 = 4208856256 (big-endian)
-                                                                                            let sb_magic: ReadU32 = read_u32_be_at(bytes, dataoff, 0u64);
-                                                                                            let sb_len: ReadU32 = read_u32_be_at(bytes, dataoff, 4u64);
-                                                                                            let sb_len_u64: u64 = sb_len.value as u64;
-                                                                                            match !(sb_magic.ok && sb_len.ok) || sb_magic.value != 4208856256u32
-                                                                                                    || sb_len_u64 < 12u64 || sb_len_u64 > datasize {
-                                                                                                true ->
-                                                                                                    MachoCommandScan {
-                                                                                                        error: VERIFY_ERR_INVALID_CODE_SIGNATURE,
-                                                                                                        segment_count: 0u64,
-                                                                                                        has_entry: false,
-                                                                                                        entry_offset: 0u64,
-                                                                                                        has_codesig: false,
-                                                                                                        cursor: cursor
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    macho_scan_commands(
-                                                                                                        bytes,
-                                                                                                        commands_end,
-                                                                                                        command_count,
-                                                                                                        cmd_index + 1u64,
-                                                                                                        cmd_end,
-                                                                                                        segment_count,
-                                                                                                        has_entry,
-                                                                                                        entry_offset,
-                                                                                                        true
-                                                                                                    )
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false ->
-                                                                    macho_scan_commands(
-                                                                        bytes,
-                                                                        commands_end,
-                                                                        command_count,
-                                                                        cmd_index + 1u64,
-                                                                        cmd_end,
-                                                                        segment_count,
-                                                                        has_entry,
-                                                                        entry_offset,
-                                                                        has_codesig
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                            macho_scan_commands(
+                                                bytes,
+                                                commands_end,
+                                                command_count,
+                                                cmd_index + 1u64,
+                                                cmd_end,
+                                                segment_count + 1u64,
+                                                has_entry,
+                                                entry_offset,
+                                                has_codesig
+                                            )
                                     }
-                                }
+                                },
+                                // LC_MAIN = 0x8000_0028 = 2147483688
+                                _ if cmd == 2147483688u32 -> {
+                                    let ent_r: ReadU64 = read_u64_le_at(bytes, cursor, 8u64);
+                                    match 0u8 {
+                                        _ if cmdsize < 24u64 -> macho_scan_err(VERIFY_ERR_INVALID_HEADER_LAYOUT, cursor),
+                                        _ if has_entry -> macho_scan_err(VERIFY_ERR_INVALID_ENTRY_POINT, cursor),
+                                        _ if !ent_r.ok -> macho_scan_err(VERIFY_ERR_TRUNCATED_HEADER, cursor),
+                                        _ ->
+                                            macho_scan_commands(
+                                                bytes,
+                                                commands_end,
+                                                command_count,
+                                                cmd_index + 1u64,
+                                                cmd_end,
+                                                segment_count,
+                                                true,
+                                                ent_r.value,
+                                                has_codesig
+                                            )
+                                    }
+                                },
+                                // LC_CODE_SIGNATURE = 0x1d = 29
+                                _ if cmd == 29u32 -> {
+                                    let cs_err: u8 = macho_verify_codesig_command(bytes, cursor, cmdsize, has_codesig);
+                                    match cs_err != VERIFY_OK {
+                                        true -> macho_scan_err(cs_err, cursor),
+                                        false ->
+                                            macho_scan_commands(
+                                                bytes,
+                                                commands_end,
+                                                command_count,
+                                                cmd_index + 1u64,
+                                                cmd_end,
+                                                segment_count,
+                                                has_entry,
+                                                entry_offset,
+                                                true
+                                            )
+                                    }
+                                },
+                                _ ->
+                                    macho_scan_commands(
+                                        bytes,
+                                        commands_end,
+                                        command_count,
+                                        cmd_index + 1u64,
+                                        cmd_end,
+                                        segment_count,
+                                        has_entry,
+                                        entry_offset,
+                                        has_codesig
+                                    )
                             }
                         }
                     }
@@ -1463,97 +1105,36 @@ public machine verify_macho64_image(
         true -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         false -> {
             let magic_r: ReadU32 = read_u32_le_at(bytes, 0u64, 0u64);
-            match magic_r.value != 4277009103u32 {
-                true -> verify_err(VERIFY_ERR_INVALID_MAGIC),
-                false -> {
-                    let cpu_r: ReadU32 = read_u32_le_at(bytes, 0u64, 4u64);
-                    let ft_r: ReadU32 = read_u32_le_at(bytes, 0u64, 12u64);
-                    let ncmds_r: ReadU32 = read_u32_le_at(bytes, 0u64, 16u64);
-                    let szcmds_r: ReadU32 = read_u32_le_at(bytes, 0u64, 20u64);
-                    let cpu_ok: bool8 = cpu_r.value == 16777228u32 || cpu_r.value == 16777223u32;
-                    match !cpu_ok {
-                        true -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
-                        false -> {
-                            let arch: u8 = match cpu_r.value == 16777228u32 {
-                                true -> |tp|::ARCH_AARCH64,
-                                false -> |tp|::ARCH_X86_64
-                            };
-                            let filetype: u32 = ft_r.value;
-                            match filetype != 2u32 && filetype != 6u32 {
-                                true -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
-                                false -> {
-                                    let command_count: u64 = ncmds_r.value as u64;
-                                    let sizeofcmds: u64 = szcmds_r.value as u64;
-                                    match command_count > 0u64 && sizeofcmds <= bytes.length - 32u64 {
-                                        false -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
-                                        true -> {
-                                            let commands_end: u64 = 32u64 + sizeofcmds;
-                                            let scan: MachoCommandScan = macho_scan_commands(
-                                                bytes,
-                                                commands_end,
-                                                command_count,
-                                                0u64,
-                                                32u64,
-                                                0u64,
-                                                false,
-                                                0u64,
-                                                false
-                                            );
-                                            match scan.error != VERIFY_OK {
-                                                true -> verify_err(scan.error),
-                                                false -> {
-                                                    match scan.segment_count == 0u64 || scan.cursor != commands_end {
-                                                        true -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
-                                                        false -> {
-                                                            match arch == |tp|::ARCH_AARCH64 && !scan.has_codesig {
-                                                                true -> verify_err(VERIFY_ERR_INVALID_CODE_SIGNATURE),
-                                                                false -> {
-                                                                    match scan.has_entry {
-                                                                        true -> {
-                                                                            match macho_check_entry_covered(
-                                                                                    bytes,
-                                                                                    commands_end,
-                                                                                    command_count,
-                                                                                    0u64,
-                                                                                    32u64,
-                                                                                    scan.entry_offset
-                                                                                ) {
-                                                                                false -> verify_err(VERIFY_ERR_INVALID_ENTRY_POINT),
-                                                                                true ->
-                                                                                    verify_ok(
-                                                                                        VERIFIED_FORMAT_MACHO64,
-                                                                                        arch,
-                                                                                        scan.segment_count,
-                                                                                        scan.entry_offset,
-                                                                                        bytes.length
-                                                                                    )
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            match filetype == 2u32 {
-                                                                                true -> verify_err(VERIFY_ERR_INVALID_ENTRY_POINT),
-                                                                                false ->
-                                                                                    verify_ok(
-                                                                                        VERIFIED_FORMAT_MACHO64,
-                                                                                        arch,
-                                                                                        scan.segment_count,
-                                                                                        0u64,
-                                                                                        bytes.length
-                                                                                    )
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            let cpu_r: ReadU32 = read_u32_le_at(bytes, 0u64, 4u64);
+            let ft_r: ReadU32 = read_u32_le_at(bytes, 0u64, 12u64);
+            let ncmds_r: ReadU32 = read_u32_le_at(bytes, 0u64, 16u64);
+            let szcmds_r: ReadU32 = read_u32_le_at(bytes, 0u64, 20u64);
+            let filetype: u32 = ft_r.value;
+            let command_count: u64 = ncmds_r.value as u64;
+            let sizeofcmds: u64 = szcmds_r.value as u64;
+            match 0u8 {
+                _ if magic_r.value != 4277009103u32 -> verify_err(VERIFY_ERR_INVALID_MAGIC),
+                _ if cpu_r.value != 16777228u32 && cpu_r.value != 16777223u32 -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
+                _ if filetype != 2u32 && filetype != 6u32 -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
+                _ if command_count == 0u64 || sizeofcmds > bytes.length - 32u64 -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
+                _ -> {
+                    let arch: u8 = match cpu_r.value == 16777228u32 {
+                        true -> |tp|::ARCH_AARCH64,
+                        false -> |tp|::ARCH_X86_64
+                    };
+                    let commands_end: u64 = 32u64 + sizeofcmds;
+                    let scan: MachoCommandScan = macho_scan_commands(bytes, commands_end, command_count, 0u64, 32u64, 0u64, false, 0u64, false);
+                    match 0u8 {
+                        _ if scan.error != VERIFY_OK -> verify_err(scan.error),
+                        _ if scan.segment_count == 0u64 || scan.cursor != commands_end -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
+                        _ if arch == |tp|::ARCH_AARCH64 && !scan.has_codesig -> verify_err(VERIFY_ERR_INVALID_CODE_SIGNATURE),
+                        _ if scan.has_entry ->
+                            match macho_check_entry_covered(bytes, commands_end, command_count, 0u64, 32u64, scan.entry_offset) {
+                                false -> verify_err(VERIFY_ERR_INVALID_ENTRY_POINT),
+                                true -> verify_ok(VERIFIED_FORMAT_MACHO64, arch, scan.segment_count, scan.entry_offset, bytes.length)
+                            },
+                        _ if filetype == 2u32 -> verify_err(VERIFY_ERR_INVALID_ENTRY_POINT),
+                        _ -> verify_ok(VERIFIED_FORMAT_MACHO64, arch, scan.segment_count, 0u64, bytes.length)
                     }
                 }
             }
