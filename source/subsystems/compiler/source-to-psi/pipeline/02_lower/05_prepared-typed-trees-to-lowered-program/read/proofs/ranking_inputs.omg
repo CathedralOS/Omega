@@ -911,6 +911,62 @@ machine fits(
 
 // Only computed inputs need a stack. Save the right siblings while
 // visiting the left branch. The page size bounds even a cyclic walk.
+const SMALL_PENDING_DEPTH: u64 = 64u64;
+const PENDING_STACK_FULL: u8 = 255u8;
+
+machine visit_pending(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    step: Step,
+    pending: @mutable [Pending],
+    depth: u64,
+    remaining: u64
+) -> u8
+    terminates by remaining {
+    transition {
+        remaining == 0 || depth > pending.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+        step.error != |lpir|::LOWER_REFUSAL_NONE || (step.children == 0 && depth == 0) -> step.error,
+        step.children == 0 && depth > 0 -> {
+            let next: Step = inspect(tables, typed, prepared, pending[depth - 1], InputRole::Operand);
+            visit_pending(tables, typed, prepared, next, pending, depth - 1, remaining - 1)
+        },
+        step.children == 1 -> {
+            let next: Step = inspect(tables, typed, prepared, step.first, step.first_role);
+            visit_pending(tables, typed, prepared, next, pending, depth, remaining - 1)
+        },
+        depth < pending.length -> {
+            pending[depth] = step.second;
+            let next: Step = inspect(tables, typed, prepared, step.first, InputRole::Operand);
+            visit_pending(tables, typed, prepared, next, pending, depth + 1, remaining - 1)
+        },
+        _ -> PENDING_STACK_FULL
+    }
+}
+
+// Keep the 624 KiB fallback out of the hot small-stack prologue.
+machine check_input_large(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    root: Step,
+    budget: u64,
+    enter: u8
+) -> u8
+    terminates by enter as u64 {
+    transition enter > 1u8 {
+        true -> check_input_large(tables, typed, prepared, root, budget, enter - 1u8),
+        false -> {
+            mutable pending: [Pending; |exprs|::EXPRESSION_CAPACITY];
+            let status: u8 = visit_pending(tables, typed, prepared, root, @mutable pending[..], 0, budget);
+            match status == PENDING_STACK_FULL {
+                true -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                false -> status
+            }
+        }
+    }
+}
+
 machine check_input(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -924,38 +980,12 @@ machine check_input(
         root.children == 0 -> root.error,
         tables.expressions.count > tables.expressions.nodes.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
-            mutable pending: [Pending; |exprs|::EXPRESSION_CAPACITY];
-            visit(tables, typed, prepared, root, @mutable pending[..], 0, tables.expressions.count)
-        }
-    }
-
-    machine visit(
-        tables: @|trees|::SyntaxTreeTables,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        step: Step,
-        pending: @mutable [Pending],
-        depth: u64,
-        remaining: u64
-    ) -> u8
-        terminates by remaining {
-        transition {
-            remaining == 0 || depth > pending.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
-            step.error != |lpir|::LOWER_REFUSAL_NONE || (step.children == 0 && depth == 0) -> step.error,
-            step.children == 0 && depth > 0 -> {
-                let next: Step = inspect(tables, typed, prepared, pending[depth - 1], InputRole::Operand);
-                visit(tables, typed, prepared, next, pending, depth - 1, remaining - 1)
-            },
-            step.children == 1 -> {
-                let next: Step = inspect(tables, typed, prepared, step.first, step.first_role);
-                visit(tables, typed, prepared, next, pending, depth, remaining - 1)
-            },
-            depth < pending.length -> {
-                pending[depth] = step.second;
-                let next: Step = inspect(tables, typed, prepared, step.first, InputRole::Operand);
-                visit(tables, typed, prepared, next, pending, depth + 1, remaining - 1)
-            },
-            _ -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE
+            mutable pending: [Pending; SMALL_PENDING_DEPTH];
+            let status: u8 = visit_pending(tables, typed, prepared, root, @mutable pending[..], 0, tables.expressions.count);
+            transition status == PENDING_STACK_FULL {
+                true -> check_input_large(tables, typed, prepared, root, tables.expressions.count, 1u8),
+                false -> status
+            }
         }
     }
 }
