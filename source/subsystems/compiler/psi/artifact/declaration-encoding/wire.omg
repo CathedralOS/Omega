@@ -231,20 +231,26 @@ machine copy_bytes_loop(
     requires dst.length == src.length
     requires byte_index <= src.length
     terminates by src.length - byte_index {
-    transition {
-        src.length - byte_index >= 8u64 -> {
+    transition src.length - byte_index >= 8u64 {
+        true -> {
             |byte_obs|::store_u64_le(dst, byte_index, |byte_obs|::load_u64_le(src, byte_index));
             copy_bytes_loop(dst, src, byte_index + 8u64)
         },
-        src.length - byte_index >= 4u64 -> {
-            |byte_obs|::store_u32_le(dst, byte_index, |byte_obs|::load_u32_le(src, byte_index));
-            copy_bytes_loop(dst, src, byte_index + 4u64)
-        },
-        byte_index < src.length -> {
-            dst[byte_index] = src[byte_index];
-            copy_bytes_loop(dst, src, byte_index + 1u64)
-        },
-        _ -> {}
+        false ->
+            match src.length - byte_index >= 4u64 {
+                true -> {
+                    |byte_obs|::store_u32_le(dst, byte_index, |byte_obs|::load_u32_le(src, byte_index));
+                    copy_bytes_loop(dst, src, byte_index + 4u64)
+                },
+                false ->
+                    match byte_index < src.length {
+                        true -> {
+                            dst[byte_index] = src[byte_index];
+                            copy_bytes_loop(dst, src, byte_index + 1u64)
+                        },
+                        false -> {}
+                    }
+            }
     }
 }
 
