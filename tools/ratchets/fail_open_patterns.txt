@@ -235,7 +235,6 @@
 2 source/subsystems/compiler/foundation/compiler-identity/compiler_identity.omg
 3 source/subsystems/compiler/foundation/declaration-identity/builtin.omg
 1 source/subsystems/compiler/foundation/declaration-identity/symbol.omg
-2 source/subsystems/compiler/foundation/declaration-scope/declaration_scope.omg
 3 source/subsystems/compiler/foundation/graphs/reach.omg
 1 source/subsystems/compiler/foundation/language-core/machine/register_operations.omg
 1 source/subsystems/compiler/foundation/measurements/compile_timings.omg
@@ -483,12 +482,10 @@
 1 source/subsystems/compiler/psi/artifact/wire/codecs/sections/structure/structural_catalog.omg
 2 source/subsystems/compiler/psi/artifact/wire/debug_map.omg
 2 source/subsystems/compiler/psi/artifact/wire/foundation_validation/values/declaration_foundations/entry_contracts.omg
-2 source/subsystems/compiler/psi/artifact/wire/loading_and_sections.omg
+1 source/subsystems/compiler/psi/artifact/wire/loading_and_sections.omg
 4 source/subsystems/compiler/psi/artifact/wire/observation_profile.omg
 1 source/subsystems/compiler/psi/artifact/wire/verification.omg
-7 source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence/obligation_evidence.omg
-4 source/subsystems/compiler/psi/artifact/wire/verification/proofs/theorem_citations/theorem_citations.omg
-4 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
+5 source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence/obligation_evidence.omg
 6 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
 2 source/subsystems/compiler/psi/execution-inputs/providers/reach/dependency_reach.omg
 3 source/subsystems/compiler/psi/execution-inputs/providers/reach/logical_reach.omg

@@ -166,20 +166,26 @@ public machine copy_bytes_loop(
     )
         requires destination.length == source.length && offset <= source.length
         terminates by source.length - offset {
-        transition {
-            source.length - offset >= 8u64 -> {
+        transition source.length - offset >= 8u64 {
+            true -> {
                 |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
                 copy_words_loop(destination, source, offset + 8u64)
             },
-            source.length - offset >= 4u64 -> {
-                |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
-                copy_words_loop(destination, source, offset + 4u64)
-            },
-            offset < source.length -> {
-                destination[offset] = source[offset];
-                copy_words_loop(destination, source, offset + 1u64)
-            },
-            _ -> {}
+            false ->
+                match source.length - offset >= 4u64 {
+                    true -> {
+                        |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+                        copy_words_loop(destination, source, offset + 4u64)
+                    },
+                    false ->
+                        match offset < source.length {
+                            true -> {
+                                destination[offset] = source[offset];
+                                copy_words_loop(destination, source, offset + 1u64)
+                            },
+                            false -> {}
+                        }
+                }
         }
     }
 }

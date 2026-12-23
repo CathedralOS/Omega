@@ -99,20 +99,26 @@ public machine format_service_identity(
     )
         requires index <= source.length && destination.length == source.length
         terminates by source.length - index {
-        transition {
-            source.length - index >= 8u64 -> {
+        transition source.length - index >= 8u64 {
+            true -> {
                 |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
                 copy_bytes(destination, source, index + 8u64)
             },
-            source.length - index >= 4u64 -> {
-                |byte_obs|::store_u32_le(destination, index, |byte_obs|::load_u32_le(source, index));
-                copy_bytes(destination, source, index + 4u64)
-            },
-            index < source.length -> {
-                destination[index] = source[index];
-                copy_bytes(destination, source, index + 1u64)
-            },
-            _ -> {}
+            false ->
+                match source.length - index >= 4u64 {
+                    true -> {
+                        |byte_obs|::store_u32_le(destination, index, |byte_obs|::load_u32_le(source, index));
+                        copy_bytes(destination, source, index + 4u64)
+                    },
+                    false ->
+                        match index < source.length {
+                            true -> {
+                                destination[index] = source[index];
+                                copy_bytes(destination, source, index + 1u64)
+                            },
+                            false -> {}
+                        }
+                }
         }
     }
 }
