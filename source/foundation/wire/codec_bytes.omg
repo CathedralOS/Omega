@@ -1,4 +1,5 @@
 // Fixed-width little-endian encoding, count fields, and versioned wire headers.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Mirrors `source-rust/foundation/wire/src/codec_bytes.rs` 1:1 in the self-host
 // Omega subset without heap allocation.
 
@@ -195,36 +196,21 @@ public machine write_bytes(
     )
         requires byte_index <= src.length && dst.length == src.length
         terminates by src.length - byte_index {
-        transition src.length - byte_index >= 8u64 {
-            true -> {
-                copy_eight(@mutable dst[byte_index..byte_index + 8u64], @src[byte_index..byte_index + 8u64]);
+        transition {
+            src.length - byte_index >= 8u64 -> {
+                |byte_obs|::store_u64_le(dst, byte_index, |byte_obs|::load_u64_le(src, byte_index));
                 copy_loop(dst, src, byte_index + 8u64)
             },
-            false -> {
-                transition byte_index < src.length {
-                    true -> {
-                        dst[byte_index] = src[byte_index];
-                        copy_loop(dst, src, byte_index + 1u64)
-                    },
-                    _ -> {}
-                }
-            }
+            src.length - byte_index >= 4u64 -> {
+                |byte_obs|::store_u32_le(dst, byte_index, |byte_obs|::load_u32_le(src, byte_index));
+                copy_loop(dst, src, byte_index + 4u64)
+            },
+            byte_index < src.length -> {
+                dst[byte_index] = src[byte_index];
+                copy_loop(dst, src, byte_index + 1u64)
+            },
+            _ -> {}
         }
-    }
-
-    machine copy_eight(
-        destination: @mutable [u8],
-        source: @[u8]
-    )
-        requires destination.length == 8u64, source.length == 8u64 {
-        destination[0] = source[0];
-        destination[1] = source[1];
-        destination[2] = source[2];
-        destination[3] = source[3];
-        destination[4] = source[4];
-        destination[5] = source[5];
-        destination[6] = source[6];
-        destination[7] = source[7];
     }
 }
 
@@ -250,10 +236,7 @@ public machine write_u32(
 ) -> WriteResult {
     match out.length >= 4u64 && pos <= out.length - 4u64 {
         true -> {
-            out[pos] = (value & 255u32) as u8;
-            out[pos + 1u64] = ((value >> 8) & 255u32) as u8;
-            out[pos + 2u64] = ((value >> 16) & 255u32) as u8;
-            out[pos + 3u64] = ((value >> 24) & 255u32) as u8;
+            |byte_obs|::store_u32_le(out, pos, value);
             WriteResult { ok: true, next_pos: pos + 4u64 }
         },
         _ -> WriteResult { ok: false, next_pos: pos }
@@ -267,14 +250,7 @@ public machine write_u64(
 ) -> WriteResult {
     match out.length >= 8u64 && pos <= out.length - 8u64 {
         true -> {
-            out[pos] = (value & 255u64) as u8;
-            out[pos + 1u64] = ((value >> 8) & 255u64) as u8;
-            out[pos + 2u64] = ((value >> 16) & 255u64) as u8;
-            out[pos + 3u64] = ((value >> 24) & 255u64) as u8;
-            out[pos + 4u64] = ((value >> 32) & 255u64) as u8;
-            out[pos + 5u64] = ((value >> 40) & 255u64) as u8;
-            out[pos + 6u64] = ((value >> 48) & 255u64) as u8;
-            out[pos + 7u64] = ((value >> 56) & 255u64) as u8;
+            |byte_obs|::store_u64_le(out, pos, value);
             WriteResult { ok: true, next_pos: pos + 8u64 }
         },
         _ -> WriteResult { ok: false, next_pos: pos }
@@ -289,22 +265,8 @@ public machine write_u128(
 ) -> WriteResult {
     match out.length >= 16u64 && pos <= out.length - 16u64 {
         true -> {
-            out[pos] = (lo & 255u64) as u8;
-            out[pos + 1u64] = ((lo >> 8) & 255u64) as u8;
-            out[pos + 2u64] = ((lo >> 16) & 255u64) as u8;
-            out[pos + 3u64] = ((lo >> 24) & 255u64) as u8;
-            out[pos + 4u64] = ((lo >> 32) & 255u64) as u8;
-            out[pos + 5u64] = ((lo >> 40) & 255u64) as u8;
-            out[pos + 6u64] = ((lo >> 48) & 255u64) as u8;
-            out[pos + 7u64] = ((lo >> 56) & 255u64) as u8;
-            out[pos + 8u64] = (hi & 255u64) as u8;
-            out[pos + 9u64] = ((hi >> 8) & 255u64) as u8;
-            out[pos + 10u64] = ((hi >> 16) & 255u64) as u8;
-            out[pos + 11u64] = ((hi >> 24) & 255u64) as u8;
-            out[pos + 12u64] = ((hi >> 32) & 255u64) as u8;
-            out[pos + 13u64] = ((hi >> 40) & 255u64) as u8;
-            out[pos + 14u64] = ((hi >> 48) & 255u64) as u8;
-            out[pos + 15u64] = ((hi >> 56) & 255u64) as u8;
+            |byte_obs|::store_u64_le(out, pos, lo);
+            |byte_obs|::store_u64_le(out, pos + 8u64, hi);
             WriteResult { ok: true, next_pos: pos + 16u64 }
         },
         _ -> WriteResult { ok: false, next_pos: pos }
@@ -370,10 +332,7 @@ public machine u32_at(
     offset: u64
 ) -> OptU32 {
     match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
-        true -> OptU32 {
-                some: true,
-                value: u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
-            },
+        true -> OptU32 { some: true, value: |byte_obs|::load_u32_le(bytes, offset) },
         _ -> OptU32 { some: false, value: 0u32 }
     }
 }
@@ -383,20 +342,7 @@ public machine u64_at(
     offset: u64
 ) -> OptU64 {
     match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
-        true ->
-            OptU64 {
-                some: true,
-                value: u64_from_le_bytes(
-                    bytes[offset],
-                    bytes[offset + 1u64],
-                    bytes[offset + 2u64],
-                    bytes[offset + 3u64],
-                    bytes[offset + 4u64],
-                    bytes[offset + 5u64],
-                    bytes[offset + 6u64],
-                    bytes[offset + 7u64]
-                )
-            },
+        true -> OptU64 { some: true, value: |byte_obs|::load_u64_le(bytes, offset) },
         _ -> OptU64 { some: false, value: 0u64 }
     }
 }
@@ -406,29 +352,10 @@ public machine u128_at(
     offset: u64
 ) -> OptU128 {
     match bytes.length >= 16u64 && offset <= bytes.length - 16u64 {
-        true ->
-            OptU128 {
+        true -> OptU128 {
                 some: true,
-                lo: u64_from_le_bytes(
-                    bytes[offset],
-                    bytes[offset + 1u64],
-                    bytes[offset + 2u64],
-                    bytes[offset + 3u64],
-                    bytes[offset + 4u64],
-                    bytes[offset + 5u64],
-                    bytes[offset + 6u64],
-                    bytes[offset + 7u64]
-                ),
-                hi: u64_from_le_bytes(
-                    bytes[offset + 8u64],
-                    bytes[offset + 9u64],
-                    bytes[offset + 10u64],
-                    bytes[offset + 11u64],
-                    bytes[offset + 12u64],
-                    bytes[offset + 13u64],
-                    bytes[offset + 14u64],
-                    bytes[offset + 15u64]
-                )
+                lo: |byte_obs|::load_u64_le(bytes, offset),
+                hi: |byte_obs|::load_u64_le(bytes, offset + 8u64)
             },
         _ -> OptU128 { some: false, lo: 0u64, hi: 0u64 }
     }
@@ -457,14 +384,7 @@ public machine encode_option_u64(
             match out.length >= 9u64 && pos <= out.length - 9u64 {
                 true -> {
                     out[pos] = 1u8;
-                    out[pos + 1u64] = (value & 255u64) as u8;
-                    out[pos + 2u64] = ((value >> 8) & 255u64) as u8;
-                    out[pos + 3u64] = ((value >> 16) & 255u64) as u8;
-                    out[pos + 4u64] = ((value >> 24) & 255u64) as u8;
-                    out[pos + 5u64] = ((value >> 32) & 255u64) as u8;
-                    out[pos + 6u64] = ((value >> 40) & 255u64) as u8;
-                    out[pos + 7u64] = ((value >> 48) & 255u64) as u8;
-                    out[pos + 8u64] = ((value >> 56) & 255u64) as u8;
+                    |byte_obs|::store_u64_le(out, pos + 1u64, value);
                     WriteResult { ok: true, next_pos: pos + 9u64 }
                 },
                 _ -> WriteResult { ok: false, next_pos: pos }
@@ -481,18 +401,8 @@ public machine encode_header(
 ) -> WriteResult {
     match out.length >= 12u64 && pos <= out.length - 12u64 {
         true -> {
-            out[pos] = magic[0u64];
-            out[pos + 1u64] = magic[1u64];
-            out[pos + 2u64] = magic[2u64];
-            out[pos + 3u64] = magic[3u64];
-            out[pos + 4u64] = magic[4u64];
-            out[pos + 5u64] = magic[5u64];
-            out[pos + 6u64] = magic[6u64];
-            out[pos + 7u64] = magic[7u64];
-            out[pos + 8u64] = (version & 255u32) as u8;
-            out[pos + 9u64] = ((version >> 8) & 255u32) as u8;
-            out[pos + 10u64] = ((version >> 16) & 255u32) as u8;
-            out[pos + 11u64] = ((version >> 24) & 255u32) as u8;
+            |byte_obs|::store_u64_le(out, pos, |byte_obs|::load_u64_le(@magic[..], 0u64));
+            |byte_obs|::store_u32_le(out, pos + 8u64, version);
             WriteResult { ok: true, next_pos: pos + 12u64 }
         },
         _ -> WriteResult { ok: false, next_pos: pos }
