@@ -104,7 +104,7 @@ machine shift(
         value >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
         offset == 0 -> value,
         amount >= 64 || scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
-        !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: opcode, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: scratch, source_left_vreg: value, immediate_value: amount, shift_amount: amount as u8,.. }) ->
+        !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: opcode, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: (scratch) as u16, source_left_vreg: (value) as u16, immediate_value: amount, shift_amount: amount as u8,.. }) ->
             |selected|::MAX_SELECTED_VREGS,
         _ -> {
             $next = scratch + 1;
@@ -168,7 +168,7 @@ public machine pack_word(
         transition {
             first || lane >= |selected|::MAX_SELECTED_VREGS -> lane,
             scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
-            !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_OR_RR, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: scratch, source_left_vreg: previous, source_right_vreg: lane,.. }) ->
+            scratch >= |selected|::MAX_SELECTED_VREGS || previous >= |selected|::MAX_SELECTED_VREGS || lane >= |selected|::MAX_SELECTED_VREGS || !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_OR_RR, register_class: |selected|::SEL_REG_CLASS_GPR64, destination_vreg: scratch as u16, source_left_vreg: previous as u16, source_right_vreg: lane as u16,.. }) ->
                 |selected|::MAX_SELECTED_VREGS,
             _ -> {
                 $next = scratch + 1;

@@ -136,38 +136,8 @@ machine direct_call_input(
     bufs.publish_input.blocks.count = 2u64;
 
     let pkg_key: [u8; 32] = [
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8,
-        3u8
+        3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8,
+        3u8, 3u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -1418,38 +1388,8 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     crashes? Trap {
     let word_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let pkg_key: [u8; 32] = [
-        21u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        21u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
 
     // 1. Six-argument direct call: admitted on SysV AMD64 (rdi..r9) and AAPCS64 (x0..x5),
@@ -2173,38 +2113,8 @@ public machine test_psiart_v4_unary_not_widen_and_saturating_ops_five_stage_nati
     bufs.publish_input.blocks.count = 1u64;
 
     let pkg_key: [u8; 32] = [
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8,
-        4u8
+        4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8,
+        4u8, 4u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -2343,38 +2253,8 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
     bufs.publish_input.blocks.count = 2u64;
 
     let pkg_key: [u8; 32] = [
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8
+        5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8,
+        5u8, 5u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -2604,38 +2484,8 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     bufs.publish_input.blocks.count = 3u64;
 
     let pkg_key: [u8; 32] = [
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8
+        6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8,
+        6u8, 6u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -2840,38 +2690,8 @@ public machine test_diamond_phi_block_params_psiart_v4_five_stage_native(
     bufs.publish_input.blocks.count = 4u64;
 
     let pkg_key: [u8; 32] = [
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8,
-        7u8
+        7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+        7u8, 7u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -3091,38 +2911,8 @@ public machine test_signed_loop_backedge_with_block_params_five_stage_native(
     bufs.publish_input.blocks.count = 4u64;
 
     let pkg_key: [u8; 32] = [
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8,
-        8u8
+        8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8,
+        8u8, 8u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -3312,38 +3102,8 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
     };
     bufs.publish_input.blocks.count = 3u64;
     let pkg_key: [u8; 32] = [
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8,
-        5u8
+        5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8, 5u8,
+        5u8, 5u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -3521,38 +3281,8 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
     };
     bufs.publish_input.blocks.count = 2u64;
     let pkg_key: [u8; 32] = [
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8,
-        6u8
+        6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8,
+        6u8, 6u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -3615,8 +3345,8 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
         true -> {
             let sign: |selected|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[x64_widen_start];
             let next: |selected|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[x64_widen_start + 1];
-            require_ok(sign.opcode == |selected|::SEL_OP_SEXT_I8 && sign.source_left_vreg == 1 && sign.destination_vreg == 3);
-            require_ok(next.opcode == |selected|::SEL_OP_ZEXT_U16 && next.source_left_vreg == 2 && next.destination_vreg == 4);
+            require_ok(sign.opcode == |selected|::SEL_OP_SEXT_I8 && (sign.source_left_vreg as u64) == 1 && (sign.destination_vreg as u64) == 3);
+            require_ok(next.opcode == |selected|::SEL_OP_ZEXT_U16 && (next.source_left_vreg as u64) == 2 && (next.destination_vreg as u64) == 4);
         },
         false -> {
             crash Trap;
@@ -3637,11 +3367,11 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
         true -> {
             let sign: |selected|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start];
             let next: |selected|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start + 1];
-            require_ok(sign.opcode == |selected|::SEL_OP_SEXT_I8 && sign.source_left_vreg == 1 && sign.destination_vreg == 3);
+            require_ok(sign.opcode == |selected|::SEL_OP_SEXT_I8 && (sign.source_left_vreg as u64) == 1 && (sign.destination_vreg as u64) == 3);
             // Stage 02 folds the u16 extension into ADD Xd, Xn, Wm, UXTH #0.
             // Option 001 occupies the high three bits of the encoded shift.
             require_ok(next.opcode == |selected|::SEL_OP_SHIFTED_ALU_RR && next.auxiliary_kind == 9 && next.shift_amount == 8);
-            require_ok(next.source_left_vreg == sign.destination_vreg && next.source_right_vreg == 2 && next.destination_vreg == 5);
+            require_ok((next.source_left_vreg as u64) == (sign.destination_vreg as u64) && (next.source_right_vreg as u64) == 2 && (next.destination_vreg as u64) == 5);
         },
         false -> {
             crash Trap;
@@ -3785,38 +3515,8 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     bufs.publish_input.blocks.count = 4u64;
 
     let pkg_key: [u8; 32] = [
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8,
-        9u8
+        9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8,
+        9u8, 9u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -4087,38 +3787,8 @@ public machine test_psiart_v4_parallel_phi_swap_and_conditional_edge_args_five_s
     bufs.publish_input.blocks.count = 5u64;
 
     let pkg_key: [u8; 32] = [
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8,
-        10u8
+        10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8,
+        10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -4418,38 +4088,8 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     bufs.publish_input.blocks.count = 5u64;
 
     let pkg_key: [u8; 32] = [
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8,
-        11u8
+        11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8,
+        11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
@@ -4722,38 +4362,8 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
     bufs.publish_input.blocks.count = 4u64;
 
     let pkg_key: [u8; 32] = [
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8,
-        12u8
+        12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8,
+        12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8
     ];
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,

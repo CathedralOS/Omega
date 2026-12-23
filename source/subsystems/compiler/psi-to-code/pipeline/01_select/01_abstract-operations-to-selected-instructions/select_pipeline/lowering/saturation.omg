@@ -15,8 +15,8 @@ machine clamp_saturating_word(
     let signed: bool8 = |ir|::signed_integer(ty);
     let bits: u64 = |ir|::integer_bits(ty) as u64;
     mutable next: u64 = first;
-    let left: u64 = |word|::normalize(program, instruction.source_left_vreg, ty, @mutable next);
-    let right: u64 = |word|::normalize(program, instruction.source_right_vreg, ty, @mutable next);
+    let left: u64 = |word|::normalize(program, (instruction.source_left_vreg as u64), ty, @mutable next);
+    let right: u64 = |word|::normalize(program, (instruction.source_right_vreg as u64), ty, @mutable next);
     let raw: u64 = next;
     // Each comparison consumes a bound and four temporaries. Only the
     // intermediate signed lower clamp needs a fresh destination.
@@ -29,16 +29,16 @@ machine clamp_saturating_word(
         bits == 0 || bits >= 64 || raw > |selected|::MAX_SELECTED_VREGS || needed > |selected|::MAX_SELECTED_VREGS - raw -> false,
         _ -> {
             mutable physical: |selected|::SelectedInstructionEntry = instruction;
-            physical.source_left_vreg = left;
-            physical.source_right_vreg = right;
-            physical.destination_vreg = raw;
+            physical.source_left_vreg = (left) as u16;
+            physical.source_right_vreg = (right) as u16;
+            physical.destination_vreg = (raw) as u16;
             let zero: u64 = raw + 1;
             let maximum: u64 = |policies|::saturation_maximum(signed, bits);
             transition |word|::append(program, physical) && constant(program, zero, 0) {
                 false -> false,
                 true ->
                     match signed {
-                        false -> choose_bound(program, raw, zero, raw + 2, maximum, false, false, instruction.destination_vreg),
+                        false -> choose_bound(program, raw, zero, raw + 2, maximum, false, false, (instruction.destination_vreg as u64)),
                         true ->
                             choose_bound(program, raw, zero, raw + 2, ~maximum, true, true, raw + 7) && choose_bound(
                                 program,
@@ -48,7 +48,7 @@ machine clamp_saturating_word(
                                 maximum,
                                 true,
                                 false,
-                                instruction.destination_vreg
+                                (instruction.destination_vreg as u64)
                             )
                     }
             }
@@ -61,7 +61,15 @@ machine constant(
     result: u64,
     value: u64
 ) -> bool8 {
-    |word|::append(program, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_MOV_IMM64, destination_vreg: result, immediate_value: value,.. })
+    result < |selected|::MAX_SELECTED_VREGS && |word|::append(
+        program,
+        |selected|::SelectedInstructionEntry {
+            opcode: |selected|::SEL_OP_MOV_IMM64,
+            destination_vreg: result as u16,
+            immediate_value: value,
+            ..
+        }
+    )
 }
 
 machine binary(
@@ -71,13 +79,13 @@ machine binary(
     left: u64,
     right: u64
 ) -> bool8 {
-    |word|::append(
+    result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS && |word|::append(
         program,
         |selected|::SelectedInstructionEntry {
             opcode: opcode,
-            destination_vreg: result,
-            source_left_vreg: left,
-            source_right_vreg: right,
+            destination_vreg: result as u16,
+            source_left_vreg: left as u16,
+            source_right_vreg: right as u16,
             ..
         }
     )

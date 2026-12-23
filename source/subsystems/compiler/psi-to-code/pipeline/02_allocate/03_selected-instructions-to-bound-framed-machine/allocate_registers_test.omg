@@ -675,38 +675,8 @@ machine one_import(
 machine allocation_request(
 ) -> |abf|::Stage03AllocationRequest {
     let digest: [u8; 32] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        24u8,
-        25u8,
-        26u8,
-        27u8,
-        28u8,
-        29u8,
-        30u8,
-        31u8,
-        32u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8,
+        28u8, 29u8, 30u8, 31u8, 32u8
     ];
     |abf|::Stage03AllocationRequest {
         machine_id: 1u32,
@@ -1261,17 +1231,17 @@ machine seed_stage03_allocate_selected(
     selected.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 3u64,
-        source_left_vreg: 1u64,
-        source_right_vreg: 2u64,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
         ..
     };
     selected.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: 4u64,
-        source_left_vreg: 0u64,
-        source_right_vreg: 0u64,
+        destination_vreg: 4u16,
+        source_left_vreg: 0u16,
+        source_right_vreg: 0u16,
         call_target_id: 2u64,
         arguments: |selected_ir|::CallArgumentSpan { start: 1u64, count: 8u64 },
         ..

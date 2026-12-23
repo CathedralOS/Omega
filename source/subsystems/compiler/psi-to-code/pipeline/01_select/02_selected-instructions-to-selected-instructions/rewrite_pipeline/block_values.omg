@@ -49,15 +49,15 @@ machine record_access_row(
 )
     requires cursor < INSTRUCTIONS {
     let store: bool8 = inst.opcode == |ir|::SEL_OP_STORE_MEM;
-    let base: u64 = inst.source_left_vreg;
+    let base: u64 = (inst.source_left_vreg as u64);
     match store {
         true -> {
             index.barrier = (cursor + 1) as u16;
         },
         false -> {}
     };
-    match base < REGISTERS && inst.register_class == |ir|::SEL_REG_CLASS_GPR64 && (store || (inst.destination_vreg != base && (inst.high_result_vreg == 0
-            || inst.high_result_vreg != base))) {
+    match base < REGISTERS && inst.register_class == |ir|::SEL_REG_CLASS_GPR64 && (store || ((inst.destination_vreg as u64) != base && ((inst.high_result_vreg as u64) == 0
+            || (inst.high_result_vreg as u64) != base))) {
         true -> {
             index.previous[cursor] = match store {
                 true -> 0u16,
@@ -99,7 +99,7 @@ public machine forward_load(
 ) -> bool8
     requires cursor < INSTRUCTIONS {
     let load: @|ir|::SelectedInstructionEntry = @program.instructions[cursor];
-    let base: u64 = load.source_left_vreg;
+    let base: u64 = (load.source_left_vreg as u64);
     match load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && (index.accesses[base] as u64) <= cursor {
         true -> search(index, program, cursor, reuse_loads, index.accesses[base] as u64),
         false -> false
@@ -122,8 +122,8 @@ public machine forward_load(
                 let source: @|ir|::SelectedInstructionEntry = @selected.instructions[row];
                 let store: bool8 = source.opcode == |ir|::SEL_OP_STORE_MEM;
                 let value: u64 = match store {
-                    true -> source.source_right_vreg,
-                    false -> source.destination_vreg
+                    true -> (source.source_right_vreg as u64),
+                    false -> (source.destination_vreg as u64)
                 };
                 let bytes: u8 = width(request.memory_width_bytes);
                 let op: u8 = replacement(bytes, store);
@@ -131,8 +131,8 @@ public machine forward_load(
                 transition {
                     (store || reuse) && source.memory_offset == request.memory_offset && width(source.memory_width_bytes) == bytes && value < REGISTERS && facts.defined[value] <= link && op != |ir|::SEL_OP_NOP -> {
                         selected.instructions[target].opcode = op;
-                        selected.instructions[target].source_left_vreg = value;
-                        selected.instructions[target].source_right_vreg = 0;
+                        selected.instructions[target].source_left_vreg = (value) as u16;
+                        selected.instructions[target].source_right_vreg = 0u16;
                         selected.instructions[target].immediate_value = 0;
                         selected.instructions[target].memory_offset = 0;
                         selected.instructions[target].memory_width_bytes = 0;
@@ -166,8 +166,8 @@ data Inputs [copy] {
 machine inputs(
     inst: @|ir|::SelectedInstructionEntry
 ) -> Inputs {
-    let a: u64 = inst.source_left_vreg;
-    let b: u64 = inst.source_right_vreg;
+    let a: u64 = (inst.source_left_vreg as u64);
+    let b: u64 = (inst.source_right_vreg as u64);
     transition {
         !|operands|::opcode_reads_right_operand(inst.opcode) -> Inputs { left: a, .. },
         a > b && opcode_is_commutative_rr(inst.opcode) -> Inputs { left: b, right: a, binary: true },
@@ -179,7 +179,8 @@ machine eligible(
     inst: @|ir|::SelectedInstructionEntry
 ) -> bool8 {
     |operands|::reusable_expression(inst.opcode) && !inst.writes_flags && !inst.reads_flags && inst.result_storage_bytes == 0 && inst.local_storage_bytes == 0
-        && inst.high_result_vreg == 0 && inst.destination_vreg < REGISTERS && (inst.register_class == |ir|::SEL_REG_CLASS_GPR64 || inst.register_class == |ir|::SEL_REG_CLASS_GPR32)
+        && (inst.high_result_vreg as u64) == 0 && (inst.destination_vreg as u64) < REGISTERS && (inst.register_class == |ir|::SEL_REG_CLASS_GPR64
+        || inst.register_class == |ir|::SEL_REG_CLASS_GPR32)
 }
 
 public data Insertion [copy] {
@@ -205,7 +206,7 @@ machine record_expression_row(
     let args: Inputs = inputs(inst);
     transition {
         !eligible(inst) || args.left >= REGISTERS || args.right >= REGISTERS -> Insertion::Skipped,
-        inst.destination_vreg == args.left || (args.binary && inst.destination_vreg == args.right) -> Insertion::Skipped,
+        (inst.destination_vreg as u64) == args.left || (args.binary && (inst.destination_vreg as u64) == args.right) -> Insertion::Skipped,
         _ -> {
             index.previous[cursor] = index.expressions[args.left];
             index.expressions[args.left] = (cursor + 1) as u16;
@@ -255,16 +256,16 @@ public machine reuse_expression(
                 let row: u64 = link - 1;
                 let wanted: @|ir|::SelectedInstructionEntry = @selected.instructions[target];
                 let source: @|ir|::SelectedInstructionEntry = @selected.instructions[row];
-                let dst: u64 = source.destination_vreg;
+                let dst: u64 = (source.destination_vreg as u64);
                 let next: u64 = (facts.previous[row] as u64) as u64;
                 transition {
                     dst < REGISTERS && (facts.defined[dst] as u64) == link && same_expression(source, wanted, key) -> {
-                        let result: u64 = wanted.destination_vreg;
+                        let result: u64 = (wanted.destination_vreg as u64);
                         let class: u8 = wanted.register_class;
                         selected.instructions[target] = |ir|::SelectedInstructionEntry {
                             opcode: |ir|::SEL_OP_COPY_I64,
-                            destination_vreg: result,
-                            source_left_vreg: dst,
+                            destination_vreg: (result) as u16,
+                            source_left_vreg: (dst) as u16,
                             register_class: class,
                             ..
                         };

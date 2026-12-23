@@ -254,7 +254,8 @@ machine note_vreg_defined(
 machine note_vreg_use(
     state: @mutable BlockSelectionState,
     vreg_id: u64
-) -> bool8 {
+) -> bool8
+    ensures !result || vreg_id < MAX_TRACKED_VREGS {
     transition vreg_id < MAX_TRACKED_VREGS {
         false -> false,
         true ->
@@ -313,7 +314,7 @@ machine select_trapping_integer(
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
         !|abstract_ir|::valid_trapping_integer(operation.psi_operation, form, ty, operation.right_value_id) || !value.some || !operand.some || form.primitive == 0 || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
-        operation.result_value_id == 0 || operation.left_value_id == 0 || !note_vreg_use(state, operation.left_value_id) || (operation.right_value_id != 0 && !note_vreg_use(state, operation.right_value_id)) ->
+        operation.result_value_id == 0 || operation.result_value_id >= MAX_TRACKED_VREGS || operation.left_value_id == 0 || operation.left_value_id >= MAX_TRACKED_VREGS || operation.right_value_id >= MAX_TRACKED_VREGS || !note_vreg_use(state, operation.left_value_id) || (operation.right_value_id != 0 && !note_vreg_use(state, operation.right_value_id)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         _ -> {
             // Binary Psi tags start at one. Convert selects the target
@@ -328,9 +329,9 @@ machine select_trapping_integer(
                 |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_TRAPPING_INTEGER,
                     register_class: operation.register_class,
-                    source_left_vreg: operation.left_value_id,
-                    source_right_vreg: operation.right_value_id,
-                    destination_vreg: operation.result_value_id,
+                    source_left_vreg: (operation.left_value_id) as u16,
+                    source_right_vreg: (operation.right_value_id) as u16,
+                    destination_vreg: (operation.result_value_id) as u16,
                     writes_flags: target_arch != |abstract_ir|::TARGET_ARCH_ALPHA,
                     trapping: |selected_ir|::TrappingInteger {
                         psi_operation: operation.psi_operation,
@@ -449,7 +450,7 @@ machine masked_count(
     next: @mutable u64
 ) -> u64 {
     let temp: u64 = $next;
-    transition temp < MAX_TRACKED_VREGS && width > 0 && width < 64 {
+    transition temp < MAX_TRACKED_VREGS && source < MAX_TRACKED_VREGS && width > 0 && width < 64 {
         false -> MAX_TRACKED_VREGS,
         true -> {
             let mask: u64 = width - 1;
@@ -466,8 +467,8 @@ machine masked_count(
                         false -> |selected_ir|::SEL_OP_AND_RI
                     },
                     register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                    destination_vreg: temp,
-                    source_left_vreg: source,
+                    destination_vreg: (temp) as u16,
+                    source_left_vreg: (source) as u16,
                     immediate_value: mask,
                     shift_amount: (folded.immediate & 255) as u8,
                     logical_imm_encoded: encoded.present,
@@ -502,7 +503,7 @@ machine wrapping_count(
                     program,
                     |selected_ir|::SelectedInstructionEntry {
                         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
-                        destination_vreg: slot,
+                        destination_vreg: (slot) as u16,
                         ..
                     }
                 ) {
@@ -527,7 +528,7 @@ machine wrapping_count(
                 _ -> {
                     let divisor: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
                         opcode: |selected_ir|::SEL_OP_MOV_IMM64,
-                        destination_vreg: base,
+                        destination_vreg: (base) as u16,
                         immediate_value: width,
                         ..
                     };
@@ -537,9 +538,9 @@ machine wrapping_count(
                             true -> |selected_ir|::SEL_DIV_SIGNED,
                             false -> |selected_ir|::SEL_DIV_UNSIGNED
                         },
-                        destination_vreg: base + 1,
-                        source_left_vreg: value,
-                        source_right_vreg: base,
+                        destination_vreg: (base + 1) as u16,
+                        source_left_vreg: (value) as u16,
+                        source_right_vreg: (base) as u16,
                         ..
                     };
                     transition !|word|::append(program, divisor) || !|word|::append(program, remainder) || (signed && !adjust_negative(program, base)) {
@@ -561,24 +562,24 @@ machine wrapping_count(
         requires base <= MAX_TRACKED_VREGS {
         let sign: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
             opcode: |selected_ir|::SEL_OP_SHR_S_RI,
-            destination_vreg: base + 2,
-            source_left_vreg: base + 1,
+            destination_vreg: (base + 2) as u16,
+            source_left_vreg: (base + 1) as u16,
             shift_amount: 63,
             immediate_value: 63,
             ..
         };
         let correction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
             opcode: |selected_ir|::SEL_OP_AND_RR,
-            destination_vreg: base + 3,
-            source_left_vreg: base + 2,
-            source_right_vreg: base,
+            destination_vreg: (base + 3) as u16,
+            source_left_vreg: (base + 2) as u16,
+            source_right_vreg: (base) as u16,
             ..
         };
         let result: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
             opcode: |selected_ir|::SEL_OP_ADD_RR,
-            destination_vreg: base + 4,
-            source_left_vreg: base + 1,
-            source_right_vreg: base + 3,
+            destination_vreg: (base + 4) as u16,
+            source_left_vreg: (base + 1) as u16,
+            source_right_vreg: (base + 3) as u16,
             auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
             ..
         };
@@ -647,14 +648,20 @@ machine select_integer_shift(
                         true -> |word|::normalize(out_selected, operation.left_value_id, operation.result_scalar_type, @mutable next),
                         false -> operation.left_value_id
                     };
-                    let emitted: bool8 = value < MAX_TRACKED_VREGS && (immediate || count < MAX_TRACKED_VREGS) && |word|::normalized_result(
+                    let emitted: bool8 = operation.result_value_id < MAX_TRACKED_VREGS && value < MAX_TRACKED_VREGS && (immediate || count < MAX_TRACKED_VREGS)
+                        && |word|::normalized_result(
                         out_selected,
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: opcode,
                             register_class: operation.register_class,
-                            destination_vreg: operation.result_value_id,
-                            source_left_vreg: value,
-                            source_right_vreg: count,
+                            destination_vreg: (operation.result_value_id) as u16,
+                            source_left_vreg: (value) as u16,
+                            source_right_vreg: (
+                                match immediate {
+                                    true -> 0u16,
+                                    false -> count as u16
+                                }
+                            ),
                             immediate_value: decoded.immediate,
                             shift_amount: (decoded.immediate & 255) as u8,
                             ..
@@ -702,7 +709,7 @@ machine select_integer_arithmetic(
     transition {
         !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
-        !note_vreg_use(state, operation.left_value_id) || (!use_imm && !note_vreg_use(state, operation.right_value_id)) ->
+        operation.result_value_id >= MAX_TRACKED_VREGS || operation.left_value_id >= MAX_TRACKED_VREGS || operation.right_value_id >= MAX_TRACKED_VREGS || !note_vreg_use(state, operation.left_value_id) || (!use_imm && !note_vreg_use(state, operation.right_value_id)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         _ -> {
             let opcode: u8 = match {
@@ -724,9 +731,9 @@ machine select_integer_arithmetic(
             let instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
                 opcode: opcode,
                 register_class: operation.register_class,
-                destination_vreg: operation.result_value_id,
-                source_left_vreg: operation.left_value_id,
-                source_right_vreg: operation.right_value_id,
+                destination_vreg: (operation.result_value_id) as u16,
+                source_left_vreg: (operation.left_value_id) as u16,
+                source_right_vreg: (operation.right_value_id) as u16,
                 immediate_value: operation.immediate_magnitude,
                 auxiliary_kind: match {
                     sat || add_sub || op == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_ARITH_WRAPPING,
@@ -1002,7 +1009,7 @@ machine select_single_operation(
                             let address: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
                                 opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
                                 register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                destination_vreg: operation.result_value_id,
+                                destination_vreg: (operation.result_value_id) as u16,
                                 literal: |literals|::Span { start: start as u16, length: span.length },
                                 ..
                             };
@@ -1021,7 +1028,7 @@ machine select_single_operation(
             transition {
                 !supported || operation.local_storage_bytes == 0 || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
-                !note_vreg_defined(state, operation.result_value_id) || !|word|::append(out_selected, |selected_ir|::SelectedInstructionEntry { opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS, register_class: |selected_ir|::SEL_REG_CLASS_GPR64, destination_vreg: operation.result_value_id, local_storage_bytes: operation.local_storage_bytes,.. }) ->
+                !note_vreg_defined(state, operation.result_value_id) || !|word|::append(out_selected, |selected_ir|::SelectedInstructionEntry { opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS, register_class: |selected_ir|::SEL_REG_CLASS_GPR64, destination_vreg: (operation.result_value_id) as u16, local_storage_bytes: operation.local_storage_bytes,.. }) ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
                 _ -> |selected_ir|::SELECT_OK
             }
@@ -1049,9 +1056,14 @@ machine select_single_operation(
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: mem_opcode,
                             register_class: operation.register_class,
-                            destination_vreg: operation.result_value_id,
-                            source_left_vreg: operation.left_value_id,
-                            source_right_vreg: operation.right_value_id,
+                            destination_vreg: (operation.result_value_id) as u16,
+                            source_left_vreg: (operation.left_value_id) as u16,
+                            source_right_vreg: (
+                                match operation.right_value_id < MAX_TRACKED_VREGS {
+                                    true -> operation.right_value_id as u16,
+                                    false -> 0u16
+                                }
+                            ),
                             memory_offset: operation.storage_byte_offset,
                             memory_width_bytes: operation.storage_access_bytes,
                             memory_direct_offset_required: operation.storage_direct_offset_required,
@@ -1083,7 +1095,7 @@ machine select_single_operation(
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: |selected_ir|::SEL_OP_MOV_IMM64,
                             register_class: operation.register_class,
-                            destination_vreg: operation.result_value_id,
+                            destination_vreg: (operation.result_value_id) as u16,
                             immediate_value: operation.immediate_magnitude,
                             auxiliary_kind: (norm_kind & 255u64) as u8,
                             ..
@@ -1154,8 +1166,8 @@ machine select_single_operation(
                                                 |selected_ir|::SelectedInstructionEntry {
                                                     opcode: |selected_ir|::SEL_OP_CMP_RR,
                                                     register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
-                                                    source_left_vreg: operation.left_value_id,
-                                                    source_right_vreg: operation.right_value_id,
+                                                    source_left_vreg: (operation.left_value_id) as u16,
+                                                    source_right_vreg: (operation.right_value_id) as u16,
                                                     writes_flags: true,
                                                     ..
                                                 }
@@ -1168,9 +1180,9 @@ machine select_single_operation(
                                                         false -> |selected_ir|::SEL_OP_CSEL
                                                     },
                                                     register_class: operation.register_class,
-                                                    destination_vreg: operation.result_value_id,
-                                                    source_left_vreg: operation.left_value_id,
-                                                    source_right_vreg: operation.right_value_id,
+                                                    destination_vreg: (operation.result_value_id) as u16,
+                                                    source_left_vreg: (operation.left_value_id) as u16,
+                                                    source_right_vreg: (operation.right_value_id) as u16,
                                                     auxiliary_kind: csel_cond,
                                                     reads_flags: !alpha,
                                                     ..
@@ -1301,14 +1313,14 @@ machine select_single_operation(
                                                                 },
                                                                 false -> {}
                                                             };
-                                                            let emitted: bool8 = |word|::normalized_result(
+                                                            let emitted: bool8 = operation.right_value_id < MAX_TRACKED_VREGS && |word|::normalized_result(
                                                                 out_selected,
                                                                 |selected_ir|::SelectedInstructionEntry {
                                                                     opcode: opcode,
                                                                     register_class: operation.register_class,
-                                                                    destination_vreg: operation.result_value_id,
-                                                                    source_left_vreg: operation.left_value_id,
-                                                                    source_right_vreg: operation.right_value_id,
+                                                                    destination_vreg: (operation.result_value_id) as u16,
+                                                                    source_left_vreg: (operation.left_value_id) as u16,
+                                                                    source_right_vreg: (operation.right_value_id) as u16,
                                                                     immediate_value: immediate,
                                                                     shift_amount: mask_width,
                                                                     logical_imm_encoded: logical_encoded,
@@ -1358,8 +1370,8 @@ machine select_single_operation(
                                                                         |selected_ir|::SelectedInstructionEntry {
                                                                             opcode: |selected_ir|::SEL_OP_BIT_OP,
                                                                             register_class: operation.register_class,
-                                                                            destination_vreg: operation.result_value_id,
-                                                                            source_left_vreg: operation.left_value_id,
+                                                                            destination_vreg: (operation.result_value_id) as u16,
+                                                                            source_left_vreg: (operation.left_value_id) as u16,
                                                                             shift_amount: (bits & 255u16) as u8,
                                                                             auxiliary_kind: aux,
                                                                             ..
@@ -1483,14 +1495,15 @@ machine select_single_operation(
                                                                                                         true -> plan.bytes as u16,
                                                                                                         false -> 0
                                                                                                     };
-                                                                                                    let emitted: bool8 = upper < MAX_TRACKED_VREGS
-                                                                                                        && (!plan.indirect || extent > 0) && |word|::append(
+                                                                                                    let emitted: bool8 = raw < MAX_TRACKED_VREGS
+                                                                                                        && upper < MAX_TRACKED_VREGS && (!plan.indirect
+                                                                                                        || extent > 0) && |word|::append(
                                                                                                         out_selected,
                                                                                                         |selected_ir|::SelectedInstructionEntry {
                                                                                                             opcode: call_opcode,
                                                                                                             register_class: operation.register_class,
-                                                                                                            destination_vreg: raw,
-                                                                                                            high_result_vreg: upper,
+                                                                                                            destination_vreg: (raw) as u16,
+                                                                                                            high_result_vreg: (upper) as u16,
                                                                                                             result_storage_bytes: extent,
                                                                                                             call_target_id: operation.call_target_id,
                                                                                                             arguments: |selected_ir|::CallArgumentSpan {
@@ -1676,7 +1689,7 @@ machine apply_shifted_alu_fusion_to_block(
             false -> false,
             true -> {
                 let opcode: u8 = source_selected.instructions[start_pos + offset].opcode;
-                let result: u64 = source_selected.instructions[start_pos + offset].destination_vreg;
+                let result: u64 = (source_selected.instructions[start_pos + offset].destination_vreg as u64);
                 transition (opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI)
                         && result < counts.length && counts[result] == 1u64 {
                     true -> true,
@@ -1748,7 +1761,7 @@ machine apply_shifted_alu_fusion_to_block(
                 // Local fusion rows omit some readers, including multiply and call arguments.
                 // Only erase a shift when selection also proved a single use across the function.
                 let is_shift: bool8 = inst.opcode == |selected_ir|::SEL_OP_SHL_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
-                let keep_shift: bool8 = is_shift && (inst.destination_vreg >= counts.length || counts[inst.destination_vreg] != 1u64);
+                let keep_shift: bool8 = is_shift && ((inst.destination_vreg as u64) >= counts.length || counts[(inst.destination_vreg as u64)] != 1u64);
                 let mapped_kind: u64 = match keep_shift || (inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR)
                         && inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING {
                     true -> |shifted_alu|::INST_OTHER,
@@ -1765,9 +1778,9 @@ machine apply_shifted_alu_fusion_to_block(
                     alu_op: |shifted_alu|::ALU_NONE,
                     shift_dir: |shifted_alu|::SHIFT_NONE,
                     shift_amount: inst.shift_amount as u64,
-                    op0: inst.source_left_vreg,
-                    op1: inst.source_right_vreg,
-                    dst: inst.destination_vreg,
+                    op0: (inst.source_left_vreg as u64),
+                    op1: (inst.source_right_vreg as u64),
+                    dst: (inst.destination_vreg as u64),
                     has_op0: has_op0,
                     has_op1: has_two_ops,
                     has_dst: has_dst,
@@ -1777,9 +1790,9 @@ machine apply_shifted_alu_fusion_to_block(
                     has_work_or_obl: false,
                     expected_class: inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64
                 };
-                let after_op0: u64 = bump_vreg_limit(vreg_limit, has_op0, inst.source_left_vreg);
-                let after_op1: u64 = bump_vreg_limit(after_op0, has_two_ops, inst.source_right_vreg);
-                let next_vreg_limit: u64 = bump_vreg_limit(after_op1, has_dst, inst.destination_vreg);
+                let after_op0: u64 = bump_vreg_limit(vreg_limit, has_op0, (inst.source_left_vreg as u64));
+                let after_op1: u64 = bump_vreg_limit(after_op0, has_two_ops, (inst.source_right_vreg as u64));
+                let next_vreg_limit: u64 = bump_vreg_limit(after_op1, has_dst, (inst.destination_vreg as u64));
                 fill_shift_rows(source_selected, counts, start_pos, offset + 1u64, limit, next_vreg_limit, target_scratch)
             },
             false -> vreg_limit
@@ -1806,15 +1819,20 @@ machine apply_shifted_alu_fusion_to_block(
                         // Fusion classifies LSL, LSR and ASR as 1, 2 and 3 and excludes counts above 63.
                         // The selected instruction carries the zero-based direction in bits 7:6.
                         let direction: u8 = ((row.shift_dir -% |shifted_alu|::SHIFT_LEFT) & 3u64) as u8;
-                        target_selected.instructions[start_pos + offset] = |selected_ir|::SelectedInstructionEntry {
-                            opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
-                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                            destination_vreg: row.dst,
-                            source_left_vreg: row.op0,
-                            source_right_vreg: row.op1,
-                            auxiliary_kind: (row.alu_op & 255u64) as u8,
-                            shift_amount: (direction << 6u8) | ((row.shift_amount & 63u64) as u8),
-                            ..
+                        match row.dst < MAX_TRACKED_VREGS && row.op0 < MAX_TRACKED_VREGS && row.op1 < MAX_TRACKED_VREGS {
+                            true -> {
+                                target_selected.instructions[start_pos + offset] = |selected_ir|::SelectedInstructionEntry {
+                                    opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+                                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                    destination_vreg: (row.dst) as u16,
+                                    source_left_vreg: (row.op0) as u16,
+                                    source_right_vreg: (row.op1) as u16,
+                                    auxiliary_kind: (row.alu_op & 255u64) as u8,
+                                    shift_amount: (direction << 6u8) | ((row.shift_amount & 63u64) as u8),
+                                    ..
+                                };
+                            },
+                            false -> {}
                         };
                     },
                     false -> {}
@@ -1926,7 +1944,7 @@ machine select_block_terminator(
                                                             && block_len < 63u64 && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
                                                         false -> {
                                                             out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
-                                                                high_result_vreg: 0,
+                                                                high_result_vreg: 0u64,
                                                                 terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
                                                                 condition_vreg: term.value_id,
                                                                 branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
@@ -1970,16 +1988,21 @@ machine select_block_terminator(
                                                                         true -> {
                                                                             let offset: u64 = fused.new_len - 1;
                                                                             let cmp: |branch_fuse|::InstNode = scratch.branch_nodes[offset];
-                                                                            out_selected.instructions[block_start + offset].source_left_vreg = cmp.src0;
-                                                                            out_selected.instructions[block_start + offset].source_right_vreg = cmp.src1;
-                                                                            out_selected.instructions[block_start + offset].immediate_value = cmp.imm_value;
+                                                                            match cmp.src0 < MAX_TRACKED_VREGS && cmp.src1 < MAX_TRACKED_VREGS {
+                                                                                true -> {
+                                                                                    out_selected.instructions[block_start + offset].source_left_vreg = (cmp.src0) as u16;
+                                                                                    out_selected.instructions[block_start + offset].source_right_vreg = (cmp.src1) as u16;
+                                                                                    out_selected.instructions[block_start + offset].immediate_value = cmp.imm_value;
+                                                                                },
+                                                                                false -> {}
+                                                                            };
                                                                         },
                                                                         false -> {}
                                                                     };
                                                                     out_selected.branch_fusions = saturating_inc_u64(out_selected.branch_fusions);
                                                                     out_selected.instruction_count = block_start + fused.new_len;
                                                                     out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
-                                                                        high_result_vreg: 0,
+                                                                        high_result_vreg: 0u64,
                                                                         terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
                                                                         condition_vreg: 0u64,
                                                                         branch_condition_kind: fused.new_term_kind,
@@ -1991,7 +2014,7 @@ machine select_block_terminator(
                                                                 },
                                                                 false -> {
                                                                     out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
-                                                                        high_result_vreg: 0,
+                                                                        high_result_vreg: 0u64,
                                                                         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
                                                                         condition_vreg: term.value_id,
                                                                         branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
@@ -2049,9 +2072,9 @@ machine select_block_terminator(
                 };
                 target_scratch.branch_nodes[offset] = |branch_fuse|::InstNode {
                     kind: node_kind,
-                    src0: inst.source_left_vreg,
-                    src1: inst.source_right_vreg,
-                    dst: inst.destination_vreg,
+                    src0: (inst.source_left_vreg as u64),
+                    src1: (inst.source_right_vreg as u64),
+                    dst: (inst.destination_vreg as u64),
                     imm_value: inst.immediate_value,
                     has_fixed_or_tied: false,
                     has_obligations: false,
@@ -2105,7 +2128,7 @@ machine probe_slp_adjacent_loads(
                             op: |slp_vec|::LOAD,
                             left: 0u64,
                             right: 0u64,
-                            base: inst.source_left_vreg,
+                            base: (inst.source_left_vreg as u64),
                             place: 1u64,
                             origin: 1u64,
                             offset: inst.memory_offset
@@ -2283,13 +2306,13 @@ machine select_function_blocks_loop(
                 true -> {
                     state.current_block = block_cursor + 1;
                     let inst_start: u64 = out_selected.instruction_count;
-                    let capture: bool8 = state.result_pointer != 0 && block_entry.row.block_id == state.entry_block;
+                    let capture: bool8 = state.result_pointer != 0 && state.result_pointer < MAX_TRACKED_VREGS && block_entry.row.block_id == state.entry_block;
                     let ops_status: u32 = match capture && !|word|::append(
                             out_selected,
                             |selected_ir|::SelectedInstructionEntry {
                                 opcode: |selected_ir|::SEL_OP_RESULT_POINTER,
                                 register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                destination_vreg: state.result_pointer,
+                                destination_vreg: (state.result_pointer) as u16,
                                 ..
                             }
                         ) {

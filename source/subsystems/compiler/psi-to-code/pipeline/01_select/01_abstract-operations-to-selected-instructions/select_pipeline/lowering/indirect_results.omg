@@ -65,9 +65,10 @@ machine transfer(
             };
             transition {
                 bytes == 0 || bytes > 8 || offset + bytes > plan.bytes || value >= |selected|::MAX_SELECTED_VREGS -> false,
-                !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: match loading { true -> |selected|::SEL_OP_LOAD_MEM, false -> |selected|::SEL_OP_STORE_MEM }, register_class: |selected|::SEL_REG_CLASS_GPR64, source_left_vreg: pointer, source_right_vreg: match loading { true -> 0, false -> value }, destination_vreg: match loading { true -> value, false -> 0 }, memory_offset: plan.offsets[index] as u32, memory_width_bytes: bytes as u8,.. }) ->
+                !|word|::append(out, |selected|::SelectedInstructionEntry { opcode: match loading { true -> |selected|::SEL_OP_LOAD_MEM, false -> |selected|::SEL_OP_STORE_MEM }, register_class: |selected|::SEL_REG_CLASS_GPR64, source_left_vreg: (pointer) as u16, source_right_vreg: (match loading { true -> 0u16, false -> value as u16 }), destination_vreg: (match loading { true -> value as u16, false -> 0u16 }), memory_offset: plan.offsets[index] as u32, memory_width_bytes: bytes as u8,.. }) ->
                     false,
-                loading && !|word|::append(out, |word|::transfer(value, destination +| index, ty, |selected|::SEL_REG_CLASS_GPR64)) -> false,
+                loading && (destination +| index >= |selected|::MAX_SELECTED_VREGS || !|word|::append(out, |word|::transfer(value, destination +| index, ty, |selected|::SEL_REG_CLASS_GPR64))) ->
+                    false,
                 _ -> transfer(plan, out, pointer, sources, destination, scratch, index + 1, remaining - 1)
             }
         }
