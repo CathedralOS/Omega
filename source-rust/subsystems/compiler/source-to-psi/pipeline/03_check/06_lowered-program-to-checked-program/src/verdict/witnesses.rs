@@ -99,7 +99,6 @@ fn schedule_witnesses<T: Send>(
             })
             .collect();
     }
-    use worker_budget::prelude::*;
     // Small adapters run in parallel, but large witnesses (such as unstubbed
     // whole-closure conformances) already parallelize internally across their
     // own machines; running large witnesses sequentially avoids multiplying
@@ -127,18 +126,10 @@ fn schedule_witnesses<T: Send>(
     if small.len() > 1 && !small.is_sorted_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks)) {
         small.sort_unstable_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks));
     }
-    let mut results: Vec<_> = if small.len() < 2 {
-        small
-            .into_iter()
-            .map(|(index, _, witness)| (index, examine_one(index, witness, activity)))
-            .collect()
-    } else {
-        small
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|(index, _, witness)| (index, examine_one(index, witness, activity)))
-            .collect()
-    };
+    let mut results: Vec<_> = small
+        .into_iter()
+        .map(|(index, _, witness)| (index, examine_one(index, witness, activity)))
+        .collect();
     if large.len() > 1 && !large.is_sorted_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks)) {
         large.sort_unstable_by_key(|(_, blocks, _)| std::cmp::Reverse(*blocks));
     }
@@ -718,45 +709,12 @@ pub(super) fn examine_generic_forms(
         }
         examined
     };
-    if count < 2 || worker_budget::current_workers() == 1 {
-        let mut examined = Vec::new();
-        for (declaration, form) in forms.into_iter().enumerate() {
-            let mut local = activity.independent_scope();
-            examined.extend(examine_one(declaration, form, &mut local, further));
-            activity.merge(local);
-        }
-        return examined;
-    }
-    // Start the largest generic forms first across one work-stealing pass so
-    // heavy templates overlap instead of stalling behind batch barriers, then
-    // restore declaration order for budget accounting, refusals, and verdicts.
-    use worker_budget::prelude::*;
-    let mut scheduled: Vec<_> = forms.into_iter().enumerate().collect();
-    scheduled.sort_by_cached_key(|(_, form)| {
-        std::cmp::Reverse(form.forms.as_ref().map_or(0, |forms| {
-            forms
-                .iter()
-                .flat_map(|elaboration| elaboration.module.machines.iter())
-                .map(|machine| machine.blocks.len())
-                .sum::<usize>()
-        }))
-    });
-    let mut results: Vec<_> = scheduled
-        .into_par_iter()
-        .with_max_len(1)
-        .map(|(declaration, form)| {
-            let mut local = activity.independent_scope();
-            let mut refusals = Vec::new();
-            let result = examine_one(declaration, form, &mut local, &mut refusals);
-            (declaration, result, local, refusals)
-        })
-        .collect();
-    results.sort_unstable_by_key(|(declaration, ..)| *declaration);
+    let _ = count;
     let mut examined = Vec::new();
-    for (_, result, local, refusals) in results {
+    for (declaration, form) in forms.into_iter().enumerate() {
+        let mut local = activity.independent_scope();
+        examined.extend(examine_one(declaration, form, &mut local, further));
         activity.merge(local);
-        further.extend(refusals);
-        examined.extend(result);
     }
     examined
 }

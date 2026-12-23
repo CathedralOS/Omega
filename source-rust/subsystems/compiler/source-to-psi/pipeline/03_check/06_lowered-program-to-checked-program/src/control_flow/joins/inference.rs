@@ -246,12 +246,7 @@ fn infer<'a>(
             }
         }
         let mut disjuncts = Vec::new();
-        let workers = worker_budget::current_workers();
-        let parallel = !skip
-            && workers > 1
-            && incoming.len() >= 2
-            && (allow_nested_parallel || incoming.len() >= 16 || tables.knowledge.len() >= 512)
-            && (!need_knowledge || activity.has_constant_search_budget());
+        let parallel = false;
         // Snapshot reads use mutable descriptor analysis. Gather them and decode
         // dominating rows in edge order, then share that frozen prefix until
         // every edge in the batch has finished reading it.
@@ -325,15 +320,9 @@ fn infer<'a>(
         } else {
             None
         };
-        let pool = if parallel {
-            knowledge.take().map(crate::KnowledgeIndexPool::from_index)
-        } else {
-            None
-        };
-        // Keep row lists bounded by the worker budget even for a wide dispatch.
-        let batch_size = if parallel { workers } else { 1 };
+        let pool: Option<crate::KnowledgeIndexPool> = None;
+        let batch_size = 1;
         for batch in incoming.chunks(batch_size) {
-            let mut jobs = Vec::new();
             let mut preparation_error = None;
             for &(edge, source) in batch {
                 let (arguments, snapshot_bindings) = match prepare_edge(edge, source) {
@@ -356,94 +345,32 @@ fn infer<'a>(
                     preparation_error = Some(error);
                     break;
                 }
-                if parallel {
-                    jobs.push((
-                        edge,
-                        arguments,
-                        snapshot_bindings,
-                        std::mem::take(&mut dominating_rows),
-                    ));
-                } else {
-                    let bounds = knowledge.as_mut().map_or_else(Vec::new, |knowledge| {
-                        argument_bounds(
-                            id, tables, graph, knowledge, context, join, edge, at_edge, arguments,
-                            activity,
-                        )
-                    });
-                    let d = describe(
-                        lowered,
-                        id,
-                        tables,
-                        graph,
-                        index,
-                        &dominating_rows,
-                        context,
-                        join,
-                        dominating_facts,
-                        binding_scope,
-                        arguments,
-                        snapshot_bindings,
-                        &entry_read_values,
-                        bounds,
-                        allow_nested_parallel,
-                    )?;
-                    disjuncts.push(d);
-                }
+                let _ = parallel;
+                let bounds = knowledge.as_mut().map_or_else(Vec::new, |knowledge| {
+                    argument_bounds(
+                        id, tables, graph, knowledge, context, join, edge, at_edge, arguments,
+                        activity,
+                    )
+                });
+                let d = describe(
+                    lowered,
+                    id,
+                    tables,
+                    graph,
+                    index,
+                    &dominating_rows,
+                    context,
+                    join,
+                    dominating_facts,
+                    binding_scope,
+                    arguments,
+                    snapshot_bindings,
+                    &entry_read_values,
+                    bounds,
+                    allow_nested_parallel,
+                )?;
+                disjuncts.push(d);
             }
-            if !jobs.is_empty() {
-                use worker_budget::prelude::*;
-                let index = dom_index
-                    .as_ref()
-                    .expect("decoded the incoming edges above");
-                let mut results: Vec<_> = jobs
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .map(|(edge, arguments, snapshot_bindings, rows)| {
-                        let mut local_activity = activity.continuation();
-                        let bounds = pool.as_ref().map_or_else(Vec::new, |pool| {
-                            argument_bounds(
-                                id,
-                                tables,
-                                graph,
-                                &mut pool.checkout(),
-                                context,
-                                join,
-                                edge,
-                                ProgramPoint::Edge(edge),
-                                arguments,
-                                &mut local_activity,
-                            )
-                        });
-                        let predicate = describe(
-                            lowered,
-                            id,
-                            tables,
-                            graph,
-                            index,
-                            &rows,
-                            context,
-                            join,
-                            dominating_facts,
-                            binding_scope,
-                            arguments,
-                            snapshot_bindings,
-                            &entry_read_values,
-                            bounds,
-                            false,
-                        );
-                        (predicate, local_activity)
-                    })
-                    .collect();
-                for (_, local_activity) in &mut results {
-                    activity.record_continuation_work(local_activity);
-                }
-                for (predicate, local_activity) in results {
-                    activity.finish_continuation(local_activity);
-                    disjuncts.push(predicate?);
-                }
-            }
-            // An earlier edge's description has priority over a later
-            // snapshot or row error, just as in the serial walk.
             if let Some(error) = preparation_error {
                 return Err(error);
             }

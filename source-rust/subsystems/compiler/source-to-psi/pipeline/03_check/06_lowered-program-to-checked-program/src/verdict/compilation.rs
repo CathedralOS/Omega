@@ -714,34 +714,11 @@ fn append_form_and_witness_verdicts(
         .map_err(CompilationRefusal::Elaboration);
         (verdict, local_further)
     };
-    let (form_verdicts, witness_verdicts) =
-        if worker_budget::current_workers() == 1 || forms.len() + examined_witnesses.len() < 2 {
-            (
-                forms.into_iter().map(conclude_form).collect::<Vec<_>>(),
-                examined_witnesses
-                    .into_iter()
-                    .map(conclude_witness)
-                    .collect::<Vec<_>>(),
-            )
-        } else {
-            use worker_budget::prelude::*;
-            worker_budget::join(
-                || {
-                    forms
-                        .into_par_iter()
-                        .with_max_len(1)
-                        .map(conclude_form)
-                        .collect::<Vec<_>>()
-                },
-                || {
-                    examined_witnesses
-                        .into_par_iter()
-                        .with_max_len(1)
-                        .map(conclude_witness)
-                        .collect::<Vec<_>>()
-                },
-            )
-        };
+    let form_verdicts: Vec<_> = forms.into_iter().map(conclude_form).collect();
+    let witness_verdicts: Vec<_> = examined_witnesses
+        .into_iter()
+        .map(conclude_witness)
+        .collect();
     for (verdict, local_further) in form_verdicts.into_iter().chain(witness_verdicts) {
         further.extend(local_further);
         verdicts.push(verdict);

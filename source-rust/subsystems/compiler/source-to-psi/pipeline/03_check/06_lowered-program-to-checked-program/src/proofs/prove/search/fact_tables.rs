@@ -1498,6 +1498,7 @@ impl ProofSearchActivity {
         self.merge(work);
     }
 
+    #[cfg(test)]
     pub(crate) fn finish_continuation(&mut self, searched: Self) -> bool {
         let was_full = self.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE;
         self.exhausted_steps = self.exhausted_steps.max(searched.exhausted_steps);

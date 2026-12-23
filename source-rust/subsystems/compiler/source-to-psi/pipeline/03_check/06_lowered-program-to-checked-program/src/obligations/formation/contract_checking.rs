@@ -315,11 +315,7 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             let _sub = monitor.phase("prepare_contract_checking/write_frames");
             terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
         };
-        let (formation_res, write_frames_res) = if worker_budget::current_workers() > 1 {
-            worker_budget::join(run_shape_and_formation, run_write_frames)
-        } else {
-            (run_shape_and_formation(), run_write_frames())
-        };
+        let (formation_res, write_frames_res) = (run_shape_and_formation(), run_write_frames());
         match formation_res {
             Ok(formed) => Ok((formed, write_frames_res)),
             Err(error) => Err(error),

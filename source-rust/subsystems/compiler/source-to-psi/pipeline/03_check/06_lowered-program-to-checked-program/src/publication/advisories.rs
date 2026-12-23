@@ -104,24 +104,7 @@ impl AdvisoryParts {
             let diagnostics = program.advisories();
             (!diagnostics.is_empty()).then_some((index, diagnostics))
         };
-        if count < 2 || worker_budget::current_workers() == 1 {
-            return (0..count).filter_map(report).collect();
-        }
-        use worker_budget::prelude::*;
-        // Indexed parallel collect allocates a slot per input even on quiet
-        // builds. Synchronize only on warnings, then restore judgment order.
-        let reported = Mutex::new(Vec::new());
-        (0..count)
-            .into_par_iter()
-            .with_max_len(1)
-            .for_each(|index| {
-                if let Some(part) = report(index) {
-                    reported.lock().unwrap().push(part);
-                }
-            });
-        let mut reported = reported.into_inner().unwrap();
-        reported.sort_unstable_by_key(|(index, _)| *index);
-        reported
+        (0..count).filter_map(report).collect()
     }
 }
 

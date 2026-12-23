@@ -938,37 +938,8 @@ pub(super) fn describe(
 
         Ok(())
     };
-    const PARALLEL_INVARIANTS: usize = 8;
-    if allow_nested_parallel
-        && worker_budget::current_workers() > 1
-        && available
-            .iter()
-            .filter(|(source, _, _, _, _)| matches!(source, Justification::BlockInvariant { .. }))
-            .nth(PARALLEL_INVARIANTS - 1)
-            .is_some()
-    {
-        use worker_budget::prelude::*;
-        // Inferred rows are appended together, so equal-sized chunks of
-        // knowledge rows put most of the expansion on the last worker.
-        let batches: Vec<_> = available
-            .split_inclusive(|(source, _, _, _, _)| {
-                matches!(source, Justification::BlockInvariant { .. })
-            })
-            .collect();
-        let projected: Vec<_> = batches
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|rows| {
-                let mut local = Vec::new();
-                project_rows(rows, &mut local).map(|()| local)
-            })
-            .collect();
-        for result in projected {
-            parts.extend(result?);
-        }
-    } else {
-        project_rows(&available, &mut parts)?;
-    }
+    let _ = allow_nested_parallel;
+    project_rows(&available, &mut parts)?;
     // A branch this edge follows decides a Boolean that a callee returned.
     // The callee's guarantee states what that result implies, so the edge
     // also knows the conclusion. The result itself may not cross the join,
