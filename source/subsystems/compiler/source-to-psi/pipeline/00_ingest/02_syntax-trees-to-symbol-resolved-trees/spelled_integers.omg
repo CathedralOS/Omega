@@ -117,6 +117,78 @@ machine selection(
     }
 }
 
+public machine ensure_expression_name(
+    source: @[u8],
+    table: @|values|::ExpressionTable,
+    members: |rel|::PageHandleSpan,
+    include_last: bool8,
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+) {
+    transition members.count > 1u32 || (members.count == 1u32 && include_last) {
+        true -> selection(source, table, members, include_last, resolved),
+        false -> {}
+    }
+}
+
+public machine ensure_integer_suffix(
+    source: @[u8],
+    value: |numbers|::IntegerLiteral,
+    digits: |rel|::SyntaxSpan,
+    spelling_end: u64,
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+) {
+    let suffix: u64 = digits.end;
+    transition value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && suffix < spelling_end && spelling_end <= source.length {
+        true -> record(@source[suffix..spelling_end], resolved),
+        false -> {}
+    }
+}
+
+public machine install_types_and_static_args(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+) {
+    let used: u64 = tables.type_references.used;
+    match used <= tables.type_references.names.length {
+        true -> names(source, @tables.type_references.generated_names, @tables.type_references.names[0..used], 0, resolved),
+        false -> |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, 0, 0, 0, 0)
+    };
+    let arg_count: u64 = tables.expressions.static_count as u64;
+    let arg_limit: u64 = match arg_count < tables.expressions.static_arguments.length {
+        true -> arg_count,
+        false -> tables.expressions.static_arguments.length
+    };
+    arguments(source, @tables.expressions, 0, arg_limit, resolved);
+
+    machine arguments(
+        source: @[u8],
+        table: @|values|::ExpressionTable,
+        index: u64,
+        limit: u64,
+        resolved: @mutable |side|::ResolvedSyntaxSideTable
+    )
+        requires index <= limit && limit <= table.static_arguments.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                let keep_going: bool8 = match table.static_arguments[index] {
+                    |values|::StaticMachineArgument::Name { path,.. } -> {
+                        selection(source, table, path, true, resolved);
+                        |side|::is_ok(resolved)
+                    },
+                    _ -> true
+                };
+                transition keep_going {
+                    true -> arguments(source, table, index + 1, limit, resolved),
+                    false -> {}
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine install(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,

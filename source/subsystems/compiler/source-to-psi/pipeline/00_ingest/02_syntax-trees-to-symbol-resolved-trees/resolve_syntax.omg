@@ -828,7 +828,9 @@ machine index_field(
                                     |rside|::mark_cold(resolved, |rside|::COLD_STORED_VIEW_OWNER, (symbol - 1) as u64);
                                     resolved.stored_view_owner[(symbol - 1) as u64] = scope.data_symbol;
                                 },
-                                false -> {}
+                                false -> {
+                                    resolved.stored_view_owner[(symbol - 1) as u64] = |rside|::SYMBOL_NONE;
+                                }
                             };
                         },
                         false -> {}
@@ -5152,7 +5154,11 @@ machine drain_worklist(
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     true -> {
                         match tables.expressions.nodes[slot] {
-                            |exprs|::ExpressionNode::Integer { value, digits, spelling_end } -> {},
+                            |exprs|::ExpressionNode::Integer { value, digits, spelling_end } ->
+                                match value.has_landing {
+                                    true -> |spelled_integers|::ensure_integer_suffix(source, value, digits, spelling_end, resolved),
+                                    false -> {}
+                                },
                             |exprs|::ExpressionNode::Float { spelling } -> {},
                             |exprs|::ExpressionNode::String { byte_start, byte_end } -> {},
                             |exprs|::ExpressionNode::Boolean { value } -> {},
@@ -5186,7 +5192,12 @@ machine drain_worklist(
                                 };
                                 resolved.expr_syms[slot] = match {
                                     subject -> owner,
-                                    !imported ->
+                                    !imported -> {
+                                        let include_last: bool8 = |exprs|::has_application(application) || application.member.arena_index != 0u32;
+                                        match members.count > 1u32 || (members.count == 1u32 && include_last) {
+                                            true -> |spelled_integers|::ensure_expression_name(source, @tables.expressions, members, include_last, resolved),
+                                            false -> {}
+                                        };
                                         resolve_name_expression(
                                             source,
                                             tables,
@@ -5197,7 +5208,8 @@ machine drain_worklist(
                                             scope_symbol,
                                             stack.lexicographic,
                                             resolved
-                                        ),
+                                        )
+                                    },
                                     _ -> {
                                         let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
                                         let selected: u32 = |declarations|::resolve_named_path(
