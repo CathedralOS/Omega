@@ -726,7 +726,242 @@ public machine accounting_append_into(
             src_reach_count
         ) {
         false -> false,
-        true -> merge_receipts(dst_receipts, dst_attribution, dst_receipt_cursor, src_receipts, src_attribution, 0u64, src_receipt_count)
+        true -> merge_receipts_fast(dst_receipts, dst_attribution, dst_receipt_cursor, src_receipts, src_attribution, src_receipt_count)
+    }
+
+    machine hash_occ_slot(
+        kind: ReceiptKind,
+        occ_id: u64,
+        mask: u64
+    ) -> u64
+        reaches none
+        ensures result <= mask {
+        let k_tag: u64 = match kind in ReceiptKind::Invocation {
+            true -> 1315423911u64,
+            false -> 2654435761u64
+        };
+        let l0: u64 = occ_id & 65535u64;
+        let l1: u64 = (occ_id >> 16u64) & 65535u64;
+        let l2: u64 = (occ_id >> 32u64) & 65535u64;
+        let l3: u64 = (occ_id >> 48u64) & 65535u64;
+        let kt: u64 = k_tag & 65535u64;
+        let folded: u64 = (l0 + (l1 * 37u64) + (l2 * 131u64) + (l3 * 257u64) + (kt * 521u64)) & 65535u64;
+        let mixed: u64 = folded * 40503u64;
+        (mixed ^ (mixed >> 16u64)) & mask
+    }
+
+    machine occ_probe_contains(
+        receipts: @[PureEvaluationReceipt],
+        count: u64,
+        slots: @[u16],
+        mask: u64,
+        kind: ReceiptKind,
+        occ_id: u64
+    ) -> bool8
+        requires count <= receipts.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+        let start: u64 = hash_occ_slot(kind, occ_id, mask);
+        step(receipts, count, slots, mask, kind, occ_id, start, 0u64)
+
+        machine step(
+            receipts: @[PureEvaluationReceipt],
+            count: u64,
+            slots: @[u16],
+            mask: u64,
+            kind: ReceiptKind,
+            occ_id: u64,
+            slot: u64,
+            probes: u64
+        ) -> bool8
+            requires count <= receipts.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+            terminates by slots.length - probes {
+            transition probes < slots.length {
+                true -> {
+                    let enc: u16 = slots[slot];
+                    match enc > 0u16 {
+                        false -> false,
+                        true -> {
+                            let stored: u64 = (enc - 1u16) as u64;
+                            match stored < count && (receipts[stored].kind in ReceiptKind::Invocation) == (kind in ReceiptKind::Invocation) && receipts[stored].occurrence_id == occ_id {
+                                true -> true,
+                                false -> step(receipts, count, slots, mask, kind, occ_id, (slot + 1u64) & mask, probes + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> contains_occurrence_slice(receipts, count, kind, occ_id)
+            }
+        }
+    }
+
+    machine occ_probe_insert(
+        receipts: @[PureEvaluationReceipt],
+        idx: u64,
+        kind: ReceiptKind,
+        occ_id: u64,
+        slots: @mutable [u16],
+        mask: u64
+    )
+        requires idx < receipts.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 {
+        let start: u64 = hash_occ_slot(kind, occ_id, mask);
+        step(receipts, idx, kind, occ_id, slots, mask, start, 0u64);
+
+        machine step(
+            receipts: @[PureEvaluationReceipt],
+            idx: u64,
+            kind: ReceiptKind,
+            occ_id: u64,
+            slots: @mutable [u16],
+            mask: u64,
+            slot: u64,
+            probes: u64
+        )
+            requires idx < receipts.length
+                && idx < 2048u64
+                && slots.length > 0u64
+                && mask == slots.length - 1u64
+                && slot < slots.length
+                && probes <= slots.length
+            terminates by slots.length - probes {
+            transition probes < slots.length {
+                true -> {
+                    let enc: u16 = slots[slot];
+                    match enc > 0u16 {
+                        false -> {
+                            slots[slot] = (idx as u16) + 1u16;
+                        },
+                        true -> {
+                            let stored: u64 = (enc - 1u16) as u64;
+                            match stored < idx && (receipts[stored].kind in ReceiptKind::Invocation) == (kind in ReceiptKind::Invocation) && receipts[stored].occurrence_id == occ_id {
+                                true -> {},
+                                false -> step(receipts, idx, kind, occ_id, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine occ_probe_seed(
+        receipts: @[PureEvaluationReceipt],
+        count: u64,
+        idx: u64,
+        slots: @mutable [u16],
+        mask: u64
+    )
+        requires count <= receipts.length && count <= 2048u64 && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by count - idx {
+        transition idx < count {
+            true -> {
+                let rec: PureEvaluationReceipt = receipts[idx];
+                occ_probe_insert(receipts, idx, rec.kind, rec.occurrence_id, slots, mask);
+                occ_probe_seed(receipts, count, idx + 1u64, slots, mask)
+            },
+            false -> {}
+        }
+    }
+
+    machine merge_receipts_with_slots(
+        dst_receipts: @mutable [PureEvaluationReceipt],
+        dst_attribution: @mutable [u64],
+        dst_cursor: @mutable ReceiptCursor,
+        src_receipts: @[PureEvaluationReceipt],
+        src_attribution: @[u64],
+        n: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> bool8
+        requires dst_cursor.count <= dst_receipts.length
+            && dst_receipts.length <= 2048u64
+            && n <= src_receipts.length
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+        ensures dst_cursor.count <= dst_receipts.length {
+        occ_probe_seed(@dst_receipts[..], dst_cursor.count, 0u64, slots, mask);
+        step(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, 0u64, n, slots, mask)
+
+        machine step(
+            dst_receipts: @mutable [PureEvaluationReceipt],
+            dst_attribution: @mutable [u64],
+            dst_cursor: @mutable ReceiptCursor,
+            src_receipts: @[PureEvaluationReceipt],
+            src_attribution: @[u64],
+            i: u64,
+            n: u64,
+            slots: @mutable [u16],
+            mask: u64
+        ) -> bool8
+            requires dst_cursor.count <= dst_receipts.length
+                && dst_receipts.length <= 2048u64
+                && n <= src_receipts.length
+                && i <= n
+                && slots.length > 0u64
+                && mask == slots.length - 1u64
+            ensures dst_cursor.count <= dst_receipts.length
+            terminates by n - i {
+            transition i < n {
+                true -> {
+                    let rec: PureEvaluationReceipt = src_receipts[i];
+                    match occ_probe_contains(@dst_receipts[..], dst_cursor.count, @slots[..], mask, rec.kind, rec.occurrence_id) {
+                        true -> step(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, i + 1u64, n, slots, mask),
+                        false -> {
+                            let prev_count: u64 = dst_cursor.count;
+                            match accounting_push_receipt_into(dst_receipts, dst_attribution, dst_cursor, rec, src_attribution) {
+                                false -> false,
+                                true -> {
+                                    match prev_count < dst_receipts.length {
+                                        true -> {
+                                            occ_probe_insert(@dst_receipts[..], prev_count, rec.kind, rec.occurrence_id, slots, mask);
+                                        },
+                                        false -> {}
+                                    };
+                                    step(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, i + 1u64, n, slots, mask)
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> true
+            }
+        }
+    }
+
+    machine merge_receipts_wide(
+        dst_receipts: @mutable [PureEvaluationReceipt],
+        dst_attribution: @mutable [u64],
+        dst_cursor: @mutable ReceiptCursor,
+        src_receipts: @[PureEvaluationReceipt],
+        src_attribution: @[u64],
+        n: u64
+    ) -> bool8
+        requires dst_cursor.count <= dst_receipts.length && dst_receipts.length <= 2048u64 && n <= src_receipts.length
+        ensures dst_cursor.count <= dst_receipts.length {
+        mutable slots: [u16; 4096];
+        merge_receipts_with_slots(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, n, @mutable slots[..], 4095u64)
+    }
+
+    machine merge_receipts_fast(
+        dst_receipts: @mutable [PureEvaluationReceipt],
+        dst_attribution: @mutable [u64],
+        dst_cursor: @mutable ReceiptCursor,
+        src_receipts: @[PureEvaluationReceipt],
+        src_attribution: @[u64],
+        n: u64
+    ) -> bool8
+        requires dst_cursor.count <= dst_receipts.length && n <= src_receipts.length
+        ensures dst_cursor.count <= dst_receipts.length {
+        match n > 12u64 && dst_receipts.length > 12u64 && dst_receipts.length <= 256u64 {
+            true -> {
+                mutable slots: [u16; 512];
+                merge_receipts_with_slots(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, n, @mutable slots[..], 511u64)
+            },
+            false ->
+                match n > 12u64 && dst_receipts.length > 256u64 && dst_receipts.length <= 2048u64 {
+                    true -> merge_receipts_wide(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, n),
+                    false -> merge_receipts(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, 0u64, n)
+                }
+        }
     }
 
     machine merge_reaches(

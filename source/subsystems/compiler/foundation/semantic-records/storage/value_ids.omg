@@ -318,6 +318,204 @@ public machine value_set_insert_into(
     }
 }
 
+const VID_PROBE_LINEAR: u64 = 12u64;
+const VID_PROBE_SMALL_CAP: u64 = 256u64;
+const VID_PROBE_SMALL_MASK: u64 = 511u64;
+const VID_PROBE_WIDE_CAP: u64 = 2048u64;
+const VID_PROBE_WIDE_MASK: u64 = 4095u64;
+
+machine hash_vid_u64_slot(
+    value: u64,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let l0: u64 = value & 65535u64;
+    let l1: u64 = (value >> 16u64) & 65535u64;
+    let l2: u64 = (value >> 32u64) & 65535u64;
+    let l3: u64 = (value >> 48u64) & 65535u64;
+    let folded: u64 = (l0 + (l1 * 37u64) + (l2 * 131u64) + (l3 * 257u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine vid_probe_contains(
+    ids: @[u64],
+    count: u64,
+    slots: @[u16],
+    mask: u64,
+    target: u64
+) -> bool8
+    requires count <= ids.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_vid_u64_slot(target, mask);
+    step(ids, count, slots, mask, target, start, 0u64)
+
+    machine step(
+        ids: @[u64],
+        count: u64,
+        slots: @[u16],
+        mask: u64,
+        target: u64,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires count <= ids.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < count && ids[stored] == target {
+                            true -> true,
+                            false -> step(ids, count, slots, mask, target, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> value_set_contains_slice(ids, count, target)
+        }
+    }
+}
+
+machine vid_probe_insert(
+    ids: @[u64],
+    idx: u64,
+    val: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx < ids.length && idx < VID_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_vid_u64_slot(val, mask);
+    step(ids, idx, val, slots, mask, start, 0u64);
+
+    machine step(
+        ids: @[u64],
+        idx: u64,
+        val: u64,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires idx < ids.length
+            && idx < VID_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                    },
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < idx && ids[stored] == val {
+                            true -> {},
+                            false -> step(ids, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine vid_probe_seed(
+    ids: @[u64],
+    count: u64,
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires count <= ids.length && count <= VID_PROBE_WIDE_CAP && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by count - idx {
+    transition idx < count {
+        true -> {
+            vid_probe_insert(ids, idx, ids[idx], slots, mask);
+            vid_probe_seed(ids, count, idx + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine value_set_union_with_slots(
+    target_ids: @mutable [u64],
+    target_len: @mutable u64,
+    other_ids: @[u64],
+    other_len: u64,
+    slots: @mutable [u16],
+    mask: u64
+) -> bool8
+    requires $target_len <= target_ids.length
+        && target_ids.length <= VID_PROBE_WIDE_CAP
+        && other_len <= other_ids.length
+        && slots.length > 0u64
+        && mask == slots.length - 1u64 {
+    vid_probe_seed(@target_ids[..], $target_len, 0u64, slots, mask);
+    step(target_ids, target_len, other_ids, 0u64, other_len, slots, mask)
+
+    machine step(
+        target_ids: @mutable [u64],
+        target_len: @mutable u64,
+        other_ids: @[u64],
+        entry_index: u64,
+        limit: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> bool8
+        requires entry_index <= limit
+            && limit <= other_ids.length
+            && target_ids.length <= VID_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+        terminates by limit - entry_index {
+        match entry_index < limit {
+            false -> true,
+            true -> {
+                let cur: u64 = $target_len;
+                match cur > target_ids.length {
+                    true -> false,
+                    false -> {
+                        let candidate: u64 = other_ids[entry_index];
+                        match vid_probe_contains(@target_ids[..], cur, @slots[..], mask, candidate) {
+                            true -> step(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask),
+                            false ->
+                                match cur >= target_ids.length {
+                                    true -> false,
+                                    false -> {
+                                        target_ids[cur] = candidate;
+                                        vid_probe_insert(@target_ids[..], cur, candidate, slots, mask);
+                                        $target_len = cur + 1u64;
+                                        step(target_ids, target_len, other_ids, entry_index + 1u64, limit, slots, mask)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine value_set_union_wide(
+    target_ids: @mutable [u64],
+    target_len: @mutable u64,
+    other_ids: @[u64],
+    other_len: u64
+) -> bool8
+    requires $target_len <= target_ids.length && target_ids.length <= VID_PROBE_WIDE_CAP && other_len <= other_ids.length {
+    mutable slots: [u16; 4096];
+    value_set_union_with_slots(target_ids, target_len, other_ids, other_len, @mutable slots[..], VID_PROBE_WIDE_MASK)
+}
+
 public machine value_set_union_slice_into(
     target_ids: @mutable [u64],
     target_len: @mutable u64,
@@ -326,7 +524,18 @@ public machine value_set_union_slice_into(
 ) -> bool8 {
     match other_len > other_ids.length || $target_len > target_ids.length {
         true -> false,
-        false -> scan(target_ids, target_len, other_ids, 0u64, other_len)
+        false ->
+            match other_len > VID_PROBE_LINEAR && target_ids.length > VID_PROBE_LINEAR && target_ids.length <= VID_PROBE_SMALL_CAP {
+                true -> {
+                    mutable slots: [u16; 512];
+                    value_set_union_with_slots(target_ids, target_len, other_ids, other_len, @mutable slots[..], VID_PROBE_SMALL_MASK)
+                },
+                false ->
+                    match other_len > VID_PROBE_LINEAR && target_ids.length > VID_PROBE_SMALL_CAP && target_ids.length <= VID_PROBE_WIDE_CAP {
+                        true -> value_set_union_wide(target_ids, target_len, other_ids, other_len),
+                        false -> scan(target_ids, target_len, other_ids, 0u64, other_len)
+                    }
+            }
     }
 
     machine scan(
