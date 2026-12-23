@@ -969,13 +969,40 @@ public machine test_requires_literal_scalar_upper_bound(
     nested[5u64] = |req|::prop_equal_left(1u64, 32u64, true);
     nested[6u64] = |req|::prop_less_or_equal(2u64, 4u64, true);
 
-    let sub1: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@nested[..], 0u64, 2u64, 1u64);
+    mutable small_pending: [|req|::ClauseSpan; 16];
+    let unlimited: u64 = 18446744073709551615u64;
+
+    let sub1: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @nested[..],
+        0u64,
+        2u64,
+        1u64,
+        unlimited,
+        1024u64,
+        @mutable small_pending[..]
+    );
     require_true(sub1.status == |req|::REQUIRES_OK && sub1.found && sub1.upper_bound == 25u64);
 
-    let sub2: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@nested[..], 0u64, 2u64, 2u64);
+    let sub2: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @nested[..],
+        0u64,
+        2u64,
+        2u64,
+        unlimited,
+        1024u64,
+        @mutable small_pending[..]
+    );
     require_true(sub2.status == |req|::REQUIRES_OK && sub2.found && sub2.upper_bound == 4u64);
 
-    let sub3: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@nested[..], 0u64, 2u64, 99u64);
+    let sub3: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @nested[..],
+        0u64,
+        2u64,
+        99u64,
+        unlimited,
+        1024u64,
+        @mutable small_pending[..]
+    );
     require_true(sub3.status == |req|::REQUIRES_OK && !sub3.found);
 
     // 2. Mirror Rust `less_than_zero_and_conditional_clauses_yield_no_upper_bound`:
@@ -989,7 +1016,15 @@ public machine test_requires_literal_scalar_upper_bound(
     non_evidence[5u64] = |req|::prop_less_or_equal(1u64, 16u64, true);
     non_evidence[6u64] = |req|::prop_equal_left(1u64, 5u64, true);
 
-    let none_out: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@non_evidence[..], 0u64, 4u64, 1u64);
+    let none_out: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @non_evidence[..],
+        0u64,
+        4u64,
+        1u64,
+        unlimited,
+        1024u64,
+        @mutable small_pending[..]
+    );
     require_true(none_out.status == |req|::REQUIRES_OK && !none_out.found);
 
     // 3. Mirror Rust `step_accounting_propagates_budget_exhaustion` + positive twin:
@@ -1001,25 +1036,49 @@ public machine test_requires_literal_scalar_upper_bound(
     budgeted[2u64] = |req|::prop_less_than(1u64, 8u64, true);
     budgeted[3u64] = |req|::prop_equal_left(1u64, 6u64, true);
 
-    let exhausted: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with(@budgeted[..], 0u64, 2u64, 1u64, 2u64);
+    let exhausted: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @budgeted[..],
+        0u64,
+        2u64,
+        1u64,
+        2u64,
+        1024u64,
+        @mutable small_pending[..]
+    );
     require_true(exhausted.status == |req|::REQUIRES_BUDGET_EXHAUSTED && !exhausted.found);
 
-    let exact_budget: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with(@budgeted[..], 0u64, 2u64, 1u64, 4u64);
+    let exact_budget: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @budgeted[..],
+        0u64,
+        2u64,
+        1u64,
+        4u64,
+        1024u64,
+        @mutable small_pending[..]
+    );
     require_true(exact_budget.status == |req|::REQUIRES_OK && exact_budget.found && exact_budget.upper_bound == 6u64 && exact_budget.remaining_steps == 0u64);
 
     // 4. Negative twin: malformed conjunction span fails closed.
     mutable bad_span: [|req|::RequiresProposition; 2];
     bad_span[0u64] = |req|::prop_less_or_equal(1u64, 10u64, true);
     bad_span[1u64] = |req|::prop_conjunction(5u64, 2u64);
-    let invalid: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@bad_span[..], 0u64, 2u64, 1u64);
+    let invalid: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @bad_span[..],
+        0u64,
+        2u64,
+        1u64,
+        unlimited,
+        1024u64,
+        @mutable small_pending[..]
+    );
     require_true(invalid.status == |req|::REQUIRES_INVALID_SPAN && !invalid.found);
 
-    // 5. 70-way conjunction fan-out exceeds the legacy 64-slot stack when given a caller-owned slice.
+    // 5. 70-way conjunction fan-out succeeds with 80-slot caller slice and fails closed with 64-slot or empty slice.
     // Clauses [0..70]: 70 conjunctions pointing at leaves [70..140], where leaf 139 gives x1 <= 3.
     mutable wide_clauses: [|req|::RequiresProposition; 140];
     fill_wide_conjunction_fanout(@mutable wide_clauses[..], 0u64, 70u64);
     mutable wide_pending: [|req|::ClauseSpan; 80];
-    let wide_ok: |req|::UpperBoundOutcome = |entry|::source_extract_requires_upper_bound_with_scratch(
+    let wide_ok: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
         @wide_clauses[..],
         0u64,
         70u64,
@@ -1030,8 +1089,8 @@ public machine test_requires_literal_scalar_upper_bound(
     );
     require_true(wide_ok.status == |req|::REQUIRES_OK && wide_ok.found && wide_ok.upper_bound == 3u64);
 
-    // Direct `requires.omg::literal_scalar_upper_bound_with_scratch` via facade matches & fails closed on empty scratch.
-    let direct_req_ok: |req|::UpperBoundOutcome = |entry|::source_literal_scalar_upper_bound_with_scratch(
+    // Direct `requires.omg::literal_scalar_upper_bound_with_scratch` matches & fails closed on empty scratch.
+    let direct_req_ok: |req|::UpperBoundOutcome = |req|::literal_scalar_upper_bound_with_scratch(
         @wide_clauses[..],
         0u64,
         70u64,
@@ -1041,7 +1100,7 @@ public machine test_requires_literal_scalar_upper_bound(
         @mutable wide_pending[..]
     );
     require_true(direct_req_ok.status == |req|::REQUIRES_OK && direct_req_ok.found && direct_req_ok.upper_bound == 3u64);
-    let direct_req_empty: |req|::UpperBoundOutcome = |entry|::source_literal_scalar_upper_bound_with_scratch(
+    let direct_req_empty: |req|::UpperBoundOutcome = |req|::literal_scalar_upper_bound_with_scratch(
         @wide_clauses[..],
         0u64,
         70u64,
@@ -1052,10 +1111,18 @@ public machine test_requires_literal_scalar_upper_bound(
     );
     require_true(direct_req_empty.status == |req|::REQUIRES_INVALID_SPAN && !direct_req_empty.found);
 
-    // Legacy 64-slot fixed wrapper and undersized / empty caller slices fail closed on 70-way fan-out.
-    let legacy_overflow: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound(@wide_clauses[..], 0u64, 70u64, 1u64);
-    require_true(legacy_overflow.status == |req|::REQUIRES_INVALID_SPAN && !legacy_overflow.found);
-    let empty_pending: |req|::UpperBoundOutcome = |entry|::source_extract_requires_upper_bound_with_scratch(
+    // Undersized 64-slot and empty caller slices fail closed on 70-way fan-out.
+    let short_overflow: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
+        @wide_clauses[..],
+        0u64,
+        70u64,
+        1u64,
+        1024u64,
+        256u64,
+        @mutable wide_pending[0u64..64u64]
+    );
+    require_true(short_overflow.status == |req|::REQUIRES_INVALID_SPAN && !short_overflow.found);
+    let empty_pending: |req|::UpperBoundOutcome = |src|::extract_requires_upper_bound_with_scratch(
         @wide_clauses[..],
         0u64,
         70u64,
