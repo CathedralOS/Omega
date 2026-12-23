@@ -4,10 +4,9 @@ use check-site/check_site.omg as cs;
 use foundation.omg as fe;
 
 public data CheckSiteTestBufs {
-    a: |cs|::CompilerCheckSite;
-    b: |cs|::CompilerCheckSite;
-    out: |cs|::CheckSiteRendered;
-    path_buf: [u8; 128];
+    path_a: [u8; 16];
+    path_b: [u8; 16];
+    out: [u8; 160];
 }
 
 public trait CheckSiteTests {
@@ -62,45 +61,38 @@ public machine test_withheld_and_revealed_formatting_and_equality(
 )
     satisfies CheckSiteTests::run
     crashes? Trap {
-    write_sample_path(@mutable bufs.path_buf[..]);
-    |cs|::check_site_init(@mutable bufs.a, @bufs.path_buf[..], 7u64, 42u32, 9u32);
-    |cs|::check_site_init(@mutable bufs.b, @bufs.path_buf[..], 7u64, 42u32, 9u32);
+    write_sample_path(@mutable bufs.path_a[..]);
+    write_sample_path(@mutable bufs.path_b[..]);
 
-    // Identical sites compare equal; raw location data remains readable
-    require_true(|cs|::check_site_equals(@bufs.a, @bufs.b));
-    require_true(bufs.a.file_len == 7u64 && bufs.a.line == 42u32 && bufs.a.column == 9u32);
+    // Identical sites compare equal
+    require_true(|cs|::check_site_equals_slices(@bufs.path_a[0u64..7u64], 42u32, 9u32, @bufs.path_b[0u64..7u64], 42u32, 9u32));
 
     // Distinct line, column, file content, or length compare unequal
-    bufs.b.line = 43u32;
-    require_true(!|cs|::check_site_equals(@bufs.a, @bufs.b));
-    bufs.b.line = 42u32;
-    bufs.b.column = 10u32;
-    require_true(!|cs|::check_site_equals(@bufs.a, @bufs.b));
-    bufs.b.column = 9u32;
-    bufs.b.file[2u64] = 99u8;
-    require_true(!|cs|::check_site_equals(@bufs.a, @bufs.b));
+    require_true(!|cs|::check_site_equals_slices(@bufs.path_a[0u64..7u64], 42u32, 9u32, @bufs.path_b[0u64..7u64], 43u32, 9u32));
+    require_true(!|cs|::check_site_equals_slices(@bufs.path_a[0u64..7u64], 42u32, 9u32, @bufs.path_b[0u64..7u64], 42u32, 10u32));
+    bufs.path_b[2u64] = 99u8;
+    require_true(!|cs|::check_site_equals_slices(@bufs.path_a[0u64..7u64], 42u32, 9u32, @bufs.path_b[0u64..7u64], 42u32, 9u32));
+    require_true(!|cs|::check_site_equals_slices(@bufs.path_a[0u64..7u64], 42u32, 9u32, @bufs.path_a[0u64..6u64], 42u32, 9u32));
 
     // Withheld format outputs exact 53-byte placeholder and does not leak path bytes
-    |cs|::check_site_format(@bufs.a, false, @mutable bufs.out);
-    require_true(bufs.out.len == |cs|::WITHHELD_MESSAGE_LEN);
-    require_true(bufs.out.bytes[0u64] == 119u8 && bufs.out.bytes[7u64] == 100u8 && bufs.out.bytes[8u64] == 59u8);
-    require_true(bufs.out.bytes[14u64] == 79u8 && bufs.out.bytes[51u64] == 105u8 && bufs.out.bytes[52u64] == 116u8);
+    let withheld: |cs|::CheckSiteFormatOutcome = |cs|::check_site_format_slice(@bufs.path_a[0u64..7u64], 42u32, false, @mutable bufs.out[..]);
+    require_true(withheld.ok && withheld.written == |cs|::WITHHELD_MESSAGE_LEN && withheld.required == |cs|::WITHHELD_MESSAGE_LEN);
+    require_true(bufs.out[0u64] == 119u8 && bufs.out[7u64] == 100u8 && bufs.out[8u64] == 59u8);
+    require_true(bufs.out[14u64] == 79u8 && bufs.out[51u64] == 105u8 && bufs.out[52u64] == 116u8);
 
     // Revealed format outputs "a/b.omg:42" (10 bytes)
-    |cs|::check_site_format(@bufs.a, true, @mutable bufs.out);
-    require_true(bufs.out.len == 10u64);
-    require_true(bufs.out.bytes[0u64] == 97u8 && bufs.out.bytes[6u64] == 103u8 && bufs.out.bytes[7u64] == 58u8);
-    require_true(bufs.out.bytes[8u64] == 52u8 && bufs.out.bytes[9u64] == 50u8);
+    let revealed: |cs|::CheckSiteFormatOutcome = |cs|::check_site_format_slice(@bufs.path_a[0u64..7u64], 42u32, true, @mutable bufs.out[..]);
+    require_true(revealed.ok && revealed.written == 10u64 && revealed.required == 10u64);
+    require_true(bufs.out[0u64] == 97u8 && bufs.out[6u64] == 103u8 && bufs.out[7u64] == 58u8);
+    require_true(bufs.out[8u64] == 52u8 && bufs.out[9u64] == 50u8);
 
     // Boundary line numbers: 0 and u32::MAX (4294967295)
-    bufs.a.line = 0u32;
-    |cs|::check_site_format(@bufs.a, true, @mutable bufs.out);
-    require_true(bufs.out.len == 9u64 && bufs.out.bytes[7u64] == 58u8 && bufs.out.bytes[8u64] == 48u8);
+    let line0: |cs|::CheckSiteFormatOutcome = |cs|::check_site_format_slice(@bufs.path_a[0u64..7u64], 0u32, true, @mutable bufs.out[..]);
+    require_true(line0.ok && line0.written == 9u64 && bufs.out[7u64] == 58u8 && bufs.out[8u64] == 48u8);
 
-    bufs.a.line = 4294967295u32;
-    |cs|::check_site_format(@bufs.a, true, @mutable bufs.out);
-    require_true(bufs.out.len == 18u64);
-    require_true(bufs.out.bytes[8u64] == 52u8 && bufs.out.bytes[9u64] == 50u8 && bufs.out.bytes[16u64] == 57u8 && bufs.out.bytes[17u64] == 53u8);
+    let line_max: |cs|::CheckSiteFormatOutcome = |cs|::check_site_format_slice(@bufs.path_a[0u64..7u64], 4294967295u32, true, @mutable bufs.out[..]);
+    require_true(line_max.ok && line_max.written == 18u64);
+    require_true(bufs.out[8u64] == 52u8 && bufs.out[9u64] == 50u8 && bufs.out[16u64] == 57u8 && bufs.out[17u64] == 53u8);
 }
 
 machine fill_long_path_loop(
@@ -123,7 +115,7 @@ public machine test_unbounded_slice_check_site_beyond_160_bytes_and_truncation(
 )
     satisfies CheckSiteTests::run
     crashes? Trap {
-    // 180-byte file path exceeds both CHECK_SITE_MAX_FILE_BYTES (128) and CHECK_SITE_MAX_RENDERED_BYTES (160).
+    // 180-byte file path exceeds former 128-byte and 160-byte fixed caps.
     mutable path_a: [u8; 180];
     mutable path_b: [u8; 180];
     fill_long_path_loop(@mutable path_a[..], 0u64);
@@ -131,7 +123,7 @@ public machine test_unbounded_slice_check_site_beyond_160_bytes_and_truncation(
 
     require_true(|fe|::fe_check_site_equals_slices(@path_a[..], 12345u32, 7u32, @path_b[..], 12345u32, 7u32));
 
-    // Difference at byte 179 (beyond legacy 128-byte cap) must compare unequal.
+    // Difference at byte 179 must compare unequal.
     path_b[179u64] = 90u8;
     require_true(!|fe|::fe_check_site_equals_slices(@path_a[..], 12345u32, 7u32, @path_b[..], 12345u32, 7u32));
 
@@ -158,5 +150,5 @@ public machine test_unbounded_slice_check_site_beyond_160_bytes_and_truncation(
     let empty_withheld: |cs|::CheckSiteFormatOutcome = |fe|::fe_check_site_format_slice(@path_a[..], 12345u32, false, @mutable render_buf[0u64..0u64]);
     require_true(!empty_withheld.ok && empty_withheld.written == 0u64 && empty_withheld.required == 53u64);
 
-    bufs.a.line = 0u32;
+    bufs.path_a[0u64] = 0u8;
 }

@@ -93,12 +93,6 @@ use semantic-records/scalars/bit_ranges.omg as sbr;
 use semantic-records/scalars/integer_types.omg as sity;
 
 // 1. check-site/check_site.omg
-public machine fe_check_site_equals(
-    a: @|cs|::CompilerCheckSite,
-    b: @|cs|::CompilerCheckSite
-) -> bool8 {
-    |cs|::check_site_equals(a, b)
-}
 
 public machine fe_check_site_equals_slices(
     a_file: @[u8],

@@ -318,12 +318,41 @@ public machine test_integer_bounds_and_scalar_predicates(
     ];
     let lp: [bool8; 1] = [false];
     let lv: [|sp|::ScalarValue; 1] = [|sp|::scalar_unknown()];
-    let sc: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes(2u32, @nodes[..], @lp[..], @lv[..], false);
+    mutable st_kind: [u8; 8];
+    mutable st_ref: [u32; 8];
+    mutable st_op: [u8; 8];
+    mutable st_val: [|sp|::ScalarValue; 8];
+    mutable active: [u32; 8];
+    let sc: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes_with_scratch(
+        2u32,
+        @nodes[..],
+        @lp[..],
+        @lv[..],
+        false,
+        @mutable st_kind[..],
+        @mutable st_ref[..],
+        @mutable st_op[..],
+        @mutable st_val[..],
+        @mutable active[..],
+        64u64
+    );
     require_true(sc.some && sc.value.kind == |sp|::SCALAR_BOOLEAN && !sc.value.bool_val);
 
     // Cyclic predicate rejects cleanly.
     let cyc: [|sp|::PredicateNode; 1] = [|sp|::PredicateNode { kind: |sp|::PNODE_FORWARD, value: |sp|::scalar_unknown(), leaf_id: 0u32, operator: 0u8, left: 0u32, right: 0u32 }];
-    let cyc_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes(0u32, @cyc[..], @lp[..], @lv[..], false);
+    let cyc_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes_with_scratch(
+        0u32,
+        @cyc[..],
+        @lp[..],
+        @lv[..],
+        false,
+        @mutable st_kind[..],
+        @mutable st_ref[..],
+        @mutable st_op[..],
+        @mutable st_val[..],
+        @mutable active[..],
+        64u64
+    );
     require_true(!cyc_res.some);
 
     // Silence unused bufs.
@@ -698,11 +727,7 @@ public machine test_scalar_predicates_with_scratch_above_64_frames_and_512_steps
     );
     require_true(ok_res.some && ok_res.value.kind == |sp|::SCALAR_BOOLEAN && !ok_res.value.bool_val);
 
-    // Negative twin 1: legacy 64-frame / 512-step wrapper fails closed.
-    let legacy_res: |sp|::EvalScalarResult = |sp|::evaluate_predicate_nodes(175u32, @nodes[..], @lp[..], @lv[..], false);
-    require_true(!legacy_res.some);
-
-    // Negative twin 2: 512-step fuel cap fails closed on the 527-step evaluation.
+    // Negative twin 1: 512-step fuel cap fails closed on the 527-step evaluation.
     let fuel_cap_res: |sp|::EvalScalarResult = |fe|::fe_evaluate_predicate_nodes_with_scratch(
         175u32,
         @nodes[..],

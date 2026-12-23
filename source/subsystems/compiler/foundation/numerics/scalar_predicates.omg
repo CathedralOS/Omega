@@ -152,38 +152,6 @@ public machine predicate_node_value_kind(
     }
 }
 
-// Iterative cycle-detecting short-circuiting predicate evaluator over a flat node slice.
-// `allow_bool_cmp`: whether `==` / `!=` on booleans is admitted (mirrors `comparison_is_admitted`).
-// Keeps a 64-frame / 512-step stack wrapper over `evaluate_predicate_nodes_with_scratch`.
-public machine evaluate_predicate_nodes(
-    root: u32,
-    nodes: @[PredicateNode],
-    leaf_present: @[bool8],
-    leaf_values: @[ScalarValue],
-    allow_bool_cmp: bool8
-) -> EvalScalarResult
-    requires leaf_present.length == leaf_values.length {
-    mutable st_kind: [u8; 64];
-    mutable st_ref: [u32; 64];
-    mutable st_op: [u8; 64];
-    mutable st_val: [ScalarValue; 64];
-    mutable active: [u32; 64];
-
-    evaluate_predicate_nodes_with_scratch(
-        root,
-        nodes,
-        leaf_present,
-        leaf_values,
-        allow_bool_cmp,
-        @mutable st_kind[..],
-        @mutable st_ref[..],
-        @mutable st_op[..],
-        @mutable st_val[..],
-        @mutable active[..],
-        512u64
-    )
-}
-
 // Unbounded scratch-backed iterative cycle-detecting short-circuiting predicate
 // evaluator, lifting the 64-frame stack/active and 512-step fuel caps.
 public machine evaluate_predicate_nodes_with_scratch(
