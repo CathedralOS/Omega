@@ -300,6 +300,122 @@ machine has_duplicate_origin_inner(
     }
 }
 
+const ORIGIN_PROBE_LINEAR_THRESHOLD: u64 = 12u64;
+const ORIGIN_PROBE_SMALL_CAP: u64 = 256u64;
+const ORIGIN_PROBE_SMALL_MASK: u64 = 511u64;
+const ORIGIN_PROBE_WIDE_CAP: u64 = 2048u64;
+const ORIGIN_PROBE_WIDE_MASK: u64 = 4095u64;
+
+machine hash_origin_id_slot(
+    value_id: u32,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let widened: u64 = value_id as u64;
+    let low_limb: u64 = widened & 65535u64;
+    let high_limb: u64 = (widened >> 16u64) & 65535u64;
+    let folded: u64 = (low_limb + (high_limb * 37u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine origin_probe_insert_unique(
+    rows: @[ScalarOriginRow],
+    row_index: u64,
+    rows_len: u64,
+    slots: @mutable [u16],
+    mask: u64
+) -> bool8
+    requires row_index < rows_len && rows_len <= rows.length && rows_len <= ORIGIN_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let value_id: u32 = rows[row_index].value_id;
+    let start_slot: u64 = hash_origin_id_slot(value_id, mask);
+    step(rows, row_index, value_id, slots, mask, start_slot, 0u64)
+
+    machine step(
+        rows: @[ScalarOriginRow],
+        row_index: u64,
+        value_id: u32,
+        slots: @mutable [u16],
+        mask: u64,
+        slot_index: u64,
+        probe_count: u64
+    ) -> bool8
+        requires row_index < rows.length
+            && row_index < ORIGIN_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot_index < slots.length
+            && probe_count <= slots.length
+        terminates by slots.length - probe_count {
+        transition probe_count < slots.length {
+            true -> {
+                let encoded: u16 = slots[slot_index];
+                match encoded > 0u16 {
+                    false -> {
+                        slots[slot_index] = (row_index as u16) + 1u16;
+                        false
+                    },
+                    true -> {
+                        let stored_index: u64 = (encoded - 1u16) as u64;
+                        match stored_index < row_index && rows[stored_index].value_id == value_id {
+                            true -> true,
+                            false -> step(rows, row_index, value_id, slots, mask, (slot_index + 1u64) & mask, probe_count + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine origin_probe_check_all(
+    rows: @[ScalarOriginRow],
+    row_cursor: u64,
+    rows_len: u64,
+    slots: @mutable [u16],
+    mask: u64
+) -> bool8
+    requires row_cursor <= rows_len && rows_len <= rows.length && rows_len <= ORIGIN_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by rows_len - row_cursor {
+    transition row_cursor < rows_len {
+        true ->
+            match origin_probe_insert_unique(rows, row_cursor, rows_len, slots, mask) {
+                true -> true,
+                false -> origin_probe_check_all(rows, row_cursor + 1u64, rows_len, slots, mask)
+            },
+        false -> false
+    }
+}
+
+machine has_duplicate_origin_rows_wide(
+    rows: @[ScalarOriginRow],
+    rows_len: u64
+) -> bool8
+    requires rows_len <= rows.length && rows_len <= ORIGIN_PROBE_WIDE_CAP {
+    mutable slots: [u16; 4096];
+    origin_probe_check_all(rows, 0u64, rows_len, @mutable slots[..], ORIGIN_PROBE_WIDE_MASK)
+}
+
+machine has_duplicate_origin_rows_fast(
+    rows: @[ScalarOriginRow],
+    rows_len: u64
+) -> bool8
+    requires rows_len <= rows.length {
+    match rows_len > ORIGIN_PROBE_LINEAR_THRESHOLD && rows_len <= ORIGIN_PROBE_SMALL_CAP {
+        true -> {
+            mutable slots: [u16; 512];
+            origin_probe_check_all(rows, 0u64, rows_len, @mutable slots[..], ORIGIN_PROBE_SMALL_MASK)
+        },
+        false ->
+            match rows_len > ORIGIN_PROBE_SMALL_CAP && rows_len <= ORIGIN_PROBE_WIDE_CAP {
+                true -> has_duplicate_origin_rows_wide(rows, rows_len),
+                false -> has_duplicate_origin_rows(rows, 0u64, rows_len)
+            }
+    }
+}
+
 machine has_duplicate_origin_rows(
     rows: @[ScalarOriginRow],
     row_cursor: u64,
@@ -332,7 +448,7 @@ public machine unchanged_scalar_identity_with_scratch(
     done_identities: @mutable [u64]
 ) -> UnchangedIdentityResult
     requires rows_len <= rows.length {
-    transition has_duplicate_origin_rows(rows, 0u64, rows_len) {
+    transition has_duplicate_origin_rows_fast(rows, rows_len) {
         true -> UnchangedIdentityResult { found: false, identity: 0u64 },
         false -> {
             let root_position: u64 = find_origin_step(rows, 0u64, rows_len, root_value_id);
