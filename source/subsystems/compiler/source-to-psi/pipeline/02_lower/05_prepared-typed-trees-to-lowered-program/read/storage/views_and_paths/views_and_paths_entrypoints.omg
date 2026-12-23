@@ -93,26 +93,6 @@ public machine dedup_sorted_memberships(
     |smp|::dedup_sorted_memberships(items, count)
 }
 
-public machine primitive_carrier_table_empty(
-) -> |smp|::PrimitiveCarrierTable {
-    |smp|::primitive_carrier_table_empty()
-}
-
-public machine primitive_carrier_record_min(
-    table: @mutable |smp|::PrimitiveCarrierTable,
-    scalar_key: u64,
-    carrier_type_id: u64
-) {
-    |smp|::primitive_carrier_record_min(table, scalar_key, carrier_type_id);
-}
-
-public machine primitive_carrier_get(
-    table: @|smp|::PrimitiveCarrierTable,
-    scalar_key: u64
-) -> |smp|::PrimitiveCarrierLookup {
-    |smp|::primitive_carrier_get(table, scalar_key)
-}
-
 public machine primitive_carrier_slice_empty(
 ) -> |smp|::PrimitiveCarrierSliceState {
     |smp|::primitive_carrier_slice_empty()
