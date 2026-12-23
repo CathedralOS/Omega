@@ -369,7 +369,9 @@ impl SideTableBuildInterval {
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
-        use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
+        use lowered_program_to_checked_program::{
+            ProofWorkPolicy, judge_publication, judge_publication_with_verified_prelude,
+        };
         use prepared_source::side_table::SpecId;
         use prepared_typed_trees_to_lowered_program::{
             SideTableLoweringInput, lower_from_side_tables_with_providers_publication_and_calls,
@@ -640,10 +642,66 @@ impl SideTableBuildInterval {
             &build_file_aliases,
         )?;
 
+        let prelude_source_mask: Option<Vec<bool>> = if frontend
+            .as_ref()
+            .and_then(|shared| shared.build.get())
+            .and_then(Option::as_ref)
+            .is_some()
+        {
+            let is_toolchain_source = |source_id: source_text::SourceId| {
+                files
+                    .get(source_id)
+                    .is_some_and(|file| file.origin.is_toolchain())
+            };
+            let mask: Vec<bool> = elaboration
+                .module
+                .machines
+                .iter()
+                .enumerate()
+                .map(|(slot, machine)| {
+                    if slot == 0 {
+                        return false;
+                    }
+                    let Some(machine_sources) = elaboration.sources.get(machine.id) else {
+                        return false;
+                    };
+                    let mut saw_span = false;
+                    for (_, origin) in machine_sources.blocks.iter() {
+                        if let Some(span) = origin.span() {
+                            saw_span = true;
+                            if !is_toolchain_source(span.source_id) {
+                                return false;
+                            }
+                        }
+                    }
+                    for (_, origin) in machine_sources.operations.iter() {
+                        if let Some(span) = origin.span() {
+                            saw_span = true;
+                            if !is_toolchain_source(span.source_id) {
+                                return false;
+                            }
+                        }
+                    }
+                    for (_, origin) in machine_sources.edges.iter() {
+                        if let Some(span) = origin.span() {
+                            saw_span = true;
+                            if !is_toolchain_source(span.source_id) {
+                                return false;
+                            }
+                        }
+                    }
+                    saw_span
+                })
+                .collect();
+            Some(mask)
+        } else {
+            None
+        };
+
         // Drop all frontend AST and side-table memory at the Stage 05 cliff so
         // Stage 06 checking and Stage 07 publication stay source-free and bounded.
-        if let Some(frontend) = frontend
-            && let Some(Some(prefix)) = frontend.build.get()
+        if let Some(shared) = frontend.as_ref()
+            && let Some(Some(prefix)) = shared.build.get()
         {
             prefix.recycle(program, prepared);
         } else {
@@ -661,7 +719,20 @@ impl SideTableBuildInterval {
                 artifacts::compile_timings::source::CHECK,
                 || {
                     artifacts::compile_timings::counters::record_compile_time_judgment();
-                    judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
+                    if let Some(shared) = frontend.as_ref()
+                        && let Some(Some(prefix)) = shared.build.get()
+                        && let Some(mask) = prelude_source_mask.as_deref()
+                    {
+                        judge_publication_with_verified_prelude(
+                            lowered,
+                            Default::default(),
+                            ProofWorkPolicy::default(),
+                            prefix.verified_prelude(),
+                            mask,
+                        )
+                    } else {
+                        judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
+                    }
                 },
                 |result| match result {
                     Ok(_) => artifacts::compile_timings::BoundaryCounts::new(

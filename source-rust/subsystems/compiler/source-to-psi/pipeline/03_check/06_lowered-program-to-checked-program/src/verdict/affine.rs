@@ -42,10 +42,12 @@ fn reference_end_refusal_reason(kind: ErrorKind) -> RefusalReason {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check_affine(
     elaboration: &Elaboration,
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     pass_one_reuse: Option<&crate::PassOneMachineReuse>,
+    prelude_plan: Option<&crate::publication::prelude_reuse::PreludeClosurePlan>,
     capture_empty_candidates: bool,
     further: &mut Vec<Refusal>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
@@ -58,9 +60,24 @@ pub(super) fn check_affine(
     // goes on with the next machine, and the first such refusal becomes the
     // verdict with the rest beside it.
     let mut unsupported = Unsupported::default();
+    let unverified_machines: Option<Vec<MachineId>> =
+        prelude_plan.filter(|plan| plan.has_any_hits()).map(|plan| {
+            elaboration
+                .module
+                .machines
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| plan.hit_for_slot(*slot).is_none())
+                .map(|(_, machine)| machine.id)
+                .collect()
+        });
     let reference_ends = {
         let _sub = monitor.phase("check_affine/reference_ends");
-        terminal_semantics::reference_ends::candidates_in(analyses).map_err(|error| {
+        terminal_semantics::reference_ends::candidates_for_machines_in(
+            analyses,
+            unverified_machines.as_deref(),
+        )
+        .map_err(|error| {
             let concerns = error
                 .edge
                 .map(Construct::Edge)
@@ -121,6 +138,7 @@ pub(super) fn check_affine(
         analyses,
         &reference_ends,
         pass_one_reuse,
+        prelude_plan,
         affected_by_cfg_change.as_deref(),
         monitor,
     );
@@ -258,6 +276,7 @@ fn plan_affine_machines(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     reference_ends: &arena::IdTable<MachineId, terminal_semantics::reference_ends::Candidates>,
     pass_one_reuse: Option<&crate::PassOneMachineReuse>,
+    prelude_plan: Option<&crate::publication::prelude_reuse::PreludeClosurePlan>,
     affected_by_cfg_change: Option<&[bool]>,
     monitor: &crate::reports::slow_check::SlowCheckMonitor,
 ) -> Vec<(
@@ -266,6 +285,16 @@ fn plan_affine_machines(
 )> {
     let plan = |machine: MachineId| {
         let _guard = monitor.machine("check_affine", machine, 0, 0);
+        if let Some(plan) = prelude_plan
+            && let Ok(slot) = usize::try_from(machine.get() - 1)
+            && let Some(entry) = plan.hit_for_slot(slot)
+        {
+            return Ok(VerifiedMachineAffine {
+                unavailable: Vec::new(),
+                borrowed_header_ends: entry.borrowed_header_ends.clone(),
+                claims: entry.claims.clone(),
+            });
+        }
         let candidates = reference_ends.get(machine);
         if let (Some(reuse), Some(affected), Some(cands)) =
             (pass_one_reuse, affected_by_cfg_change, candidates)

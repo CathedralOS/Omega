@@ -19,6 +19,7 @@ pub(crate) struct BuildPrelude {
     node_count: u64,
     declarations: symbol_resolved_trees_to_typed_trees::BuildTypeDeclarations,
     prepared: typed_trees_to_prepared_typed_trees::PreparedBuildPrelude,
+    verified_prelude: lowered_program_to_checked_program::VerifiedPreludeLedger,
 }
 
 // Count new slots at the stage that creates them. Lowering still sees the
@@ -42,6 +43,12 @@ fn type_counts(program: &TypedSyntaxProgram, base: Option<&BuildPrelude>) -> Bou
 }
 
 impl BuildPrelude {
+    pub(super) fn verified_prelude(
+        &self,
+    ) -> &lowered_program_to_checked_program::VerifiedPreludeLedger {
+        &self.verified_prelude
+    }
+
     pub(super) fn recycle(
         &self,
         mut program: TypedSyntaxProgram,
@@ -123,6 +130,7 @@ impl BuildPrelude {
             ast: program.ast,
             tables: storage::BuildTables::new(program.resolved, program.typed),
             prepared,
+            verified_prelude: lowered_program_to_checked_program::VerifiedPreludeLedger::new(),
         })
     }
 }
