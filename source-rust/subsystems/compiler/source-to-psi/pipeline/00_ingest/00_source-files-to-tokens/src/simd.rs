@@ -271,16 +271,18 @@ pub(crate) fn compact_and_fill_kinds(
 
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
-        let mut resolve_special = resolve_special;
-        fill_kinds_4wide_generic(
-            bytes,
-            starts,
-            token_count,
-            kinds,
-            fast_kind_with_special,
-            resolve_fast,
-            &mut resolve_special,
-        )
+        let _ = fast_kind_with_special;
+        // SAFETY: NEON is mandatory on little-endian AArch64 and `starts.len() > token_count`.
+        unsafe {
+            crate::simd_neon_pass2::fill_kinds_neon(
+                bytes,
+                starts,
+                token_count,
+                kinds,
+                resolve_fast,
+                resolve_special,
+            )
+        }
     }
 
     #[cfg(not(any(
@@ -303,7 +305,10 @@ pub(crate) fn compact_and_fill_kinds(
     }
 }
 
-#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[cfg(not(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+)))]
 #[inline(always)]
 fn fill_kinds_4wide_generic(
     bytes: &[u8],
@@ -786,18 +791,7 @@ unsafe fn compact_masks_raw(masks: &[u64], base_offset: u32, out: *mut u32) -> u
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
         // SAFETY: NEON is mandatory on AArch64 and caller reserved `token_count + 9` slots.
-        unsafe {
-            let start = out;
-            let mut cursor = out;
-            let mut chunk_base = base_offset;
-            for &mask in masks {
-                if mask != 0 {
-                    cursor = cursor.add(aarch64_impl::compact_mask64_raw(mask, chunk_base, cursor));
-                }
-                chunk_base += 64;
-            }
-            cursor.offset_from(start) as usize
-        }
+        unsafe { crate::simd_neon_pass2::compact_masks_raw_neon(masks, base_offset, out) }
     }
     #[cfg(target_arch = "x86_64")]
     {
@@ -887,17 +881,15 @@ pub(crate) fn find_byte4(a: u8, b: u8, c: u8, d: u8, bytes: &[u8]) -> Option<usi
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod aarch64_impl {
     use super::{
-        CLS_COLON, CLS_FLOAT_ADJ, CLS_IDENT, CLS_MM, CLS_WS, COLON_BITS, COMPACT_SHUFFLE_LUT,
-        DIGIT_BITS, FastScanState, HI_TABLE, HI2_TABLE, IDENT_CONT_BITS, LO_TABLE,
-        MAYBE_MULTI_BITS, POPCNT_LUT, SOL_LO2_TABLE, SolChunkMasks, WS_BITS, ascii_class_byte,
-        find_escaped, prefix_xor_u64,
+        CLS_COLON, CLS_FLOAT_ADJ, CLS_IDENT, CLS_MM, CLS_WS, COLON_BITS, DIGIT_BITS, FastScanState,
+        HI_TABLE, HI2_TABLE, IDENT_CONT_BITS, LO_TABLE, MAYBE_MULTI_BITS, SOL_LO2_TABLE,
+        SolChunkMasks, WS_BITS, ascii_class_byte, find_escaped, prefix_xor_u64,
     };
     use std::arch::aarch64::{
-        uint8x16_t, uint8x16x2_t, vaddq_u32, vandq_u8, vbslq_u8, vceqq_u8, vdupq_n_u8, vdupq_n_u32,
-        vextq_u8, vget_high_u16, vget_low_u16, vgetq_lane_u8, vgetq_lane_u64, vld1_u8, vld1q_u8,
-        vmaxvq_u8, vminq_u8, vminvq_u8, vmovl_u8, vmovl_u16, vmulq_u8, vorrq_u8, vpaddq_u8,
-        vqtbl1q_u8, vqtbx2q_u8, vreinterpretq_u64_u8, vshrq_n_u8, vsriq_n_u8, vst1q_u32, vsubq_u8,
-        vtstq_u8,
+        uint8x16_t, uint8x16x2_t, vandq_u8, vbslq_u8, vceqq_u8, vdupq_n_u8, vextq_u8,
+        vgetq_lane_u8, vgetq_lane_u64, vld1q_u8, vmaxvq_u8, vminq_u8, vminvq_u8, vmulq_u8,
+        vorrq_u8, vpaddq_u8, vqtbl1q_u8, vqtbx2q_u8, vreinterpretq_u64_u8, vshrq_n_u8, vsriq_n_u8,
+        vsubq_u8, vtstq_u8,
     };
 
     const BIT_MASK: [u8; 16] = [
@@ -2595,31 +2587,6 @@ mod aarch64_impl {
         _state: &mut FastScanState,
     ) -> bool {
         false
-    }
-
-    #[inline(always)]
-    pub(super) unsafe fn compact_mask64_raw(
-        mask: u64,
-        chunk_base: u32,
-        mut out: *mut u32,
-    ) -> usize {
-        unsafe {
-            let start = out;
-            let mut base = vdupq_n_u32(chunk_base);
-            let step = vdupq_n_u32(8);
-            let bytes = mask.to_le_bytes();
-            for &b in &bytes {
-                let lut_u8 = vld1_u8(COMPACT_SHUFFLE_LUT.0.get_unchecked(b as usize).as_ptr());
-                let lut_u16 = vmovl_u8(lut_u8);
-                let lo = vaddq_u32(vmovl_u16(vget_low_u16(lut_u16)), base);
-                let hi = vaddq_u32(vmovl_u16(vget_high_u16(lut_u16)), base);
-                vst1q_u32(out, lo);
-                vst1q_u32(out.add(4), hi);
-                out = out.add(*POPCNT_LUT.get_unchecked(b as usize) as usize);
-                base = vaddq_u32(base, step);
-            }
-            out.offset_from(start) as usize
-        }
     }
 
     #[inline]
