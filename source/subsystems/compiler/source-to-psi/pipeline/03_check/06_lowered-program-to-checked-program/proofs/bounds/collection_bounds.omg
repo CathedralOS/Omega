@@ -174,13 +174,9 @@ public machine window(
                 false -> difference
             };
             let maximum: u64 = (stop.range.maximum as u64) -| (start.range.minimum as u64);
-            let proven: bool8 = returned.ordered || ordered(relation) || (stop_length && stop.local == length.local && stop.delta == 0 && fits_window(
-                program,
-                machine_idx,
-                start,
-                length.local,
-                0
-            )) || |projection_order|::at_most(program, history, instruction.arg_b, stop_unwrapped as u32, false, branches, positive, negative);
+            let proven: bool8 = returned.ordered || ordered(relation) || start_sub_at_most_stop(program, facts, verdict, instruction.arg_b, stop, stop_length)
+                || (stop_length && stop.local == length.local && stop.delta == 0 && fits_window(program, machine_idx, start, length.local, 0))
+                || |projection_order|::at_most(program, history, instruction.arg_b, stop_unwrapped as u32, false, branches, positive, negative);
             match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
                 false -> |checks|::unsigned_interval(minimum, maximum)
@@ -195,6 +191,46 @@ public machine window(
 data ReturnedOrder [copy] {
     ordered: bool8;
     bounded: bool8;
+}
+
+// An exact or saturating unsigned `u64` subtraction `minuend - subtrahend`
+// is always `<= minuend`. When `minuend` matches the window's `stop`
+// (such as `@path[path.length - rel..path.length]`), `start <= stop` holds.
+machine start_sub_at_most_stop(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    start_val: u32,
+    stop: |bounds|::Operand,
+    stop_length: bool8
+) -> bool8 {
+    let start_init: u32 = |bounds|::unique_immutable_init(program, start_val);
+    let idx: u64 = start_init as u64;
+    transition idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+        true -> false,
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[idx - 1u64];
+            let exact_ok: bool8 = inst.imm_u64 == 0u64 && idx <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[idx - 1u64];
+            let sat_ok: bool8 = inst.imm_u64 == 3u64;
+            transition inst.op == |ir|::OP_SUB && inst.type_id == |types|::TYPE_U64 && (exact_ok || sat_ok) {
+                false -> false,
+                true -> {
+                    let min_init: u32 = |bounds|::unique_immutable_init(program, inst.arg_a);
+                    let min_inst: |ir|::LoweredInst = |records|::instruction(program, min_init);
+                    match stop_length {
+                        true ->
+                            stop.local != 0u32 && stop.delta == 0i128 && min_inst.op == |ir|::OP_COLLECTION_LENGTH && |bounds|::stable_collection_local(
+                                program,
+                                facts,
+                                min_inst.arg_a
+                            ) == stop.local,
+                        false ->
+                            min_inst.op != |ir|::OP_COLLECTION_LENGTH && |bounds|::same(|bounds|::affine_operand(program, facts, verdict, inst.arg_a), stop)
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine scalar_bound_matches_collection(
