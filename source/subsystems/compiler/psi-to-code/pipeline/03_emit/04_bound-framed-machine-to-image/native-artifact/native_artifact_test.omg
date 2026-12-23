@@ -679,46 +679,13 @@ public machine test_hosted_builtin_catalog_width_bounds_and_custody_validation(
     };
     let fn_bytes: [u8; 8] = [0x10u8, 0x20u8, 0xaau8, 0xbbu8, 0xccu8, 0xddu8, 0x30u8, 0x40u8];
     let obj_bytes: [u8; 12] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x10u8,
-        0x20u8,
-        0xaau8,
-        0xbbu8,
-        0xccu8,
-        0xddu8,
-        0x30u8,
-        0x40u8
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x10u8, 0x20u8, 0xaau8, 0xbbu8, 0xccu8, 0xddu8, 0x30u8, 0x40u8
     ];
     let img_bytes: [u8; 12] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x10u8,
-        0x20u8,
-        0xaau8,
-        0xbbu8,
-        0xccu8,
-        0xddu8,
-        0x30u8,
-        0x40u8
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x10u8, 0x20u8, 0xaau8, 0xbbu8, 0xccu8, 0xddu8, 0x30u8, 0x40u8
     ];
     let bad_img: [u8; 12] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x10u8,
-        0x20u8,
-        0xaau8,
-        0xbbu8,
-        0xccu8,
-        0xffu8,
-        0x30u8,
-        0x40u8
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x10u8, 0x20u8, 0xaau8, 0xbbu8, 0xccu8, 0xffu8, 0x30u8, 0x40u8
     ];
     let relocs_none: [|hbsi|::TextRelocationSpan; 1] = [|hbsi|::TextRelocationSpan { start: 0u64, end: 4u64 }];
     let relocs_hit: [|hbsi|::TextRelocationSpan; 1] = [|hbsi|::TextRelocationSpan { start: 8u64, end: 12u64 }];
@@ -946,46 +913,13 @@ public machine test_provider_settlement_inplace_realizations_and_byte_custody(
     crashes? Trap {
     let fn_bytes: [u8; 8] = [0x01u8, 0x02u8, 0xb0u8, 0x41u8, 0xe6u8, 0x80u8, 0x03u8, 0x04u8];
     let obj_bytes: [u8; 12] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x01u8,
-        0x02u8,
-        0xb0u8,
-        0x41u8,
-        0xe6u8,
-        0x80u8,
-        0x03u8,
-        0x04u8
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x02u8, 0xb0u8, 0x41u8, 0xe6u8, 0x80u8, 0x03u8, 0x04u8
     ];
     let img_bytes: [u8; 12] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x01u8,
-        0x02u8,
-        0xb0u8,
-        0x41u8,
-        0xe6u8,
-        0x80u8,
-        0x03u8,
-        0x04u8
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x02u8, 0xb0u8, 0x41u8, 0xe6u8, 0x80u8, 0x03u8, 0x04u8
     ];
     let bad_img: [u8; 12] = [
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x01u8,
-        0x02u8,
-        0xb0u8,
-        0x41u8,
-        0xe6u8,
-        0xffu8,
-        0x03u8,
-        0x04u8
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x02u8, 0xb0u8, 0x41u8, 0xe6u8, 0xffu8, 0x03u8, 0x04u8
     ];
     let relocs_none: [|hbsi|::TextRelocationSpan; 1] = [|hbsi|::TextRelocationSpan { start: 0u64, end: 6u64 }];
     let relocs_hit: [|hbsi|::TextRelocationSpan; 1] = [|hbsi|::TextRelocationSpan { start: 8u64, end: 12u64 }];
@@ -2164,6 +2098,109 @@ public machine test_replay_provider_executions_end_to_end(
         @mutable scratch[..]
     );
     require_ok(short_res.status == |pe|::REPLAY_ERR_EXECUTIONS_DISAGREE_WITH_IMAGE);
+
+    // >4 sorted boundaries/operations/completions exercise precomputed O(1)/O(log N) lookup fast paths.
+    let wide_boundaries: [|pe|::BoundaryDeclRecord; 5] = [
+        boundaries[0u64],
+        boundaries[1u64],
+        boundaries[2u64],
+        boundaries[3u64],
+        |pe|::BoundaryDeclRecord {
+            boundary_id: 9u64,
+            has_requirement_text: false,
+            requirement: |pe|::ReqSpan { start: 0u64, len: 0u64 },
+            completion_kind: |pe|::COMPLETION_NORMAL_RETURN,
+            external_completion_subkind: 0u8,
+            has_owned_activation: false,
+            owned_activation_operation: 0u64,
+            has_hosted_primitive_requirement: false,
+            has_declared_abi: false,
+            declared_abi_identity: 0u64
+        }
+    ];
+    let wide_operations: [|pe|::TerminalOperationRecord; 5] = [
+        |pe|::TerminalOperationRecord {
+            machine_id: 5u64,
+            operation_id: 1u64,
+            is_boundary_call: false,
+            boundary_id: 0u64
+        },
+        operations[0u64],
+        operations[1u64],
+        |pe|::TerminalOperationRecord {
+            machine_id: 10u64,
+            operation_id: 9u64,
+            is_boundary_call: false,
+            boundary_id: 0u64
+        },
+        |pe|::TerminalOperationRecord {
+            machine_id: 20u64,
+            operation_id: 1u64,
+            is_boundary_call: false,
+            boundary_id: 0u64
+        }
+    ];
+    let wide_completions: [|pe|::ExternalCompletionRecord; 5] = [
+        |pe|::ExternalCompletionRecord {
+            machine_id: 1u64,
+            edge_id: 1u64,
+            boundary_id: 4u64,
+            external_completion_subkind: 1u8
+        },
+        |pe|::ExternalCompletionRecord {
+            machine_id: 10u64,
+            edge_id: 2u64,
+            boundary_id: 4u64,
+            external_completion_subkind: 1u8
+        },
+        completions[0u64],
+        |pe|::ExternalCompletionRecord {
+            machine_id: 10u64,
+            edge_id: 8u64,
+            boundary_id: 4u64,
+            external_completion_subkind: 1u8
+        },
+        |pe|::ExternalCompletionRecord {
+            machine_id: 12u64,
+            edge_id: 1u64,
+            boundary_id: 4u64,
+            external_completion_subkind: 1u8
+        }
+    ];
+    let wide_res: |pe|::ReplayResult = |pe|::replay_provider_executions(
+        @wide_boundaries[..],
+        @wide_operations[..],
+        @wide_completions[..],
+        @settlements[..],
+        @fcalls[..],
+        @plans[..],
+        @plan_reqs[..],
+        @reported[..],
+        @empty_retained[..],
+        @empty_apps[..],
+        @pool[..],
+        @mutable scratch[..]
+    );
+    require_ok(wide_res.status == |pe|::REPLAY_OK && wide_res.required_count == 3u64);
+
+    // Duplicate operation key disables sorted fast path and still fails closed with NON_UNIQUE.
+    mutable dup_operations: [|pe|::TerminalOperationRecord; 5] = wide_operations;
+    dup_operations[3u64] = operations[0u64];
+    let dup_res: |pe|::ReplayResult = |pe|::replay_provider_executions(
+        @wide_boundaries[..],
+        @dup_operations[..],
+        @wide_completions[..],
+        @settlements[..],
+        @fcalls[..],
+        @plans[..],
+        @plan_reqs[..],
+        @reported[..],
+        @empty_retained[..],
+        @empty_apps[..],
+        @pool[..],
+        @mutable scratch[..]
+    );
+    require_ok(dup_res.status == |pe|::REPLAY_ERR_NON_UNIQUE_FOREIGN_OPERATION);
 }
 
 public machine test_component_description_facts_derivation_and_dedup(
@@ -2537,24 +2574,7 @@ public machine test_executable_dynamic_elf_and_wasm_publication_receipts(
     let out_path_b: [u8; 11] = "/tmp/app.b2";
     let sem: [u8; 8] = "PSITERM0";
     let twire: [u8; 18] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8
     ];
     let container: [u8; 4] = [0x7fu8, 69u8, 76u8, 70u8];
     let exec_inp: |frp|::ExecutablePublicationInput = |frp|::ExecutablePublicationInput {
@@ -3178,26 +3198,7 @@ public machine test_external_requirement_validation_admission_and_retained_repla
     crashes? Trap {
     // Pool: "reqA" (0..4), "reqB" (4..8), "selA" (8..12), "selB" (12..16), "altA" (16..20)
     let pool: [u8; 20] = [
-        114u8,
-        101u8,
-        113u8,
-        65u8,
-        114u8,
-        101u8,
-        113u8,
-        66u8,
-        115u8,
-        101u8,
-        108u8,
-        65u8,
-        115u8,
-        101u8,
-        108u8,
-        66u8,
-        97u8,
-        108u8,
-        116u8,
-        65u8
+        114u8, 101u8, 113u8, 65u8, 114u8, 101u8, 113u8, 66u8, 115u8, 101u8, 108u8, 65u8, 115u8, 101u8, 108u8, 66u8, 97u8, 108u8, 116u8, 65u8
     ];
     let s_req_a: |aid|::ByteSliceSpan = |aid|::ByteSliceSpan { start: 0u64, len: 4u64 };
     let s_req_b: |aid|::ByteSliceSpan = |aid|::ByteSliceSpan { start: 4u64, len: 4u64 };

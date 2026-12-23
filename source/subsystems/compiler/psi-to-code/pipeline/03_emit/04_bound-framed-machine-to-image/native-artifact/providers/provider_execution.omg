@@ -939,6 +939,39 @@ public machine rejoin_compiler_import(
 // Foreign stack contribution & provider binding validation
 // ---------------------------------------------------------------------------
 
+machine find_plan_by_report_id_with_flag(
+    plans: @[SelectedProviderPlanRecord],
+    plans_sorted: bool8,
+    report_identity: u64
+) -> PlanLookupResult {
+    match plans_sorted {
+        true -> bsearch_plan_by_report_id(plans, report_identity, 0u64, plans.length),
+        false -> linear_first_plan_by_report_id(plans, report_identity, 0u64)
+    }
+}
+
+machine find_unique_retained_binding_with_flag(
+    rows: @[RetainedNativeBindingRecord],
+    rows_sorted: bool8,
+    boundary_id: u64
+) -> UniqueRowResult {
+    match rows_sorted {
+        true -> bsearch_retained_row(rows, boundary_id, 0u64, rows.length),
+        false -> linear_unique_retained_row(rows, boundary_id, 0u64, false, 0u64)
+    }
+}
+
+machine find_unique_calling_application_with_flag(
+    apps: @[CallingApplicationRecord],
+    apps_sorted: bool8,
+    abi_identity: u64
+) -> UniqueRowResult {
+    match apps_sorted {
+        true -> bsearch_calling_app(apps, abi_identity, 0u64, apps.length),
+        false -> linear_unique_calling_app(apps, abi_identity, 0u64, false, 0u64)
+    }
+}
+
 public machine validate_foreign_stack_contribution(
     requirement: ReqSpan,
     exec_plan_report_identity: u64,
@@ -972,10 +1005,11 @@ public machine validate_foreign_stack_contribution(
     }
 }
 
-public machine validate_foreign_provider_binding(
+machine validate_foreign_provider_binding_with_flag(
     requirement: ReqSpan,
     input: @ForeignProviderBindingInput,
     selected_plans: @[SelectedProviderPlanRecord],
+    plans_sorted: bool8,
     plan_reqs: @[PlanRequirementEntry],
     req_bytes: @[u8]
 ) -> u64 {
@@ -985,7 +1019,11 @@ public machine validate_foreign_provider_binding(
             match input.has_native_binding_receipt {
                 true -> REPLAY_ERR_PROVIDER_NATIVE_BINDING_BACKING,
                 false -> {
-                    let found: PlanLookupResult = find_first_plan_by_report_identity(selected_plans, input.provider_exec.provider_plan_report_identity);
+                    let found: PlanLookupResult = find_plan_by_report_id_with_flag(
+                        selected_plans,
+                        plans_sorted,
+                        input.provider_exec.provider_plan_report_identity
+                    );
                     match found.found && found.plan_index < selected_plans.length {
                         false -> REPLAY_ERR_UNSELECTED_PROVIDER_PLAN,
                         true -> {
@@ -998,30 +1036,43 @@ public machine validate_foreign_provider_binding(
                                 false ->
                                     match input.has_same_stack_contribution {
                                         true ->
-                                            validate_foreign_stack_contribution(
-                                                requirement,
-                                                input.provider_exec.provider_plan_report_identity,
-                                                input.contrib_requirement,
-                                                input.contrib_plan_report_identity,
-                                                input.contrib_plan_commitment,
-                                                selected_plans,
-                                                plan_reqs,
-                                                req_bytes
-                                            ),
+                                            match input.contrib_plan_report_identity != input.provider_exec.provider_plan_report_identity {
+                                                true -> REPLAY_ERR_STACK_CONTRIB_PLAN_ID,
+                                                false ->
+                                                    match !req_spans_eq(input.contrib_requirement, selected_req, req_bytes) {
+                                                        true -> REPLAY_ERR_STACK_CONTRIB_REQUIREMENT,
+                                                        false ->
+                                                            match !|pi|::bytes32_eq(input.contrib_plan_commitment, plan.plan_digest) {
+                                                                true -> REPLAY_ERR_STACK_CONTRIB_COMMITMENT,
+                                                                false -> REPLAY_OK
+                                                            }
+                                                    }
+                                            },
                                         false ->
                                             match input.has_system_call {
                                                 false -> REPLAY_OK,
                                                 true -> {
-                                                    let kernel_matches: bool8 = input.kernel_is_provider_plan && any_plan_matches_kernel_loop(
-                                                        selected_plans,
-                                                        plan_reqs,
-                                                        req_bytes,
-                                                        input.provider_exec.provider_plan_report_identity,
-                                                        input.kernel_plan_report_identity,
-                                                        input.kernel_plan_commitment,
-                                                        requirement,
-                                                        0u64
-                                                    );
+                                                    let kernel_matches: bool8 = match plans_sorted {
+                                                        true ->
+                                                            input.kernel_is_provider_plan && input.kernel_plan_report_identity == plan.report_identity
+                                                                && |pi|::bytes32_eq(input.kernel_plan_commitment, plan.plan_digest) && plan_contains_raw_requirement(
+                                                                plan,
+                                                                plan_reqs,
+                                                                req_bytes,
+                                                                requirement
+                                                            ),
+                                                        false ->
+                                                            input.kernel_is_provider_plan && any_plan_matches_kernel_loop(
+                                                                selected_plans,
+                                                                plan_reqs,
+                                                                req_bytes,
+                                                                input.provider_exec.provider_plan_report_identity,
+                                                                input.kernel_plan_report_identity,
+                                                                input.kernel_plan_commitment,
+                                                                requirement,
+                                                                0u64
+                                                            )
+                                                    };
                                                     match !kernel_matches {
                                                         true -> REPLAY_ERR_KERNEL_COMMITMENT_MISMATCH,
                                                         false ->
@@ -1041,27 +1092,44 @@ public machine validate_foreign_provider_binding(
     }
 }
 
+public machine validate_foreign_provider_binding(
+    requirement: ReqSpan,
+    input: @ForeignProviderBindingInput,
+    selected_plans: @[SelectedProviderPlanRecord],
+    plan_reqs: @[PlanRequirementEntry],
+    req_bytes: @[u8]
+) -> u64 {
+    let plans_sorted: bool8 = selected_plans.length > 4u64 && plans_strictly_sorted_loop(selected_plans, 0u64);
+    validate_foreign_provider_binding_with_flag(requirement, input, selected_plans, plans_sorted, plan_reqs, req_bytes)
+}
+
 // ---------------------------------------------------------------------------
 // Native Build foreign execution rejoin (1:1 with `rejoin_native_foreign_execution_indexed`)
 // ---------------------------------------------------------------------------
 
-public machine rejoin_native_foreign_execution(
+machine rejoin_native_foreign_execution_with_flags(
     decl: @BoundaryDeclRecord,
     input: @NativeForeignRejoinInput,
     retained_bindings: @[RetainedNativeBindingRecord],
-    calling_apps: @[CallingApplicationRecord]
+    retained_sorted: bool8,
+    calling_apps: @[CallingApplicationRecord],
+    calling_apps_sorted: bool8
 ) -> u64 {
     match input.execution_kind != FOREIGN_EXEC_NATIVE_BINDING {
         true -> REPLAY_ERR_NATIVE_HAS_PROVIDER_CUSTODY,
         false -> {
-            let row_match: UniqueRowResult = find_unique_retained_binding(retained_bindings, decl.boundary_id);
+            let row_match: UniqueRowResult = find_unique_retained_binding_with_flag(retained_bindings, retained_sorted, decl.boundary_id);
             match row_match.kind == ROW_MATCH_UNIQUE && row_match.row_index < retained_bindings.length {
                 false -> REPLAY_ERR_NATIVE_NO_UNIQUE_RETAINED_ROW,
                 true ->
                     match !decl.has_declared_abi {
                         true -> REPLAY_ERR_NATIVE_NO_DECLARED_ABI,
                         false -> {
-                            let app_match: UniqueRowResult = find_unique_calling_application(calling_apps, decl.declared_abi_identity);
+                            let app_match: UniqueRowResult = find_unique_calling_application_with_flag(
+                                calling_apps,
+                                calling_apps_sorted,
+                                decl.declared_abi_identity
+                            );
                             match app_match.kind == ROW_MATCH_UNIQUE && app_match.row_index < calling_apps.length {
                                 false -> REPLAY_ERR_NATIVE_NO_UNIQUE_CALLING_APP,
                                 true ->
@@ -1093,6 +1161,17 @@ public machine rejoin_native_foreign_execution(
             }
         }
     }
+}
+
+public machine rejoin_native_foreign_execution(
+    decl: @BoundaryDeclRecord,
+    input: @NativeForeignRejoinInput,
+    retained_bindings: @[RetainedNativeBindingRecord],
+    calling_apps: @[CallingApplicationRecord]
+) -> u64 {
+    let retained_sorted: bool8 = retained_bindings.length > 4u64 && retained_rows_strictly_sorted_loop(retained_bindings, 0u64);
+    let calling_apps_sorted: bool8 = calling_apps.length > 4u64 && calling_apps_strictly_sorted_loop(calling_apps, 0u64);
+    rejoin_native_foreign_execution_with_flags(decl, input, retained_bindings, retained_sorted, calling_apps, calling_apps_sorted)
 }
 
 // ---------------------------------------------------------------------------
@@ -1500,6 +1579,84 @@ machine dedup_report_keys_loop(
 // Boundary / operation / external-completion lookup helpers
 // ---------------------------------------------------------------------------
 
+data ReplaySortFlags [copy] {
+    boundaries_sorted: bool8;
+    operations_sorted: bool8;
+    completions_sorted: bool8;
+    plans_sorted: bool8;
+    retained_sorted: bool8;
+    calling_apps_sorted: bool8;
+}
+
+machine cmp_u64_pair(
+    a0: u64,
+    a1: u64,
+    b0: u64,
+    b1: u64
+) -> u8 {
+    match a0 < b0 {
+        true -> CMP_LT,
+        false ->
+            match a0 > b0 {
+                true -> CMP_GT,
+                false -> cmp_u64(a1, b1)
+            }
+    }
+}
+
+machine boundaries_strictly_sorted_loop(
+    boundaries: @[BoundaryDeclRecord],
+    idx: u64
+) -> bool8
+    requires idx <= boundaries.length
+    terminates by boundaries.length - idx {
+    transition idx < boundaries.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < boundaries.length {
+                false -> true,
+                true ->
+                    match boundaries[idx].boundary_id < boundaries[next_idx].boundary_id {
+                        false -> false,
+                        true -> boundaries_strictly_sorted_loop(boundaries, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_boundary_decl(
+    boundaries: @[BoundaryDeclRecord],
+    target: u64,
+    lo: u64,
+    hi: u64
+) -> UniqueRowResult
+    requires lo <= hi && hi <= boundaries.length
+    terminates by hi - lo {
+    transition lo < hi {
+        false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+                true -> {
+                    let mid_id: u64 = boundaries[mid].boundary_id;
+                    match mid_id == target {
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        false ->
+                            match mid_id < target {
+                                true -> bsearch_boundary_decl(boundaries, target, mid + 1u64, hi),
+                                false -> bsearch_boundary_decl(boundaries, target, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_boundary_decl_loop(
     boundaries: @[BoundaryDeclRecord],
     boundary_id: u64,
@@ -1514,6 +1671,88 @@ machine find_boundary_decl_loop(
                 true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: idx },
                 false -> find_boundary_decl_loop(boundaries, boundary_id, idx + 1u64)
             }
+    }
+}
+
+machine find_boundary_decl(
+    boundaries: @[BoundaryDeclRecord],
+    boundaries_sorted: bool8,
+    boundary_id: u64
+) -> UniqueRowResult {
+    match boundaries_sorted && boundaries.length > 0u64 {
+        false -> find_boundary_decl_loop(boundaries, boundary_id, 0u64),
+        true -> {
+            let first: u64 = boundaries[0u64].boundary_id;
+            match boundary_id < first {
+                true -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+                false -> {
+                    let delta: u64 = boundary_id - first;
+                    match delta < boundaries.length && boundaries[delta].boundary_id == boundary_id {
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: delta },
+                        false -> bsearch_boundary_decl(boundaries, boundary_id, 0u64, boundaries.length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine operations_strictly_sorted_loop(
+    operations: @[TerminalOperationRecord],
+    idx: u64
+) -> bool8
+    requires idx <= operations.length
+    terminates by operations.length - idx {
+    transition idx < operations.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < operations.length {
+                false -> true,
+                true ->
+                    match cmp_u64_pair(
+                            operations[idx].machine_id,
+                            operations[idx].operation_id,
+                            operations[next_idx].machine_id,
+                            operations[next_idx].operation_id
+                        ) == CMP_LT {
+                        false -> false,
+                        true -> operations_strictly_sorted_loop(operations, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_sole_operation(
+    operations: @[TerminalOperationRecord],
+    machine_id: u64,
+    operation_id: u64,
+    lo: u64,
+    hi: u64
+) -> UniqueRowResult
+    requires lo <= hi && hi <= operations.length
+    terminates by hi - lo {
+    transition lo < hi {
+        false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+                true -> {
+                    let cmp: u8 = cmp_u64_pair(operations[mid].machine_id, operations[mid].operation_id, machine_id, operation_id);
+                    match cmp == CMP_EQ {
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        false ->
+                            match cmp == CMP_LT {
+                                true -> bsearch_sole_operation(operations, machine_id, operation_id, mid + 1u64, hi),
+                                false -> bsearch_sole_operation(operations, machine_id, operation_id, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1545,6 +1784,72 @@ machine find_sole_operation_loop(
     }
 }
 
+machine find_sole_operation(
+    operations: @[TerminalOperationRecord],
+    operations_sorted: bool8,
+    machine_id: u64,
+    operation_id: u64
+) -> UniqueRowResult {
+    match operations_sorted {
+        true -> bsearch_sole_operation(operations, machine_id, operation_id, 0u64, operations.length),
+        false -> find_sole_operation_loop(operations, machine_id, operation_id, 0u64, false, 0u64)
+    }
+}
+
+machine completions_strictly_sorted_loop(
+    completions: @[ExternalCompletionRecord],
+    idx: u64
+) -> bool8
+    requires idx <= completions.length
+    terminates by completions.length - idx {
+    transition idx < completions.length {
+        false -> true,
+        true -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx < completions.length {
+                false -> true,
+                true ->
+                    match cmp_u64_pair(completions[idx].machine_id, completions[idx].edge_id, completions[next_idx].machine_id, completions[next_idx].edge_id) == CMP_LT {
+                        false -> false,
+                        true -> completions_strictly_sorted_loop(completions, next_idx)
+                    }
+            }
+        }
+    }
+}
+
+machine bsearch_sole_external_completion(
+    completions: @[ExternalCompletionRecord],
+    machine_id: u64,
+    edge_id: u64,
+    lo: u64,
+    hi: u64
+) -> UniqueRowResult
+    requires lo <= hi && hi <= completions.length
+    terminates by hi - lo {
+    transition lo < hi {
+        false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            match mid >= lo && mid < hi && (hi - (mid + 1u64)) < span && (mid - lo) < span {
+                false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
+                true -> {
+                    let cmp: u8 = cmp_u64_pair(completions[mid].machine_id, completions[mid].edge_id, machine_id, edge_id);
+                    match cmp == CMP_EQ {
+                        true -> UniqueRowResult { kind: ROW_MATCH_UNIQUE, row_index: mid },
+                        false ->
+                            match cmp == CMP_LT {
+                                true -> bsearch_sole_external_completion(completions, machine_id, edge_id, mid + 1u64, hi),
+                                false -> bsearch_sole_external_completion(completions, machine_id, edge_id, lo, mid)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_sole_external_completion_loop(
     completions: @[ExternalCompletionRecord],
     machine_id: u64,
@@ -1570,6 +1875,18 @@ machine find_sole_external_completion_loop(
                         false -> find_sole_external_completion_loop(completions, machine_id, edge_id, idx + 1u64, true, idx)
                     }
             }
+    }
+}
+
+machine find_sole_external_completion(
+    completions: @[ExternalCompletionRecord],
+    completions_sorted: bool8,
+    machine_id: u64,
+    edge_id: u64
+) -> UniqueRowResult {
+    match completions_sorted {
+        true -> bsearch_sole_external_completion(completions, machine_id, edge_id, 0u64, completions.length),
+        false -> find_sole_external_completion_loop(completions, machine_id, edge_id, 0u64, false, 0u64)
     }
 }
 
@@ -1647,11 +1964,12 @@ machine build_required_report_key(
     requirement: ReqSpan,
     exec_ids: ProviderExecutionIds,
     selected_plans: @[SelectedProviderPlanRecord],
+    plans_sorted: bool8,
     plan_reqs: @[PlanRequirementEntry],
     req_bytes: @[u8],
     out_key: @mutable ProviderExecutionReportKey
 ) -> u64 {
-    let found: PlanLookupResult = find_first_plan_by_report_identity(selected_plans, exec_ids.provider_plan_report_identity);
+    let found: PlanLookupResult = find_plan_by_report_id_with_flag(selected_plans, plans_sorted, exec_ids.provider_plan_report_identity);
     match found.found && found.plan_index < selected_plans.length {
         false -> REPLAY_ERR_UNSELECTED_PROVIDER_PLAN,
         true -> {
@@ -1670,6 +1988,7 @@ machine replay_settlements_loop(
     selected_plans: @[SelectedProviderPlanRecord],
     plan_reqs: @[PlanRequirementEntry],
     req_bytes: @[u8],
+    flags: ReplaySortFlags,
     scratch: @mutable [ProviderExecutionReportKey],
     idx: u64,
     count: u64,
@@ -1692,7 +2011,7 @@ machine replay_settlements_loop(
                         strictly_increasing: strictly_increasing
                     },
                 false -> {
-                    let bmatch: UniqueRowResult = find_boundary_decl_loop(boundaries, s.boundary_id, 0u64);
+                    let bmatch: UniqueRowResult = find_boundary_decl(boundaries, flags.boundaries_sorted, s.boundary_id);
                     match bmatch.kind == ROW_MATCH_UNIQUE && bmatch.row_index < boundaries.length {
                         false -> PushKeyState {
                                 status: REPLAY_ERR_ABSENT_SETTLEMENT_BOUNDARY,
@@ -1708,6 +2027,7 @@ machine replay_settlements_loop(
                                         selected_plans,
                                         plan_reqs,
                                         req_bytes,
+                                        flags,
                                         scratch,
                                         idx + 1u64,
                                         count,
@@ -1720,7 +2040,15 @@ machine replay_settlements_loop(
                                         false -> ReqSpan { start: 0u64, len: 0u64 }
                                     };
                                     mutable key: ProviderExecutionReportKey;
-                                    let kst: u64 = build_required_report_key(req, s.provider_exec, selected_plans, plan_reqs, req_bytes, @mutable key);
+                                    let kst: u64 = build_required_report_key(
+                                        req,
+                                        s.provider_exec,
+                                        selected_plans,
+                                        flags.plans_sorted,
+                                        plan_reqs,
+                                        req_bytes,
+                                        @mutable key
+                                    );
                                     match kst != REPLAY_OK {
                                         true -> PushKeyState {
                                                 status: kst,
@@ -1738,6 +2066,7 @@ machine replay_settlements_loop(
                                                         selected_plans,
                                                         plan_reqs,
                                                         req_bytes,
+                                                        flags,
                                                         scratch,
                                                         idx + 1u64,
                                                         pushed.count,
@@ -1765,11 +2094,12 @@ data ResolvedForeignOwner [copy] {
 machine resolve_foreign_call_owner(
     operations: @[TerminalOperationRecord],
     completions: @[ExternalCompletionRecord],
+    flags: ReplaySortFlags,
     foreign: @ObjectForeignCallRecord
 ) -> ResolvedForeignOwner {
     match foreign.owner_kind {
         0u8 -> {
-            let op_match: UniqueRowResult = find_sole_operation_loop(operations, foreign.machine_id, foreign.owner_id, 0u64, false, 0u64);
+            let op_match: UniqueRowResult = find_sole_operation(operations, flags.operations_sorted, foreign.machine_id, foreign.owner_id);
             match op_match.kind == ROW_MATCH_UNIQUE && op_match.row_index < operations.length {
                 false ->
                     ResolvedForeignOwner {
@@ -1800,7 +2130,7 @@ machine resolve_foreign_call_owner(
             }
         },
         1u8 -> {
-            let comp_match: UniqueRowResult = find_sole_external_completion_loop(completions, foreign.machine_id, foreign.owner_id, 0u64, false, 0u64);
+            let comp_match: UniqueRowResult = find_sole_external_completion(completions, flags.completions_sorted, foreign.machine_id, foreign.owner_id);
             match comp_match.kind == ROW_MATCH_UNIQUE && comp_match.row_index < completions.length {
                 false ->
                     ResolvedForeignOwner {
@@ -1851,6 +2181,7 @@ machine replay_foreign_calls_loop(
     retained_bindings: @[RetainedNativeBindingRecord],
     calling_apps: @[CallingApplicationRecord],
     req_bytes: @[u8],
+    flags: ReplaySortFlags,
     scratch: @mutable [ProviderExecutionReportKey],
     idx: u64,
     count: u64,
@@ -1866,7 +2197,7 @@ machine replay_foreign_calls_loop(
             },
         true -> {
             let f: @ObjectForeignCallRecord = @foreign_calls[idx];
-            let owner: ResolvedForeignOwner = resolve_foreign_call_owner(operations, completions, f);
+            let owner: ResolvedForeignOwner = resolve_foreign_call_owner(operations, completions, flags, f);
             match owner.status != REPLAY_OK {
                 true -> PushKeyState {
                         status: owner.status,
@@ -1874,7 +2205,7 @@ machine replay_foreign_calls_loop(
                         strictly_increasing: strictly_increasing
                     },
                 false -> {
-                    let bmatch: UniqueRowResult = find_boundary_decl_loop(boundaries, owner.boundary_id, 0u64);
+                    let bmatch: UniqueRowResult = find_boundary_decl(boundaries, flags.boundaries_sorted, owner.boundary_id);
                     match bmatch.kind == ROW_MATCH_UNIQUE && bmatch.row_index < boundaries.length {
                         false -> PushKeyState {
                                 status: REPLAY_ERR_ABSENT_FOREIGN_BOUNDARY,
@@ -1913,6 +2244,7 @@ machine replay_foreign_calls_loop(
                                                         retained_bindings,
                                                         calling_apps,
                                                         req_bytes,
+                                                        flags,
                                                         scratch,
                                                         idx + 1u64,
                                                         count,
@@ -1968,6 +2300,7 @@ machine replay_foreign_calls_loop(
                                                                         retained_bindings,
                                                                         calling_apps,
                                                                         req_bytes,
+                                                                        flags,
                                                                         scratch,
                                                                         idx + 1u64,
                                                                         count,
@@ -1979,7 +2312,14 @@ machine replay_foreign_calls_loop(
                                                 }
                                             },
                                         3u8 -> {
-                                            let st: u64 = rejoin_native_foreign_execution(decl, @f.native_input, retained_bindings, calling_apps);
+                                            let st: u64 = rejoin_native_foreign_execution_with_flags(
+                                                decl,
+                                                @f.native_input,
+                                                retained_bindings,
+                                                flags.retained_sorted,
+                                                calling_apps,
+                                                flags.calling_apps_sorted
+                                            );
                                             match st != REPLAY_OK {
                                                 true -> PushKeyState {
                                                         status: st,
@@ -1997,6 +2337,7 @@ machine replay_foreign_calls_loop(
                                                         retained_bindings,
                                                         calling_apps,
                                                         req_bytes,
+                                                        flags,
                                                         scratch,
                                                         idx + 1u64,
                                                         count,
@@ -2009,10 +2350,11 @@ machine replay_foreign_calls_loop(
                                                 true -> decl.requirement,
                                                 false -> ReqSpan { start: 0u64, len: 0u64 }
                                             };
-                                            let bst: u64 = validate_foreign_provider_binding(
+                                            let bst: u64 = validate_foreign_provider_binding_with_flag(
                                                 req,
                                                 @f.provider_binding_input,
                                                 selected_plans,
+                                                flags.plans_sorted,
                                                 plan_reqs,
                                                 req_bytes
                                             );
@@ -2028,6 +2370,7 @@ machine replay_foreign_calls_loop(
                                                         req,
                                                         f.provider_exec,
                                                         selected_plans,
+                                                        flags.plans_sorted,
                                                         plan_reqs,
                                                         req_bytes,
                                                         @mutable key
@@ -2059,6 +2402,7 @@ machine replay_foreign_calls_loop(
                                                                         retained_bindings,
                                                                         calling_apps,
                                                                         req_bytes,
+                                                                        flags,
                                                                         scratch,
                                                                         idx + 1u64,
                                                                         pushed.count,
@@ -2100,12 +2444,21 @@ public machine replay_provider_executions(
     req_bytes: @[u8],
     required_scratch: @mutable [ProviderExecutionReportKey]
 ) -> ReplayResult {
+    let flags: ReplaySortFlags = ReplaySortFlags {
+        boundaries_sorted: boundaries.length > 4u64 && boundaries_strictly_sorted_loop(boundaries, 0u64),
+        operations_sorted: operations.length > 4u64 && operations_strictly_sorted_loop(operations, 0u64),
+        completions_sorted: completions.length > 4u64 && completions_strictly_sorted_loop(completions, 0u64),
+        plans_sorted: selected_plans.length > 4u64 && plans_strictly_sorted_loop(selected_plans, 0u64),
+        retained_sorted: retained_bindings.length > 4u64 && retained_rows_strictly_sorted_loop(retained_bindings, 0u64),
+        calling_apps_sorted: calling_apps.length > 4u64 && calling_apps_strictly_sorted_loop(calling_apps, 0u64)
+    };
     let after_settlements: PushKeyState = replay_settlements_loop(
         boundaries,
         settlements,
         selected_plans,
         plan_reqs,
         req_bytes,
+        flags,
         required_scratch,
         0u64,
         0u64,
@@ -2127,6 +2480,7 @@ public machine replay_provider_executions(
                 retained_bindings,
                 calling_apps,
                 req_bytes,
+                flags,
                 required_scratch,
                 0u64,
                 after_settlements.count,
