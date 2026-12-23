@@ -1,6 +1,5 @@
 use versions.omg as ver;
 use scalar_captures.omg as cap;
-use payload_versions_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsPayloadVersionsTests {
     machine run()
@@ -22,165 +21,285 @@ machine assert_true(
 public machine scalar_capture_dataflow_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
     crashes? Trap {
-    // CFG: 0 (source) -> 1 (no def) -> 2 (obs); also edge 0 -> 2 directly
-    let steps: [|ver|::CaptureStepRow; 3] = [
-        |ver|::CaptureStepRow {
-            def_start: 0u64,
-            def_len: 0u64,
-            edge_start: 0u64,
-            edge_len: 2u64
+    // One branch redefines value 99. A block parameter on the other
+    // branch binds 42. The same work buffers are reused for every query.
+    let offsets: [u64; 4] = [0u64, 2u64, 3u64, 3u64];
+    let targets: [u64; 3] = [1u64, 2u64, 2u64];
+    let mask: [u64; 1] = [7u64];
+    let direct: [u64; 1] = [2u64];
+    let values: [u64; 3] = [17u64, 99u64, 42u64];
+    let writes: [|ver|::Write; 2] = [
+        |ver|::Write {
+            arrival: false,
+            index: 1u64,
+            destination: |ver|::Destination::Scalar { value: 99u64 }
         },
-        |ver|::CaptureStepRow {
-            def_start: 0u64,
-            def_len: 1u64,
-            edge_start: 2u64,
-            edge_len: 1u64
-        },
-        |ver|::CaptureStepRow {
-            def_start: 0u64,
-            def_len: 0u64,
-            edge_start: 3u64,
-            edge_len: 0u64
+        |ver|::Write {
+            arrival: true,
+            index: 1u64,
+            destination: |ver|::Destination::Scalar { value: 42u64 }
         }
     ];
-    let defs: [u64; 1] = [99u64];
-    let edges: [|ver|::CaptureEdgeRow; 3] = [
-        |ver|::CaptureEdgeRow {
-            target_step: 1u64,
-            included: true,
-            param_start: 0u64,
-            param_len: 0u64
-        },
-        |ver|::CaptureEdgeRow {
-            target_step: 2u64,
-            included: true,
-            param_start: 0u64,
-            param_len: 0u64
-        },
-        |ver|::CaptureEdgeRow {
-            target_step: 2u64,
-            included: true,
-            param_start: 0u64,
-            param_len: 0u64
-        }
-    ];
-    let params: [u64; 1] = [0u64];
-    let clean_vals: [u64; 1] = [7u64];
-    let redef_vals: [u64; 1] = [99u64];
-
-    mutable versions: [u8; 3] = [0u8, 0u8, 0u8];
-    mutable queued: [bool8; 3] = [false, false, false];
-    mutable queue: [u64; 16] = [
+    mutable nodes: [|ver|::VersionNode; 3];
+    mutable replaced: [bool8; 3];
+    let source: |ver|::VersionStart = |ver|::VersionStart::Completed { position: 0u64 };
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @values[..0u64],
         0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-
-    let ok_res: u8 = |ver|::solve_scalar_capture(
-        @steps[..],
-        @defs[..],
-        @edges[..],
-        @params[..],
-        0u64,
-        0u64,
+        source,
         2u64,
-        @clean_vals[..],
-        @mutable versions[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        32u64
-    );
-    assert_true(ok_res == |ver|::VER_OK_TRUE);
-
-    // Value 99 is redefined at step 1 on one incoming path -> join at step 2 becomes false!
-    mutable versions2: [u8; 3] = [0u8, 0u8, 0u8];
-    mutable queued2: [bool8; 3] = [false, false, false];
-    let bad_res: u8 = |ver|::solve_scalar_capture(
-        @steps[..],
-        @defs[..],
-        @edges[..],
-        @params[..],
+        |ver|::Observation::Scalars,
+        @values[..1u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::PRESERVED);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @values[..0u64],
         0u64,
-        0u64,
+        source,
         2u64,
-        @redef_vals[..],
-        @mutable versions2[..],
-        @mutable queued2[..],
-        @mutable queue[..],
-        32u64
-    );
-    assert_true(bad_res == |ver|::VER_OK_FALSE);
+        |ver|::Observation::Scalars,
+        @values[..2u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::CHANGED);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @direct[..],
+        @writes[..],
+        @values[..0u64],
+        0u64,
+        source,
+        2u64,
+        |ver|::Observation::Scalars,
+        @values[..2u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::PRESERVED);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @direct[..],
+        @writes[..],
+        @values[..0u64],
+        0u64,
+        source,
+        2u64,
+        |ver|::Observation::Scalars,
+        @values[2..],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::CHANGED);
 }
 
-public machine version_flow_modes_test()
+public machine storage_observations_distinguish_input_and_completion()
     satisfies PsiSemanticsPayloadVersionsTests::run
     crashes? Trap {
-    // Steps: 0 (modifies_home = true) -> 1 (clean) -> 2 (obs)
-    let steps: [|ver|::VersionStepRow; 3] = [
-        |ver|::VersionStepRow { modifies_home: true, edge_start: 0u64, edge_len: 1u64 },
-        |ver|::VersionStepRow { modifies_home: false, edge_start: 1u64, edge_len: 1u64 },
-        |ver|::VersionStepRow { modifies_home: false, edge_start: 2u64, edge_len: 0u64 }
-    ];
-    let edges: [|ver|::VersionEdgeRow; 2] = [
-        |ver|::VersionEdgeRow {
-            target_step: 1u64,
-            included: true,
-            replaces_on_arrival: false
-        },
-        |ver|::VersionEdgeRow {
-            target_step: 2u64,
-            included: true,
-            replaces_on_arrival: false
-        }
-    ];
-    mutable versions: [u8; 3] = [0u8, 0u8, 0u8];
-    mutable queued: [bool8; 3] = [false, false, false];
-    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-
-    // Completed(0) starts true AFTER step 0's write -> reaches obs 2 unchanged!
-    let completed_res: u8 = |ver|::version_flow_from(
-        @steps[..],
-        @edges[..],
+    let offsets: [u64; 4] = [0u64, 2u64, 3u64, 3u64];
+    let targets: [u64; 3] = [1u64, 2u64, 2u64];
+    let mask: [u64; 1] = [7u64];
+    let paths: [u64; 3] = [4u64, 8u64, 9u64];
+    let storage: |ver|::Observation = |ver|::Observation::Storage { root: 11u64 };
+    mutable writes: [|ver|::Write; 1] = [|ver|::Write { arrival: false, index: 0u64, destination: |ver|::Destination::Storage { root: 11u64, path_start: 0u64, path_count: 1u64 } }];
+    mutable nodes: [|ver|::VersionNode; 3];
+    mutable replaced: [bool8; 3];
+    let source: |ver|::VersionStart = |ver|::VersionStart::Completed { position: 0u64 };
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @paths[..],
         0u64,
-        |ver|::START_COMPLETED,
-        0u64,
+        source,
         2u64,
-        @mutable versions[..],
-        @mutable queued[..],
-        @mutable queue[..],
-        16u64
-    );
-    assert_true(completed_res == |ver|::VER_OK_TRUE);
-
-    // Before(0) sees step 0's own modification -> killed before obs 2!
-    mutable versions2: [u8; 3] = [0u8, 0u8, 0u8];
-    mutable queued2: [bool8; 3] = [false, false, false];
-    let before_res: u8 = |ver|::version_flow_from(
-        @steps[..],
-        @edges[..],
+        storage,
+        @paths[..2u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::PRESERVED);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @paths[..],
         0u64,
-        |ver|::START_BEFORE,
-        0u64,
+        |ver|::VersionStart::Before { position: 0u64 },
         2u64,
-        @mutable versions2[..],
-        @mutable queued2[..],
-        @mutable queue[..],
-        16u64
-    );
-    assert_true(before_res == |ver|::VER_OK_FALSE);
+        storage,
+        @paths[..2u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::CHANGED);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @paths[..],
+        0u64,
+        |ver|::VersionStart::Entry,
+        2u64,
+        storage,
+        @paths[1..],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::PRESERVED);
+    writes[0].index = 1u64;
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @paths[..],
+        0u64,
+        source,
+        2u64,
+        storage,
+        @paths[..2u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::CHANGED);
+    writes[0].arrival = true;
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @paths[..],
+        0u64,
+        source,
+        2u64,
+        storage,
+        @paths[..0u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::CHANGED);
+    writes[0].destination = |ver|::Destination::UnresolvedStorage;
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @paths[..],
+        0u64,
+        source,
+        2u64,
+        storage,
+        @paths[1..],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::CHANGED);
+}
+
+public machine version_flow_revisits_loop_and_refuses_invalid_coordinates()
+    satisfies PsiSemanticsPayloadVersionsTests::run
+    crashes? Trap {
+    let offsets: [u64; 5] = [0u64, 1u64, 3u64, 4u64, 4u64];
+    let targets: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
+    let mask: [u64; 1] = [15u64];
+    let storage: |ver|::Observation = |ver|::Observation::Storage { root: 9u64 };
+    mutable writes: [|ver|::Write; 1] = [|ver|::Write { arrival: false, index: 2u64, destination: |ver|::Destination::Storage { root: 9u64, path_start: 0u64, path_count: 0u64 } }];
+    mutable nodes: [|ver|::VersionNode; 4];
+    mutable replaced: [bool8; 4];
+    let entry: |ver|::VersionStart = |ver|::VersionStart::Entry;
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @mask[..0u64],
+        0u64,
+        entry,
+        3u64,
+        storage,
+        @mask[..0u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::CHANGED);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..0u64],
+        @mask[..0u64],
+        0u64,
+        entry,
+        3u64,
+        storage,
+        @mask[..0u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::PRESERVED);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..0u64],
+        @writes[..],
+        @mask[..0u64],
+        0u64,
+        entry,
+        3u64,
+        storage,
+        @mask[..0u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::INVALID_FLOW);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @mask[..0u64],
+        0u64,
+        entry,
+        3u64,
+        storage,
+        @mask[..0u64],
+        @mutable nodes[..3u64],
+        @mutable replaced[..]
+    ) == |ver|::INVALID_FLOW);
+    writes[0].index = 4u64;
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @mask[..0u64],
+        0u64,
+        entry,
+        3u64,
+        storage,
+        @mask[..0u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::INVALID_FLOW);
+    writes[0].index = 2u64;
+    writes[0].destination = |ver|::Destination::Storage { root: 9u64, path_start: 0u64, path_count: 1u64 };
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @mask[..0u64],
+        0u64,
+        entry,
+        3u64,
+        storage,
+        @mask[..0u64],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::INVALID_FLOW);
 }
 
 public machine scalar_captures_arrivals_and_transfers_test()
@@ -216,115 +335,72 @@ public machine scalar_captures_arrivals_and_transfers_test()
     assert_true(|cap|::classify_resident_value_transfer(true, false, false) == |cap|::TRANSFER_COMPLETE);
 }
 
-public machine dense_version_flow_and_entry_fast_path_test()
+public machine edge_masks_cover_every_observation_path()
     satisfies PsiSemanticsPayloadVersionsTests::run
     crashes? Trap {
-    // 1. Entry fast-path verdict (`#20047`).
-    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, false, false, false, true) == |ver|::ENTRY_FAST_PATH_PRESERVED);
-    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, false, false, false, false) == |ver|::ENTRY_FAST_PATH_ABSENT);
-    // Any unresolved write, invalidation, def/param root, overlapping derivation, or non-Entry start falls back.
-    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_BEFORE, false, false, false, false, false, true) == |ver|::ENTRY_FAST_PATH_FALLBACK);
-    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, true, false, false, false, false, true) == |ver|::ENTRY_FAST_PATH_FALLBACK);
-    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, true, false, false, true) == |ver|::ENTRY_FAST_PATH_FALLBACK);
-    assert_true(|ver|::check_entry_version_fast_path(|ver|::START_ENTRY, false, false, false, false, true, true) == |ver|::ENTRY_FAST_PATH_FALLBACK);
-
-    // 2. `version_flow_from_dense` filters edges strictly via the dense `edge_mask` bitset.
-    // Diamond: step 0 -> step 1 (e0, clean) -> step 3 (e2); step 0 -> step 2 (e1, modifies_home) -> step 3 (e3).
-    let steps: [|ver|::VersionStepRow; 4] = [
-        |ver|::VersionStepRow { modifies_home: false, edge_start: 0u64, edge_len: 2u64 },
-        |ver|::VersionStepRow { modifies_home: false, edge_start: 2u64, edge_len: 1u64 },
-        |ver|::VersionStepRow { modifies_home: true, edge_start: 3u64, edge_len: 1u64 },
-        |ver|::VersionStepRow { modifies_home: false, edge_start: 0u64, edge_len: 0u64 }
-    ];
-    let edges: [|ver|::VersionEdgeRow; 4] = [
-        |ver|::VersionEdgeRow {
-            target_step: 1u64,
-            included: false,
-            replaces_on_arrival: false
-        },
-        |ver|::VersionEdgeRow {
-            target_step: 2u64,
-            included: false,
-            replaces_on_arrival: false
-        },
-        |ver|::VersionEdgeRow {
-            target_step: 3u64,
-            included: false,
-            replaces_on_arrival: false
-        },
-        |ver|::VersionEdgeRow {
-            target_step: 3u64,
-            included: false,
-            replaces_on_arrival: false
-        }
-    ];
-
-    // Mask with only clean path {e0, e2} = 0b0101 = 5 -> preserved!
-    let clean_mask: [u64; 1] = [5u64];
-    mutable versions_ok: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    mutable queued_ok: [bool8; 4] = [false, false, false, false];
-    mutable queue: [u64; 16] = [
+    let offsets: [u64; 3] = [0u64, 65u64, 65u64];
+    mutable targets: [u64; 65];
+    targets[64] = 1u64;
+    let mask: [u64; 2] = [0u64, 1u64];
+    let writes: [|ver|::Write; 1] = [|ver|::Write { arrival: true, index: 64u64, destination: |ver|::Destination::UnresolvedStorage }];
+    let storage: |ver|::Observation = |ver|::Observation::Storage { root: 11u64 };
+    mutable nodes: [|ver|::VersionNode; 2];
+    mutable replaced: [bool8; 65];
+    let entry: |ver|::VersionStart = |ver|::VersionStart::Entry;
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..0],
+        @mask[..0],
         0u64,
+        entry,
+        1u64,
+        storage,
+        @mask[..0],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::PRESERVED);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..],
+        @mask[..0],
         0u64,
+        entry,
+        1u64,
+        storage,
+        @mask[..0],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::CHANGED);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..1],
+        @writes[..],
+        @mask[..0],
         0u64,
+        entry,
+        1u64,
+        storage,
+        @mask[..0],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::INVALID_FLOW);
+    assert_true(|ver|::version_flow(
+        @offsets[..],
+        @targets[..],
+        @mask[..],
+        @writes[..0],
+        @mask[..0],
         0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let ok_res: u8 = |ver|::version_flow_from_dense(
-        @steps[..],
-        @edges[..],
-        @clean_mask[..],
-        0u64,
-        |ver|::START_ENTRY,
-        0u64,
-        3u64,
-        @mutable versions_ok[..],
-        @mutable queued_ok[..],
-        @mutable queue[..],
-        16u64
-    );
-    assert_true(ok_res == |ver|::VER_OK_TRUE);
-
-    // Mask including dirty branch {e0, e1, e2, e3} = 0b1111 = 15 -> modified along e1->e3 -> VER_OK_FALSE!
-    let dirty_mask: [u64; 1] = [15u64];
-    mutable versions_bad: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    mutable queued_bad: [bool8; 4] = [false, false, false, false];
-    let bad_res: u8 = |ver|::version_flow_from_dense(
-        @steps[..],
-        @edges[..],
-        @dirty_mask[..],
-        0u64,
-        |ver|::START_ENTRY,
-        0u64,
-        3u64,
-        @mutable versions_bad[..],
-        @mutable queued_bad[..],
-        @mutable queue[..],
-        16u64
-    );
-    assert_true(bad_res == |ver|::VER_OK_FALSE);
-}
-
-public machine test_wired_all_payload_versions_entrypoints()
-    satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap {
-    assert_true(|entrypoints|::payload_versions_classify_resident_value_transfer(false, false, false) == |cap|::TRANSFER_NONE);
-    assert_true(|entrypoints|::payload_versions_classify_resident_value_transfer(true, false, false) == |cap|::TRANSFER_COMPLETE);
-    assert_true(|entrypoints|::payload_versions_classify_resident_value_transfer(true, false, true) == |cap|::TRANSFER_UNRESOLVED_ADDR);
-
-    let mask: [u64; 1] = [5u64];
-    assert_true(|entrypoints|::payload_versions_edge_mask_contains(@mask[..], 0u64));
-    assert_true(!|entrypoints|::payload_versions_edge_mask_contains(@mask[..], 1u64));
-    assert_true(|entrypoints|::payload_versions_edge_mask_contains(@mask[..], 2u64));
+        |ver|::VersionStart::Completed { position: 1u64 },
+        1u64,
+        storage,
+        @mask[..0],
+        @mutable nodes[..],
+        @mutable replaced[..]
+    ) == |ver|::INVALID_FLOW);
 }
