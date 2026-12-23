@@ -16,12 +16,15 @@ use {source_rewrite}/rules.omg as rw_rules;
 use {source_rewrite}/tokens.omg as rw_tokens;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 
+public const MAX_REWRITE_CANDIDATES: u64 = 64u64;
+
 public data Workspace {
-    tokens: |rw_tokens|::CodeTokenTable;
+    tokens: [|rw_tokens|::CodeToken; 256];
+    line_starts: [u64; 256];
     effect_nodes: [|rw_analysis|::MachineEffectNode; |lowered_ir|::MAX_LOWERED_MACHINES];
     call_edges: [|rw_analysis|::CallEdge; 2048];
     // One extra candidate distinguishes exact capacity from a truncated plan.
-    candidates: [|rw_plan|::RewriteCandidateRow; |rw_plan|::MAX_PLANNED_EDITS + 1u64];
+    candidates: [|rw_plan|::RewriteCandidateRow; MAX_REWRITE_CANDIDATES + 1u64];
 }
 
 public data Outcome [copy] {
@@ -46,10 +49,9 @@ public machine plan(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     workspace: @mutable Workspace,
-    edits: @mutable |rw_plan|::PlannedEditTable,
+    edits: @mutable [|rw_plan|::PlannedEditRow],
     replacement: @mutable [u8]
 ) -> Outcome {
-    edits.edit_count = 0;
     let machine_count: u64 = program.machine_count as u64;
     transition {
         machine_count > program.machines.length || machine_count > workspace.effect_nodes.length -> Outcome::Refused { reason: Refusal::MachineCapacity },
@@ -57,9 +59,9 @@ public machine plan(
             match |src|::validate_source_encoding(source) {
                 |src|::SourceEncoding::Invalid { diagnostic as _ } -> Outcome::Refused { reason: Refusal::Encoding },
                 |src|::SourceEncoding::Valid -> {
-                    let scanned: bool8 = |rw_tokens|::scan_code_tokens(source, @mutable workspace.tokens);
-                    let token_count: u64 = workspace.tokens.token_count;
-                    transition !scanned || token_count > workspace.tokens.tokens.length {
+                    let scanned: |rw_tokens|::CodeTokenScanResult = |rw_tokens|::scan_code_tokens_slice(source, @mutable workspace.tokens[..]);
+                    let token_count: u64 = scanned.token_count;
+                    transition scanned.overflowed || token_count > workspace.tokens.length {
                         true -> Outcome::Refused { reason: Refusal::TokenCapacity },
                         false -> {
                             let edge_count: u64 = build_effect_nodes(
@@ -70,7 +72,7 @@ public machine plan(
                                 @mutable workspace.call_edges[..],
                                 0
                             );
-                            let tokens: @[|rw_tokens|::CodeToken] = @workspace.tokens.tokens[..token_count];
+                            let tokens: @[|rw_tokens|::CodeToken] = @workspace.tokens[..token_count];
                             mutable table: |headers|::Table;
                             |headers|::index(
                                 source,
@@ -89,7 +91,7 @@ public machine plan(
                                 true -> |call_markers|::collect(roots, resolved, @table, nodes, @mutable workspace.candidates[..], clause_count),
                                 false -> clause_count
                             };
-                            plan_candidates(source, tokens, @workspace.candidates[..candidate_count], edits, replacement)
+                            plan_candidates(source, tokens, @workspace.candidates[..candidate_count], @mutable workspace.line_starts[..], edits, replacement)
                         }
                     }
                 }
@@ -101,24 +103,26 @@ machine plan_candidates(
     source: @[u8],
     tokens: @[|rw_tokens|::CodeToken],
     candidates: @[|rw_plan|::RewriteCandidateRow],
-    edits: @mutable |rw_plan|::PlannedEditTable,
+    line_starts: @mutable [u64],
+    edits: @mutable [|rw_plan|::PlannedEditRow],
     replacement: @mutable [u8]
 ) -> Outcome {
     transition {
         candidates.length == 0 -> Outcome::Unchanged,
-        candidates.length > edits.edits.length -> Outcome::Refused { reason: Refusal::CandidateCapacity },
+        candidates.length > edits.length -> Outcome::Refused { reason: Refusal::CandidateCapacity },
         _ -> {
-            let status: u8 = |rw_plan|::plan_file_edits(source, tokens, candidates, edits);
+            let planned: |rw_plan|::PlannedEditsSliceResult = |rw_plan|::plan_file_edits_slices(source, tokens, candidates, line_starts, edits);
             transition {
-                status != |rw_plan|::PLAN_OK -> Outcome::Refused { reason: Refusal::Planning },
-                edits.edit_count == 0 -> Outcome::Unchanged,
+                planned.status != |rw_plan|::PLAN_OK -> Outcome::Refused { reason: Refusal::Planning },
+                planned.edit_count == 0 -> Outcome::Unchanged,
+                planned.edit_count > edits.length -> Outcome::Refused { reason: Refusal::Planning },
                 _ -> {
-                    let applied: |rw_plan|::ApplyEditsResult = |rw_plan|::apply_deletion_edits(source, edits, replacement);
+                    let applied: |rw_plan|::ApplyEditsResult = |rw_plan|::apply_deletion_edits_slice(source, @edits[..planned.edit_count], replacement);
                     match {
                         applied.status != |rw_plan|::PLAN_OK -> Outcome::Refused { reason: Refusal::Application },
                         applied.written_length == source.length -> Outcome::Unchanged,
                         _ -> Outcome::Changed {
-                                edit_count: edits.edit_count,
+                                edit_count: planned.edit_count,
                                 written_length: applied.written_length
                             }
                     }
@@ -467,14 +471,11 @@ public machine plan_checked(
     rule_mask: u8,
     checked: @|frontend|::Stage06Workspace,
     workspace: @mutable Workspace,
-    edits: @mutable |rw_plan|::PlannedEditTable,
+    edits: @mutable [|rw_plan|::PlannedEditRow],
     replacement: @mutable [u8]
 ) -> Outcome {
     transition |frontend|::admitted(checked) {
-        false -> {
-            edits.edit_count = 0;
-            Outcome::Refused { reason: Refusal::Planning }
-        },
+        false -> Outcome::Refused { reason: Refusal::Planning },
         true -> plan(source, rule_mask, @checked.parsed.roots, @checked.resolved, @checked.lowered, workspace, edits, replacement)
     }
 }

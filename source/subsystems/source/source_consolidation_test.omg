@@ -16,7 +16,7 @@ public data SourceConsolidationWorkspace {
     format_workspace: |fmt|::FormatWorkspace;
     text_pool: [u8; 128];
     out_buf: [u8; 256];
-    rewrite_tokens: |rw_tokens|::CodeTokenTable;
+    rewrite_tokens: [|rw_tokens|::CodeToken; 256];
 }
 
 public trait SourceConsolidationTests {
@@ -148,8 +148,8 @@ public machine test_rewrite_and_analysis_model_consolidation(
     require_true(!|rw_rules|::write_rewrite_rule_name(|rw_rules|::RULE_REDUNDANT_INVOKES, @mutable workspace.out_buf[0..16], 0u64).ok);
 
     let tok_src: [u8; 30] = "machine m() terminates? { 1 }\n";
-    require_true(|rw_tokens|::scan_code_tokens(@tok_src[..], @mutable workspace.rewrite_tokens));
-    require_true(workspace.rewrite_tokens.token_count >= 5u64);
+    let tok_res: |rw_tokens|::CodeTokenScanResult = |rw_tokens|::scan_code_tokens_slice(@tok_src[..], @mutable workspace.rewrite_tokens[..]);
+    require_true(!tok_res.overflowed && tok_res.token_count >= 5u64);
     require_true(|rw_txn|::verify_no_concurrent_edit("same", "same"));
     require_true(!|rw_txn|::verify_no_concurrent_edit("same", "diff"));
 

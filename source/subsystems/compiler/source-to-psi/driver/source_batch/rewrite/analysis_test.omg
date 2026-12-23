@@ -17,7 +17,7 @@ public data TestWorkspace {
     resolved: |symbols|::ResolvedSyntaxSideTable;
     program: |lowered|::LoweredProgram;
     scratch: |analysis|::Workspace;
-    planned: |edits|::PlannedEditTable;
+    planned: [|edits|::PlannedEditRow; 64];
     replacement: [u8; 128];
 }
 
@@ -92,7 +92,7 @@ machine plan_helper(
         @workspace.resolved,
         @workspace.program,
         @mutable workspace.scratch,
-        @mutable workspace.planned,
+        @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     )
 }
@@ -144,7 +144,6 @@ public machine test_protected_declarations(
         crashes? Trap {
         set_helper_declaration(workspace, declaration);
         require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
-        require_true(workspace.planned.edit_count == 0);
     }
 }
 
@@ -185,12 +184,15 @@ public machine test_same_spelling_on_an_imported_page(
     workspace.program.block_count = 2;
     workspace.program.blocks[1].terminator_kind = |lowered|::TERM_RETURN;
     workspace.program.progress[1].may_diverge = true;
-    require_true(plan_helper(workspace) in |analysis|::Outcome::Changed);
-    require_true(workspace.planned.edit_count == 1);
+    match plan_helper(workspace) {
+        |analysis|::Outcome::Changed { edit_count,.. } -> require_true(edit_count == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
     // A second body claiming the writable declaration must prevent the edit.
     workspace.resolved.machine_name_spans[1].source_id = 0;
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
-    require_true(workspace.planned.edit_count == 0);
 }
 
 public machine test_ambiguous_declaration_across_machine_pages(
@@ -204,7 +206,6 @@ public machine test_ambiguous_declaration_across_machine_pages(
     workspace.program.machines[512].sym_id = 1;
     workspace.program.machines[512].block_count = 1;
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
-    require_true(workspace.planned.edit_count == 0);
 }
 
 machine prepare_call(
@@ -285,7 +286,7 @@ machine plan_header(
         @workspace.resolved,
         @workspace.program,
         @mutable workspace.scratch,
-        @mutable workspace.planned,
+        @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     )
 }
@@ -316,7 +317,7 @@ machine plan_marker(
         @workspace.resolved,
         @workspace.program,
         @mutable workspace.scratch,
-        @mutable workspace.planned,
+        @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     )
 }
@@ -370,7 +371,7 @@ public machine test_free_call_uses_resolved_callee(
         @workspace.resolved,
         @workspace.program,
         @mutable workspace.scratch,
-        @mutable workspace.planned,
+        @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     );
     require_replacement(workspace, outcome, 1, "machine helper() {}\nmachine main() blocks? { helper(); }\n")
@@ -427,7 +428,6 @@ public machine test_call_markers_require_a_resolved_ordinary_call(
     require_true(plan_marker(workspace, generic, markers, 1) in |analysis|::Outcome::Unchanged);
     workspace.program.blocks[0].terminator_kind = |lowered|::TERM_NONE;
     require_true(plan_marker(workspace, program_text, markers, 1) in |analysis|::Outcome::Unchanged);
-    require_true(workspace.planned.edit_count == 0);
 }
 
 public machine test_invokes_uses_callee_entries_and_callback_bindings(
@@ -578,7 +578,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     prepare_helper(workspace);
     mutable header: [u8; 640];
     let start: u64 = |text|::append_bytes(@mutable header[..], 0, "machine helper() ");
-    let count: u64 = |edits|::MAX_PLANNED_EDITS + 1;
+    let count: u64 = |analysis|::MAX_REWRITE_CANDIDATES + 1;
     // The shared page already contains the original helper's terminates clause.
     let first: u32 = workspace.parsed.roots.clauses.used;
     let end: u64 = repeat_clause(@mutable header[..], @mutable workspace.parsed.roots.clauses, start, count);
@@ -596,10 +596,9 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
         @workspace.resolved,
         @workspace.program,
         @mutable workspace.scratch,
-        @mutable workspace.planned,
+        @mutable workspace.planned[..],
         @mutable workspace.replacement[..]
     );
-    require_true(workspace.planned.edit_count == 0);
     transition outcome {
         |analysis|::Outcome::Refused { reason } -> require_true(reason in |analysis|::Refusal::CandidateCapacity),
         _ -> {

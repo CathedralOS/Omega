@@ -24,7 +24,7 @@ public machine plan(
     rule_mask: u8,
     checked: @|frontend|::Stage06Workspace,
     workspace: @mutable Workspace,
-    output: @mutable |edits|::PlannedEditTable,
+    output: @mutable [|edits|::PlannedEditRow],
     replacement: @mutable [u8]
 ) -> Outcome {
     transition |driver|::plan_checked(source, rule_mask, checked, workspace, output, replacement) {

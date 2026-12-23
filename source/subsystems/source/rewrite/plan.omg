@@ -2,17 +2,14 @@
 Source/rewrite/plan.omg:
 1:1 Omega port of the token-exact, comment-preserving source span planner and
 single-pass O(N) edit applier from `source-rust/subsystems/source/rewrite/plan.rs`.
-Uses `source/lexer.omg` code tokens, O(log T) binary search for token anchors,
-precomputed `LineStartTable` with O(log L) line/column lookup, and proved
-termination throughout (zero `terminates?`).
+Uses `source/rewrite/tokens.omg` code tokens, O(log T) binary search for token
+anchors, caller-owned line-start slices with O(log L) line/column lookup, and
+proved termination throughout (zero `terminates?`).
 */
 
 use {omega_source_text}/source_text.omg as st;
 use {wire}/codec_bytes.omg as cb;
 use tokens.omg as lex;
-
-public const MAX_PLANNED_EDITS: u64 = 64u64;
-public const MAX_LINE_STARTS: u64 = 256u64;
 
 public const TARGET_CALL_MARKER: u8 = 0u8;
 public const TARGET_MACHINE_TERMINATES: u8 = 1u8;
@@ -73,16 +70,6 @@ public data LineStartsResult [copy] {
 public data PlannedEditsSliceResult [copy] {
     status: u8;
     edit_count: u64;
-}
-
-public data PlannedEditTable [copy] {
-    edits: [PlannedEditRow; 64];
-    edit_count: u64;
-}
-
-public data LineStartTable [copy] {
-    starts: [u64; 256];
-    line_count: u64;
 }
 
 public data LineColumn [copy] {
@@ -357,16 +344,6 @@ public machine compute_line_starts_slice(
     }
 }
 
-/// Precompute byte start offsets of every line in `source` in one linear pass.
-public machine compute_line_starts(
-    source: @[u8],
-    table: @mutable LineStartTable
-)
-    reaches none {
-    let result: LineStartsResult = compute_line_starts_slice(source, @mutable table.starts[..]);
-    table.line_count = result.line_count;
-}
-
 /// O(log L) line/column lookup over an arbitrary precomputed `starts[0..line_count]` slice.
 public machine line_col_from_starts_slice(
     starts: @[u64],
@@ -442,16 +419,6 @@ public machine line_col_from_starts_slice(
             }
         }
     }
-}
-
-/// O(log L) line/column lookup from precomputed `LineStartTable`.
-public machine line_col_from_starts(
-    table: @LineStartTable,
-    source_length: u64,
-    byte_offset: u64
-) -> LineColumn
-    reaches none {
-    line_col_from_starts_slice(@table.starts[..], table.line_count, source_length, byte_offset)
 }
 
 /// O(log T) lower-bound binary search for the first token with `token.start >= target_start`.
@@ -1749,23 +1716,8 @@ public machine plan_file_edits_slices(
     }
 }
 
-/// 1:1 port of `plan_file_edits`: resolves all candidates against `tokens`,
-/// sorts and deduplicates identical byte spans, and rejects partial overlaps.
-public machine plan_file_edits(
-    source: @[u8],
-    tokens: @[|lex|::CodeToken],
-    candidates: @[RewriteCandidateRow],
-    output_table: @mutable PlannedEditTable
-) -> u8
-    reaches none {
-    mutable line_starts: [u64; 256];
-    let outcome: PlannedEditsSliceResult = plan_file_edits_slices(source, tokens, candidates, @mutable line_starts[..], @mutable output_table.edits[..]);
-    output_table.edit_count = outcome.edit_count;
-    outcome.status
-}
-
 /// Single-pass O(N) forward `apply_edits` over an arbitrary caller-owned
-/// sorted `edits` slice (removes `MAX_PLANNED_EDITS = 64`).
+/// sorted `edits` slice.
 /// Validates all edit spans and exact output capacity before mutating
 /// `output_buffer` so failed applications leave `output_buffer` untouched.
 public machine apply_deletion_edits_slice(
@@ -1894,18 +1846,5 @@ public machine apply_deletion_edits_slice(
             },
             _ -> copy_range(source, output_buffer, source_cursor, source.length, output_cursor)
         }
-    }
-}
-
-/// 1:1 port of single-pass O(N) forward `apply_edits` (for deletion edits).
-public machine apply_deletion_edits(
-    source: @[u8],
-    table: @PlannedEditTable,
-    output_buffer: @mutable [u8]
-) -> ApplyEditsResult
-    reaches none {
-    transition table.edit_count > MAX_PLANNED_EDITS {
-        true -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
-        _ -> apply_deletion_edits_slice(source, @table.edits[0u64..table.edit_count], output_buffer)
     }
 }

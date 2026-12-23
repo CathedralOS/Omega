@@ -48,7 +48,7 @@ data RewriteWorkspace {
     runtime: |activation|::InterpreterWorkspace;
     artifact_bytes: [u8; 8388608];
     analysis: |analysis|::Workspace;
-    edit_table: |rw_plan|::PlannedEditTable;
+    edits: [|rw_plan|::PlannedEditRow; 64];
     original_bytes: [u8; 8388608];
     updated_bytes: [u8; 4194304];
 }
@@ -149,7 +149,7 @@ machine plan_rewrite(
     request: |args|::RewriteRequest,
     checked: @|frontend|::Stage06Workspace,
     scratch: @mutable |analysis|::Workspace,
-    edits: @mutable |rw_plan|::PlannedEditTable,
+    edits: @mutable [|rw_plan|::PlannedEditRow],
     updated: @mutable [u8]
 ) -> RewritePlan
     reaches |process|::StandardError {
@@ -227,14 +227,14 @@ machine rewrite_standalone(
         request,
         frontend_workspace,
         @mutable ws.analysis,
-        @mutable ws.edit_table,
+        @mutable ws.edits[..],
         @mutable ws.updated_bytes[..]
     );
     transition plan {
         RewritePlan::Finished { exit_code } -> exit_code,
         RewritePlan::Changed { edit_count, written_length } -> {
             transition {
-                edit_count > ws.edit_table.edits.length || written_length > ws.updated_bytes.length ->
+                edit_count > ws.edits.length || written_length > ws.updated_bytes.length ->
                     report_analysis_failure(display_path, |analysis|::Refusal::Application),
                 _ -> {
                     let replacement: @[u8] = @ws.updated_bytes[..written_length];
@@ -261,8 +261,7 @@ machine rewrite_standalone(
                                     report_check_refusal(recheck, display_path, frontend_workspace, request.verbose);
                                     recheck_failed()
                                 },
-                                false ->
-                                    blocks? finish(display_path, prefix.length, prefix.length, source, request, @ws.edit_table.edits[..edit_count], replacement)
+                                false -> blocks? finish(display_path, prefix.length, prefix.length, source, request, @ws.edits[..edit_count], replacement)
                             }
                         }
                     }
@@ -713,7 +712,7 @@ machine stage_product(
                                 request,
                                 @ws.bound.checked,
                                 @mutable ws.analysis,
-                                @mutable ws.edit_table,
+                                @mutable ws.edits[..],
                                 @mutable ws.updated_bytes[..]
                             );
                             transition plan {
@@ -841,7 +840,7 @@ machine build_and_rewrite_inner(
                             );
                             transition {
                                 !ready || ws.bound.primary != primary -> recheck_failed(),
-                                end > path.length || original_length > ws.original_bytes.length || written_length > ws.updated_bytes.length || edit_count > ws.edit_table.edits.length ->
+                                end > path.length || original_length > ws.original_bytes.length || written_length > ws.updated_bytes.length || edit_count > ws.edits.length ->
                                     report_analysis_failure(display_path, |analysis|::Refusal::Application),
                                 _ ->
                                     blocks? finish(
@@ -850,7 +849,7 @@ machine build_and_rewrite_inner(
                                         name_start,
                                         @ws.original_bytes[..original_length],
                                         request,
-                                        @ws.edit_table.edits[..edit_count],
+                                        @ws.edits[..edit_count],
                                         @ws.updated_bytes[..written_length]
                                     )
                             }
