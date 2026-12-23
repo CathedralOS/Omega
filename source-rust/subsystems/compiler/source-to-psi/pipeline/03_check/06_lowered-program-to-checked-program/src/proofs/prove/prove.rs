@@ -2567,6 +2567,9 @@ impl<'a> Prover<'a> {
             self.case_combinations_exhausted = false;
         }
         if !self.case_split {
+            if self.refuting {
+                return direct;
+            }
             if let Some(proof) = self.unreachable_with_scope(goal, true) {
                 return Ok(proof);
             }
