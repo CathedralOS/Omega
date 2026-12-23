@@ -7,8 +7,6 @@ and a hoisted flat sorted key array instead of BTreeSets), ABI 4/5/6 realization
 contracts, and orphan pending-layout declarations.
 */
 
-public const TL_MAX_ITEMS: u64 = 32u64;
-
 public const TL_OK: u8 = 0u8;
 public const TL_ERR_APP_ORDER: u8 = 1u8;
 public const TL_ERR_APP_IDENTITY: u8 = 2u8;
@@ -135,43 +133,6 @@ public data TlApplicationSpec [copy] {
     inputs_len: u32;
     realizations_start: u32;
     realizations_len: u32;
-}
-
-public data TargetLayoutsModel {
-    identities_valid: [bool8; 32];
-    identities_len: u64;
-    types: [TlTypeDecl; 32];
-    types_len: u64;
-    fields: [TlFieldDecl; 32];
-    fields_len: u64;
-    cases: [TlCaseDecl; 32];
-    cases_len: u64;
-    apps: [TlApplicationSpec; 16];
-    apps_len: u64;
-    target_inputs: [TlTargetInput; 32];
-    target_inputs_len: u64;
-    realizations: [TlRealizationSpec; 32];
-    realizations_len: u64;
-    schema_fields: [TlSchemaFieldInput; 32];
-    schema_fields_len: u64;
-    retired: [u64; 32];
-    retired_len: u64;
-    stored_fields: [u32; 32];
-    stored_fields_len: u64;
-    tagged_cases: [TlTaggedCaseInput; 32];
-    tagged_cases_len: u64;
-    overlay_fields: [u32; 32];
-    overlay_fields_len: u64;
-}
-
-public data TargetLayoutsScratch {
-    records: [u32; 32];
-    records_len: u64;
-    keys: [u64; 32];
-    keys_len: u64;
-    live_rep: [u64; 32];
-    live_sem: [u64; 32];
-    live_len: u64;
 }
 
 data TlCollectLiveResult [copy] {
@@ -1582,42 +1543,5 @@ public machine tl_validate_module_slice(
     transition st != TL_OK {
         true -> st,
         _ -> tl_check_orphans_slice(types, apps, 0u64)
-    }
-}
-
-public machine tl_validate_module(
-    m: @TargetLayoutsModel,
-    scratch: @mutable TargetLayoutsScratch
-) -> u8
-    reaches none {
-    transition m.identities_len > TL_MAX_ITEMS || m.types_len > TL_MAX_ITEMS || m.fields_len > TL_MAX_ITEMS || m.cases_len > TL_MAX_ITEMS || m.apps_len > 16u64
-            || m.target_inputs_len > TL_MAX_ITEMS || m.realizations_len > TL_MAX_ITEMS || m.schema_fields_len > TL_MAX_ITEMS || m.retired_len > TL_MAX_ITEMS
-            || m.stored_fields_len > TL_MAX_ITEMS || m.tagged_cases_len > TL_MAX_ITEMS || m.overlay_fields_len > TL_MAX_ITEMS {
-        true -> TL_ERR_SPAN,
-        _ -> {
-            scratch.records_len = 0u64;
-            scratch.keys_len = 0u64;
-            scratch.live_len = 0u64;
-            mutable captured: [bool8; 32] = zero_value::<[bool8; 32]>();
-            tl_validate_module_slice(
-                @m.identities_valid[..m.identities_len],
-                @m.types[..m.types_len],
-                @m.fields[..m.fields_len],
-                @m.cases[..m.cases_len],
-                @m.apps[..m.apps_len],
-                @m.target_inputs[..m.target_inputs_len],
-                @m.realizations[..m.realizations_len],
-                @m.schema_fields[..m.schema_fields_len],
-                @m.retired[..m.retired_len],
-                @m.stored_fields[..m.stored_fields_len],
-                @m.tagged_cases[..m.tagged_cases_len],
-                @m.overlay_fields[..m.overlay_fields_len],
-                @mutable scratch.records[..],
-                @mutable scratch.keys[..],
-                @mutable scratch.live_rep[..],
-                @mutable scratch.live_sem[..],
-                @mutable captured[..]
-            )
-        }
     }
 }

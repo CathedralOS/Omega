@@ -2,9 +2,36 @@
 
 use codecs/layout/target_layouts.omg as tl;
 
-public data TargetLayoutsTestBufs {
-    model: |tl|::TargetLayoutsModel;
-    scratch: |tl|::TargetLayoutsScratch;
+data TargetLayoutsFixture {
+    identities_valid: [bool8; 8];
+    identities_len: u64;
+    types: [|tl|::TlTypeDecl; 8];
+    types_len: u64;
+    fields: [|tl|::TlFieldDecl; 8];
+    fields_len: u64;
+    cases: [|tl|::TlCaseDecl; 8];
+    cases_len: u64;
+    apps: [|tl|::TlApplicationSpec; 4];
+    apps_len: u64;
+    target_inputs: [|tl|::TlTargetInput; 8];
+    target_inputs_len: u64;
+    realizations: [|tl|::TlRealizationSpec; 8];
+    realizations_len: u64;
+    schema_fields: [|tl|::TlSchemaFieldInput; 8];
+    schema_fields_len: u64;
+    retired: [u64; 8];
+    retired_len: u64;
+    stored_fields: [u32; 8];
+    stored_fields_len: u64;
+    tagged_cases: [|tl|::TlTaggedCaseInput; 8];
+    tagged_cases_len: u64;
+    overlay_fields: [u32; 8];
+    overlay_fields_len: u64;
+    records: [u32; 8];
+    keys: [u64; 8];
+    live_rep: [u64; 8];
+    live_sem: [u64; 8];
+    captured: [bool8; 8];
 }
 
 public trait TargetLayoutsTests {
@@ -25,8 +52,39 @@ machine assert_ok(
     };
 }
 
+machine validate_fixture(
+    m: @mutable TargetLayoutsFixture
+) -> u8
+    reaches none {
+    transition m.identities_len > 8u64 || m.types_len > 8u64 || m.fields_len > 8u64 || m.cases_len > 8u64 || m.apps_len > 4u64 || m.target_inputs_len > 8u64
+            || m.realizations_len > 8u64 || m.schema_fields_len > 8u64 || m.retired_len > 8u64 || m.stored_fields_len > 8u64 || m.tagged_cases_len > 8u64
+            || m.overlay_fields_len > 8u64 {
+        true -> |tl|::TL_ERR_SPAN,
+        _ ->
+            |tl|::tl_validate_module_slice(
+                @m.identities_valid[..m.identities_len],
+                @m.types[..m.types_len],
+                @m.fields[..m.fields_len],
+                @m.cases[..m.cases_len],
+                @m.apps[..m.apps_len],
+                @m.target_inputs[..m.target_inputs_len],
+                @m.realizations[..m.realizations_len],
+                @m.schema_fields[..m.schema_fields_len],
+                @m.retired[..m.retired_len],
+                @m.stored_fields[..m.stored_fields_len],
+                @m.tagged_cases[..m.tagged_cases_len],
+                @m.overlay_fields[..m.overlay_fields_len],
+                @mutable m.records[..],
+                @mutable m.keys[..],
+                @mutable m.live_rep[..],
+                @mutable m.live_sem[..],
+                @mutable m.captured[..]
+            )
+    }
+}
+
 machine setup_valid_record_and_overlay(
-    m: @mutable |tl|::TargetLayoutsModel
+    m: @mutable TargetLayoutsFixture
 )
     reaches none {
     m.identities_valid[0] = true;
@@ -214,51 +272,50 @@ machine setup_valid_record_and_overlay(
 public machine test_target_layouts_record_and_overlay_contracts()
     satisfies TargetLayoutsTests::run
     crashes? Trap {
-    mutable storage: TargetLayoutsTestBufs;
-    let bufs: @mutable TargetLayoutsTestBufs = @mutable storage;
-    setup_valid_record_and_overlay(@mutable bufs.model);
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_OK);
+    mutable model: TargetLayoutsFixture = zero_value::<TargetLayoutsFixture>();
+    setup_valid_record_and_overlay(@mutable model);
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
 
     // Negative 1: retired identity collides with active field identity 10.
-    bufs.model.retired[0] = 10u64;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_ERR_RETIRED_CONFLICT);
-    bufs.model.retired[0] = 30u64;
+    model.retired[0] = 10u64;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_RETIRED_CONFLICT);
+    model.retired[0] = 30u64;
 
     // Negative 2: captured_mask rejects duplicate record_field (10 repeated twice).
-    bufs.model.schema_fields[1].record_field = 10u32;
-    bufs.model.schema_fields[1].schema_field = 20u32;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
-    bufs.model.schema_fields[1].record_field = 12u32;
-    bufs.model.schema_fields[1].schema_field = 22u32;
+    model.schema_fields[1].record_field = 10u32;
+    model.schema_fields[1].schema_field = 20u32;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
+    model.schema_fields[1].record_field = 12u32;
+    model.schema_fields[1].schema_field = 22u32;
 
     // Negative 3: duplicate field key 500 refused.
-    bufs.model.schema_fields[1].key = 500u64;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
-    bufs.model.schema_fields[1].key = 501u64;
+    model.schema_fields[1].key = 500u64;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
+    model.schema_fields[1].key = 501u64;
 
     // Negative 4: non-power-of-two pointer alignment refused.
-    bufs.model.target_inputs[0].pointer_alignment = 3u64;
-    bufs.model.target_inputs[0].pointer_size = 6u64;
-    bufs.model.realizations[0].pointer_alignment = 3u64;
-    bufs.model.realizations[0].pointer_size = 6u64;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_ERR_REALIZATION_SHAPE);
-    bufs.model.target_inputs[0].pointer_alignment = 8u64;
-    bufs.model.target_inputs[0].pointer_size = 8u64;
-    bufs.model.realizations[0].pointer_alignment = 8u64;
-    bufs.model.realizations[0].pointer_size = 8u64;
+    model.target_inputs[0].pointer_alignment = 3u64;
+    model.target_inputs[0].pointer_size = 6u64;
+    model.realizations[0].pointer_alignment = 3u64;
+    model.realizations[0].pointer_size = 6u64;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_REALIZATION_SHAPE);
+    model.target_inputs[0].pointer_alignment = 8u64;
+    model.target_inputs[0].pointer_size = 8u64;
+    model.realizations[0].pointer_alignment = 8u64;
+    model.realizations[0].pointer_size = 8u64;
 
     // Positive 2: ABI 6 overlay with valid live members passes.
-    bufs.model.realizations[0].abi_version = 6u32;
-    bufs.model.realizations[0].overlay_len = 2u32;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_OK);
+    model.realizations[0].abi_version = 6u32;
+    model.realizations[0].overlay_len = 2u32;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
 
     // Negative 5: ABI 6 overlay naming non-live field 11 refused.
-    bufs.model.overlay_fields[1] = 11u32;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_ERR_OVERLAY_MEMBERS);
-    bufs.model.overlay_fields[1] = 12u32;
+    model.overlay_fields[1] = 11u32;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_OVERLAY_MEMBERS);
+    model.overlay_fields[1] = 12u32;
 
     // Negative 6: orphan TargetRecord without a matching layout application refused.
-    bufs.model.types[2] = |tl|::TlTypeDecl {
+    model.types[2] = |tl|::TlTypeDecl {
         type_id: 99u32,
         shape_kind: |tl|::TL_SHAPE_TARGET_RECORD,
         target_app_id: 99u32,
@@ -269,46 +326,45 @@ public machine test_target_layouts_record_and_overlay_contracts()
         cases_start: 0u32,
         cases_len: 0u32
     };
-    bufs.model.types_len = 3u64;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_ERR_ORPHAN_PENDING);
-    bufs.model.types_len = 2u64;
+    model.types_len = 3u64;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_ORPHAN_PENDING);
+    model.types_len = 2u64;
 
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_OK);
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
 }
 
 public machine test_target_layouts_tagged_sum_contracts()
     satisfies TargetLayoutsTests::run
     crashes? Trap {
-    mutable storage: TargetLayoutsTestBufs;
-    let bufs: @mutable TargetLayoutsTestBufs = @mutable storage;
-    setup_valid_record_and_overlay(@mutable bufs.model);
+    mutable model: TargetLayoutsFixture = zero_value::<TargetLayoutsFixture>();
+    setup_valid_record_and_overlay(@mutable model);
 
     // Convert record 1 / schema 2 into TargetSum / Sum with 1 payload case (case 7 / schema case 8).
-    bufs.model.types[0].shape_kind = |tl|::TL_SHAPE_TARGET_SUM;
-    bufs.model.types[0].fields_len = 0u32;
-    bufs.model.types[0].cases_start = 0u32;
-    bufs.model.types[0].cases_len = 1u32;
+    model.types[0].shape_kind = |tl|::TL_SHAPE_TARGET_SUM;
+    model.types[0].fields_len = 0u32;
+    model.types[0].cases_start = 0u32;
+    model.types[0].cases_len = 1u32;
 
-    bufs.model.types[1].shape_kind = |tl|::TL_SHAPE_SUM;
-    bufs.model.types[1].fields_len = 0u32;
-    bufs.model.types[1].cases_start = 1u32;
-    bufs.model.types[1].cases_len = 1u32;
+    model.types[1].shape_kind = |tl|::TL_SHAPE_SUM;
+    model.types[1].fields_len = 0u32;
+    model.types[1].cases_start = 1u32;
+    model.types[1].cases_len = 1u32;
 
-    bufs.model.cases[0] = |tl|::TlCaseDecl {
+    model.cases[0] = |tl|::TlCaseDecl {
         case_id: 7u32,
         declaration_identity: 10u32,
         fields_start: 0u32,
         fields_len: 3u32
     };
-    bufs.model.cases[1] = |tl|::TlCaseDecl {
+    model.cases[1] = |tl|::TlCaseDecl {
         case_id: 8u32,
         declaration_identity: 10u32,
         fields_start: 3u32,
         fields_len: 3u32
     };
-    bufs.model.cases_len = 2u64;
+    model.cases_len = 2u64;
 
-    bufs.model.tagged_cases[0] = |tl|::TlTaggedCaseInput {
+    model.tagged_cases[0] = |tl|::TlTaggedCaseInput {
         ordinal: 0u32,
         key: 900u64,
         has_identity: true,
@@ -320,42 +376,39 @@ public machine test_target_layouts_tagged_sum_contracts()
         retired_start: 0u32,
         retired_len: 1u32
     };
-    bufs.model.tagged_cases_len = 1u64;
+    model.tagged_cases_len = 1u64;
 
-    bufs.model.realizations[0].abi_version = 5u32;
-    bufs.model.realizations[0].has_tagged = true;
-    bufs.model.realizations[0].schema_fields_len = 0u32;
-    bufs.model.realizations[0].stored_fields_len = 0u32;
-    bufs.model.realizations[0].tagged_cases_start = 0u32;
-    bufs.model.realizations[0].tagged_cases_len = 1u32;
+    model.realizations[0].abi_version = 5u32;
+    model.realizations[0].has_tagged = true;
+    model.realizations[0].schema_fields_len = 0u32;
+    model.realizations[0].stored_fields_len = 0u32;
+    model.realizations[0].tagged_cases_start = 0u32;
+    model.realizations[0].tagged_cases_len = 1u32;
 
     // Positive: ABI 5 tagged sum with valid case and payload scope passes.
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_OK);
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
 
     // Negative 1: case key collides with payload field key 500 across shared key table.
-    bufs.model.tagged_cases[0].key = 500u64;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
-    bufs.model.tagged_cases[0].key = 900u64;
+    model.tagged_cases[0].key = 500u64;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
+    model.tagged_cases[0].key = 900u64;
 
     // Negative 2: case identity collides with top-level retired identity 30.
-    bufs.model.tagged_cases[0].identity = 30u64;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_ERR_TAGGED_CASES);
-    bufs.model.tagged_cases[0].identity = 5u64;
+    model.tagged_cases[0].identity = 30u64;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_TAGGED_CASES);
+    model.tagged_cases[0].identity = 5u64;
 
     // Negative 3: wrong ABI version 4 on TargetSum refused.
-    bufs.model.realizations[0].abi_version = 4u32;
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_ERR_ABI_MISMATCH);
-    bufs.model.realizations[0].abi_version = 5u32;
+    model.realizations[0].abi_version = 4u32;
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_ABI_MISMATCH);
+    model.realizations[0].abi_version = 5u32;
 
-    assert_ok(|tl|::tl_validate_module(@bufs.model, @mutable bufs.scratch) == |tl|::TL_OK);
+    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
 }
 
 public machine test_target_layouts_unbounded_slices()
     satisfies TargetLayoutsTests::run
     crashes? Trap {
-    mutable storage: TargetLayoutsTestBufs;
-    let bufs: @mutable TargetLayoutsTestBufs = @mutable storage;
-    bufs.model.apps_len = 0u64;
     // Exercise beyond all legacy caps:
     // - 40 identities (> 32), 80 types (> 32), 40 apps (> 16 apps and > 32 records)
     // - 40 target inputs + 40 realizations (> 32)

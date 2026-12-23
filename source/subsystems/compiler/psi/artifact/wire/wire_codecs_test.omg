@@ -73,14 +73,70 @@ public machine test_wire_codecs()
     assert_true(|ver|::validate_citation_order(@bad_keys[..]) != |ver|::VERIFY_OK);
 
     // target_layouts: empty model validates cleanly.
-    let tl_mod: |tlay|::TargetLayoutsModel = zero_value::<|tlay|::TargetLayoutsModel>();
-    mutable tl_scratch: |tlay|::TargetLayoutsScratch = zero_value::<|tlay|::TargetLayoutsScratch>();
-    assert_true(|tlay|::tl_validate_module(@tl_mod, @mutable tl_scratch) == |tlay|::TL_OK);
+    let tl_identities: [bool8; 0] = [];
+    let tl_types: [|tlay|::TlTypeDecl; 0] = [];
+    let tl_fields: [|tlay|::TlFieldDecl; 0] = [];
+    let tl_cases: [|tlay|::TlCaseDecl; 0] = [];
+    let tl_apps: [|tlay|::TlApplicationSpec; 0] = [];
+    let tl_target_inputs: [|tlay|::TlTargetInput; 0] = [];
+    let tl_realizations: [|tlay|::TlRealizationSpec; 0] = [];
+    let tl_schema_fields: [|tlay|::TlSchemaFieldInput; 0] = [];
+    let tl_retired: [u64; 0] = [];
+    let tl_stored: [u32; 0] = [];
+    let tl_tagged: [|tlay|::TlTaggedCaseInput; 0] = [];
+    let tl_overlay: [u32; 0] = [];
+    mutable tl_records: [u32; 0] = [];
+    mutable tl_keys: [u64; 0] = [];
+    mutable tl_live_rep: [u64; 0] = [];
+    mutable tl_live_sem: [u64; 0] = [];
+    mutable tl_captured: [bool8; 0] = [];
+    assert_true(|tlay|::tl_validate_module_slice(
+        @tl_identities[..],
+        @tl_types[..],
+        @tl_fields[..],
+        @tl_cases[..],
+        @tl_apps[..],
+        @tl_target_inputs[..],
+        @tl_realizations[..],
+        @tl_schema_fields[..],
+        @tl_retired[..],
+        @tl_stored[..],
+        @tl_tagged[..],
+        @tl_overlay[..],
+        @mutable tl_records[..],
+        @mutable tl_keys[..],
+        @mutable tl_live_rep[..],
+        @mutable tl_live_sem[..],
+        @mutable tl_captured[..]
+    ) == |tlay|::TL_OK);
 
     // task_activation: empty module validates cleanly.
-    let ta_mod: |tact|::TaskActivationModule = zero_value::<|tact|::TaskActivationModule>();
-    mutable ta_scratch: |tact|::TaskActivationScratch = zero_value::<|tact|::TaskActivationScratch>();
-    assert_true(|tact|::ta_validate_module(@ta_mod, @mutable ta_scratch) == |tact|::TA_OK);
+    let ta_demands: [|tact|::ActivationDemandSpec; 0] = [];
+    let ta_frames: [|tact|::ActivationFrameSpec; 0] = [];
+    let ta_states: [u32; 0] = [];
+    let ta_calls: [u64; 0] = [];
+    let ta_unresolved: [|tact|::ActivationUnresolvedCall; 0] = [];
+    let ta_crossings: [|tact|::ActivationCrossingSpec; 0] = [];
+    let ta_live_carry: [|tact|::ActivationLiveCarry; 0] = [];
+    mutable ta_owned_preps: [u32; 0] = [];
+    mutable ta_frame_keys: [|tact|::FrameKeyEntry; 0] = [];
+    mutable ta_frame_states: [u32; 0] = [];
+    mutable ta_coords: [|tact|::ActivationUnresolvedCall; 0] = [];
+    mutable ta_places: [u32; 0] = [];
+    assert_true(|tact|::ta_validate_module_slice(
+        @ta_demands[..],
+        @ta_frames[..],
+        @ta_states[..],
+        @ta_calls[..],
+        @ta_unresolved[..],
+        @ta_crossings[..],
+        @ta_live_carry[..],
+        @mutable ta_owned_preps[..],
+        @mutable ta_frame_keys[..],
+        @mutable ta_frame_states[..],
+        @mutable ta_coords[..],
+        @mutable ta_places[..]
+    ) == |tact|::TA_OK);
 
     // math_proof_slots: sentinel-only table [0] passes; empty table fails closed.
     mutable mp_scratch_sorted: [u64; 1] = [0u64];
@@ -90,12 +146,22 @@ public machine test_wire_codecs()
     assert_true(|mproof|::mp_validate_identity_table_slice(@empty_ids[..], @mutable mp_scratch_sorted[..]) != 0u8);
 
     // installed_interrupts: empty install/reg/callback tables pass cleanly.
-    mutable ii_scratch: |iint|::InstalledInterruptsScratch = zero_value::<|iint|::InstalledInterruptsScratch>();
     let empty_calls: [|iint|::InterruptInstallCall; 0] = [];
     let empty_cb_ids: [u32; 0] = [];
     let empty_regs: [|iint|::InterruptRegistrationSpec; 0] = [];
     let empty_cbs: [|iint|::InterruptCallbackSpec; 0] = [];
-    assert_true(|iint|::ii_validate_installed_interrupts(@empty_calls[..], @empty_cb_ids[..], @empty_regs[..], @empty_cbs[..], @mutable ii_scratch) == |iint|::II_OK);
+    mutable ii_scratch_calls: [|iint|::InterruptInstallCall; 0] = [];
+    mutable ii_scratch_matched: [bool8; 0] = [];
+    mutable ii_scratch_cb_ids: [u32; 0] = [];
+    assert_true(|iint|::ii_validate_installed_interrupts_slice(
+        @empty_calls[..],
+        @empty_cb_ids[..],
+        @empty_regs[..],
+        @empty_cbs[..],
+        @mutable ii_scratch_calls[..],
+        @mutable ii_scratch_matched[..],
+        @mutable ii_scratch_cb_ids[..]
+    ) == |iint|::II_OK);
 
     // scalar_module_declarations: zero count succeeds; truncated buffer fails closed.
     let empty_bytes: [u8; 0] = [];

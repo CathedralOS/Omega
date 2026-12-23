@@ -461,17 +461,6 @@ public machine contains_membership_into(
     }
 }
 
-public machine contains_membership(
-    nodes: @[TypeGraphNode],
-    edges: @[TypeFieldEdge],
-    sorted_field_rows: @[FieldQualRow],
-    root_type_id: u64
-) -> MembershipCheck {
-    mutable pending: [u64; 64];
-    mutable visited: [bool8; 64];
-    contains_membership_into(nodes, edges, sorted_field_rows, root_type_id, @mutable pending[..], @mutable visited[..])
-}
-
 public machine validate_storage_interpretation_into(
     has_ref_type: bool8,
     referent_type_id: u64,
@@ -514,30 +503,4 @@ public machine validate_storage_interpretation_into(
             }
         }
     }
-}
-
-public machine validate_storage_interpretation(
-    has_ref_type: bool8,
-    referent_type_id: u64,
-    source_type_id: u64,
-    access: u32,
-    referent_has_shared_mutation: bool8,
-    nodes: @[TypeGraphNode],
-    edges: @[TypeFieldEdge],
-    sorted_field_rows: @[FieldQualRow]
-) -> u32 {
-    mutable pending: [u64; 64];
-    mutable visited: [bool8; 64];
-    validate_storage_interpretation_into(
-        has_ref_type,
-        referent_type_id,
-        source_type_id,
-        access,
-        referent_has_shared_mutation,
-        nodes,
-        edges,
-        sorted_field_rows,
-        @mutable pending[..],
-        @mutable visited[..]
-    )
 }
