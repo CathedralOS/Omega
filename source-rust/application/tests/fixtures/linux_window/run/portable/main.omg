@@ -1,3 +1,4 @@
+use {window}/platforms/linux/linux.omg;
 use {window}/platforms/linux/wayland/wayland.omg;
 use {window}/input.omg;
 use {window}/window.omg as api;
@@ -179,6 +180,23 @@ machine fill_title(
     }
 }
 
+machine adjust_hidden(
+    window: @mutable |api|::Window
+) -> bool8 {
+    mutable value: [u8; 64];
+    let length: u64 = |linux|::x11_default(window, "Xft\0", "dpi\0", @mutable value[..]);
+    transition {
+        |linux|::x11_default(window, "Xft", "dpi\0", @mutable value[..]) != 0 -> false,
+        window.backend != 2 -> length == 0 && !|linux|::x11_resize_hidden(window, 160, 120, 100, 75),
+        length >= value.length || value[length] != 0 -> false,
+        |linux|::x11_resize_hidden(window, 99, 120, 100, 75) || |linux|::x11_resize_hidden(window, 8193, 120, 100, 75) -> false,
+        window.client_width != 128 || window.minimum_width != 80 -> false,
+        _ ->
+            |linux|::x11_resize_hidden(window, 160, 120, 100, 75) && window.client_width == 160 && window.client_height == 120 && window.minimum_width == 100
+                && window.minimum_height == 75 && window.width == 128 && window.height == 96
+    }
+}
+
 machine startup(
     window: @mutable |api|::Window
 ) -> bool8
@@ -202,7 +220,13 @@ machine startup(
             mutable pixels: [u32; 12288];
             let prepared: bool8 = window.hidden && window.client_width > 0 && window.client_height > 0 && window.width == 128 && window.height == 96
                 && !|api|::WindowHost::open_hidden(window, "replacement", bounds) && (window.backend != 1 || !|api|::WindowHost::present(window, @pixels[..]));
-            let shown: bool8 = |api|::WindowHost::show(window) && !window.hidden && |api|::WindowHost::show(window);
+            let shown: bool8 = adjust_hidden(window) && |api|::WindowHost::show(window) && !window.hidden && |api|::WindowHost::show(window) && !|linux|::x11_resize_hidden(
+                window,
+                128,
+                96,
+                80,
+                60
+            );
             let submitted: bool8 = |api|::WindowHost::present(window, @pixels[..]);
             |api|::WindowHost::close(window);
             prepared && shown && submitted && window.backend == 0 && !window.hidden && !|api|::WindowHost::show(window)

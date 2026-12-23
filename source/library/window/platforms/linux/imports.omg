@@ -44,6 +44,8 @@ public data Symbols {
     default_root: Symbol in Entry::Loaded;
     create_simple: Symbol in Entry::Loaded;
     select_input: Symbol in Entry::Loaded;
+    get_default: Symbol in Entry::Loaded;
+    resize_window: Symbol in Entry::Loaded;
     intern_atom: Symbol in Entry::Loaded;
     set_protocol: Symbol in Entry::Loaded;
     change_property: Symbol in Entry::Loaded;
@@ -100,6 +102,20 @@ machine resolve_select_input(
 ) -> Symbol in Entry::Loaded {
     let select_input_name: [u8; 13] = "XSelectInput\0";
     Loader::lookup(handle, @select_input_name[0])
+}
+
+machine resolve_get_default(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 12] = "XGetDefault\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_resize_window(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 14] = "XResizeWindow\0";
+    Loader::lookup(handle, @name[0])
 }
 
 machine resolve_intern_atom(
@@ -225,6 +241,8 @@ public machine resolve(
         default_root: resolve_default_root(handle),
         create_simple: resolve_create_simple(handle),
         select_input: resolve_select_input(handle),
+        get_default: resolve_get_default(handle),
+        resize_window: resolve_resize_window(handle),
         intern_atom: resolve_intern_atom(handle),
         set_protocol: resolve_set_protocol(handle),
         change_property: resolve_change_property(handle),
@@ -253,12 +271,12 @@ machine valid(
 ) -> bool8 {
     entries.lookup.target != (0 as address) && entries.translated.target != (0 as address) && entries.open_display.target != (0 as address) && entries.close_display.target != (0 as address)
         && entries.default_root.target != (0 as address) && entries.create_simple.target != (0 as address) && entries.select_input.target != (0 as address)
-        && entries.intern_atom.target != (0 as address) && entries.set_protocol.target != (0 as address) && entries.change_property.target != (0 as address)
-        && entries.normal_hints.target != (0 as address) && entries.map_window.target != (0 as address) && entries.flush.target != (0 as address)
-        && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address) && entries.peek_event.target != (0 as address)
-        && entries.default_screen.target != (0 as address) && entries.default_depth.target != (0 as address) && entries.display_width.target != (0 as address)
-        && entries.display_height.target != (0 as address) && entries.default_gc.target != (0 as address) && entries.init_image.target != (0 as address)
-        && entries.put_image.target != (0 as address)
+        && entries.get_default.target != (0 as address) && entries.resize_window.target != (0 as address) && entries.intern_atom.target != (0 as address)
+        && entries.set_protocol.target != (0 as address) && entries.change_property.target != (0 as address) && entries.normal_hints.target != (0 as address)
+        && entries.map_window.target != (0 as address) && entries.flush.target != (0 as address) && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address)
+        && entries.peek_event.target != (0 as address) && entries.default_screen.target != (0 as address) && entries.default_depth.target != (0 as address)
+        && entries.display_width.target != (0 as address) && entries.display_height.target != (0 as address) && entries.default_gc.target != (0 as address)
+        && entries.init_image.target != (0 as address) && entries.put_image.target != (0 as address)
 }
 
 public machine load(
@@ -271,6 +289,51 @@ public machine unload(
     handle: u64
 ) {
     _ = Loader::unload(handle);
+}
+
+boundary trait ResourceText {
+    machine length(
+        source: u64,
+        limit: u64
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine copy(
+        destination: @mutable u8,
+        source: u64,
+        count: u64
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+}
+
+// The display owns XGetDefault's string. Copy only complete values while
+// it is open, keeping one byte for the trailing NUL.
+public machine read_default(
+    display: u64,
+    program: @[u8],
+    option: @[u8],
+    output: @mutable [u8],
+    symbols: @Symbols
+) -> u64 {
+    transition program.length > 1 && option.length > 1 && output.length > 0 && program[program.length - 1] == 0 && option[option.length - 1] == 0 {
+        false -> 0,
+        true -> {
+            let source: u64 = Calls::get_default(display, @program[0], @option[0], symbols);
+            transition source != 0 {
+                false -> 0,
+                true -> {
+                    let length: u64 = ResourceText::length(source, output.length);
+                    transition length < output.length {
+                        true -> {
+                            _ = ResourceText::copy(@mutable output[0], source, length + 1);
+                            length
+                        },
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
 }
 
 public boundary trait Calls {
@@ -398,6 +461,23 @@ public boundary trait Calls {
         symbols: @Symbols
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine get_default(
+        display: u64,
+        program: @u8,
+        option: @u8,
+        symbols: @Symbols
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine resize_window(
+        display: u64,
+        window: u64,
+        width: u32,
+        height: u32,
+        symbols: @Symbols
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine intern_atom(
         display: u64,
@@ -684,6 +764,23 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
+    machine get_default(
+        display: u64,
+        program: @u8,
+        option: @u8,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine resize_window(
+        display: u64,
+        window: u64,
+        width: u32,
+        height: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine intern_atom(
         display: u64,
         name: @[u8; 32],
@@ -955,6 +1052,25 @@ X64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         X64Imports::select_input(display, window, mask, @symbols.select_input)
+    }
+
+    machine get_default(
+        display: u64,
+        program: @u8,
+        option: @u8,
+        symbols: @Symbols
+    ) -> u64 {
+        X64Imports::get_default(display, program, option, @symbols.get_default)
+    }
+
+    machine resize_window(
+        display: u64,
+        window: u64,
+        width: u32,
+        height: u32,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::resize_window(display, window, width, height, @symbols.resize_window)
     }
 
     machine intern_atom(
@@ -1257,6 +1373,23 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
+    machine get_default(
+        display: u64,
+        program: @u8,
+        option: @u8,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine resize_window(
+        display: u64,
+        window: u64,
+        width: u32,
+        height: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine intern_atom(
         display: u64,
         name: @[u8; 32],
@@ -1528,6 +1661,25 @@ Arm64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         Arm64Imports::select_input(display, window, mask, @symbols.select_input)
+    }
+
+    machine get_default(
+        display: u64,
+        program: @u8,
+        option: @u8,
+        symbols: @Symbols
+    ) -> u64 {
+        Arm64Imports::get_default(display, program, option, @symbols.get_default)
+    }
+
+    machine resize_window(
+        display: u64,
+        window: u64,
+        width: u32,
+        height: u32,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::resize_window(display, window, width, height, @symbols.resize_window)
     }
 
     machine intern_atom(
