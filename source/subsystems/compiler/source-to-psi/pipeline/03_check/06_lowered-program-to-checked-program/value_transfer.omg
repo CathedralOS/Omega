@@ -169,18 +169,28 @@ machine check_arg_list(
                 let slot: u64 = (value as u64) -| 1;
                 match consumes && |cverdict|::is_ok(verdict) && slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
                     true -> {
-                        // Passing an existing exclusive reference permits writes. A
-                        // simultaneous reborrow of its pointee must not survive.
+                        let shared: bool8 = formal_is_shared_reference(program, facts, inst, offset);
+                        // A shared parameter may read through an exclusive reference
+                        // beside other readers, but never beside an exclusive reborrow.
                         let argument: |lpir|::LoweredInst = program.insts[slot];
                         match (argument.op == |lpir|::OP_LOAD_LOCAL || argument.op == |lpir|::OP_PARAM) && |lowered_types|::type_kind(
                                 @facts.pool,
                                 argument.type_id
                             ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, argument.type_id) {
-                            true ->
-                                |borrow_checks|::check_write_against_active_loans(argument.arg_a, false, 0, machine_idx, block_idx, inst_id, workspace, verdict),
+                            true -> {
+                                let place: |borrow_checks|::Projection = |borrow_checks|::Projection { root: argument.arg_a, field: false, offset: 0 };
+                                let query: |borrow_checks|::LoanQuery = match shared {
+                                    true ->
+                                        |borrow_checks|::LoanQuery::Borrow {
+                                            incoming: |instruction_shapes|::reference_access(|lowered_types|::REF_ACCESS_SHARED)
+                                        },
+                                    false -> |borrow_checks|::LoanQuery::Write
+                                };
+                                |borrow_checks|::check_access_against_active_loans(place, query, machine_idx, block_idx, inst_id, workspace, verdict);
+                            },
                             false -> {}
                         };
-                        match !formal_is_shared_reference(program, facts, inst, offset) {
+                        match !shared {
                             true -> transfer_value(program, facts, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict),
                             false -> {}
                         };

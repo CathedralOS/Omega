@@ -134,14 +134,27 @@ machine check_write_against_active_loans(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
-    let root: u64 = root_local as u64;
     let place: Projection = Projection { root: root_local, field: has_field, offset: field_offset };
+    check_access_against_active_loans(place, LoanQuery::Write, machine_idx, block_idx, inst_id, workspace, verdict);
+}
+
+machine check_access_against_active_loans(
+    place: Projection,
+    query: LoanQuery,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_id: u32,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let root_local: u32 = place.root;
+    let root: u64 = root_local as u64;
     transition {
         root_local == |lpir|::LOCAL_NONE || workspace.loan_count == 0 -> {},
         root == 0 || root > workspace.local_loan_head.length ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, root_local),
         _ -> {
-            match active_match(workspace, place, LoanQuery::Write, workspace.local_loan_head[root - 1] as u64) {
+            match active_match(workspace, place, query, workspace.local_loan_head[root - 1] as u64) {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, root_local),
                 false -> {}
             }
