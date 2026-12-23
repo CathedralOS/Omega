@@ -98,7 +98,7 @@ machine collect_sorted_machine_service_idents(
                         transition ident != 0u32 && islot.start < islot.end && islot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
                             false -> false,
                             _ -> {
-                                let pos: u64 = find_ident_insert_pos(scratch, @out_ids[..], offset, islot.start, islot.end, 0u64, offset);
+                                let pos: u64 = find_ident_insert_pos_fast(scratch, @out_ids[..], offset, islot.start, islot.end);
                                 transition pos <= offset && pos < out_ids.length {
                                     false -> false,
                                     true -> {
@@ -106,6 +106,59 @@ machine collect_sorted_machine_service_idents(
                                         out_ids[pos] = ident;
                                         collect_loop(input, scratch, first, count, offset + 1u64, out_ids)
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_ident_insert_pos_fast(
+        scratch: @|canon|::CanonicalPublishScratch,
+        out_ids: @[u32],
+        filled: u64,
+        ns: u64,
+        ne: u64
+    ) -> u64
+        requires filled <= |canon|::CANONICAL_MAX_SERVICES, filled <= out_ids.length, ns < ne, ne <= |canon|::CANONICAL_MAX_ID_TEXT {
+        match filled <= 8u64 {
+            true -> find_ident_insert_pos(scratch, out_ids, filled, ns, ne, 0u64, filled),
+            false -> binary_search_insert_pos(scratch, out_ids, filled, ns, ne, 0u64, filled)
+        }
+    }
+
+    machine binary_search_insert_pos(
+        scratch: @|canon|::CanonicalPublishScratch,
+        out_ids: @[u32],
+        filled: u64,
+        ns: u64,
+        ne: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires filled <= |canon|::CANONICAL_MAX_SERVICES, filled <= out_ids.length, low_index <= filled, remaining_span <= filled - low_index, ns < ne
+        requires ne <= |canon|::CANONICAL_MAX_ID_TEXT
+        terminates by remaining_span {
+        transition remaining_span == 0u64 {
+            true -> low_index,
+            false -> {
+                let span_minus_one: u64 = remaining_span - 1u64;
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span <= span_minus_one && half_span < filled - low_index {
+                    false -> filled + 1u64,
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        let cslot: |prefix|::IdentitySlot = identity_slot(scratch, out_ids[mid_index]);
+                        transition cslot.start < cslot.end && cslot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
+                            false -> filled + 1u64,
+                            true -> {
+                                let target: @[u8] = @scratch.identity_text[ns..ne];
+                                let cur: @[u8] = @scratch.identity_text[cslot.start..cslot.end];
+                                transition bytes_less_than(target, cur, 0u64) {
+                                    true -> binary_search_insert_pos(scratch, out_ids, filled, ns, ne, low_index, half_span),
+                                    false -> binary_search_insert_pos(scratch, out_ids, filled, ns, ne, mid_index + 1u64, span_minus_one - half_span)
                                 }
                             }
                         }
