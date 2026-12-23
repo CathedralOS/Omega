@@ -30,7 +30,7 @@ mod toolchain;
 
 pub use crate::source::entry::{CapturedBuildEntry, list_build_profiles};
 pub use build_entry::BuildSourceSelection;
-pub use checkpoint::ProductEntrySources;
+pub use checkpoint::{PreparedSyntaxClosure, ProductEntrySources};
 
 use crate::PackageCompilationInputs;
 use crate::source::source_imports::{
@@ -478,24 +478,24 @@ impl ImmutableSourceParseCheckpoint {
         timings: &mut CompileTimings,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
-        self.assemble_sources_with_preparse(
+        self.assemble_sources_with_prepared_closure(
             package_inputs,
             product,
             providers,
             timings,
             catalogue,
-            false,
+            None,
         )
     }
 
-    fn assemble_sources_with_preparse(
+    fn assemble_sources_with_prepared_closure(
         mut self,
         package_inputs: Option<&PackageCompilationInputs>,
         product: Option<checkpoint::ProductSourceSelection<'_>>,
         providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
         catalogue: &mut source_compiler::CompilationSources,
-        skip_initial_preparse: bool,
+        adopted_closure: Option<(SourceStorage, ImportQueue)>,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
         let deferred_product = self.product_roots.is_some().then(|| self.fork());
         let source_scope = if deferred_product.is_some() {
@@ -503,47 +503,52 @@ impl ImmutableSourceParseCheckpoint {
         } else {
             source_provenance::DependencyScope::Product
         };
-        let mut source_storage = Arc::unwrap_or_clone(self.source_storage);
-        let mut imports = ImportQueue::default();
-        for source in source_storage.sources.selected_files() {
-            imports.mark_loaded(&source.path, source.dependency_scope);
-        }
         let own_files = product
             .as_ref()
             .map_or(&[][..], |product| product.generated);
-        let generated_source_custody =
-            match package_inputs {
-                Some(package_inputs) => admit_generated_files(
-                    &mut source_storage,
-                    &mut imports,
-                    GeneratedFiles::for_package(package_inputs, own_files, source_scope)?,
-                    SourceRouting::Compilation {
-                        package_inputs: Some(package_inputs),
-                        phase: PackageImportPhase::FrozenView,
-                    },
-                    timings,
-                    catalogue,
-                )?,
-                None if !own_files.is_empty() => {
-                    return Err(vec![Diagnostic::error(
-                    "generated-source final compilation requires package-aware source custody",
-                ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid)]);
-                }
-                None => Vec::new(),
-            };
         let seed_product_subject = deferred_product.is_none()
             && package_inputs.is_some()
             && product
                 .as_ref()
                 .is_some_and(checkpoint::ProductSourceSelection::includes_product_subject);
-        if let Some(product) = &product {
-            product.seed_handoff(
-                &mut source_storage,
-                &mut imports,
-                package_inputs,
-                self.build_source.is_some_and(|build| build.is_default()),
-            )?;
-        }
+        let (mut source_storage, mut imports, generated_source_custody, adopted) =
+            if let Some((source_storage, imports)) = adopted_closure {
+                (source_storage, imports, Vec::new(), true)
+            } else {
+                let mut source_storage = Arc::unwrap_or_clone(self.source_storage);
+                let mut imports = ImportQueue::default();
+                for source in source_storage.sources.selected_files() {
+                    imports.mark_loaded(&source.path, source.dependency_scope);
+                }
+                let generated_source_custody = match package_inputs {
+                    Some(package_inputs) => admit_generated_files(
+                        &mut source_storage,
+                        &mut imports,
+                        GeneratedFiles::for_package(package_inputs, own_files, source_scope)?,
+                        SourceRouting::Compilation {
+                            package_inputs: Some(package_inputs),
+                            phase: PackageImportPhase::FrozenView,
+                        },
+                        timings,
+                        catalogue,
+                    )?,
+                    None if !own_files.is_empty() => {
+                        return Err(vec![Diagnostic::error(
+                        "generated-source final compilation requires package-aware source custody",
+                    ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid)]);
+                    }
+                    None => Vec::new(),
+                };
+                if let Some(product) = &product {
+                    product.seed_handoff(
+                        &mut source_storage,
+                        &mut imports,
+                        package_inputs,
+                        self.build_source.is_some_and(|build| build.is_default()),
+                    )?;
+                }
+                (source_storage, imports, generated_source_custody, false)
+            };
         macro_rules! load_phase {
             ($phase:expr) => {
                 load_imports(
@@ -620,33 +625,35 @@ impl ImmutableSourceParseCheckpoint {
                     )?;
                 }
             };
-        if let Some(package_inputs) = package_inputs {
-            for request in self.package_imports.iter() {
-                for resolved in request
-                    .resolve_for_exact_target(package_inputs, &source_storage.sources)
-                    .map_err(|mut diagnostics| {
-                        crate::attribute_diagnostics(
-                            &mut diagnostics,
-                            &source_storage.sources,
-                            Some(package_inputs),
-                        );
-                        diagnostics
-                    })?
-                {
-                    imports.enqueue(vec![(resolved.path.clone(), request.importer_scope())])?;
-                    source_storage.resolved_imports.push(resolved);
+        if !adopted {
+            if let Some(package_inputs) = package_inputs {
+                for request in self.package_imports.iter() {
+                    for resolved in request
+                        .resolve_for_exact_target(package_inputs, &source_storage.sources)
+                        .map_err(|mut diagnostics| {
+                            crate::attribute_diagnostics(
+                                &mut diagnostics,
+                                &source_storage.sources,
+                                Some(package_inputs),
+                            );
+                            diagnostics
+                        })?
+                    {
+                        imports.enqueue(vec![(resolved.path.clone(), request.importer_scope())])?;
+                        source_storage.resolved_imports.push(resolved);
+                    }
                 }
             }
+            load_imports_with_preparse(
+                &mut source_storage,
+                &mut imports,
+                package_inputs,
+                PackageImportPhase::FrozenView,
+                timings,
+                catalogue,
+                true,
+            )?;
         }
-        load_imports_with_preparse(
-            &mut source_storage,
-            &mut imports,
-            package_inputs,
-            PackageImportPhase::FrozenView,
-            timings,
-            catalogue,
-            !skip_initial_preparse,
-        )?;
         imports::load_provider_sources(
             &mut source_storage,
             &mut imports,

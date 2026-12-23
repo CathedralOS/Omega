@@ -107,7 +107,8 @@ impl<K: Ord, V> SortedIdMap<K, V> {
         match self.search_below_last(&key) {
             Ok(index) => Some(std::mem::replace(&mut self.rows[index].1, value)),
             Err(index) => {
-                self.rows.insert(index, (key, value));
+                self.rows.push((key, value));
+                self.rows[index..].rotate_right(1);
                 None
             }
         }
@@ -132,7 +133,8 @@ impl<K: Ord, V> SortedIdMap<K, V> {
         match self.search_below_last(&key) {
             Ok(index) => &mut self.rows[index].1,
             Err(index) => {
-                self.rows.insert(index, (key, value));
+                self.rows.push((key, value));
+                self.rows[index..].rotate_right(1);
                 &mut self.rows[index].1
             }
         }
@@ -316,25 +318,30 @@ impl<K: Ord> SortedIdSet<K> {
         }
         let last_index = self.rows.len() - 1;
         if last_index == 0 {
-            self.rows.insert(0, key);
+            self.rows.push(key);
+            self.rows.rotate_right(1);
             return true;
         }
         match self.rows[0].cmp(&key) {
             std::cmp::Ordering::Equal => return false,
             std::cmp::Ordering::Greater => {
-                self.rows.insert(0, key);
+                self.rows.push(key);
+                self.rows.rotate_right(1);
                 return true;
             }
             std::cmp::Ordering::Less => {}
         }
         if last_index <= 1 {
-            self.rows.insert(1, key);
+            self.rows.push(key);
+            self.rows[1..].rotate_right(1);
             return true;
         }
         match self.rows[1..last_index].binary_search(&key) {
             Ok(_) => false,
             Err(offset) => {
-                self.rows.insert(offset + 1, key);
+                let insert_at = offset + 1;
+                self.rows.push(key);
+                self.rows[insert_at..].rotate_right(1);
                 true
             }
         }

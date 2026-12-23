@@ -1198,16 +1198,16 @@ impl HandoffSources<'_> {
             let opened = if let Some(base_inputs) = base_inputs.as_ref()
                 && worker_budget::current_workers() > 1
             {
-                let (dep_result, (speculative, prepared_timings)) = worker_budget::join(
+                let (dep_result, (speculative, prepared_syntax)) = worker_budget::join(
                     || self.dependency_inputs(settled, purpose, target, products),
                     || {
                         let speculative =
                             settled.start_speculative_build_recheck(base_inputs, scope);
-                        let prepared_timings =
+                        let prepared_syntax =
                             (base_inputs.required_dependency_source_instances().len() >= 4)
                                 .then(|| settled.prepare_product_syntax_closure(base_inputs))
                                 .flatten();
-                        (speculative, prepared_timings)
+                        (speculative, prepared_syntax)
                     },
                 );
                 dep_result.and_then(|inputs| {
@@ -1216,7 +1216,7 @@ impl HandoffSources<'_> {
                             inputs,
                             scope,
                             speculative,
-                            prepared_timings,
+                            prepared_syntax,
                         )
                         .map_err(Into::into)
                 })

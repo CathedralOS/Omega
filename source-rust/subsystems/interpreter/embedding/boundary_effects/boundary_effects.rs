@@ -583,7 +583,8 @@ fn sorted_insert<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
     }
     let last_index = rows.len() - 1;
     if last_index == 0 {
-        rows.insert(0, (key, value));
+        rows.push((key, value));
+        rows.rotate_right(1);
         return;
     }
     match rows[0].0.cmp(&key) {
@@ -592,18 +593,24 @@ fn sorted_insert<K: Ord, V>(rows: &mut Vec<(K, V)>, key: K, value: V) {
             return;
         }
         std::cmp::Ordering::Greater => {
-            rows.insert(0, (key, value));
+            rows.push((key, value));
+            rows.rotate_right(1);
             return;
         }
         std::cmp::Ordering::Less => {}
     }
     if last_index <= 1 {
-        rows.insert(1, (key, value));
+        rows.push((key, value));
+        rows[1..].rotate_right(1);
         return;
     }
     match rows[1..last_index].binary_search_by(|(existing, _)| existing.cmp(&key)) {
         Ok(offset) => rows[offset + 1].1 = value,
-        Err(offset) => rows.insert(offset + 1, (key, value)),
+        Err(offset) => {
+            let insert_at = offset + 1;
+            rows.push((key, value));
+            rows[insert_at..].rotate_right(1);
+        }
     }
 }
 
