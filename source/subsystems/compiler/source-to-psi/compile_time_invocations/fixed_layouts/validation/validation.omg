@@ -1207,6 +1207,42 @@ public machine validate_record_plan_slice(
     }
 }
 
+machine validate_record_plan_wide(
+    header: ReturnedRecordHeader,
+    entries: @[ReturnedRecordEntry],
+    schema: @[RecordSchemaField],
+    little_endian: bool8,
+    out_offsets: @mutable [u64],
+    out_overlay_keys: @mutable [u64],
+    out_overlay_groups: @mutable [u64]
+) -> RecordPlanOutcome
+    requires header.entry_count <= entries.length
+        && header.entry_count <= MAX_PLAN_ENTRIES
+        && schema.length <= MAX_SCHEMA_FIELDS
+        && schema.length <= out_offsets.length
+        && schema.length <= out_overlay_keys.length
+        && schema.length <= out_overlay_groups.length {
+    mutable key_index: [KeyIndex; 64];
+    mutable has_group: [bool8; 64];
+    mutable groups: [u64; 64];
+    mutable field_entries: [FieldEntryRow; 64];
+    mutable spans: [|ov|::FieldBits; 512];
+    validate_record_plan_slice(
+        header,
+        entries,
+        schema,
+        little_endian,
+        @mutable key_index[..],
+        @mutable has_group[..],
+        @mutable groups[..],
+        @mutable field_entries[..],
+        @mutable spans[..],
+        out_offsets,
+        out_overlay_keys,
+        out_overlay_groups
+    )
+}
+
 public machine validate_record_plan(
     header: ReturnedRecordHeader,
     entries: @[ReturnedRecordEntry],
@@ -1225,26 +1261,30 @@ public machine validate_record_plan(
     let hdr_err: u8 = validate_returned_plan_header(header.entry_count, MAX_PLAN_ENTRIES, false, header.size, header.align);
     match hdr_err != VAL_ERR_NONE {
         true -> fail_record(hdr_err, 0u64, 0u64),
-        false -> {
-            mutable key_index: [KeyIndex; 64];
-            mutable has_group: [bool8; 64];
-            mutable groups: [u64; 64];
-            mutable field_entries: [FieldEntryRow; 64];
-            mutable spans: [|ov|::FieldBits; 512];
-            validate_record_plan_slice(
-                header,
-                entries,
-                schema,
-                little_endian,
-                @mutable key_index[..],
-                @mutable has_group[..],
-                @mutable groups[..],
-                @mutable field_entries[..],
-                @mutable spans[..],
-                out_offsets,
-                out_overlay_keys,
-                out_overlay_groups
-            )
-        }
+        false ->
+            match schema.length <= 16u64 && header.entry_count <= 16u64 {
+                true -> {
+                    mutable key_index: [KeyIndex; 16];
+                    mutable has_group: [bool8; 16];
+                    mutable groups: [u64; 16];
+                    mutable field_entries: [FieldEntryRow; 16];
+                    mutable spans: [|ov|::FieldBits; 32];
+                    validate_record_plan_slice(
+                        header,
+                        entries,
+                        schema,
+                        little_endian,
+                        @mutable key_index[..],
+                        @mutable has_group[..],
+                        @mutable groups[..],
+                        @mutable field_entries[..],
+                        @mutable spans[..],
+                        out_offsets,
+                        out_overlay_keys,
+                        out_overlay_groups
+                    )
+                },
+                false -> validate_record_plan_wide(header, entries, schema, little_endian, out_offsets, out_overlay_keys, out_overlay_groups)
+            }
     }
 }
