@@ -9,6 +9,7 @@ use headers.omg as hdr;
 use imports/imports.omg as imp;
 use sections.omg as sec;
 use shared_component.omg as sc;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const PE_KIND_EXECUTABLE: u8 = 0u8;
 public const PE_KIND_DLL: u8 = 1u8;
@@ -86,12 +87,19 @@ machine copy_at(
         requires i <= src.length && dst_pos <= dst.length
         reaches none
         terminates by src.length - i {
-        transition i < src.length && dst_pos < dst.length {
+        transition src.length >= 8u64 && i <= src.length - 8u64 && dst.length >= 8u64 && dst_pos <= dst.length - 8u64 {
             true -> {
-                dst[dst_pos] = src[i];
-                loop (src, dst, dst_pos + 1u64, i + 1u64)
+                |byte_obs|::store_u64_le(dst, dst_pos, |byte_obs|::load_u64_le(src, i));
+                loop (src, dst, dst_pos + 8u64, i + 8u64)
             },
-            _ -> {}
+            false ->
+                match i < src.length && dst_pos < dst.length {
+                    true -> {
+                        dst[dst_pos] = src[i];
+                        loop (src, dst, dst_pos + 1u64, i + 1u64)
+                    },
+                    _ -> {}
+                }
         }
     }
 }

@@ -3,6 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/headers.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const DOS_HEADER_SIZE: u64 = 128u64;
 public const COFF_HEADER_SIZE: u64 = 20u64;
@@ -89,14 +90,7 @@ machine zero_range_8(
     terminates by end - i {
     match end >= 8u64 && i <= end - 8u64 {
         true -> {
-            buf[i] = 0u8;
-            buf[i + 1u64] = 0u8;
-            buf[i + 2u64] = 0u8;
-            buf[i + 3u64] = 0u8;
-            buf[i + 4u64] = 0u8;
-            buf[i + 5u64] = 0u8;
-            buf[i + 6u64] = 0u8;
-            buf[i + 7u64] = 0u8;
+            |byte_obs|::store_u64_le(buf, i, 0u64);
             zero_range_8(buf, i + 8u64, end)
         },
         false ->
