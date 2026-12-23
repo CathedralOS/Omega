@@ -317,17 +317,29 @@ impl SelectedOutgoingArgumentSlot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct SelectedCallContract {
     pub instruction: SelectedInstructionId,
     pub owner: target_vocabulary::CallSiteOwner,
-    pub call: target_vocabulary::LegalizedScalarCall,
+    pub call: std::sync::Arc<target_vocabulary::LegalizedScalarCall>,
     pub effect: EffectLink,
-    pub ownership: Vec<OwnershipEvent>,
+    pub ownership: std::sync::Arc<[OwnershipEvent]>,
     /// Calls below the effective owner, outermost first. An empty path denotes
     /// a local call. The last machine owns the original call's value, effect,
     /// ownership and proof IDs. Stack slots still use the effective owner.
     pub inline_path: crate::InlineCallPath,
+}
+
+impl PartialEq for SelectedCallContract {
+    fn eq(&self, other: &Self) -> bool {
+        self.instruction == other.instruction
+            && self.owner == other.owner
+            && self.effect == other.effect
+            && self.inline_path == other.inline_path
+            && (std::sync::Arc::ptr_eq(&self.call, &other.call) || self.call == other.call)
+            && (std::sync::Arc::ptr_eq(&self.ownership, &other.ownership)
+                || self.ownership == other.ownership)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

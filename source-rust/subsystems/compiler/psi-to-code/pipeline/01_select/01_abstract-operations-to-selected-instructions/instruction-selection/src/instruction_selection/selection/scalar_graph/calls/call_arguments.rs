@@ -893,9 +893,9 @@ pub(crate) fn emit_call(
     builder.transport.calls.push(SelectedCallContract {
         instruction,
         owner,
-        call: call.clone(),
+        call: std::sync::Arc::new(call.clone()),
         effect,
-        ownership,
+        ownership: ownership.into(),
         inline_path: Default::default(),
     });
     builder.emit(kind, key, operands, provenance)?;

@@ -28,19 +28,32 @@ pub struct PhysicalFunctionCallOrigins {
         Option<structural_storage::structural_type_catalog::StructuralTypeCatalog>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct PhysicalInternalCallOrigin {
     pub owner: target_vocabulary::CallSiteOwner,
     pub instruction: SelectedInstructionId,
-    pub call: target_vocabulary::LegalizedScalarCall,
+    pub call: std::sync::Arc<target_vocabulary::LegalizedScalarCall>,
     /// The outer owner determines outgoing storage. The innermost operation
     /// determines the namespace of the arguments, effects and obligations.
     pub inline_path: selected_instructions::InlineCallPath,
     pub effect: operation_evidence::provenance::EffectLink,
-    pub ownership: Vec<operation_evidence::provenance::OwnershipEvent>,
+    pub ownership: std::sync::Arc<[operation_evidence::provenance::OwnershipEvent]>,
     // A retained contract may be unused after optimization. Absence is not a
     // call: a consumer demanding this origin must require one exact instruction.
     pub occurrence: Option<PhysicalCallInstructionOrigin>,
+}
+
+impl PartialEq for PhysicalInternalCallOrigin {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner == other.owner
+            && self.instruction == other.instruction
+            && self.inline_path == other.inline_path
+            && self.effect == other.effect
+            && self.occurrence == other.occurrence
+            && (std::sync::Arc::ptr_eq(&self.call, &other.call) || self.call == other.call)
+            && (std::sync::Arc::ptr_eq(&self.ownership, &other.ownership)
+                || self.ownership == other.ownership)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

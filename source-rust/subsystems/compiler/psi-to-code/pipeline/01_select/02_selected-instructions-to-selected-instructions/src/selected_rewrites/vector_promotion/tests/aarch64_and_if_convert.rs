@@ -6569,7 +6569,7 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
         let mk_contract = |inst_id: u32, callee: u64| selected_instructions::SelectedCallContract {
             instruction: SelectedInstructionId(inst_id),
             owner: target_vocabulary::CallSiteOwner::Operation(op7),
-            call: target_vocabulary::LegalizedScalarCall {
+            call: std::sync::Arc::new(target_vocabulary::LegalizedScalarCall {
                 suspension_crossing: None,
                 descriptor_origins: Vec::new(),
                 access_bindings: Vec::new(),
@@ -6593,12 +6593,12 @@ fn fold_constant_branches_prunes_dead_outgoing_arguments_even_when_tail_call_sha
                 claim_transfers: Vec::new(),
                 requirement_obligations: Vec::new(),
                 crash_continuations: Vec::new(),
-            },
+            }),
             effect: operation_evidence::provenance::EffectLink {
                 input: 0,
                 output: 1,
             },
-            ownership: Vec::new(),
+            ownership: std::sync::Arc::from([]),
             inline_path: selected_instructions::InlineCallPath::default().through(
                 MachineId::new(1).unwrap(),
                 semantic_vocabulary::OperationId::new(u64::from(inst_id) + 1).unwrap(),

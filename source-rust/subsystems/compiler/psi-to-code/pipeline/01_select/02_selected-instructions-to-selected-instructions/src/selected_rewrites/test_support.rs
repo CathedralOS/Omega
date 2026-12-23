@@ -99,7 +99,7 @@ pub(crate) fn caller_and_callee(
             calls: vec![SelectedCallContract {
                 instruction: call_id,
                 owner: CallSiteOwner::Operation(caller_op),
-                call: LegalizedScalarCall {
+                call: std::sync::Arc::new(LegalizedScalarCall {
                     suspension_crossing: None,
                     source: NativeCallOrigin::Authored,
                     target: NativeCallTarget::Machine(callee_machine),
@@ -119,12 +119,12 @@ pub(crate) fn caller_and_callee(
                     claim_transfers: Vec::new(),
                     requirement_obligations: Vec::new(),
                     crash_continuations: Vec::new(),
-                },
+                }),
                 effect: EffectLink {
                     input: 0,
                     output: 1,
                 },
-                ownership: Vec::new(),
+                ownership: std::sync::Arc::from([]),
                 inline_path: Default::default(),
             }],
             normalized_foreign_calls: Vec::new(),
