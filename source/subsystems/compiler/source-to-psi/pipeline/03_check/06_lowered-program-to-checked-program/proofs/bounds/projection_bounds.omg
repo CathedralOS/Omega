@@ -186,7 +186,9 @@ public machine is_disjoint_write_root(
             let s_row: |ir|::LoweredLocal = program.locals[s_id - 1u64];
             // A non-reference stack local cannot alias another local or parameter.
             // Two distinct parameters cannot alias under Omega's exclusive @mutable borrow rules.
-            (!t_row.is_param && |types|::type_kind(@facts.pool, t_row.type_id) != |types|::TY_KIND_REFERENCE) || (t_row.is_param && s_row.is_param)
+            let t_non_ref: bool8 = !t_row.is_param && |types|::type_kind(@facts.pool, t_row.type_id) != |types|::TY_KIND_REFERENCE;
+            let s_non_ref: bool8 = !s_row.is_param && |types|::type_kind(@facts.pool, s_row.type_id) != |types|::TY_KIND_REFERENCE;
+            t_non_ref || (t_row.is_param && (s_row.is_param || s_non_ref))
         }
     }
 }
@@ -654,6 +656,18 @@ machine same_path(
     right: u32,
     field: u64,
     remaining: u64
+) -> bool8 {
+    same_path_with_types(program, @program.types, history, left, right, field, remaining)
+}
+
+machine same_path_with_types(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    left: u32,
+    right: u32,
+    field: u64,
+    remaining: u64
 ) -> bool8
     terminates by remaining {
     let a: u64 = left as u64;
@@ -671,15 +685,16 @@ machine same_path(
                     let raw_right: u32 = local_subject(program, right);
                     let canon_left: u32 = |bounds|::canonical_local(program, raw_left);
                     let canon_right: u32 = |bounds|::canonical_local(program, raw_right);
-                    raw_left != 0 && raw_right != 0 && canon_left != 0 && canon_left == canon_right && unchanged(
+                    raw_left != 0 && raw_right != 0 && canon_left != 0 && canon_left == canon_right && unchanged_with_types(
                         program,
+                        facts,
                         history,
                         history.latest,
                         history.previous[a - 1],
                         raw_left,
                         field,
                         history.previous.length
-                    ) && unchanged(program, history, history.latest, history.previous[b - 1], raw_right, field, history.previous.length)
+                    ) && unchanged_with_types(program, facts, history, history.latest, history.previous[b - 1], raw_right, field, history.previous.length)
                 },
                 x.op != y.op || x.type_id != y.type_id || x.imm_u64 != y.imm_u64 -> false,
                 x.op == |ir|::OP_FIELD_READ && x.arg_b == y.arg_b -> {
@@ -689,11 +704,12 @@ machine same_path(
                     };
                     transition |bounds|::fixed_field(program, x, y) {
                         true -> true,
-                        false -> same_path(program, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
+                        false -> same_path_with_types(program, facts, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
                     }
                 },
-                x.op == |ir|::OP_INDEX_READ && same_index(program, x.arg_b, y.arg_b) -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
-                x.op == |ir|::OP_DEREF -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
+                x.op == |ir|::OP_INDEX_READ && same_index(program, x.arg_b, y.arg_b) ->
+                    same_path_with_types(program, facts, history, x.arg_a, y.arg_a, 0, remaining - 1),
+                x.op == |ir|::OP_DEREF -> same_path_with_types(program, facts, history, x.arg_a, y.arg_a, 0, remaining - 1),
                 _ -> false
             }
         }
@@ -832,6 +848,15 @@ machine narrow_projection_branch(
             dirs[0] = true;
             ids[1] = branch.right_value;
             dirs[1] = true;
+            narrow_projection_worklist(program, facts, history, verdict, value, observation, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
+        },
+        branch.op == |ir|::OP_LOG_OR && !yes -> {
+            mutable ids: [u32; 16];
+            mutable dirs: [bool8; 16];
+            ids[0] = branch.left_value;
+            dirs[0] = false;
+            ids[1] = branch.right_value;
+            dirs[1] = false;
             narrow_projection_worklist(program, facts, history, verdict, value, observation, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
         },
         |bounds|::is_boolean_truth_branch(branch) -> {
@@ -1125,6 +1150,335 @@ public machine narrow_local_field(
                     }
                 };
                 walk(program, facts, history, root_local, field_offset, is_length, branches, positive, negative, slot + 1u64, next)
+            }
+        }
+    }
+}
+
+machine peel_field_borrow(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> u32 {
+    let id: u64 = value as u64;
+    transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length {
+        false -> value,
+        true -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            match row.op == |ir|::OP_BORROW && row.arg_a != 0u32 {
+                true -> row.arg_a,
+                false -> value
+            }
+        }
+    }
+}
+
+machine matches_projected_field_read(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    receiver_val: u32,
+    field_offset: u32,
+    value: u32
+) -> bool8 {
+    let id: u64 = value as u64;
+    transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= history.previous.length {
+        false -> false,
+        true -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b == field_offset && same_path_with_types(
+                program,
+                facts,
+                history,
+                peel_field_borrow(program, row.arg_a),
+                peel_field_borrow(program, receiver_val),
+                0u64,
+                16u64
+            )
+        }
+    }
+}
+
+machine shifted_projected_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    receiver_val: u32,
+    field_offset: u32,
+    value: u32
+) -> ShiftedMatch {
+    let direct: bool8 = matches_projected_field_read(program, facts, history, receiver_val, field_offset, value);
+    let id: u64 = value as u64;
+    transition {
+        direct -> ShiftedMatch { matched: true, delta: 0i128 },
+        id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> ShiftedMatch { .. },
+        _ -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            let rhs_c: ConstDelta = const_int_delta(program, row.arg_b);
+            let lhs_c: ConstDelta = const_int_delta(program, row.arg_a);
+            match {
+                row.op == |ir|::OP_SUB && row.imm_u64 == 0u64 && rhs_c.known && matches_projected_field_read(program, facts, history, receiver_val, field_offset, row.arg_a) ->
+                    ShiftedMatch { matched: true, delta: 0i128 -% rhs_c.value },
+                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && rhs_c.known && matches_projected_field_read(program, facts, history, receiver_val, field_offset, row.arg_a) ->
+                    ShiftedMatch { matched: true, delta: rhs_c.value },
+                row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && lhs_c.known && matches_projected_field_read(program, facts, history, receiver_val, field_offset, row.arg_b) ->
+                    ShiftedMatch { matched: true, delta: lhs_c.value },
+                _ -> ShiftedMatch { .. }
+            }
+        }
+    }
+}
+
+machine narrow_projected_single(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    receiver_val: u32,
+    field_offset: u32,
+    is_length: bool8,
+    branch: |bounds|::Branch,
+    yes: bool8,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let left_s: ShiftedMatch = match is_length {
+        true ->
+            ShiftedMatch {
+                matched: matches_projected_field_read(program, facts, history, receiver_val, field_offset, branch.left_collection),
+                delta: 0i128
+            },
+        false -> shifted_projected_field(program, facts, history, receiver_val, field_offset, |bounds|::before_widening(program, branch.left_value))
+    };
+    let right_s: ShiftedMatch = match is_length {
+        true ->
+            ShiftedMatch {
+                matched: matches_projected_field_read(program, facts, history, receiver_val, field_offset, branch.right_collection),
+                delta: 0i128
+            },
+        false -> shifted_projected_field(program, facts, history, receiver_val, field_offset, |bounds|::before_widening(program, branch.right_value))
+    };
+    narrow_shifted_branch(branch, yes, left_s, right_s, prior)
+}
+
+machine step_projected_field_cond(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    receiver_val: u32,
+    field_offset: u32,
+    is_length: bool8,
+    ids: @mutable [u32; 16],
+    dirs: @mutable [bool8; 16],
+    count: u64,
+    prior: |checks|::Interval
+) -> ProjectionConditionStep
+    requires count > 0u64 && count <= 16u64
+    ensures result.next_count <= 16u64 {
+    let top: u64 = count - 1u64;
+    let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+    let positive: bool8 = dirs[top];
+    let idx: u64 = init as u64;
+    transition idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+        true -> ProjectionConditionStep { next_count: top, interval: prior },
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[idx - 1u64];
+            let sub: |bounds|::Branch = |bounds|::condition_branch(program, facts, verdict, idx);
+            let eff_pos: bool8 = match sub.positive == 1u64 {
+                true -> positive,
+                false -> !positive
+            };
+            transition {
+                inst.op == |ir|::OP_LOG_OR && !positive ->
+                    ProjectionConditionStep {
+                        next_count: push_proj_pair(ids, dirs, count, inst.arg_a, inst.arg_b, false),
+                        interval: prior
+                    },
+                sub.positive == 0u64 -> ProjectionConditionStep { next_count: top, interval: prior },
+                sub.op == |ir|::OP_LOG_AND && eff_pos ->
+                    ProjectionConditionStep {
+                        next_count: push_proj_pair(ids, dirs, count, sub.left_value, sub.right_value, true),
+                        interval: prior
+                    },
+                sub.op == |ir|::OP_LOG_AND -> ProjectionConditionStep { next_count: top, interval: prior },
+                |bounds|::is_boolean_truth_branch(sub) -> {
+                    let inner: u32 = |bounds|::unique_immutable_init(program, sub.left_value);
+                    match inner != 0u32 && inner != sub.left_value {
+                        true -> {
+                            ids[top] = inner;
+                            dirs[top] = eff_pos;
+                            ProjectionConditionStep { next_count: count, interval: prior }
+                        },
+                        false -> ProjectionConditionStep { next_count: top, interval: prior }
+                    }
+                },
+                _ ->
+                    ProjectionConditionStep {
+                        next_count: top,
+                        interval: narrow_projected_single(program, facts, history, receiver_val, field_offset, is_length, sub, eff_pos, prior)
+                    }
+            }
+        }
+    }
+}
+
+machine narrow_projected_worklist(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    receiver_val: u32,
+    field_offset: u32,
+    is_length: bool8,
+    ids: @mutable [u32; 16],
+    dirs: @mutable [bool8; 16],
+    count: u64,
+    prior: |checks|::Interval,
+    fuel: u64
+) -> |checks|::Interval
+    requires count <= 16u64
+    terminates by fuel {
+    transition count == 0u64 || fuel == 0u64 {
+        true -> prior,
+        false -> {
+            let step: ProjectionConditionStep = step_projected_field_cond(
+                program,
+                facts,
+                history,
+                verdict,
+                receiver_val,
+                field_offset,
+                is_length,
+                ids,
+                dirs,
+                count,
+                prior
+            );
+            narrow_projected_worklist(
+                program,
+                facts,
+                history,
+                verdict,
+                receiver_val,
+                field_offset,
+                is_length,
+                ids,
+                dirs,
+                step.next_count,
+                step.interval,
+                fuel - 1u64
+            )
+        }
+    }
+}
+
+machine narrow_projected_branch(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    receiver_val: u32,
+    field_offset: u32,
+    is_length: bool8,
+    branch: |bounds|::Branch,
+    yes: bool8,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let direct: |checks|::Interval = narrow_projected_single(program, facts, history, receiver_val, field_offset, is_length, branch, yes, prior);
+    transition {
+        branch.op == |ir|::OP_LOG_AND && yes -> {
+            mutable ids: [u32; 16];
+            mutable dirs: [bool8; 16];
+            ids[0] = branch.left_value;
+            dirs[0] = true;
+            ids[1] = branch.right_value;
+            dirs[1] = true;
+            narrow_projected_worklist(program, facts, history, verdict, receiver_val, field_offset, is_length, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
+        },
+        branch.op == |ir|::OP_LOG_OR && !yes -> {
+            mutable ids: [u32; 16];
+            mutable dirs: [bool8; 16];
+            ids[0] = branch.left_value;
+            dirs[0] = false;
+            ids[1] = branch.right_value;
+            dirs[1] = false;
+            narrow_projected_worklist(program, facts, history, verdict, receiver_val, field_offset, is_length, @mutable ids, @mutable dirs, 2u64, direct, 32u64)
+        },
+        |bounds|::is_boolean_truth_branch(branch) -> {
+            let init: u32 = |bounds|::unique_immutable_init(program, branch.left_value);
+            match init != 0u32 && init != branch.left_value {
+                true -> {
+                    mutable ids: [u32; 16];
+                    mutable dirs: [bool8; 16];
+                    ids[0] = init;
+                    dirs[0] = yes;
+                    narrow_projected_worklist(
+                        program,
+                        facts,
+                        history,
+                        verdict,
+                        receiver_val,
+                        field_offset,
+                        is_length,
+                        @mutable ids,
+                        @mutable dirs,
+                        1u64,
+                        direct,
+                        32u64
+                    )
+                },
+                false -> direct
+            }
+        },
+        _ -> direct
+    }
+}
+
+// Narrow a single-field projection `(receiver_val, field_offset)` on a projected
+// receiver (such as `layouts.records`) across all dominating branches whose
+// compared operand reads the same unchanged path.
+public machine narrow_projected_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    receiver_val: u32,
+    field_offset: u32,
+    is_length: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    transition receiver_val == 0u32 {
+        true -> prior,
+        false -> walk(program, facts, history, verdict, receiver_val, field_offset, is_length, branches, positive, negative, 0u64, prior)
+    }
+
+    machine walk(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        receiver_val: u32,
+        field_offset: u32,
+        is_length: bool8,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64,
+        current: |checks|::Interval
+    ) -> |checks|::Interval
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+            false -> current,
+            true -> {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let next: |checks|::Interval = match yes != no {
+                    false -> current,
+                    true -> narrow_projected_branch(program, facts, history, verdict, receiver_val, field_offset, is_length, branches[slot], yes, current)
+                };
+                walk(program, facts, history, verdict, receiver_val, field_offset, is_length, branches, positive, negative, slot + 1u64, next)
             }
         }
     }

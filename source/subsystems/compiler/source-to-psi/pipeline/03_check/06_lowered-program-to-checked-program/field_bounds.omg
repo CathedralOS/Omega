@@ -410,56 +410,108 @@ machine param_field_bound_holds(
             let via_branch_guard: bool8 = match !via_ctor && !via_caller_param && !via_type_inv && bound.depth == 1u64 && !bound.has_index && caller_idx > 0u32
                     && ((caller_idx as u64) -| 1u64) < program.machines.length && arg_val > 0u32 && arg_slot < workspace.val_origin_local.length {
                 false -> false,
-                true -> {
-                    let arg_local: u32 = workspace.val_origin_local[arg_slot];
-                    let block_start: u64 = program.machines[(caller_idx as u64) -| 1u64].block_start as u64;
-                    let block_slot: u64 = ((block_idx as u64) -| 1u64) -| block_start;
-                    match arg_local != |lpir|::LOCAL_NONE && !workspace.val_origin_has_field[arg_slot] && block_slot < workspace.dominators.length {
-                        false -> false,
-                        true -> {
-                            let r: |cverdict|::Interval = |projection_bounds|::narrow_local_field(
-                                program,
-                                facts,
-                                @workspace.history,
-                                arg_local,
-                                bound.offsets[0],
-                                bound.is_length,
-                                @workspace.branches[..],
-                                @workspace.dominators[block_slot].positive,
-                                @workspace.dominators[block_slot].negative,
-                                |cverdict|::Interval { .. }
-                            );
-                            let fb: |lpir|::FieldBound = |lpir|::FieldBound {
-                                lower: bound.lower,
-                                upper: bound.upper,
-                                strict: bound.strict,
-                                endpoint: bound.endpoint,
-                                ..
-                            };
-                            // A branch may establish only one endpoint. Keep independent entry facts until a write invalidates them.
-                            let via_branch: bool8 = r.known && |lpir|::field_range_holds(fb, r.minimum, r.maximum);
-                            let via_preserved_param: bool8 = !via_branch && (arg_local as u64) <= program.locals.length && program.locals[(arg_local as u64) -| 1u64].is_param
-                                && |lowered_types|::type_kind(@facts.pool, program.locals[(arg_local as u64) -| 1u64].type_id) == |lowered_types|::TY_KIND_REFERENCE
-                                && program.param_field_bound_count <= program.param_field_bounds.length && |projection_bounds|::unchanged_with_types(
-                                program,
-                                facts,
-                                @workspace.history,
-                                workspace.history.latest,
-                                0u32,
-                                arg_local,
-                                (bound.offsets[0] as u64) + 1u64,
-                                workspace.history.previous.length
-                            ) && scan_caller_param_bounds(program, (caller_idx as u64) - 1u64, arg_local, bound, program.param_field_bound_count);
-                            via_branch || via_preserved_param
-                        }
-                    }
-                }
+                true -> param_field_via_branch_guard(program, facts, block_idx, caller_idx, arg_val, bound, workspace, verdict)
             };
             let via_call_ensures: bool8 = match !bound.is_length && !via_ctor && !via_caller_param && !via_type_inv && !via_branch_guard {
                 true -> |call_guarantees|::param_field_bound_via_call_ensures(program, block_idx, arg_val, bound, verdict),
                 false -> false
             };
             via_ctor || via_caller_param || via_type_inv || via_branch_guard || via_call_ensures
+        }
+    }
+
+    machine param_field_via_branch_guard(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        block_idx: u32,
+        caller_idx: u32,
+        arg_val: u32,
+        bound: |lpir|::ParameterFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        let caller_slot: u64 = (caller_idx as u64) -| 1u64;
+        let arg_slot: u64 = (arg_val as u64) -| 1u64;
+        transition caller_idx == 0u32 || caller_slot >= program.machines.length || arg_val == 0u32 || arg_slot >= workspace.val_origin_local.length {
+            true -> false,
+            false -> param_field_via_branch_guard_checked(program, facts, block_idx, caller_idx, caller_slot, arg_val, arg_slot, bound, workspace, verdict)
+        }
+    }
+
+    machine param_field_via_branch_guard_checked(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        block_idx: u32,
+        caller_idx: u32,
+        caller_slot: u64,
+        arg_val: u32,
+        arg_slot: u64,
+        bound: |lpir|::ParameterFieldBound,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8
+        requires caller_idx > 0u32 && caller_slot < program.machines.length && arg_slot < workspace.val_origin_local.length {
+        let arg_local: u32 = workspace.val_origin_local[arg_slot];
+        let block_start: u64 = program.machines[caller_slot].block_start as u64;
+        let block_slot: u64 = ((block_idx as u64) -| 1u64) -| block_start;
+        transition block_slot >= workspace.dominators.length {
+            true -> false,
+            false -> {
+                let fb: |lpir|::FieldBound = |lpir|::FieldBound {
+                    lower: bound.lower,
+                    upper: bound.upper,
+                    strict: bound.strict,
+                    endpoint: bound.endpoint,
+                    ..
+                };
+                match arg_local != |lpir|::LOCAL_NONE && !workspace.val_origin_has_field[arg_slot] {
+                    true -> {
+                        let r: |cverdict|::Interval = |projection_bounds|::narrow_local_field(
+                            program,
+                            facts,
+                            @workspace.history,
+                            arg_local,
+                            bound.offsets[0],
+                            bound.is_length,
+                            @workspace.branches[..],
+                            @workspace.dominators[block_slot].positive,
+                            @workspace.dominators[block_slot].negative,
+                            |cverdict|::Interval { .. }
+                        );
+                        // A branch may establish only one endpoint. Keep independent entry facts until a write invalidates them.
+                        let via_branch: bool8 = r.known && |lpir|::field_range_holds(fb, r.minimum, r.maximum);
+                        let via_preserved_param: bool8 = !via_branch && (arg_local as u64) <= program.locals.length && program.locals[(arg_local as u64) -| 1u64].is_param
+                            && |lowered_types|::type_kind(@facts.pool, program.locals[(arg_local as u64) -| 1u64].type_id) == |lowered_types|::TY_KIND_REFERENCE
+                            && program.param_field_bound_count <= program.param_field_bounds.length && |projection_bounds|::unchanged_with_types(
+                            program,
+                            facts,
+                            @workspace.history,
+                            workspace.history.latest,
+                            0u32,
+                            arg_local,
+                            (bound.offsets[0] as u64) + 1u64,
+                            workspace.history.previous.length
+                        ) && scan_caller_param_bounds(program, (caller_idx as u64) - 1u64, arg_local, bound, program.param_field_bound_count);
+                        via_branch || via_preserved_param
+                    },
+                    false -> {
+                        let r: |cverdict|::Interval = |projection_bounds|::narrow_projected_field(
+                            program,
+                            facts,
+                            @workspace.history,
+                            verdict,
+                            arg_val,
+                            bound.offsets[0],
+                            bound.is_length,
+                            @workspace.branches[..],
+                            @workspace.dominators[block_slot].positive,
+                            @workspace.dominators[block_slot].negative,
+                            |cverdict|::Interval { .. }
+                        );
+                        r.known && |lpir|::field_range_holds(fb, r.minimum, r.maximum)
+                    }
+                }
+            }
         }
     }
 
