@@ -550,6 +550,61 @@ machine all_erased_data(
 
 // A record whose fields are all erased keeps its declared application when
 // the exact one was never interned.
+machine compatible_erased_arg(
+    pool: @|tside|::TypePool,
+    candidate_arg: u32,
+    target_arg: u32
+) -> bool8 {
+    let left_kind: u8 = |tside|::type_kind(pool, candidate_arg);
+    let right_kind: u8 = |tside|::type_kind(pool, target_arg);
+    let left_index: bool8 = left_kind == |tside|::TY_KIND_INPUT_INDEX || left_kind == |tside|::TY_KIND_CONST_INTEGER;
+    let right_index: bool8 = right_kind == |tside|::TY_KIND_INPUT_INDEX || right_kind == |tside|::TY_KIND_CONST_INTEGER;
+    let has_symbolic: bool8 = left_kind == |tside|::TY_KIND_INPUT_INDEX || right_kind == |tside|::TY_KIND_INPUT_INDEX;
+    candidate_arg == target_arg || (left_index && right_index && has_symbolic)
+}
+
+machine compatible_erased_args(
+    pool: @|tside|::TypePool,
+    base: u64,
+    mapped: @[u32],
+    offset: u64
+) -> bool8
+    requires offset <= mapped.length
+    terminates by mapped.length - offset {
+    transition offset == mapped.length {
+        true -> true,
+        false -> {
+            let slot: u64 = base +| offset;
+            transition slot < pool.args.length && slot < (pool.args_count as u64) && compatible_erased_arg(pool, pool.args[slot], mapped[offset]) {
+                true -> compatible_erased_args(pool, base, mapped, offset + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine find_compatible_erased_instance(
+    pool: @|tside|::TypePool,
+    owner: u32,
+    mapped: @[u32],
+    slot: u64,
+    limit: u64
+) -> u32
+    requires slot <= limit && limit <= |tside|::MAX_TYPES
+    terminates by limit - slot {
+    transition slot == limit {
+        true -> |tside|::TYPE_NONE,
+        false -> {
+            let matches: bool8 = pool.kind[slot] == |tside|::TY_KIND_GENERIC_INSTANCE && pool.data_a[slot] == owner && (pool.data_c[slot] as u64) == mapped.length
+                && compatible_erased_args(pool, pool.data_b[slot] as u64, mapped, 0u64);
+            transition matches {
+                true -> (slot + 1u64) as u32,
+                false -> find_compatible_erased_instance(pool, owner, mapped, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
 machine mapped_instance(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pool: @|tside|::TypePool,
@@ -563,9 +618,18 @@ machine mapped_instance(
         outcome.unchanged -> original,
         _ -> |tside|::find_generic_instance(pool, owner, mapped)
     };
+    let erased: bool8 = all_erased_data(resolved, owner);
+    let pool_limit: u64 = match (pool.count as u64) <= |tside|::MAX_TYPES {
+        true -> pool.count as u64,
+        false -> |tside|::MAX_TYPES
+    };
+    let compatible: u32 = match found == |tside|::TYPE_NONE && outcome.valid && erased {
+        true -> find_compatible_erased_instance(pool, owner, mapped, 0u64, pool_limit),
+        false -> found
+    };
     transition {
-        found != |tside|::TYPE_NONE -> found,
-        all_erased_data(resolved, owner) -> original,
+        compatible != |tside|::TYPE_NONE -> compatible,
+        erased -> original,
         _ -> |tside|::TYPE_NONE
     }
 }

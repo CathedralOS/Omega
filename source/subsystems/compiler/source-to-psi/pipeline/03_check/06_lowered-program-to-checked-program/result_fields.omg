@@ -55,7 +55,9 @@ public machine proves(
                 transition {
                     parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
                         false,
-                    !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> false,
+                    !program.locals[parameter - 1].is_param -> false,
+                    goal.result_is_length -> proves_slice_length_identity(program, facts, row, start, end, goal),
+                    program.locals[parameter - 1].is_mutable -> false,
                     return_kind != |types|::TY_KIND_DATA && return_kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
                     _ -> {
                         let last: |ir|::LoweredInst = program.insts[end - 1];
@@ -586,6 +588,203 @@ public machine normal_binary(
                                 ..
                             },
                         false -> original
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine proves_slice_length_identity(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    row: |ir|::LoweredMachine,
+    start: u64,
+    end: u64,
+    goal: |ir|::ResultFieldIdentity
+) -> bool8
+    requires start < end && end <= program.insts.length {
+    let return_ok: bool8 = |types|::type_kind(@facts.pool, row.return_type) == |types|::TY_KIND_REFERENCE && |types|::type_kind(
+        @facts.pool,
+        |types|::type_data_a(@facts.pool, row.return_type)
+    ) == |types|::TY_KIND_SLICE;
+    let param_slot: u64 = (goal.parameter as u64) -| 1u64;
+    let param_ok: bool8 = goal.parameter > 0u32 && param_slot < program.locals.length && (!program.locals[param_slot].is_mutable || (goal.source_has_field
+        && |types|::type_kind(@facts.pool, program.locals[param_slot].type_id) == |types|::TY_KIND_REFERENCE && param_field_unmodified(
+        program,
+        start,
+        start,
+        end,
+        goal.parameter,
+        goal.source_position
+    )));
+    let last: |ir|::LoweredInst = program.insts[end - 1u64];
+    transition !return_ok || !param_ok || !|types|::types_compatible(@facts.pool, row.return_type, last.type_id) {
+        true -> false,
+        false ->
+            match last.op {
+                |ir|::OP_BOUNDARY_CALL -> proves_boundary_slice_length(program, facts, start, end - 1u64, last, goal),
+                |ir|::OP_CALL -> proves_call_slice_length(program, start, end - 1u64, last, goal),
+                _ -> false
+            }
+    }
+}
+
+machine proves_boundary_slice_length(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    start: u64,
+    before: u64,
+    call: |ir|::LoweredInst,
+    goal: |ir|::ResultFieldIdentity
+) -> bool8 {
+    let app_slot: u64 = (call.arg_a as u64) -| 1u64;
+    transition call.arg_a == 0u32 || app_slot >= facts.boundary_applications.length {
+        true -> false,
+        false -> {
+            let member: u32 = facts.boundary_applications[app_slot].symbol;
+            let promise: |ir|::BoundaryResultRange = |ir|::lookup_boundary_result_range(program, member);
+            let pos: u64 = promise.parameter as u64;
+            let arg_slot: u64 = (call.arg_b as u64) +| (pos -| 1u64);
+            let valid: bool8 = promise.result_is_length && pos > 0u64 && pos <= call.imm_u64 && arg_slot < (program.arg_count as u64) && arg_slot < program.args.length;
+            transition valid {
+                false -> false,
+                true -> matches_goal_value(program, start, before, program.args[arg_slot], goal)
+            }
+        }
+    }
+}
+
+machine proves_call_slice_length(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    before: u64,
+    call: |ir|::LoweredInst,
+    goal: |ir|::ResultFieldIdentity
+) -> bool8 {
+    let callee_id: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
+    let valid: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.machines.length && callee_id <= program.residual_ensures.length
+        && !program.residual_ensures[callee_id - 1u64];
+    transition valid {
+        false -> false,
+        true -> scan_callee_length_identities(program, callee_id - 1u64, start, before, call, goal, 0u64)
+    }
+}
+
+machine scan_callee_length_identities(
+    program: @|ir|::LoweredProgram,
+    callee: u64,
+    start: u64,
+    before: u64,
+    call: |ir|::LoweredInst,
+    goal: |ir|::ResultFieldIdentity,
+    index: u64
+) -> bool8
+    requires callee < program.machines.length && index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
+    terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+    transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
+        true -> false,
+        false -> {
+            let entry: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+            let hit: bool8 = entry.owner == callee && entry.result_is_length && !entry.source_has_field;
+            transition hit {
+                false -> scan_callee_length_identities(program, callee, start, before, call, goal, index + 1u64),
+                true -> {
+                    let actual: u32 = parameter_argument(program, program.machines[callee], call, before +| 1u64, entry.parameter);
+                    transition actual != 0u32 && matches_goal_value(program, start, before, actual, goal) {
+                        true -> true,
+                        false -> scan_callee_length_identities(program, callee, start, before, call, goal, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine param_field_unmodified(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    cursor: u64,
+    end: u64,
+    parameter: u32,
+    source_position: u32
+) -> bool8
+    requires cursor <= end && end <= program.insts.length
+    terminates by end - cursor {
+    transition cursor == end {
+        true -> true,
+        false -> {
+            let inst: |ir|::LoweredInst = program.insts[cursor];
+            let safe: bool8 = inst_preserves_param_field(program, start, cursor, inst, parameter, source_position);
+            transition safe {
+                false -> false,
+                true -> param_field_unmodified(program, start, cursor + 1u64, end, parameter, source_position)
+            }
+        }
+    }
+}
+
+machine is_pure_param_preserving_op(
+    op: u8
+) -> bool8 {
+    op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_PARAM || op == |ir|::OP_LOAD_LOCAL || (op >= |ir|::OP_ADD
+        && op <= |ir|::OP_BIT_NOT) || op == |ir|::OP_DEREF || op == |ir|::OP_CAST || op == |ir|::OP_FIELD_READ || op == |ir|::OP_STRUCT_INIT || op == |ir|::OP_INDEX_READ
+        || op == |ir|::OP_BLOCK_PARAM || op == |ir|::OP_ARRAY_INIT || op == |ir|::OP_CASE_INIT || op == |ir|::OP_CASE_TEST || op == |ir|::OP_CONST_BYTES
+        || op == |ir|::OP_CONST_INTEGER128 || op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_COLLECTION_WINDOW || op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
+        || op == |ir|::OP_MACHINE_VALUE || op == |ir|::OP_CONST_FLOAT || op == |ir|::OP_SIZE_OF || op == |ir|::OP_ALIGN_OF || op == |ir|::OP_STORAGE_ALIGNMENT
+        || op == |ir|::OP_STORAGE_ADDRESS || op == |ir|::OP_BYTE_PREDICATE || op == |ir|::OP_BYTE_WORD_READ || op == |ir|::OP_CPU_SUPPORTS || op == |ir|::OP_SCALAR_BIT
+        || op == |ir|::OP_FLOAT_OPERATION
+}
+
+machine inst_preserves_param_field(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    cursor: u64,
+    inst: |ir|::LoweredInst,
+    parameter: u32,
+    source_position: u32
+) -> bool8 {
+    transition {
+        is_pure_param_preserving_op(inst.op) -> true,
+        inst.op == |ir|::OP_STORE_LOCAL -> inst.arg_a != parameter,
+        inst.op == |ir|::OP_FIELD_WRITE -> inst.imm_u64 != (source_position as u64) || !matches_parameter(program, start, cursor, inst.arg_a, parameter),
+        inst.op == |ir|::OP_BORROW ->
+            inst.arg_b == 0u32 || (!matches_parameter(program, start, cursor, inst.arg_a, parameter) && !matches_parameter_field(
+                program,
+                start,
+                cursor,
+                inst.arg_a,
+                parameter,
+                source_position
+            )),
+        inst.op == |ir|::OP_CALL || inst.op == |ir|::OP_BOUNDARY_CALL || inst.op == |ir|::OP_INDIRECT_CALL ->
+            call_args_preserve_param(program, start, cursor, inst.arg_b as u64, inst.imm_u64, 0u64, parameter),
+        _ -> false
+    }
+}
+
+machine call_args_preserve_param(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    cursor: u64,
+    base: u64,
+    count: u64,
+    offset: u64,
+    parameter: u32
+) -> bool8
+    requires offset <= count
+    terminates by count - offset {
+    transition offset == count {
+        true -> true,
+        false -> {
+            let slot: u64 = base +| offset;
+            transition slot >= (program.arg_count as u64) || slot >= program.args.length {
+                true -> false,
+                false -> {
+                    let arg: u32 = program.args[slot];
+                    transition matches_parameter(program, start, cursor, arg, parameter) {
+                        true -> false,
+                        false -> call_args_preserve_param(program, start, cursor, base, count, offset + 1u64, parameter)
                     }
                 }
             }

@@ -799,6 +799,7 @@ machine closed_ranking_header(
 // supplied at runtime. Mixed templates keep their specialization path.
 machine static_arity(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: |rel|::PageHandleSpan,
     symbol: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -808,27 +809,48 @@ machine static_arity(
     transition {
         symbol == 0 || (symbol as u64) > prepared.runtime_formals.length || n == 0 || parameters.start.arena_index == 0 -> parameters.count,
         base > tables.generics.types.length || n > tables.generics.types.length - base || base + n >(tables.generics.type_count as u64) -> parameters.count,
-        !values(@tables.generics, base, n) -> parameters.count,
         _ -> {
-            prepared.runtime_formals[(symbol - 1) as u64] = parameters.count;
-            0
+            let all_values: bool8 = record_values(@tables.generics, resolved, symbol, base, n, true, prepared);
+            match all_values {
+                true -> {
+                    prepared.runtime_formals[(symbol - 1) as u64] = parameters.count;
+                    0
+                },
+                false -> parameters.count
+            }
         }
     }
 
-    machine values(
+    machine record_values(
         page: @|decl|::GenericParameterPage,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32,
         base: u64,
-        n: u64
+        n: u64,
+        all_so_far: bool8,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool8
         requires base <= page.types.length && n <= page.types.length - base
         terminates by n {
         transition n == 0 {
-            true -> true,
-            false ->
-                match page.types[base + n - 1].kind in |decl|::TypeParameterKind::Value {
-                    true -> values(page, base, n - 1),
-                    false -> false
-                }
+            true -> all_so_far,
+            false -> {
+                let decl_idx: u64 = base + n - 1;
+                let is_val: bool8 = page.types[decl_idx].kind in |decl|::TypeParameterKind::Value;
+                match is_val && decl_idx <= 4294967295u64 {
+                    true -> {
+                        let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, decl_idx as u32, |rside|::KIND_GENERIC_PARAM);
+                        match binder > 0u32 && (binder as u64) <= prepared.runtime_value_binder.length {
+                            true -> {
+                                prepared.runtime_value_binder[(binder - 1u32) as u64] = 1u8;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                record_values(page, resolved, symbol, base, n - 1, all_so_far && is_val, prepared)
+            }
         }
     }
 }
@@ -1014,7 +1036,7 @@ public machine prepare_machine_spec(
                 };
             },
             _ -> {
-                let arity: u32 = static_arity(tables, declaration.generics.type_parameters, machine_sym, prepared);
+                let arity: u32 = static_arity(tables, resolved, declaration.generics.type_parameters, machine_sym, prepared);
                 let enclosing: u32 = |pside|::get_sym_enclosing_generic_param_count(prepared, machine_sym);
                 let has_callable_params: bool8 = |spec_app|::machine_has_callable_parameters((arity as u64) + (enclosing as u64), 0u64);
                 match has_callable_params {
@@ -1090,7 +1112,7 @@ public machine prepare_machine_spec(
                                 };
                                 match |pside|::is_ok(prepared) {
                                     true -> {
-                                        let arity: u32 = static_arity(tables, nested_decl.generics.type_parameters, item.machine_sym, prepared);
+                                        let arity: u32 = static_arity(tables, resolved, nested_decl.generics.type_parameters, item.machine_sym, prepared);
                                         let nested_has_params: bool8 = |spec_app|::machine_has_callable_parameters(arity as u64, 0u64);
                                         match nested_has_params || item.parent_generic_count > 0u32 {
                                             false -> register_closed_machine(typed, item.machine_sym, item.machine_slot, true, prepared),
@@ -3341,8 +3363,10 @@ machine prepare_call_expression(
                 call_value.arity != |tside|::type_data_b(@typed.pool, boundary) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 _ -> {
+                    let needs_close: bool8 = |static_args|::enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && (receiver != |tside|::TYPE_NONE
+                        || supplied_boundary_generics > 0u32);
                     match {
-                        receiver == |tside|::TYPE_NONE || |static_args|::enclosing_generic_owner(resolved, caller) == |rside|::SYMBOL_NONE -> {
+                        !needs_close -> {
                             match receiver == |tside|::TYPE_NONE || |tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) {
                                 true -> {
                                     prepared.calls[expr_slot].target = |pside|::CallTarget::Boundary { application: application };
@@ -4136,103 +4160,17 @@ machine finish_prep_expr(
                             }
                         },
                         |exprs|::ExpressionNode::Unary { expression } ->
-                            match !require_const && |pside|::get_expr_const_kind(prepared, expression.operand.arena_index) == |pside|::CONST_NONE {
-                                true -> |pside|::const_none(),
-                                false -> {
-                                    let operand: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.operand.arena_index);
-                                    match require_const && operand.kind == |pside|::CONST_DEFERRED_CALL {
-                                        true ->
-                                            |pside|::ConstValue {
-                                                kind: |pside|::CONST_DEFERRED_CALL,
-                                                source_expression: arena_index,
-                                                source_module: resolved.active_module,
-                                                ..
-                                            },
-                                        false ->
-                                            match expression.operator {
-                                                |exprs|::UnaryOperator::LogicalNot ->
-                                                    match operand.kind == |pside|::CONST_BOOL {
-                                                        true -> |pside|::const_bool(!operand.bool_val),
-                                                        false -> {
-                                                            match require_const {
-                                                                true ->
-                                                                    |pside|::record_refusal(
-                                                                        prepared,
-                                                                        |pside|::PREP_REFUSAL_NON_CONST_EXPR,
-                                                                        expr_span_start(tables, expr_slot),
-                                                                        expr_span_end(tables, expr_slot),
-                                                                        0u32
-                                                                    ),
-                                                                false -> {}
-                                                            };
-                                                            |pside|::const_none()
-                                                        }
-                                                    },
-                                                |exprs|::UnaryOperator::BitwiseNot ->
-                                                    match is_integer(operand) {
-                                                        true -> {
-                                                            let limits: IntegerRange = integer_range(typed, typed.expr_types[expr_slot]);
-                                                            let literal: |numbers|::IntegerLiteral = as_literal(operand);
-                                                            // Check before masking. Signed complement is -x - 1,
-                                                            // including at the minimum of a two's-complement carrier.
-                                                            match {
-                                                                !admits(limits, literal) -> {
-                                                                    |pside|::record_refusal(
-                                                                        prepared,
-                                                                        |pside|::PREP_REFUSAL_CONST_OVERFLOW,
-                                                                        expr_span_start(tables, expr_slot),
-                                                                        expr_span_end(tables, expr_slot),
-                                                                        0
-                                                                    );
-                                                                    |pside|::const_none()
-                                                                },
-                                                                literal.negative && literal.magnitude > 0 -> |pside|::const_uint(literal.magnitude - 1),
-                                                                limits.negative != 0 && !limits.anonymous && literal.magnitude < MIN_I64_MAGNITUDE ->
-                                                                    integer_result(
-                                                                        true,
-                                                                        literal.magnitude + 1,
-                                                                        limits,
-                                                                        |numeric|::ARITH_EXACT,
-                                                                        expr_span_start(tables, expr_slot),
-                                                                        expr_span_end(tables, expr_slot),
-                                                                        prepared
-                                                                    ),
-                                                                _ -> |pside|::const_uint(limits.positive ^ literal.magnitude)
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            match require_const {
-                                                                true ->
-                                                                    |pside|::record_refusal(
-                                                                        prepared,
-                                                                        |pside|::PREP_REFUSAL_NON_CONST_EXPR,
-                                                                        expr_span_start(tables, expr_slot),
-                                                                        expr_span_end(tables, expr_slot),
-                                                                        0u32
-                                                                    ),
-                                                                false -> {}
-                                                            };
-                                                            |pside|::const_none()
-                                                        }
-                                                    },
-                                                _ -> {
-                                                    match require_const {
-                                                        true ->
-                                                            |pside|::record_refusal(
-                                                                prepared,
-                                                                |pside|::PREP_REFUSAL_NON_CONST_EXPR,
-                                                                expr_span_start(tables, expr_slot),
-                                                                expr_span_end(tables, expr_slot),
-                                                                0u32
-                                                            ),
-                                                        false -> {}
-                                                    };
-                                                    |pside|::const_none()
-                                                }
-                                            }
-                                    }
-                                }
-                            },
+                            eval_unary_const(
+                                tables,
+                                resolved,
+                                typed,
+                                expression.operator,
+                                expression.operand.arena_index,
+                                arena_index,
+                                expr_slot,
+                                require_const,
+                                prepared
+                            ),
                         |exprs|::ExpressionNode::Binary { expression } -> {
                             let selected: u32 = typed.call_targets[expr_slot];
                             let left_kind: u8 = |pside|::get_expr_const_kind(prepared, expression.left.arena_index);
@@ -5064,41 +5002,7 @@ machine drain_with_initializers(
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[expr_slot];
                                             match node {
                                                 |exprs|::ExpressionNode::Name { .. } ->
-                                                    match fast_body {
-                                                        true -> {
-                                                            let sym_id: u32 = resolved.expr_syms[expr_slot];
-                                                            let eval_state: u8 = |pside|::get_const_eval_state(prepared, sym_id);
-                                                            match {
-                                                                eval_state == |pside|::CONST_STATE_IN_PROGRESS ->
-                                                                    |pside|::record_refusal(
-                                                                        prepared,
-                                                                        |pside|::PREP_REFUSAL_CONST_CYCLE,
-                                                                        expr_span_start(tables, expr_slot),
-                                                                        expr_span_end(tables, expr_slot),
-                                                                        sym_id
-                                                                    ),
-                                                                |pside|::get_sym_const_kind(prepared, sym_id) != |pside|::CONST_NONE -> {
-                                                                    prepared.expr_const[expr_slot] = |pside|::get_sym_const(prepared, sym_id);
-                                                                },
-                                                                _ -> {}
-                                                            };
-                                                        },
-                                                        false -> {
-                                                            push_finish(work, prepared);
-                                                            let symbol: u32 = resolved.expr_syms[expr_slot];
-                                                            match work.require_const && symbol != |rside|::SYMBOL_NONE && (symbol as u64) <= |rside|::MAX_SYMBOLS
-                                                                    && |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_UNVISITED {
-                                                                true -> {
-                                                                    let slot: u64 = find_constant(initializers, symbol, 0, initializers.length);
-                                                                    match slot < initializers.length {
-                                                                        true -> start_constant(initializers[slot].initializer, symbol, prepared),
-                                                                        false -> {}
-                                                                    };
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                        }
-                                                    },
+                                                    expand_name_expr(tables, resolved, initializers, work, expr_slot, fast_body, prepared),
                                                 |exprs|::ExpressionNode::Integer { value,.. } ->
                                                     match fast_body && !value.is_large && !value.negative && (!value.has_landing || (!|numbers|::needs_integer128(value)
                                                             && fits_integer_suffix(value))) {
@@ -5224,37 +5128,8 @@ machine drain_with_initializers(
                                                         false -> push_work(WORK_EXPR_EXPAND, expression.value, work.require_const, prepared)
                                                     };
                                                 },
-                                                |exprs|::ExpressionNode::Call { value } -> {
-                                                    push_finish(work, prepared);
-                                                    match |rside|::is_selection(resolved.call_routes[expr_slot]) {
-                                                        true -> {
-                                                            expand_selection(caller, tables, typed, expr_slot, work.generation, value, prepared);
-                                                        },
-                                                        false -> {
-                                                            let written_args: |rel|::PageHandleSpan = written_arguments(tables, value);
-                                                            match written_args.count != 0u32 {
-                                                                true -> push_static_const_expressions(tables, written_args, prepared),
-                                                                false -> {}
-                                                            };
-                                                            match value.arguments.count != 0u32 {
-                                                                true ->
-                                                                    push_span(
-                                                                        SPAN_EXPRESSIONS,
-                                                                        value.arguments,
-                                                                        tables.expressions.expression_handles.length,
-                                                                        work.require_const,
-                                                                        prepared
-                                                                    ),
-                                                                false -> {}
-                                                            };
-                                                            push_work(WORK_EXPR_EXPAND, value.callee, false, prepared);
-                                                            match value.receiver.arena_index != 0u32 {
-                                                                true -> push_work(WORK_EXPR_EXPAND, value.receiver, false, prepared),
-                                                                false -> {}
-                                                            };
-                                                        }
-                                                    }
-                                                },
+                                                |exprs|::ExpressionNode::Call { value } ->
+                                                    expand_call_expr(caller, tables, resolved, typed, expr_slot, work, value, prepared),
                                                 |exprs|::ExpressionNode::Membership { expression } -> {
                                                     push_finish(work, prepared);
                                                     let indices: |rel|::PageHandleSpan = expression.domain_arguments;
@@ -7012,12 +6887,21 @@ machine close_boundary(
             transition caller == |tside|::TYPE_NONE {
                 true -> |pside|::CallTarget::Missing,
                 false -> {
-                    let receiver: u32 = |substitution|::instantiate(resolved, caller, row.receiver, typed);
+                    let receiver: u32 = match row.receiver == |tside|::TYPE_NONE {
+                        true -> |tside|::TYPE_NONE,
+                        false -> |substitution|::instantiate(resolved, caller, row.receiver, typed)
+                    };
+                    let member_args: u32 = match row.member_arguments == |tside|::TYPE_NONE {
+                        true -> |tside|::TYPE_NONE,
+                        false -> |substitution|::instantiate(resolved, caller, row.member_arguments, typed)
+                    };
                     let signature: u32 = |substitution|::instantiate(resolved, caller, row.signature, typed);
-                    transition !|tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) || signature == |tside|::TYPE_NONE {
+                    let bad_receiver: bool8 = row.receiver != |tside|::TYPE_NONE && !|tside|::portable_boundary_receiver(resolved, @typed.pool, receiver);
+                    let bad_member_args: bool8 = row.member_arguments != |tside|::TYPE_NONE && member_args == |tside|::TYPE_NONE;
+                    transition bad_receiver || bad_member_args || signature == |tside|::TYPE_NONE {
                         true -> |pside|::CallTarget::Missing,
                         false -> {
-                            let closed: u32 = |tside|::retain_boundary_application(typed, row.symbol, receiver, 0, signature, 0, 0);
+                            let closed: u32 = |tside|::retain_boundary_application(typed, row.symbol, receiver, member_args, signature, 0, 0);
                             transition closed != 0 && |tside|::applied_boundary_signature(typed, closed) == signature {
                                 true -> |pside|::CallTarget::Boundary { application: closed },
                                 false -> |pside|::CallTarget::Missing
@@ -7553,6 +7437,189 @@ machine close_type(
                     }
                 }
             }
+        }
+    }
+}
+
+machine eval_unary_const(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    operator: |exprs|::UnaryOperator,
+    operand_arena_index: u32,
+    arena_index: u32,
+    expr_slot: u64,
+    require_const: bool8,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue
+    requires expr_slot < typed.expr_types.length {
+    transition !require_const && |pside|::get_expr_const_kind(prepared, operand_arena_index) == |pside|::CONST_NONE {
+        true -> |pside|::const_none(),
+        false -> {
+            let operand: |pside|::ConstValue = |pside|::get_expr_const(prepared, operand_arena_index);
+            transition require_const && operand.kind == |pside|::CONST_DEFERRED_CALL {
+                true -> |pside|::ConstValue {
+                        kind: |pside|::CONST_DEFERRED_CALL,
+                        source_expression: arena_index,
+                        source_module: resolved.active_module,
+                        ..
+                    },
+                false -> eval_unary_operator(tables, typed, operator, operand, expr_slot, require_const, prepared)
+            }
+        }
+    }
+}
+
+machine eval_unary_operator(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    operator: |exprs|::UnaryOperator,
+    operand: |pside|::ConstValue,
+    expr_slot: u64,
+    require_const: bool8,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue
+    requires expr_slot < typed.expr_types.length {
+    match operator {
+        |exprs|::UnaryOperator::LogicalNot ->
+            match operand.kind == |pside|::CONST_BOOL {
+                true -> |pside|::const_bool(!operand.bool_val),
+                false -> refuse_non_const(tables, expr_slot, require_const, prepared)
+            },
+        |exprs|::UnaryOperator::BitwiseNot ->
+            match is_integer(operand) {
+                true -> eval_bitwise_not(tables, typed, operand, expr_slot, prepared),
+                false -> refuse_non_const(tables, expr_slot, require_const, prepared)
+            },
+        _ -> refuse_non_const(tables, expr_slot, require_const, prepared)
+    }
+}
+
+machine eval_bitwise_not(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    operand: |pside|::ConstValue,
+    expr_slot: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue
+    requires expr_slot < typed.expr_types.length {
+    let limits: IntegerRange = integer_range(typed, typed.expr_types[expr_slot]);
+    let literal: |numbers|::IntegerLiteral = as_literal(operand);
+    match {
+        !admits(limits, literal) -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, expr_span_start(tables, expr_slot), expr_span_end(tables, expr_slot), 0);
+            |pside|::const_none()
+        },
+        literal.negative && literal.magnitude > 0 -> |pside|::const_uint(literal.magnitude - 1),
+        limits.negative != 0 && !limits.anonymous && literal.magnitude < MIN_I64_MAGNITUDE ->
+            integer_result(
+                true,
+                literal.magnitude + 1,
+                limits,
+                |numeric|::ARITH_EXACT,
+                expr_span_start(tables, expr_slot),
+                expr_span_end(tables, expr_slot),
+                prepared
+            ),
+        _ -> |pside|::const_uint(limits.positive ^ literal.magnitude)
+    }
+}
+
+machine refuse_non_const(
+    tables: @|trees|::SyntaxTreeTables,
+    expr_slot: u64,
+    require_const: bool8,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue
+    requires expr_slot < tables.expressions.spans.length {
+    match require_const {
+        true ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, expr_span_start(tables, expr_slot), expr_span_end(tables, expr_slot), 0u32),
+        false -> {}
+    };
+    |pside|::const_none()
+}
+
+machine expand_name_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    initializers: @[ConstDeclEntry],
+    work: |pside|::PreparedWorkItem,
+    expr_slot: u64,
+    fast_body: bool8,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires expr_slot < resolved.expr_syms.length && expr_slot < |pside|::MAX_PREPARED_EXPRS && expr_slot < tables.expressions.spans.length {
+    match fast_body {
+        true -> {
+            let sym_id: u32 = resolved.expr_syms[expr_slot];
+            let eval_state: u8 = |pside|::get_const_eval_state(prepared, sym_id);
+            match {
+                eval_state == |pside|::CONST_STATE_IN_PROGRESS ->
+                    |pside|::record_refusal(
+                        prepared,
+                        |pside|::PREP_REFUSAL_CONST_CYCLE,
+                        expr_span_start(tables, expr_slot),
+                        expr_span_end(tables, expr_slot),
+                        sym_id
+                    ),
+                |pside|::get_sym_const_kind(prepared, sym_id) != |pside|::CONST_NONE -> {
+                    prepared.expr_const[expr_slot] = |pside|::get_sym_const(prepared, sym_id);
+                },
+                _ -> {}
+            };
+        },
+        false -> {
+            push_finish(work, prepared);
+            let symbol: u32 = resolved.expr_syms[expr_slot];
+            match work.require_const && symbol != |rside|::SYMBOL_NONE && (symbol as u64) <= |rside|::MAX_SYMBOLS && |pside|::get_const_eval_state(
+                    prepared,
+                    symbol
+                ) == |pside|::CONST_STATE_UNVISITED {
+                true -> {
+                    let slot: u64 = find_constant(initializers, symbol, 0, initializers.length);
+                    match slot < initializers.length {
+                        true -> start_constant(initializers[slot].initializer, symbol, prepared),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
+machine expand_call_expr(
+    caller: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    expr_slot: u64,
+    work: |pside|::PreparedWorkItem,
+    value: |exprs|::TableCallExpression,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires expr_slot < resolved.call_routes.length && expr_slot < typed.selection_ids.length {
+    push_finish(work, prepared);
+    match |rside|::is_selection(resolved.call_routes[expr_slot]) {
+        true -> {
+            expand_selection(caller, tables, typed, expr_slot, work.generation, value, prepared);
+        },
+        false -> {
+            let written_args: |rel|::PageHandleSpan = written_arguments(tables, value);
+            match written_args.count != 0u32 {
+                true -> push_static_const_expressions(tables, written_args, prepared),
+                false -> {}
+            };
+            match value.arguments.count != 0u32 {
+                true -> push_span(SPAN_EXPRESSIONS, value.arguments, tables.expressions.expression_handles.length, work.require_const, prepared),
+                false -> {}
+            };
+            push_work(WORK_EXPR_EXPAND, value.callee, false, prepared);
+            match value.receiver.arena_index != 0u32 {
+                true -> push_work(WORK_EXPR_EXPAND, value.receiver, false, prepared),
+                false -> {}
+            };
         }
     }
 }

@@ -1267,6 +1267,594 @@ machine try_guarded_disjunction(
     }
 }
 
+data SplitBinary [copy] {
+    valid: bool8;
+    left: u64;
+    right: u64;
+}
+
+data AtomPair [copy] {
+    valid: bool8;
+    first: |ir|::EmbedAtom;
+    second: |ir|::EmbedAtom;
+}
+
+data SumEqMatch [copy] {
+    valid: bool8;
+    target: |ir|::EmbedAtom;
+    left: |ir|::EmbedAtom;
+    right: |ir|::EmbedAtom;
+}
+
+machine split_logical(
+    tables: @|trees|::SyntaxTreeTables,
+    generation: u32,
+    slot: u64,
+    want_and: bool8
+) -> SplitBinary {
+    let none: SplitBinary = SplitBinary { .. };
+    transition slot >= tables.expressions.nodes.length {
+        true -> none,
+        false ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let op_ok: bool8 = match want_and {
+                        true -> expression.operator in |exprs|::BinaryOperator::And,
+                        false -> expression.operator in |exprs|::BinaryOperator::Or
+                    };
+                    let l_idx: u64 = expression.left.arena_index as u64;
+                    let r_idx: u64 = expression.right.arena_index as u64;
+                    match !expression.negation && op_ok && expression.left.generation == generation && expression.right.generation == generation
+                            && l_idx > 0u64 && r_idx > 0u64 && l_idx <= slot && r_idx <= slot {
+                        true -> SplitBinary { valid: true, left: l_idx - 1u64, right: r_idx - 1u64 },
+                        false -> none
+                    }
+                },
+                _ -> none
+            }
+    }
+}
+
+machine parse_direct_param(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    slot: u64,
+    program: @|ir|::LoweredProgram
+) -> |ir|::EmbedAtom {
+    let atom: |ir|::EmbedAtom = parse_embed_arg_atom(tables, resolved, typed, prepared, true, machine_index, false, 0u32, 0u32, generation, slot, program);
+    match atom.kind == |ir|::EMBED_ATOM_PARAM && atom.field == 0u32 {
+        true -> atom,
+        false -> |ir|::EmbedAtom { .. }
+    }
+}
+
+machine match_param_cmp_zero(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    slot: u64,
+    want_gt: bool8,
+    program: @|ir|::LoweredProgram
+) -> |ir|::EmbedAtom {
+    let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+    transition slot >= tables.expressions.nodes.length {
+        true -> empty,
+        false ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let l_idx: u64 = expression.left.arena_index as u64;
+                    let r_idx: u64 = expression.right.arena_index as u64;
+                    transition expression.negation || expression.left.generation != generation || expression.right.generation != generation || l_idx == 0u64
+                            || r_idx == 0u64 || l_idx > slot || r_idx > slot {
+                        true -> empty,
+                        false -> {
+                            let l_slot: u64 = l_idx - 1u64;
+                            let r_slot: u64 = r_idx - 1u64;
+                            let p_slot_one: u64 = match want_gt {
+                                false ->
+                                    match {
+                                        expression.operator in |exprs|::BinaryOperator::Equal && natural_const(prepared, r_slot) == 0i128 -> l_idx,
+                                        expression.operator in |exprs|::BinaryOperator::Equal && natural_const(prepared, l_slot) == 0i128 -> r_idx,
+                                        _ -> 0u64
+                                    },
+                                true ->
+                                    match {
+                                        expression.operator in |exprs|::BinaryOperator::Greater && natural_const(prepared, r_slot) == 0i128 -> l_idx,
+                                        expression.operator in |exprs|::BinaryOperator::Less && natural_const(prepared, l_slot) == 0i128 -> r_idx,
+                                        _ -> 0u64
+                                    }
+                            };
+                            match p_slot_one == 0u64 {
+                                true -> empty,
+                                false -> parse_direct_param(tables, resolved, typed, prepared, machine_index, generation, p_slot_one - 1u64, program)
+                            }
+                        }
+                    }
+                },
+                _ -> empty
+            }
+    }
+}
+
+machine match_param_eq_param(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    slot: u64,
+    program: @|ir|::LoweredProgram
+) -> AtomPair {
+    let none: AtomPair = AtomPair { .. };
+    transition slot >= tables.expressions.nodes.length {
+        true -> none,
+        false ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let l_idx: u64 = expression.left.arena_index as u64;
+                    let r_idx: u64 = expression.right.arena_index as u64;
+                    transition expression.negation || !(expression.operator in |exprs|::BinaryOperator::Equal) || expression.left.generation != generation
+                            || expression.right.generation != generation || l_idx == 0u64 || r_idx == 0u64 || l_idx > slot || r_idx > slot {
+                        true -> none,
+                        false -> {
+                            let a: |ir|::EmbedAtom = parse_direct_param(tables, resolved, typed, prepared, machine_index, generation, l_idx - 1u64, program);
+                            let b: |ir|::EmbedAtom = parse_direct_param(tables, resolved, typed, prepared, machine_index, generation, r_idx - 1u64, program);
+                            match a.kind == |ir|::EMBED_ATOM_PARAM && b.kind == |ir|::EMBED_ATOM_PARAM {
+                                true -> AtomPair { valid: true, first: a, second: b },
+                                false -> none
+                            }
+                        }
+                    }
+                },
+                _ -> none
+            }
+    }
+}
+
+machine match_embed_eq_sum(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    embed_symbol: u32,
+    slot: u64,
+    program: @|ir|::LoweredProgram
+) -> SumEqMatch {
+    let none: SumEqMatch = SumEqMatch { .. };
+    transition slot >= tables.expressions.nodes.length {
+        true -> none,
+        false ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    let l_idx: u64 = expression.left.arena_index as u64;
+                    let r_idx: u64 = expression.right.arena_index as u64;
+                    transition expression.negation || !(expression.operator in |exprs|::BinaryOperator::Equal) || expression.left.generation != generation
+                            || expression.right.generation != generation || l_idx == 0u64 || r_idx == 0u64 || l_idx > slot || r_idx > slot {
+                        true -> none,
+                        false -> {
+                            let fwd: SumEqMatch = check_dir(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                machine_index,
+                                generation,
+                                embed_symbol,
+                                l_idx - 1u64,
+                                r_idx - 1u64,
+                                program
+                            );
+                            match fwd.valid {
+                                true -> fwd,
+                                false ->
+                                    check_dir(tables, resolved, typed, prepared, machine_index, generation, embed_symbol, r_idx - 1u64, l_idx - 1u64, program)
+                            }
+                        }
+                    }
+                },
+                _ -> none
+            }
+    }
+
+    machine check_dir(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        machine_index: u64,
+        generation: u32,
+        embed_symbol: u32,
+        single_slot: u64,
+        sum_slot: u64,
+        program: @|ir|::LoweredProgram
+    ) -> SumEqMatch {
+        let none: SumEqMatch = SumEqMatch { .. };
+        let target: |ir|::EmbedAtom = parse_embed_call_atom(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            true,
+            machine_index,
+            false,
+            0u32,
+            0u32,
+            generation,
+            embed_symbol,
+            single_slot,
+            program
+        );
+        transition target.kind != |ir|::EMBED_ATOM_PARAM || target.field != 0u32 || sum_slot >= tables.expressions.nodes.length {
+            true -> none,
+            false ->
+                match tables.expressions.nodes[sum_slot] {
+                    |exprs|::ExpressionNode::Binary { expression } -> {
+                        let a_idx: u64 = expression.left.arena_index as u64;
+                        let b_idx: u64 = expression.right.arena_index as u64;
+                        transition expression.negation || !(expression.operator in |exprs|::BinaryOperator::Add) || expression.left.generation != generation
+                                || expression.right.generation != generation || a_idx == 0u64 || b_idx == 0u64 || a_idx > sum_slot || b_idx > sum_slot {
+                            true -> none,
+                            false -> {
+                                let a: |ir|::EmbedAtom = parse_embed_call_atom(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    true,
+                                    machine_index,
+                                    false,
+                                    0u32,
+                                    0u32,
+                                    generation,
+                                    embed_symbol,
+                                    a_idx - 1u64,
+                                    program
+                                );
+                                let b: |ir|::EmbedAtom = parse_embed_call_atom(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    true,
+                                    machine_index,
+                                    false,
+                                    0u32,
+                                    0u32,
+                                    generation,
+                                    embed_symbol,
+                                    b_idx - 1u64,
+                                    program
+                                );
+                                match a.kind == |ir|::EMBED_ATOM_PARAM && a.field == 0u32 && b.kind == |ir|::EMBED_ATOM_PARAM && b.field == 0u32 {
+                                    true -> SumEqMatch { valid: true, target: target, left: a, right: b },
+                                    false -> none
+                                }
+                            }
+                        }
+                    },
+                    _ -> none
+                }
+        }
+    }
+}
+
+data ZeroEqArm [copy] {
+    valid: bool8;
+    zero_param: |ir|::EmbedAtom;
+    eq_a: |ir|::EmbedAtom;
+    eq_b: |ir|::EmbedAtom;
+}
+
+machine parse_zero_and_eq_arm(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    slot: u64,
+    program: @|ir|::LoweredProgram
+) -> ZeroEqArm {
+    let none: ZeroEqArm = ZeroEqArm { .. };
+    let parts: SplitBinary = split_logical(tables, generation, slot, true);
+    transition !parts.valid {
+        true -> none,
+        false -> {
+            let fwd: ZeroEqArm = check_pair(tables, resolved, typed, prepared, machine_index, generation, parts.left, parts.right, program);
+            match fwd.valid {
+                true -> fwd,
+                false -> check_pair(tables, resolved, typed, prepared, machine_index, generation, parts.right, parts.left, program)
+            }
+        }
+    }
+
+    machine check_pair(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        machine_index: u64,
+        generation: u32,
+        zero_slot: u64,
+        eq_slot: u64,
+        program: @|ir|::LoweredProgram
+    ) -> ZeroEqArm {
+        let z: |ir|::EmbedAtom = match_param_cmp_zero(tables, resolved, typed, prepared, machine_index, generation, zero_slot, false, program);
+        let eq: AtomPair = match_param_eq_param(tables, resolved, typed, prepared, machine_index, generation, eq_slot, program);
+        match z.kind == |ir|::EMBED_ATOM_PARAM && eq.valid {
+            true -> ZeroEqArm { valid: true, zero_param: z, eq_a: eq.first, eq_b: eq.second },
+            false -> ZeroEqArm { .. }
+        }
+    }
+}
+
+machine atom_pair_matches_unordered(
+    a1: |ir|::EmbedAtom,
+    a2: |ir|::EmbedAtom,
+    b1: |ir|::EmbedAtom,
+    b2: |ir|::EmbedAtom
+) -> bool8 {
+    (atom_compare(a1, b1) == 0i32 && atom_compare(a2, b2) == 0i32) || (atom_compare(a1, b2) == 0i32 && atom_compare(a2, b1) == 0i32)
+}
+
+machine try_split_adj_ordered(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    embed_symbol: u32,
+    arm1_slot: u64,
+    arm2_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let arm1: ZeroEqArm = parse_zero_and_eq_arm(tables, resolved, typed, prepared, machine_index, generation, arm1_slot, program);
+    let arm2_parts: SplitBinary = split_logical(tables, generation, arm2_slot, true);
+    transition !arm1.valid || !arm2_parts.valid {
+        true -> false,
+        false ->
+            check_arm2(tables, resolved, typed, prepared, machine_index, generation, embed_symbol, arm1, arm2_parts.left, arm2_parts.right, program)
+                || check_arm2(tables, resolved, typed, prepared, machine_index, generation, embed_symbol, arm1, arm2_parts.right, arm2_parts.left, program)
+    }
+
+    machine check_arm2(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        machine_index: u64,
+        generation: u32,
+        embed_symbol: u32,
+        arm1: ZeroEqArm,
+        gt_slot: u64,
+        sum_slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let r_len: |ir|::EmbedAtom = match_param_cmp_zero(tables, resolved, typed, prepared, machine_index, generation, gt_slot, true, program);
+        let sum_eq: SumEqMatch = match_embed_eq_sum(tables, resolved, typed, prepared, machine_index, generation, embed_symbol, sum_slot, program);
+        transition r_len.kind != |ir|::EMBED_ATOM_PARAM || !sum_eq.valid || atom_compare(r_len, arm1.zero_param) != 0i32 {
+            true -> false,
+            false -> {
+                let base_cand: |ir|::EmbedAtom = match {
+                    atom_compare(arm1.eq_a, sum_eq.target) == 0i32 -> arm1.eq_b,
+                    atom_compare(arm1.eq_b, sum_eq.target) == 0i32 -> arm1.eq_a,
+                    _ -> |ir|::EmbedAtom { .. }
+                };
+                let l_len: |ir|::EmbedAtom = match {
+                    base_cand.kind != |ir|::EMBED_ATOM_PARAM -> |ir|::EmbedAtom { .. },
+                    atom_compare(sum_eq.left, base_cand) == 0i32 -> sum_eq.right,
+                    atom_compare(sum_eq.right, base_cand) == 0i32 -> sum_eq.left,
+                    _ -> |ir|::EmbedAtom { .. }
+                };
+                transition l_len.kind != |ir|::EMBED_ATOM_PARAM {
+                    true -> false,
+                    false -> {
+                        let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+                        mutable poly: ParsedPoly = ParsedPoly { valid: true, term_count: 4u8, .. };
+                        poly.terms[0] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: base_cand };
+                        poly.terms[1] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: l_len };
+                        poly.terms[2] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: sum_eq.target };
+                        poly.terms[3] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: r_len };
+                        emit_equation(true, machine_index, false, 0u32, |ir|::EMBED_REL_SPLIT_ADJ, |ir|::EMBED_GUARD_NONE, 0u32, poly, program)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_merge_adj_ordered(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    embed_symbol: u32,
+    arm1_slot: u64,
+    arm2_slot: u64,
+    arm3_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let arm1: ZeroEqArm = parse_zero_and_eq_arm(tables, resolved, typed, prepared, machine_index, generation, arm1_slot, program);
+    let arm2: ZeroEqArm = parse_zero_and_eq_arm(tables, resolved, typed, prepared, machine_index, generation, arm2_slot, program);
+    let arm3_parts: SplitBinary = split_logical(tables, generation, arm3_slot, true);
+    transition !arm1.valid || !arm2.valid || !arm3_parts.valid {
+        true -> false,
+        false ->
+            check_arm3(tables, resolved, typed, prepared, machine_index, generation, embed_symbol, arm1, arm2, arm3_parts.left, arm3_parts.right, program)
+                || check_arm3(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                machine_index,
+                generation,
+                embed_symbol,
+                arm1,
+                arm2,
+                arm3_parts.right,
+                arm3_parts.left,
+                program
+            )
+    }
+
+    machine check_arm3(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        machine_index: u64,
+        generation: u32,
+        embed_symbol: u32,
+        arm1: ZeroEqArm,
+        arm2: ZeroEqArm,
+        eq_slot: u64,
+        sum_slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let eq_ml: AtomPair = match_param_eq_param(tables, resolved, typed, prepared, machine_index, generation, eq_slot, program);
+        let sum_eq: SumEqMatch = match_embed_eq_sum(tables, resolved, typed, prepared, machine_index, generation, embed_symbol, sum_slot, program);
+        transition !eq_ml.valid || !sum_eq.valid {
+            true -> false,
+            false -> {
+                let l_len: |ir|::EmbedAtom = arm1.zero_param;
+                let r_len: |ir|::EmbedAtom = arm2.zero_param;
+                let r_base: |ir|::EmbedAtom = sum_eq.target;
+                let l_base: |ir|::EmbedAtom = match {
+                    atom_compare(sum_eq.left, l_len) == 0i32 -> sum_eq.right,
+                    atom_compare(sum_eq.right, l_len) == 0i32 -> sum_eq.left,
+                    _ -> |ir|::EmbedAtom { .. }
+                };
+                let m_base: |ir|::EmbedAtom = match {
+                    l_base.kind != |ir|::EMBED_ATOM_PARAM -> |ir|::EmbedAtom { .. },
+                    atom_compare(eq_ml.first, l_base) == 0i32 -> eq_ml.second,
+                    atom_compare(eq_ml.second, l_base) == 0i32 -> eq_ml.first,
+                    _ -> |ir|::EmbedAtom { .. }
+                };
+                let arm1_ok: bool8 = m_base.kind == |ir|::EMBED_ATOM_PARAM && atom_pair_matches_unordered(arm1.eq_a, arm1.eq_b, m_base, r_base);
+                let arm2_ok: bool8 = m_base.kind == |ir|::EMBED_ATOM_PARAM && atom_pair_matches_unordered(arm2.eq_a, arm2.eq_b, m_base, l_base);
+                transition !arm1_ok || !arm2_ok {
+                    true -> false,
+                    false -> {
+                        let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
+                        mutable poly: ParsedPoly = ParsedPoly { valid: true, term_count: 5u8, .. };
+                        poly.terms[0] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: l_base };
+                        poly.terms[1] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: l_len };
+                        poly.terms[2] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: r_base };
+                        poly.terms[3] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: r_len };
+                        poly.terms[4] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: m_base };
+                        emit_equation(true, machine_index, false, 0u32, |ir|::EMBED_REL_MERGE_ADJ, |ir|::EMBED_GUARD_NONE, 0u32, poly, program)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine try_split_or_merge_adj(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_index: u64,
+    generation: u32,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let embed_symbol: u32 = |rside|::find_direct_child_in_namespace(
+        resolved,
+        |rside|::ROOT_SYMBOL,
+        |rside|::lookup_name_id(@resolved.names, "embed"),
+        |rside|::NS_BUILTIN_FUNCTION
+    );
+    transition embed_symbol == 0u32 {
+        true -> false,
+        false -> {
+            let split_ok: bool8 = try_split_adj_ordered(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                machine_index,
+                generation,
+                embed_symbol,
+                left_slot,
+                right_slot,
+                program
+            ) || try_split_adj_ordered(tables, resolved, typed, prepared, machine_index, generation, embed_symbol, right_slot, left_slot, program);
+            transition split_ok {
+                true -> true,
+                false -> {
+                    let left_or: SplitBinary = split_logical(tables, generation, left_slot, false);
+                    let right_or: SplitBinary = split_logical(tables, generation, right_slot, false);
+                    (left_or.valid && (try_merge_adj_ordered(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        machine_index,
+                        generation,
+                        embed_symbol,
+                        left_or.left,
+                        left_or.right,
+                        right_slot,
+                        program
+                    ) || try_merge_adj_ordered(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        machine_index,
+                        generation,
+                        embed_symbol,
+                        left_or.right,
+                        left_or.left,
+                        right_slot,
+                        program
+                    ))) || (right_or.valid && (try_merge_adj_ordered(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        machine_index,
+                        generation,
+                        embed_symbol,
+                        left_slot,
+                        right_or.left,
+                        right_or.right,
+                        program
+                    ) || try_merge_adj_ordered(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        machine_index,
+                        generation,
+                        embed_symbol,
+                        right_or.left,
+                        left_slot,
+                        right_or.right,
+                        program
+                    )))
+                }
+            }
+        }
+    }
+}
+
 public machine retain_embed_disjunction(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1282,33 +1870,37 @@ public machine retain_embed_disjunction(
     right_slot: u64,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    try_guarded_disjunction(
-        tables,
-        resolved,
-        typed,
-        prepared,
-        owner_is_machine,
-        machine_index,
-        is_postcondition,
-        record_sym,
-        record_subject,
-        generation,
-        left_slot,
-        right_slot,
-        program
-    ) || try_guarded_disjunction(
-        tables,
-        resolved,
-        typed,
-        prepared,
-        owner_is_machine,
-        machine_index,
-        is_postcondition,
-        record_sym,
-        record_subject,
-        generation,
-        right_slot,
-        left_slot,
-        program
-    )
+    match owner_is_machine && !is_postcondition {
+        true -> try_split_or_merge_adj(tables, resolved, typed, prepared, machine_index, generation, left_slot, right_slot, program),
+        false ->
+            try_guarded_disjunction(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner_is_machine,
+                machine_index,
+                is_postcondition,
+                record_sym,
+                record_subject,
+                generation,
+                left_slot,
+                right_slot,
+                program
+            ) || try_guarded_disjunction(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                owner_is_machine,
+                machine_index,
+                is_postcondition,
+                record_sym,
+                record_subject,
+                generation,
+                right_slot,
+                left_slot,
+                program
+            )
+    }
 }

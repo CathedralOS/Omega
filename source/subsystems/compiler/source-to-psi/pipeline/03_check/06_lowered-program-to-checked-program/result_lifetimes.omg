@@ -2,6 +2,7 @@
 // Visit only the producers of the returned value. Each dependency must
 // precede its use, so a backward walk handles shared subexpressions once.
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_types.omg as types;
 
 data Dependencies {
     required: [bool8; |lpir|::MAX_LOWERED_INSTS];
@@ -120,7 +121,8 @@ public machine satisfies_binder(
         transition {
             inst.op == |lpir|::OP_CONST_BYTES -> true,
             inst.op == |lpir|::OP_CALL -> call_dependencies(program, deps, id, inst),
-            inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW -> require_source(deps, id, inst.arg_a),
+            inst.op == |lpir|::OP_BOUNDARY_CALL -> boundary_call_dependencies(program, deps, id, inst),
+            inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_FIELD_READ -> require_source(deps, id, inst.arg_a),
             inst.op != |lpir|::OP_PARAM && inst.op != |lpir|::OP_LOAD_LOCAL -> false,
             local > first && local <= first + (owner.param_count as u64) -> {
                 let position: u64 = local - first - 1;
@@ -146,6 +148,44 @@ public machine satisfies_binder(
                 transition prev.op == |lpir|::OP_STORE_LOCAL && prev.arg_a == local_id {
                     true -> prev.arg_b,
                     false -> find_block_local_store(program, start, cursor - 1u64, local_id)
+                }
+            }
+        }
+    }
+}
+
+machine boundary_call_dependencies(
+    program: @|lpir|::LoweredProgram,
+    deps: @mutable Dependencies,
+    before: u64,
+    call: |lpir|::LoweredInst
+) -> bool8 {
+    let start: u64 = call.arg_b as u64;
+    let end: u64 = start +| call.imm_u64;
+    transition start > end || end > program.args.length || end >(program.arg_count as u64) {
+        true -> false,
+        false -> scan_ref_args(program, @program.args[start..end], deps, before, 0u64, false)
+    }
+
+    machine scan_ref_args(
+        program: @|lpir|::LoweredProgram,
+        args: @[u32],
+        deps: @mutable Dependencies,
+        before: u64,
+        index: u64,
+        found_ref: bool8
+    ) -> bool8
+        requires index <= args.length
+        terminates by args.length - index {
+        transition index == args.length {
+            true -> found_ref,
+            false -> {
+                let arg: u32 = args[index];
+                let arg_slot: u64 = (arg as u64) -| 1u64;
+                let is_ref: bool8 = arg > 0u32 && arg_slot < program.insts.length && |types|::type_kind(@program.types.pool, program.insts[arg_slot].type_id) == |types|::TY_KIND_REFERENCE;
+                transition {
+                    is_ref && !require_source(deps, before, arg) -> false,
+                    _ -> scan_ref_args(program, args, deps, before, index + 1u64, found_ref || is_ref)
                 }
             }
         }

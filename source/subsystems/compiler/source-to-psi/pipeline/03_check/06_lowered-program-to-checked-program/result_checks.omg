@@ -1002,7 +1002,163 @@ machine proves_ensures_guards(
         };
         transition !valid_subjects {
             true -> false,
-            false -> scan_entry_guards(program, facts, machine_idx, owner, base.local, length.local, strict_u64, guard_limit)
+            false ->
+                scan_entry_guards(program, facts, machine_idx, owner, base.local, length.local, strict_u64, guard_limit) || proves_split_region_no_wrap(
+                    program,
+                    facts,
+                    row,
+                    machine_idx,
+                    base.local,
+                    length.local,
+                    strict_u64
+                )
+        }
+    }
+
+    machine has_region_five_arg_param(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        row: |lpir|::LoweredMachine
+    ) -> bool8 {
+        scan_p(program, facts, row.param_start as u64, row.param_count as u64, 0u64)
+
+        machine scan_p(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            start: u64,
+            count: u64,
+            offset: u64
+        ) -> bool8
+            requires offset <= count
+            terminates by count - offset {
+            transition offset >= count || start > 1048576u64 || offset > 1048576u64 || start + offset >= program.locals.length {
+                true -> false,
+                false -> {
+                    let ty: u32 = program.locals[start + offset].type_id;
+                    let ok: bool8 = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_GENERIC_INSTANCE && |lowered_types|::type_data_c(
+                        @facts.pool,
+                        ty
+                    ) == 5u32;
+                    match ok {
+                        true -> true,
+                        false -> scan_p(program, facts, start, count, offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_sum_eq_for_split(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        row: |lpir|::LoweredMachine,
+        machine_idx: u32,
+        l_len: u32,
+        r_len: u32,
+        idx: u64,
+        limit: u64
+    ) -> bool8
+        requires idx <= limit && limit <= |lpir|::MAX_EMBED_EQUATIONS
+        terminates by limit - idx {
+        transition idx >= limit {
+            true -> false,
+            false -> {
+                let eq: |lpir|::EmbedEquation = program.embed_equations[idx];
+                let hit: bool8 = eq.machine_id == machine_idx && !eq.is_ensures && eq.relation == |lpir|::EMBED_REL_EQ && eq.guard_kind == |lpir|::EMBED_GUARD_NONE
+                    && eq.term_count == 3u8 && is_linear_sum_eq(program, facts, row, eq, l_len, r_len);
+                match hit {
+                    true -> true,
+                    false -> has_sum_eq_for_split(program, facts, row, machine_idx, l_len, r_len, idx + 1u64, limit)
+                }
+            }
+        }
+
+        machine is_linear_param_term(
+            term: |lpir|::EmbedMonomial
+        ) -> bool8 {
+            term.first.kind == |lpir|::EMBED_ATOM_NONE && term.second.kind == |lpir|::EMBED_ATOM_PARAM && term.second.field == 0u32 && (term.coeff == 1i64
+                || term.coeff == -1i64)
+        }
+
+        machine is_linear_sum_eq(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            row: |lpir|::LoweredMachine,
+            eq: |lpir|::EmbedEquation,
+            l_len: u32,
+            r_len: u32
+        ) -> bool8 {
+            let t0: |lpir|::EmbedMonomial = eq.terms[0];
+            let t1: |lpir|::EmbedMonomial = eq.terms[1];
+            let t2: |lpir|::EmbedMonomial = eq.terms[2];
+            transition !is_linear_param_term(t0) || !is_linear_param_term(t1) || !is_linear_param_term(t2) {
+                true -> false,
+                false -> {
+                    let c01: bool8 = t0.coeff == t1.coeff && t2.coeff != t0.coeff && ((t0.second.local == l_len && t1.second.local == r_len) || (t0.second.local == r_len
+                        && t1.second.local == l_len)) && is_immutable_u64_or_addr_param(program, facts, row, t2.second.local);
+                    let c02: bool8 = t0.coeff == t2.coeff && t1.coeff != t0.coeff && ((t0.second.local == l_len && t2.second.local == r_len) || (t0.second.local == r_len
+                        && t2.second.local == l_len)) && is_immutable_u64_or_addr_param(program, facts, row, t1.second.local);
+                    let c12: bool8 = t1.coeff == t2.coeff && t0.coeff != t1.coeff && ((t1.second.local == l_len && t2.second.local == r_len) || (t1.second.local == r_len
+                        && t2.second.local == l_len)) && is_immutable_u64_or_addr_param(program, facts, row, t0.second.local);
+                    c01 || c02 || c12
+                }
+            }
+        }
+    }
+
+    machine proves_split_region_no_wrap(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        row: |lpir|::LoweredMachine,
+        machine_idx: u32,
+        base_local: u32,
+        len_local: u32,
+        strict_u64: bool8
+    ) -> bool8 {
+        let eq_limit: u64 = match program.embed_equation_count <= |lpir|::MAX_EMBED_EQUATIONS {
+            true -> program.embed_equation_count,
+            false -> |lpir|::MAX_EMBED_EQUATIONS
+        };
+        transition strict_u64 || !has_region_five_arg_param(program, facts, row) {
+            true -> false,
+            false -> scan_split(program, facts, row, machine_idx, base_local, len_local, 0u64, eq_limit)
+        }
+
+        machine scan_split(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            row: |lpir|::LoweredMachine,
+            machine_idx: u32,
+            base_local: u32,
+            len_local: u32,
+            idx: u64,
+            limit: u64
+        ) -> bool8
+            requires idx <= limit && limit <= |lpir|::MAX_EMBED_EQUATIONS
+            terminates by limit - idx {
+            transition idx >= limit {
+                true -> false,
+                false -> {
+                    let eq: |lpir|::EmbedEquation = program.embed_equations[idx];
+                    let pair_hit: bool8 = eq.machine_id == machine_idx && !eq.is_ensures && eq.relation == |lpir|::EMBED_REL_SPLIT_ADJ && eq.term_count == 4u8
+                        && ((eq.terms[0].second.local == base_local && eq.terms[1].second.local == len_local) || (eq.terms[2].second.local == base_local
+                        && eq.terms[3].second.local == len_local));
+                    let ok: bool8 = pair_hit && has_sum_eq_for_split(
+                        program,
+                        facts,
+                        row,
+                        machine_idx,
+                        eq.terms[1].second.local,
+                        eq.terms[3].second.local,
+                        0u64,
+                        limit
+                    );
+                    match ok {
+                        true -> true,
+                        false -> scan_split(program, facts, row, machine_idx, base_local, len_local, idx + 1u64, limit)
+                    }
+                }
+            }
         }
     }
 

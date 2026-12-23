@@ -2104,8 +2104,9 @@ public machine record_call_ensures_no_wrap(
                     true ->
                         match guard.predicate {
                             |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } -> {
-                                let base_arg: u32 = actual(program, call, base);
-                                let length_arg: u32 = actual(program, call, length);
+                                let resolved_call: |ir|::LoweredInst = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: callee_id, arg_b: call.arg_b, .. };
+                                let base_arg: u32 = actual(program, resolved_call, base);
+                                let length_arg: u32 = actual(program, resolved_call, length);
                                 let base_raw: u32 = unwrap_u64_address_cast(program, base_arg);
                                 let length_raw: u32 = unwrap_u64_address_cast(program, length_arg);
                                 let count: u64 = workspace.established_no_wrap_count;
@@ -2293,9 +2294,9 @@ machine field_origin_of(
     }
 }
 
-machine no_wrap_by_record_field(
+public machine no_wrap_by_record_field(
     program: @|ir|::LoweredProgram,
-    facts: @|types|::LoweredTypes,
+    pool: @|types|::TypePool,
     machine_idx: u32,
     base_raw: u32,
     len_raw: u32,
@@ -2306,8 +2307,8 @@ machine no_wrap_by_record_field(
     transition !base_org.valid || !len_org.valid || base_org.rec_key != len_org.rec_key {
         true -> false,
         false -> {
-            let rec_kind: u8 = |types|::type_kind(@facts.pool, base_org.rec_type);
-            let rec_sym: u32 = |types|::type_data_a(@facts.pool, base_org.rec_type);
+            let rec_kind: u8 = |types|::type_kind(pool, base_org.rec_type);
+            let rec_sym: u32 = |types|::type_data_a(pool, base_org.rec_type);
             let limit: u64 = match program.field_bound_count <= program.field_bounds.length {
                 true -> program.field_bound_count,
                 false -> program.field_bounds.length
@@ -2455,7 +2456,7 @@ machine no_wrap_call_holds(
         strict_u64
     ) || established_no_wrap_fits_sum(program, workspace, block_local_slot, base_raw, len_raw, strict_u64) || no_wrap_by_record_field(
         program,
-        facts,
+        @facts.pool,
         caller_machine_idx,
         base_raw,
         len_raw,

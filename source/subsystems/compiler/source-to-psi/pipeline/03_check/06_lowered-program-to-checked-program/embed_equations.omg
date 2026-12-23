@@ -818,8 +818,12 @@ machine value_to_poly(
                 work_loop(program, facts, verdict, machine_idx, stack, next_top, acc, fuel)
             },
             false -> {
-                let recv_local: u32 = match recv_inst.op == |ir|::OP_LOAD_LOCAL {
-                    true -> recv_inst.arg_a,
+                let deref_inst: |ir|::LoweredInst = match recv_inst.op == |ir|::OP_DEREF {
+                    true -> inst_of(program, recv_inst.arg_a),
+                    false -> recv_inst
+                };
+                let recv_local: u32 = match deref_inst.op == |ir|::OP_LOAD_LOCAL {
+                    true -> deref_inst.arg_a,
                     false -> 0u32
                 };
                 let recv_local_id: u64 = recv_local as u64;
@@ -863,6 +867,25 @@ machine value_to_poly(
     }
 }
 
+machine param_record_type(
+    facts: @|types|::LoweredTypes,
+    ty: u32
+) -> u32 {
+    let kind: u8 = |types|::type_kind(@facts.pool, ty);
+    match {
+        kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE -> ty,
+        kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, ty) == |types|::REF_ACCESS_SHARED -> {
+            let inner: u32 = |types|::type_data_a(@facts.pool, ty);
+            let inner_kind: u8 = |types|::type_kind(@facts.pool, inner);
+            match inner_kind == |types|::TY_KIND_DATA || inner_kind == |types|::TY_KIND_GENERIC_INSTANCE {
+                true -> inner,
+                false -> |types|::TYPE_NONE
+            }
+        },
+        _ -> |types|::TYPE_NONE
+    }
+}
+
 machine substitute_generic_record_type(
     facts: @|types|::LoweredTypes,
     record_ty: u32,
@@ -902,16 +925,18 @@ machine instantiate_atom(
     match {
         atom.kind == |ir|::EMBED_ATOM_NONE -> val_poly_const(1i128),
         atom.kind == |ir|::EMBED_ATOM_SIZE_OF -> {
-            let q_ty: u32 = match mode == 2u8 {
-                true -> substitute_generic_record_type(facts, init_inst.type_id, atom.type_id),
-                false -> atom.type_id
+            let q_ty: u32 = match {
+                mode == 2u8 -> substitute_generic_record_type(facts, init_inst.type_id, atom.type_id),
+                mode == 3u8 -> substitute_generic_record_type(facts, arg_base, atom.type_id),
+                _ -> atom.type_id
             };
             layout_poly(program, facts, false, q_ty)
         },
         atom.kind == |ir|::EMBED_ATOM_ALIGN_OF -> {
-            let q_ty: u32 = match mode == 2u8 {
-                true -> substitute_generic_record_type(facts, init_inst.type_id, atom.type_id),
-                false -> atom.type_id
+            let q_ty: u32 = match {
+                mode == 2u8 -> substitute_generic_record_type(facts, init_inst.type_id, atom.type_id),
+                mode == 3u8 -> substitute_generic_record_type(facts, arg_base, atom.type_id),
+                _ -> atom.type_id
             };
             layout_poly(program, facts, true, q_ty)
         },
@@ -948,6 +973,8 @@ machine instantiate_atom(
             let field_arg: u32 = struct_init_field_arg(program, init_inst, (atom.field - 1u32) as u64);
             value_to_poly(program, facts, verdict, caller_machine_idx, field_arg, 5u64)
         },
+        atom.kind == |ir|::EMBED_ATOM_SELF && mode == 3u8 && atom.field > 0u32 ->
+            val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: callee_id, field: atom.field }),
         _ -> ValPoly { valid: false, .. }
     }
 
@@ -1281,6 +1308,7 @@ machine collect_active_polys(
         false -> |ir|::MAX_EMBED_EQUATIONS
     };
     collect_requires(program, facts, verdict, machine_idx, 0u64, eq_limit, active);
+    collect_param_records(program, facts, verdict, machine_idx, eq_limit, active);
     let est_limit: u64 = match workspace.established_embed_count <= |flow|::MAX_ESTABLISHED_EMBEDS {
         true -> workspace.established_embed_count,
         false -> |flow|::MAX_ESTABLISHED_EMBEDS
@@ -1320,6 +1348,90 @@ machine collect_active_polys(
                     false -> {}
                 };
                 collect_requires(program, facts, verdict, machine_idx, index + 1u64, limit, active)
+            }
+        }
+    }
+
+    machine collect_param_records(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        eq_limit: u64,
+        active: @mutable ActivePolySet
+    )
+        requires eq_limit <= |ir|::MAX_EMBED_EQUATIONS {
+        let owner: u64 = (machine_idx as u64) -| 1u64;
+        transition machine_idx == 0u32 || owner >= program.machines.length {
+            true -> {},
+            false -> {
+                let row: |ir|::LoweredMachine = program.machines[owner];
+                scan_params(program, facts, verdict, machine_idx, row.param_start as u64, row.param_count as u64, 0u64, eq_limit, active);
+            }
+        }
+    }
+
+    machine scan_params(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        param_start: u64,
+        param_count: u64,
+        offset: u64,
+        eq_limit: u64,
+        active: @mutable ActivePolySet
+    )
+        requires offset <= param_count && eq_limit <= |ir|::MAX_EMBED_EQUATIONS
+        terminates by param_count - offset {
+        transition offset >= param_count || param_start > 1048576u64 || offset > 1048576u64 || param_start + offset >= program.locals.length {
+            true -> {},
+            false -> {
+                let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
+                let rec_ty: u32 = match !loc.is_mutable {
+                    true -> param_record_type(facts, loc.type_id),
+                    false -> |types|::TYPE_NONE
+                };
+                match rec_ty != |types|::TYPE_NONE {
+                    true -> {
+                        let rec_sym: u32 = |types|::type_data_a(@facts.pool, rec_ty);
+                        let loc_one: u32 = (param_start + offset + 1u64) as u32;
+                        scan_rec_eqs(program, facts, verdict, machine_idx, loc_one, rec_ty, rec_sym, 0u64, eq_limit, active);
+                    },
+                    false -> {}
+                };
+                scan_params(program, facts, verdict, machine_idx, param_start, param_count, offset + 1u64, eq_limit, active)
+            }
+        }
+    }
+
+    machine scan_rec_eqs(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        param_local: u32,
+        rec_ty: u32,
+        rec_sym: u32,
+        index: u64,
+        limit: u64,
+        active: @mutable ActivePolySet
+    )
+        requires index <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> {},
+            false -> {
+                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                match row.machine_id == 0u32 && row.record_sym == rec_sym && row.relation == |ir|::EMBED_REL_EQ && row.guard_kind == |ir|::EMBED_GUARD_NONE {
+                    true -> {
+                        let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
+                        let poly: ValPoly = instantiate_equation(program, facts, verdict, machine_idx, 3u8, param_local, rec_ty, 0u32, empty_inst, row);
+                        append_active_poly(active, poly);
+                    },
+                    false -> {}
+                };
+                scan_rec_eqs(program, facts, verdict, machine_idx, param_local, rec_ty, rec_sym, index + 1u64, limit, active)
             }
         }
     }
@@ -2099,7 +2211,17 @@ machine proves_mod_zero(
         true -> false,
         false ->
             align_is_one || proves_poly_zero(val_poly, active) || matches_requires_mod_zero(program, facts, verdict, machine_idx, val_poly, align_poly, active)
-                || branch_proves_mod_zero(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, align_poly, active)
+                || matches_param_record_mod_zero(program, facts, verdict, machine_idx, val_poly, align_poly, active) || branch_proves_mod_zero(
+                program,
+                facts,
+                verdict,
+                workspace,
+                machine_idx,
+                block_local_slot,
+                val_poly,
+                align_poly,
+                active
+            )
     }
 
     machine matches_requires_mod_zero(
@@ -2150,6 +2272,140 @@ machine proves_mod_zero(
                 transition hit {
                     true -> true,
                     false -> scan_req(program, facts, verdict, machine_idx, val_poly, align_poly, index + 1u64, limit, active)
+                }
+            }
+        }
+    }
+
+    machine matches_param_record_mod_zero(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        val_poly: ValPoly,
+        align_poly: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        let owner: u64 = (machine_idx as u64) -| 1u64;
+        let eq_limit: u64 = match program.embed_equation_count <= |ir|::MAX_EMBED_EQUATIONS {
+            true -> program.embed_equation_count,
+            false -> |ir|::MAX_EMBED_EQUATIONS
+        };
+        transition machine_idx == 0u32 || owner >= program.machines.length {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredMachine = program.machines[owner];
+                scan_p(program, facts, verdict, machine_idx, row.param_start as u64, row.param_count as u64, 0u64, eq_limit, val_poly, align_poly, active)
+            }
+        }
+    }
+
+    machine scan_p(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        param_start: u64,
+        param_count: u64,
+        offset: u64,
+        eq_limit: u64,
+        val_poly: ValPoly,
+        align_poly: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires offset <= param_count && eq_limit <= |ir|::MAX_EMBED_EQUATIONS
+        terminates by param_count - offset {
+        transition offset >= param_count || param_start > 1048576u64 || offset > 1048576u64 || param_start + offset >= program.locals.length {
+            true -> false,
+            false -> {
+                let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
+                let rec_ty: u32 = match !loc.is_mutable {
+                    true -> param_record_type(facts, loc.type_id),
+                    false -> |types|::TYPE_NONE
+                };
+                let hit: bool8 = match rec_ty != |types|::TYPE_NONE {
+                    true ->
+                        scan_rec_mod(
+                            program,
+                            facts,
+                            verdict,
+                            machine_idx,
+                            (param_start + offset + 1u64) as u32,
+                            rec_ty,
+                            |types|::type_data_a(@facts.pool, rec_ty),
+                            0u64,
+                            eq_limit,
+                            val_poly,
+                            align_poly,
+                            active
+                        ),
+                    false -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_p(program, facts, verdict, machine_idx, param_start, param_count, offset + 1u64, eq_limit, val_poly, align_poly, active)
+                }
+            }
+        }
+    }
+
+    machine scan_rec_mod(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        param_local: u32,
+        rec_ty: u32,
+        rec_sym: u32,
+        index: u64,
+        limit: u64,
+        val_poly: ValPoly,
+        align_poly: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires index <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let hit: bool8 = match row.machine_id == 0u32 && row.record_sym == rec_sym && row.relation == |ir|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 {
+                    false -> false,
+                    true -> {
+                        let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
+                        let req_val: ValPoly = instantiate_atom(
+                            program,
+                            facts,
+                            verdict,
+                            machine_idx,
+                            3u8,
+                            param_local,
+                            rec_ty,
+                            0u32,
+                            empty_inst,
+                            row.terms[0].second
+                        );
+                        let req_align: ValPoly = instantiate_atom(
+                            program,
+                            facts,
+                            verdict,
+                            machine_idx,
+                            3u8,
+                            param_local,
+                            rec_ty,
+                            0u32,
+                            empty_inst,
+                            row.terms[1].second
+                        );
+                        proves_poly_zero(val_poly_combine(val_poly, req_val, -1i128), active) && proves_poly_zero(
+                            val_poly_combine(align_poly, req_align, -1i128),
+                            active
+                        )
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_rec_mod(program, facts, verdict, machine_idx, param_local, rec_ty, rec_sym, index + 1u64, limit, val_poly, align_poly, active)
                 }
             }
         }
@@ -2353,6 +2609,617 @@ machine proves_mod_zero(
     }
 }
 
+// Prove `poly == 0` either directly from active equalities or by squeezing
+// `poly <= 0 && -poly <= 0` from active inequalities / dominating branches.
+machine proves_poly_zero_or_squeeze(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    poly: ValPoly,
+    active: @mutable ActivePolySet
+) -> bool8 {
+    proves_poly_zero(poly, active) || (proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, poly, active) && proves_poly_le(
+        program,
+        facts,
+        verdict,
+        workspace,
+        machine_idx,
+        block_local_slot,
+        val_poly_combine(ValPoly { valid: true,.. }, poly, -1i128),
+        active
+    ))
+}
+
+// Prove strict `poly > 0` from constant positivity or dominating strict branches
+// (positive `a < b` => `b - a > 0`, positive `a > b` => `a - b > 0`,
+// negative `a >= b` => `b - a > 0`, negative `a <= b` => `a - b > 0`).
+machine proves_poly_gt_zero(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    poly: ValPoly,
+    active: @mutable ActivePolySet
+) -> bool8 {
+    let const_pos: bool8 = poly.valid && poly.term_count == 1u8 && val_monomial_degree(poly.terms[0]) == 0u8 && poly.terms[0].coeff > 0i128;
+    transition !poly.valid {
+        true -> false,
+        false ->
+            match const_pos {
+                true -> true,
+                false ->
+                    match block_local_slot < workspace.dominators.length {
+                        false -> false,
+                        true -> {
+                            let positive: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].positive;
+                            let negative: @|bounds|::BlockSet = @workspace.dominators[block_local_slot].negative;
+                            scan_gt_branches(program, facts, verdict, workspace, machine_idx, poly, positive, positive.limit, true, active) || scan_gt_branches(
+                                program,
+                                facts,
+                                verdict,
+                                workspace,
+                                machine_idx,
+                                poly,
+                                negative,
+                                negative.limit,
+                                false,
+                                active
+                            )
+                        }
+                    }
+            }
+    }
+
+    machine edge_proves_gt(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        poly: ValPoly,
+        op: u8,
+        left_val: u32,
+        right_val: u32,
+        is_positive: bool8,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        mutable ops: [u8; 16];
+        mutable lhs_q: [u32; 16];
+        mutable rhs_q: [u32; 16];
+        ops[0] = op;
+        lhs_q[0] = left_val;
+        rhs_q[0] = right_val;
+        walk_gt(program, facts, verdict, machine_idx, poly, is_positive, @mutable ops[..], @mutable lhs_q[..], @mutable rhs_q[..], 1u64, 16u64, active)
+    }
+
+    machine walk_gt(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        poly: ValPoly,
+        is_positive: bool8,
+        ops: @mutable [u8],
+        lhs_q: @mutable [u32],
+        rhs_q: @mutable [u32],
+        top: u64,
+        fuel: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires top <= ops.length && ops.length == lhs_q.length && lhs_q.length == rhs_q.length
+        terminates by fuel {
+        transition top == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let idx: u64 = top - 1u64;
+                let cur_op: u8 = ops[idx];
+                let cur_l: u32 = lhs_q[idx];
+                let cur_r: u32 = rhs_q[idx];
+                let split: bool8 = (is_positive && cur_op == |ir|::OP_LOG_AND) || (!is_positive && cur_op == |ir|::OP_LOG_OR);
+                transition split && ops.length >= 2u64 && idx <= ops.length - 2u64 {
+                    true -> {
+                        let left_inst: |ir|::LoweredInst = inst_of(program, cur_l);
+                        let right_inst: |ir|::LoweredInst = inst_of(program, cur_r);
+                        ops[idx] = left_inst.op;
+                        lhs_q[idx] = left_inst.arg_a;
+                        rhs_q[idx] = left_inst.arg_b;
+                        ops[idx + 1u64] = right_inst.op;
+                        lhs_q[idx + 1u64] = right_inst.arg_a;
+                        rhs_q[idx + 1u64] = right_inst.arg_b;
+                        walk_gt(program, facts, verdict, machine_idx, poly, is_positive, ops, lhs_q, rhs_q, idx + 2u64, fuel - 1u64, active)
+                    },
+                    false -> {
+                        let ok: bool8 = match {
+                            (is_positive && cur_op == |ir|::OP_LT) || (!is_positive && cur_op == |ir|::OP_GE) -> {
+                                let edge_pos: ValPoly = val_poly_combine(
+                                    value_to_poly(program, facts, verdict, machine_idx, cur_r, 5u64),
+                                    value_to_poly(program, facts, verdict, machine_idx, cur_l, 5u64),
+                                    -1i128
+                                );
+                                proves_poly_zero(val_poly_combine(poly, edge_pos, -1i128), active)
+                            },
+                            (is_positive && cur_op == |ir|::OP_GT) || (!is_positive && cur_op == |ir|::OP_LE) -> {
+                                let edge_pos: ValPoly = val_poly_combine(
+                                    value_to_poly(program, facts, verdict, machine_idx, cur_l, 5u64),
+                                    value_to_poly(program, facts, verdict, machine_idx, cur_r, 5u64),
+                                    -1i128
+                                );
+                                proves_poly_zero(val_poly_combine(poly, edge_pos, -1i128), active)
+                            },
+                            _ -> false
+                        };
+                        match ok {
+                            true -> true,
+                            false -> walk_gt(program, facts, verdict, machine_idx, poly, is_positive, ops, lhs_q, rhs_q, idx, fuel - 1u64, active)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_gt_branches(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        poly: ValPoly,
+        set: @|bounds|::BlockSet,
+        remaining: u64,
+        is_positive: bool8,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0u64 || remaining > workspace.branches.length {
+            true -> false,
+            false -> {
+                let branch: |bounds|::Branch = workspace.branches[remaining - 1u64];
+                let hit: bool8 = |bounds|::has_block(set, remaining - 1u64) && edge_proves_gt(
+                    program,
+                    facts,
+                    verdict,
+                    machine_idx,
+                    poly,
+                    branch.op,
+                    branch.left_value,
+                    branch.right_value,
+                    is_positive,
+                    active
+                );
+                match hit {
+                    true -> true,
+                    false -> scan_gt_branches(program, facts, verdict, workspace, machine_idx, poly, set, remaining - 1u64, is_positive, active)
+                }
+            }
+        }
+    }
+}
+
+// Find an `OP_BLOCK_PARAM` SSA value appearing in `poly` (0 if none).
+machine find_block_param_in_poly(
+    program: @|ir|::LoweredProgram,
+    poly: ValPoly,
+    index: u64
+) -> u32
+    requires index <= MAX_VAL_TERMS
+    terminates by MAX_VAL_TERMS - index {
+    let count: u64 = poly.term_count as u64;
+    transition !poly.valid || index >= count || index >= MAX_VAL_TERMS {
+        true -> 0u32,
+        false -> {
+            let atom: |flow|::ValAtom = poly.terms[index].second;
+            let hit: bool8 = atom.kind == |flow|::VAL_ATOM_VALUE && atom.field == 0u32 && inst_of(program, atom.id).op == |ir|::OP_BLOCK_PARAM;
+            match hit {
+                true -> atom.id,
+                false -> find_block_param_in_poly(program, poly, index + 1u64)
+            }
+        }
+    }
+}
+
+// Return the 1-based global block ID owning `inst_val` inside `machine_idx` (0 if not found).
+machine owning_block_one_based(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    inst_val: u32
+) -> u32 {
+    let owner: u64 = (machine_idx as u64) -| 1u64;
+    transition machine_idx == 0u32 || owner >= program.machines.length || inst_val == 0u32 {
+        true -> 0u32,
+        false -> {
+            let row: |ir|::LoweredMachine = program.machines[owner];
+            scan(program, row.block_start as u64, row.block_count as u64, 0u64, (inst_val - 1u32) as u64)
+        }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        block_start: u64,
+        block_count: u64,
+        rel_block: u64,
+        inst_zero: u64
+    ) -> u32
+        requires rel_block <= block_count
+        terminates by block_count - rel_block {
+        transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
+            true -> 0u32,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let start: u64 = blk.inst_start as u64;
+                let end: u64 = start + (blk.inst_count as u64);
+                match inst_zero >= start && inst_zero < end {
+                    true -> (block_start + rel_block + 1u64) as u32,
+                    false -> scan(program, block_start, block_count, rel_block + 1u64, inst_zero)
+                }
+            }
+        }
+    }
+}
+
+// Verify `EMBED_REL_SPLIT_ADJ`:
+//   `(r_len == 0 && r_base == base) || (r_len > 0 && r_base == base + l_len)`
+// Either directly at `block_local_slot`, or across every predecessor of an
+// `OP_BLOCK_PARAM` join defining `r_base`.
+machine proves_split_adj(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    base_p: ValPoly,
+    l_len_p: ValPoly,
+    r_base_p: ValPoly,
+    r_len_p: ValPoly,
+    active: @mutable ActivePolySet
+) -> bool8 {
+    transition !base_p.valid || !l_len_p.valid || !r_base_p.valid || !r_len_p.valid {
+        true -> false,
+        false ->
+            check_at_block(program, facts, verdict, workspace, machine_idx, block_local_slot, base_p, l_len_p, r_base_p, r_len_p, active) || check_by_block_param(
+                program,
+                facts,
+                verdict,
+                workspace,
+                machine_idx,
+                base_p,
+                l_len_p,
+                r_base_p,
+                r_len_p
+            )
+    }
+
+    machine check_at_block(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        blk_slot: u64,
+        base_p: ValPoly,
+        l_len_p: ValPoly,
+        r_base_p: ValPoly,
+        r_len_p: ValPoly,
+        blk_active: @mutable ActivePolySet
+    ) -> bool8 {
+        let eq_base: ValPoly = val_poly_combine(r_base_p, base_p, -1i128);
+        let arm1: bool8 = proves_poly_zero_or_squeeze(program, facts, verdict, workspace, machine_idx, blk_slot, r_len_p, blk_active) && proves_poly_zero(
+            eq_base,
+            blk_active
+        );
+        transition arm1 {
+            true -> true,
+            false -> {
+                let sum_diff: ValPoly = val_poly_combine(eq_base, l_len_p, -1i128);
+                proves_poly_gt_zero(program, facts, verdict, workspace, machine_idx, blk_slot, r_len_p, blk_active) && proves_poly_zero(sum_diff, blk_active)
+            }
+        }
+    }
+
+    machine check_by_block_param(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        base_p: ValPoly,
+        l_len_p: ValPoly,
+        r_base_p: ValPoly,
+        r_len_p: ValPoly
+    ) -> bool8 {
+        let bp_val: u32 = find_block_param_in_poly(program, r_base_p, 0u64);
+        let join_blk: u32 = owning_block_one_based(program, machine_idx, bp_val);
+        let owner: u64 = (machine_idx as u64) -| 1u64;
+        transition bp_val == 0u32 || join_blk == 0u32 || machine_idx == 0u32 || owner >= program.machines.length {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredMachine = program.machines[owner];
+                scan_preds(
+                    program,
+                    facts,
+                    verdict,
+                    workspace,
+                    machine_idx,
+                    row.block_start as u64,
+                    row.block_count as u64,
+                    0u64,
+                    bp_val,
+                    join_blk,
+                    base_p,
+                    l_len_p,
+                    r_base_p,
+                    r_len_p,
+                    false
+                )
+            }
+        }
+    }
+
+    machine scan_preds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_start: u64,
+        block_count: u64,
+        rel_block: u64,
+        bp_val: u32,
+        join_blk: u32,
+        base_p: ValPoly,
+        l_len_p: ValPoly,
+        r_base_p: ValPoly,
+        r_len_p: ValPoly,
+        saw_pred: bool8
+    ) -> bool8
+        requires rel_block <= block_count
+        terminates by block_count - rel_block {
+        transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
+            true -> saw_pred,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let bad_branch: bool8 = blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_blk || blk.term_target_false == join_blk);
+                let is_jump: bool8 = blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_blk;
+                transition {
+                    bad_branch -> false,
+                    !is_jump ->
+                        scan_preds(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            block_start,
+                            block_count,
+                            rel_block + 1u64,
+                            bp_val,
+                            join_blk,
+                            base_p,
+                            l_len_p,
+                            r_base_p,
+                            r_len_p,
+                            saw_pred
+                        ),
+                    blk.term_val_a == 0u32 -> false,
+                    _ -> {
+                        mutable pred_active: ActivePolySet;
+                        collect_active_polys(program, facts, verdict, workspace, machine_idx, rel_block, @mutable pred_active);
+                        let incoming: ValPoly = value_to_poly(program, facts, verdict, machine_idx, blk.term_val_a, 5u64);
+                        let target_atom: |flow|::ValAtom = |flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: bp_val, field: 0u32 };
+                        let subst_r_base: ValPoly = val_poly_substitute(r_base_p, target_atom, incoming);
+                        transition check_at_block(
+                                program,
+                                facts,
+                                verdict,
+                                workspace,
+                                machine_idx,
+                                rel_block,
+                                base_p,
+                                l_len_p,
+                                subst_r_base,
+                                r_len_p,
+                                @mutable pred_active
+                            ) {
+                            true ->
+                                scan_preds(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    machine_idx,
+                                    block_start,
+                                    block_count,
+                                    rel_block + 1u64,
+                                    bp_val,
+                                    join_blk,
+                                    base_p,
+                                    l_len_p,
+                                    r_base_p,
+                                    r_len_p,
+                                    true
+                                ),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify `EMBED_REL_MERGE_ADJ`:
+//   `(l_len == 0 && m_base == r_base) || (r_len == 0 && m_base == l_base) || (m_base == l_base && r_base == l_base + l_len)`
+// Directly or via an immutable record parameter's `EMBED_GUARD_SELF_ZERO` invariant.
+machine proves_merge_adj(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    l_base_p: ValPoly,
+    l_len_p: ValPoly,
+    r_base_p: ValPoly,
+    r_len_p: ValPoly,
+    m_base_p: ValPoly,
+    active: @mutable ActivePolySet
+) -> bool8 {
+    transition !l_base_p.valid || !l_len_p.valid || !r_base_p.valid || !r_len_p.valid || !m_base_p.valid {
+        true -> false,
+        false -> {
+            let m_eq_r: bool8 = proves_poly_zero(val_poly_combine(m_base_p, r_base_p, -1i128), active);
+            let m_eq_l: bool8 = proves_poly_zero(val_poly_combine(m_base_p, l_base_p, -1i128), active);
+            let adj_diff: ValPoly = val_poly_combine(val_poly_combine(r_base_p, l_base_p, -1i128), l_len_p, -1i128);
+            let direct: bool8 = (m_eq_r && proves_poly_zero_or_squeeze(program, facts, verdict, workspace, machine_idx, block_local_slot, l_len_p, active))
+                || (m_eq_l && proves_poly_zero_or_squeeze(program, facts, verdict, workspace, machine_idx, block_local_slot, r_len_p, active))
+                || (m_eq_l && proves_poly_zero(adj_diff, active));
+            transition direct {
+                true -> true,
+                false -> m_eq_l && proves_by_record_self_zero(program, facts, verdict, machine_idx, r_len_p, adj_diff, active)
+            }
+        }
+    }
+
+    machine proves_by_record_self_zero(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        r_len_p: ValPoly,
+        adj_diff: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        let owner: u64 = (machine_idx as u64) -| 1u64;
+        let eq_limit: u64 = match program.embed_equation_count <= |ir|::MAX_EMBED_EQUATIONS {
+            true -> program.embed_equation_count,
+            false -> |ir|::MAX_EMBED_EQUATIONS
+        };
+        transition machine_idx == 0u32 || owner >= program.machines.length {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredMachine = program.machines[owner];
+                scan_params(program, facts, verdict, machine_idx, row.param_start as u64, row.param_count as u64, 0u64, eq_limit, r_len_p, adj_diff, active)
+            }
+        }
+    }
+
+    machine scan_params(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        param_start: u64,
+        param_count: u64,
+        offset: u64,
+        eq_limit: u64,
+        r_len_p: ValPoly,
+        adj_diff: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires offset <= param_count && eq_limit <= |ir|::MAX_EMBED_EQUATIONS
+        terminates by param_count - offset {
+        transition offset >= param_count || param_start > 1048576u64 || offset > 1048576u64 || param_start + offset >= program.locals.length {
+            true -> false,
+            false -> {
+                let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
+                let rec_ty: u32 = match !loc.is_mutable {
+                    true -> param_record_type(facts, loc.type_id),
+                    false -> |types|::TYPE_NONE
+                };
+                let hit: bool8 = match rec_ty != |types|::TYPE_NONE {
+                    true ->
+                        scan_rec_disj(
+                            program,
+                            facts,
+                            verdict,
+                            machine_idx,
+                            (param_start + offset + 1u64) as u32,
+                            rec_ty,
+                            |types|::type_data_a(@facts.pool, rec_ty),
+                            0u64,
+                            eq_limit,
+                            r_len_p,
+                            adj_diff,
+                            active
+                        ),
+                    false -> false
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_params(program, facts, verdict, machine_idx, param_start, param_count, offset + 1u64, eq_limit, r_len_p, adj_diff, active)
+                }
+            }
+        }
+    }
+
+    machine scan_rec_disj(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        param_local: u32,
+        rec_ty: u32,
+        rec_sym: u32,
+        index: u64,
+        limit: u64,
+        r_len_p: ValPoly,
+        adj_diff: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires index <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |ir|::EmbedEquation = program.embed_equations[index];
+                let hit: bool8 = match row.machine_id == 0u32 && row.record_sym == rec_sym && row.guard_kind == |ir|::EMBED_GUARD_SELF_ZERO && row.relation == |ir|::EMBED_REL_EQ
+                        && row.guard_field > 0u32 {
+                    false -> false,
+                    true -> {
+                        let guard_p: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: param_local, field: row.guard_field });
+                        let guard_matches_rlen: bool8 = proves_poly_zero(val_poly_combine(r_len_p, guard_p, -1i128), active) || proves_poly_zero(
+                            val_poly_combine(r_len_p, guard_p, 1i128),
+                            active
+                        );
+                        match !guard_matches_rlen {
+                            true -> false,
+                            false -> {
+                                let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
+                                let body_p: ValPoly = instantiate_equation(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    machine_idx,
+                                    3u8,
+                                    param_local,
+                                    rec_ty,
+                                    0u32,
+                                    empty_inst,
+                                    row
+                                );
+                                let saved_count: u64 = active.count;
+                                append_active_poly(active, body_p);
+                                let ok: bool8 = proves_poly_zero(adj_diff, active);
+                                active.count = saved_count;
+                                ok
+                            }
+                        }
+                    }
+                };
+                match hit {
+                    true -> true,
+                    false -> scan_rec_disj(program, facts, verdict, machine_idx, param_local, rec_ty, rec_sym, index + 1u64, limit, r_len_p, adj_diff, active)
+                }
+            }
+        }
+    }
+}
+
 // Discharge all `requires` `EmbedEquation`s on `callee_id` at an `OP_CALL`.
 public machine proves_call_requires(
     program: @|ir|::LoweredProgram,
@@ -2471,6 +3338,133 @@ public machine proves_call_requires(
                     row.terms[1].second
                 );
                 proves_mod_zero(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, val_p, align_p, active)
+            },
+            row.relation == |ir|::EMBED_REL_SPLIT_ADJ && row.term_count == 4u8 -> {
+                let base_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_inst,
+                    row.terms[0].second
+                );
+                let l_len_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_inst,
+                    row.terms[1].second
+                );
+                let r_base_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_inst,
+                    row.terms[2].second
+                );
+                let r_len_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_inst,
+                    row.terms[3].second
+                );
+                proves_split_adj(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, base_p, l_len_p, r_base_p, r_len_p, active)
+            },
+            row.relation == |ir|::EMBED_REL_MERGE_ADJ && row.term_count == 5u8 -> {
+                let l_base_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_inst,
+                    row.terms[0].second
+                );
+                let l_len_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_inst,
+                    row.terms[1].second
+                );
+                let r_base_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_inst,
+                    row.terms[2].second
+                );
+                let r_len_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_inst,
+                    row.terms[3].second
+                );
+                let m_base_p: ValPoly = instantiate_atom(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    1u8,
+                    callee_id,
+                    arg_base,
+                    0u32,
+                    empty_inst,
+                    row.terms[4].second
+                );
+                proves_merge_adj(
+                    program,
+                    facts,
+                    verdict,
+                    workspace,
+                    caller_machine_idx,
+                    block_local_slot,
+                    l_base_p,
+                    l_len_p,
+                    r_base_p,
+                    r_len_p,
+                    m_base_p,
+                    active
+                )
             },
             _ -> false
         }
@@ -3070,6 +4064,127 @@ public machine proves_record_init(
         }
     }
 
+    // For `self.<guard_field> == 0 || body_eq`: when `body_poly` references an
+    // `OP_BLOCK_PARAM` join value (e.g. `let tail_base = match live_total < length { ... }`),
+    // verify EVERY incoming `TERM_JUMP` predecessor satisfies `body_eq` or `guard_poly == 0`.
+    machine proves_block_param_disjunction(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        guard_poly: ValPoly,
+        body_poly: ValPoly
+    ) -> bool8 {
+        let bp_val: u32 = find_block_param_in_poly(program, body_poly, 0u64);
+        let join_blk: u32 = owning_block_one_based(program, machine_idx, bp_val);
+        let owner: u64 = (machine_idx as u64) -| 1u64;
+        transition bp_val == 0u32 || join_blk == 0u32 || machine_idx == 0u32 || owner >= program.machines.length || !guard_poly.valid || !body_poly.valid {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredMachine = program.machines[owner];
+                scan_bp_preds(
+                    program,
+                    facts,
+                    verdict,
+                    workspace,
+                    machine_idx,
+                    row.block_start as u64,
+                    row.block_count as u64,
+                    0u64,
+                    bp_val,
+                    join_blk,
+                    guard_poly,
+                    body_poly,
+                    false
+                )
+            }
+        }
+    }
+
+    machine scan_bp_preds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_start: u64,
+        block_count: u64,
+        rel_block: u64,
+        bp_val: u32,
+        join_blk: u32,
+        guard_poly: ValPoly,
+        body_poly: ValPoly,
+        saw_pred: bool8
+    ) -> bool8
+        requires rel_block <= block_count
+        terminates by block_count - rel_block {
+        transition rel_block >= block_count || block_start > 1048576u64 || rel_block > 1048576u64 || block_start + rel_block >= program.blocks.length {
+            true -> saw_pred,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[block_start + rel_block];
+                let bad_branch: bool8 = blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_blk || blk.term_target_false == join_blk);
+                let is_jump: bool8 = blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_blk;
+                transition {
+                    bad_branch -> false,
+                    !is_jump ->
+                        scan_bp_preds(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            block_start,
+                            block_count,
+                            rel_block + 1u64,
+                            bp_val,
+                            join_blk,
+                            guard_poly,
+                            body_poly,
+                            saw_pred
+                        ),
+                    blk.term_val_a == 0u32 -> false,
+                    _ -> {
+                        mutable pred_active: ActivePolySet;
+                        collect_active_polys(program, facts, verdict, workspace, machine_idx, rel_block, @mutable pred_active);
+                        let incoming: ValPoly = value_to_poly(program, facts, verdict, machine_idx, blk.term_val_a, 5u64);
+                        let target_atom: |flow|::ValAtom = |flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: bp_val, field: 0u32 };
+                        let subst_body: ValPoly = val_poly_substitute(body_poly, target_atom, incoming);
+                        let ok: bool8 = proves_poly_zero(subst_body, @mutable pred_active) || proves_poly_zero_or_squeeze(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            rel_block,
+                            guard_poly,
+                            @mutable pred_active
+                        );
+                        transition ok {
+                            true ->
+                                scan_bp_preds(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    workspace,
+                                    machine_idx,
+                                    block_start,
+                                    block_count,
+                                    rel_block + 1u64,
+                                    bp_val,
+                                    join_blk,
+                                    guard_poly,
+                                    body_poly,
+                                    true
+                                ),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine check_one_record_eq(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -3091,7 +4206,10 @@ public machine proves_record_init(
                 let guard_arg: u32 = struct_init_field_arg(program, init_inst, (row.guard_field - 1u32) as u64);
                 let guard_poly: ValPoly = value_to_poly(program, facts, verdict, machine_idx, guard_arg, 5u64);
                 let body_poly: ValPoly = instantiate_equation(program, facts, verdict, machine_idx, 2u8, 0u32, 0u32, 0u32, init_inst, row);
-                proves_poly_zero(guard_poly, active) || proves_poly_zero(body_poly, active) || proves_joined_local_disjunction(
+                proves_poly_zero_or_squeeze(program, facts, verdict, workspace, machine_idx, block_local_slot, guard_poly, active) || proves_poly_zero(
+                    body_poly,
+                    active
+                ) || proves_joined_local_disjunction(program, facts, verdict, workspace, machine_idx, guard_poly, body_poly) || proves_block_param_disjunction(
                     program,
                     facts,
                     verdict,

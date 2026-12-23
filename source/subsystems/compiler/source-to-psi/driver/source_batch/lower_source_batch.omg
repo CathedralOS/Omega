@@ -278,6 +278,29 @@ machine emit(
                         false -> {}
                     };
                 },
+                (Pass::Records, |parser|::Root::Machine { declaration }) -> {
+                    let member: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
+                    let id: u64 = member as u64;
+                    match declaration.bodyless && declaration.clauses.count > 0u32 && member != |rside|::SYMBOL_NONE && id > 0u64 && id <= typed.sym_types.length
+                            && |tside|::boundary_signature(typed, member) != |tside|::TYPE_NONE {
+                        true -> {
+                            let ret_ty: u32 = |tside|::type_data_c(@typed.pool, typed.sym_types[id - 1u64]);
+                            lower_standalone_boundary_clauses(
+                                roots,
+                                resolved,
+                                typed,
+                                prepared,
+                                member,
+                                ret_ty,
+                                declaration.parameters,
+                                declaration.clauses,
+                                0u32,
+                                program
+                            );
+                        },
+                        false -> {}
+                    };
+                },
                 (Pass::Machines, |parser|::Root::Trait { declaration }) -> {
                     let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
                     match !declaration.is_boundary && owner != |rside|::SYMBOL_NONE {
@@ -553,6 +576,46 @@ machine emit(
                     };
                     lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, idx + 1u32, program)
                 }
+            }
+        }
+    }
+
+    machine lower_standalone_boundary_clauses(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        member: u32,
+        ret_ty: u32,
+        parameters: |rel|::PageHandleSpan,
+        clauses: |rel|::PageHandleSpan,
+        idx: u32,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires idx <= clauses.count
+        terminates by clauses.count - idx {
+        let first: u64 = clauses.start.arena_index as u64;
+        let cslot: u64 = (first + (idx as u64)) -| 1u64;
+        transition {
+            idx == clauses.count || !|lpir|::is_ok(program) -> {},
+            first == 0u64 || clauses.start.generation != roots.tables.text.sources[0].generation || cslot >= (roots.clauses.used as u64) || cslot >= roots.clauses.items.length ->
+                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+            _ -> {
+                match roots.clauses.items[cslot].kind in |machine_decl|::ClauseKind::Ensures && roots.clauses.items[cslot].facts.count > 0u32 {
+                    true ->
+                        |parameter_bounds|::lower(
+                            @roots.tables,
+                            resolved,
+                            typed,
+                            prepared,
+                            @roots.clauses,
+                            roots.clauses.items[cslot].facts,
+                            |parameter_bounds|::Target::Boundary { member: member, return_type: ret_ty, parameters: parameters },
+                            program
+                        ),
+                    false -> {}
+                };
+                lower_standalone_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, idx + 1u32, program)
             }
         }
     }

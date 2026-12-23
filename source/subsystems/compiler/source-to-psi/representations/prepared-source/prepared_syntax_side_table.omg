@@ -380,6 +380,7 @@ public data PreparedSyntaxSideTable {
     sym_param_count: [u32; MAX_PREPARED_SYMS];
     sym_generic_param_count: [u32; MAX_PREPARED_SYMS];
     runtime_formals: [u32; MAX_PREPARED_SYMS];
+    runtime_value_binder: [u8; MAX_PREPARED_SYMS];
     // The only possible waiting operation in this body is the binder call.
     forwarded_callback: [u32; MAX_PREPARED_SYMS];
     sym_enclosing_generic_param_count: [u32; MAX_PREPARED_SYMS];
@@ -621,6 +622,7 @@ machine clear_runtime_formals(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
     prepared.runtime_formals = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.runtime_value_binder = zero_value::<[u8; MAX_PREPARED_SYMS]>();
 }
 
 machine clear_sym_generic_param_count(
@@ -719,6 +721,7 @@ machine clear_prepared_symbol_prefix(
     clear_u32_prefix(@mutable prepared.sym_field_count[..], symbol_index, symbol_limit);
     clear_u32_prefix(@mutable prepared.sym_param_count[..], symbol_index, symbol_limit);
     clear_u32_prefix(@mutable prepared.runtime_formals[..], symbol_index, symbol_limit);
+    clear_u8_prefix(@mutable prepared.runtime_value_binder[..], symbol_index, symbol_limit);
     clear_u32_prefix(@mutable prepared.sym_generic_param_count[..], symbol_index, symbol_limit);
     clear_u32_prefix(@mutable prepared.forwarded_callback[..], symbol_index, symbol_limit);
     clear_u32_prefix(@mutable prepared.sym_enclosing_generic_param_count[..], symbol_index, symbol_limit);
@@ -1770,6 +1773,13 @@ public machine value_formals(
         true -> prepared.runtime_formals[(symbol - 1) as u64],
         false -> 0
     }
+}
+
+public machine is_runtime_value_binder(
+    prepared: @PreparedSyntaxSideTable,
+    symbol: u32
+) -> bool8 {
+    symbol != 0u32 && (symbol as u64) <= prepared.runtime_value_binder.length && prepared.runtime_value_binder[(symbol - 1u32) as u64] != 0u8
 }
 
 public machine get_sym_generic_param_count(

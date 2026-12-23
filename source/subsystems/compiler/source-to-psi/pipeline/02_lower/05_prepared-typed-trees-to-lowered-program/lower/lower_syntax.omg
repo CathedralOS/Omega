@@ -837,6 +837,322 @@ machine value_binder(
     }
 }
 
+// Count runtime `TypeParameterKind::Value` binders on `machine_sym` (excluding
+// mathematical proof/theorem binders) using batch-wide `prepared.runtime_value_binder`.
+machine is_runtime_value_binder(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_sym: u32,
+    decl_idx: u64
+) -> bool8 {
+    transition decl_idx > 4294967295u64 {
+        true -> false,
+        false -> {
+            let sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, decl_idx as u32, |rside|::KIND_GENERIC_PARAM);
+            let ty: u32 = get_sym_type(typed, sym);
+            let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+            |pside|::is_runtime_value_binder(prepared, sym) && ty != |tside|::TYPE_NONE && kind != |tside|::TY_KIND_MATHEMATICAL_SORT && kind != |tside|::TY_KIND_MATHEMATICAL_INTEGER
+        }
+    }
+}
+
+machine runtime_value_binder_count(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_sym: u32
+) -> u32 {
+    let owner: u64 = machine_sym as u64;
+    transition owner == 0u64 || owner > resolved.type_parameters.length {
+        true -> 0u32,
+        false -> {
+            let span: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1u64];
+            transition span.start.arena_index == 0u32 || span.count == 0u32 {
+                true -> 0u32,
+                false -> count_loop(resolved, typed, prepared, machine_sym, (span.start.arena_index - 1u32) as u64, span.count as u64, 0u64, 0u32)
+            }
+        }
+    }
+
+    machine count_loop(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        machine_sym: u32,
+        base: u64,
+        total: u64,
+        offset: u64,
+        acc: u32
+    ) -> u32
+        requires offset <= total
+        terminates by total - offset {
+        transition offset >= total {
+            true -> acc,
+            false -> {
+                let next_acc: u32 = match is_runtime_value_binder(resolved, typed, prepared, machine_sym, base +| offset) {
+                    true -> acc +| 1u32,
+                    false -> acc
+                };
+                count_loop(resolved, typed, prepared, machine_sym, base, total, offset + 1u64, next_acc)
+            }
+        }
+    }
+}
+
+machine nth_runtime_value_binder(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    machine_sym: u32,
+    target_ordinal: u64
+) -> u32 {
+    let owner: u64 = machine_sym as u64;
+    transition owner == 0u64 || owner > resolved.type_parameters.length {
+        true -> 0u32,
+        false -> {
+            let span: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1u64];
+            transition span.start.arena_index == 0u32 || span.count == 0u32 {
+                true -> 0u32,
+                false ->
+                    find_loop(resolved, typed, prepared, machine_sym, (span.start.arena_index - 1u32) as u64, span.count as u64, 0u64, 0u64, target_ordinal)
+            }
+        }
+    }
+
+    machine find_loop(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        machine_sym: u32,
+        base: u64,
+        total: u64,
+        offset: u64,
+        seen: u64,
+        target_ordinal: u64
+    ) -> u32
+        requires offset <= total
+        terminates by total - offset {
+        transition offset >= total {
+            true -> 0u32,
+            false -> {
+                let decl_idx: u64 = base +| offset;
+                transition is_runtime_value_binder(resolved, typed, prepared, machine_sym, decl_idx) {
+                    false -> find_loop(resolved, typed, prepared, machine_sym, base, total, offset + 1u64, seen, target_ordinal),
+                    true ->
+                        match seen == target_ordinal && decl_idx <= 4294967295u64 {
+                            true -> |rside|::find_child_by_decl_and_kind(resolved, machine_sym, decl_idx as u32, |rside|::KIND_GENERIC_PARAM),
+                            false -> find_loop(resolved, typed, prepared, machine_sym, base, total, offset + 1u64, seen +| 1u64, target_ordinal)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Append runtime `TypeParameterKind::Value` arguments for mixed type+value
+// template calls (where `call.value_count == 0`). Returns 4294967295u32 on refusal,
+// otherwise the number of appended trailing value arguments.
+machine append_mixed_value_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    call_expr: |exprs|::TableCallExpression,
+    block: u32,
+    local_start: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let spec: u64 = spec_id as u64;
+    transition spec == 0u64 || spec > prepared.specs.template_sym.length {
+        true -> 0u32,
+        false -> {
+            let callee: u32 = prepared.specs.template_sym[spec - 1u64];
+            let needed: u32 = runtime_value_binder_count(resolved, typed, prepared, callee);
+            transition needed == 0u32 {
+                true -> 0u32,
+                false -> {
+                    let owner: u64 = callee as u64;
+                    let static_span: |rel|::PageHandleSpan = call_static_arguments(tables, call_expr);
+                    transition owner == 0u64 || owner > resolved.type_parameters.length {
+                        true -> 4294967295u32,
+                        false -> {
+                            let tspan: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1u64];
+                            let sa_base: u64 = (static_span.start.arena_index as u64) -| 1u64;
+                            let sa_count: u64 = static_span.count as u64;
+                            transition tspan.start.arena_index == 0u32 || static_span.start.arena_index == 0u32 || sa_count < (tspan.count as u64)
+                                    || sa_base > tables.expressions.static_arguments.length || sa_count > tables.expressions.static_arguments.length - sa_base
+                                    || sa_base + sa_count >(tables.expressions.static_count as u64) {
+                                true -> 4294967295u32,
+                                false ->
+                                    emit_mixed(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        callee,
+                                        (tspan.start.arena_index - 1u32) as u64,
+                                        tspan.count as u64,
+                                        sa_base,
+                                        block,
+                                        local_start,
+                                        program,
+                                        0u64,
+                                        0u32
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine call_static_arguments(
+        tables: @|trees|::SyntaxTreeTables,
+        call_expr: |exprs|::TableCallExpression
+    ) -> |rel|::PageHandleSpan {
+        transition call_expr.machine_arguments.count > 0u32 {
+            true -> call_expr.machine_arguments,
+            false -> {
+                let cid: u64 = call_expr.callee.arena_index as u64;
+                transition cid == 0u64 || cid > tables.expressions.nodes.length {
+                    true -> |rel|::PageHandleSpan { .. },
+                    false ->
+                        match tables.expressions.nodes[cid - 1u64] {
+                            |exprs|::ExpressionNode::Name { application,.. } -> application.arguments,
+                            _ -> |rel|::PageHandleSpan { .. }
+                        }
+                }
+            }
+        }
+    }
+
+    machine emit_mixed(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        callee: u32,
+        tp_base: u64,
+        tp_count: u64,
+        sa_base: u64,
+        block: u32,
+        local_start: u32,
+        program: @mutable |lpir|::LoweredProgram,
+        offset: u64,
+        appended: u32
+    ) -> u32
+        requires offset <= tp_count
+        terminates by tp_count - offset {
+        transition offset >= tp_count {
+            true -> appended,
+            false -> {
+                let decl_idx: u64 = tp_base +| offset;
+                transition !is_runtime_value_binder(resolved, typed, prepared, callee, decl_idx) {
+                    true ->
+                        emit_mixed(tables, resolved, typed, prepared, callee, tp_base, tp_count, sa_base, block, local_start, program, offset + 1u64, appended),
+                    false -> {
+                        let slot: u64 = sa_base +| offset;
+                        transition decl_idx > 4294967295u64 || slot >= tables.expressions.static_arguments.length {
+                            true -> 4294967295u32,
+                            false -> {
+                                let binder_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, callee, decl_idx as u32, |rside|::KIND_GENERIC_PARAM);
+                                let carrier: u32 = |tside|::runtime_carrier(typed, get_sym_type(typed, binder_sym));
+                                let argument: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[slot];
+                                let operand: u32 = lower_one_static_value(resolved, typed, prepared, argument, slot, carrier, block, local_start, program);
+                                transition carrier != |tside|::TYPE_NONE && operand != 0u32 && |lpir|::append_arg(program, operand) {
+                                    false -> 4294967295u32,
+                                    true ->
+                                        emit_mixed(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            callee,
+                                            tp_base,
+                                            tp_count,
+                                            sa_base,
+                                            block,
+                                            local_start,
+                                            program,
+                                            offset + 1u64,
+                                            appended +| 1u32
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_one_static_value(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        argument: |exprs|::StaticMachineArgument,
+        slot: u64,
+        carrier: u32,
+        block: u32,
+        local_start: u32,
+        program: @mutable |lpir|::LoweredProgram
+    ) -> u32 {
+        match argument {
+            |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
+                let op: u8 = match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 1u32 {
+                    true -> |lpir|::OP_CONST_INT,
+                    false -> |lpir|::OP_CONST_UINT
+                };
+                |lpir|::append_inst(program, block, op, carrier, 0u32, 0u32, value.magnitude)
+            },
+            |exprs|::StaticMachineArgument::Name { .. } -> load_mixed(resolved, typed, prepared, slot, false, carrier, block, local_start, program),
+            |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> load_mixed(resolved, typed, prepared, slot, true, carrier, block, local_start, program),
+            _ -> 0u32
+        }
+    }
+
+    machine load_mixed(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        slot: u64,
+        projected: bool8,
+        carrier: u32,
+        block: u32,
+        local_start: u32,
+        program: @mutable |lpir|::LoweredProgram
+    ) -> u32 {
+        transition slot < resolved.static_syms.length && slot < typed.static_fields.length && slot < typed.static_types.length {
+            false -> 0u32,
+            true -> {
+                let symbol: u32 = resolved.static_syms[slot];
+                let id: u32 = |lpir|::find_local_by_sym(program, local_start, program.local_count -| local_start, symbol);
+                transition symbol == 0u32 || id == 0u32 || (id as u64) > program.locals.length {
+                    true -> 0u32,
+                    false -> {
+                        let ty: u32 = program.locals[(id - 1u32) as u64].type_id;
+                        let field: u32 = typed.static_fields[slot];
+                        transition {
+                            !projected && ty == carrier -> |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, ty, id, 0u32, 0u64),
+                            !projected || field == 0u32 || (field as u64) > resolved.symbol_parent.length || |tside|::runtime_carrier(typed, typed.static_types[slot]) != carrier ->
+                                0u32,
+                            resolved.symbol_parent[(field - 1u32) as u64] != |tside|::type_data_a(@typed.pool, ty) -> 0u32,
+                            _ -> {
+                                let base: u32 = |lpir|::append_inst(program, block, |lpir|::OP_LOAD_LOCAL, ty, id, 0u32, 0u64);
+                                let position: u32 = field_offset_for_symbol(resolved, prepared, field, program);
+                                |lpir|::append_inst(program, block, |lpir|::OP_FIELD_READ, carrier, base, position, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine append_value_arguments(
     page: @|exprs|::ExpressionTable,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -3549,21 +3865,41 @@ machine finish_lower_expr(
                                                         program
                                                     );
                                                     let call: |pside|::PreparedCall = prepared.calls[slot];
-                                                    match append_value_arguments(
-                                                            @tables.expressions,
-                                                            resolved,
-                                                            typed,
-                                                            prepared,
-                                                            call,
-                                                            block_id,
-                                                            local_start,
-                                                            program
-                                                        ) {
-                                                        false -> {
+                                                    let extra_values: u32 = match {
+                                                        call.value_count > 0u32 ->
+                                                            match append_value_arguments(
+                                                                    @tables.expressions,
+                                                                    resolved,
+                                                                    typed,
+                                                                    prepared,
+                                                                    call,
+                                                                    block_id,
+                                                                    local_start,
+                                                                    program
+                                                                ) {
+                                                                true -> call.value_count,
+                                                                false -> 4294967295u32
+                                                            },
+                                                        opcode == |lpir|::OP_CALL ->
+                                                            append_mixed_value_arguments(
+                                                                tables,
+                                                                resolved,
+                                                                typed,
+                                                                prepared,
+                                                                operation,
+                                                                value,
+                                                                block_id,
+                                                                local_start,
+                                                                program
+                                                            ),
+                                                        _ -> 0u32
+                                                    };
+                                                    match extra_values == 4294967295u32 {
+                                                        true -> {
                                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, span_start, span_end, id);
                                                             |lpir|::VALUE_NONE
                                                         },
-                                                        true ->
+                                                        false ->
                                                             |lpir|::append_inst(
                                                                 program,
                                                                 block_id,
@@ -3571,7 +3907,7 @@ machine finish_lower_expr(
                                                                 expr_ty,
                                                                 operation,
                                                                 args_start,
-                                                                (value.arguments.count as u64) + (call.value_count as u64)
+                                                                (value.arguments.count as u64) + (extra_values as u64)
                                                             )
                                                     }
                                                 }
@@ -5954,13 +6290,18 @@ machine lower_instance(
 
                     // Lower parameters into locals + OP_PARAM instructions.
                     let pspan: |rel|::PageHandleSpan = declaration.parameters;
-                    let trailing: u32 = |pside|::value_formals(prepared, machine_sym);
+                    let direct_trailing: u32 = |pside|::value_formals(prepared, machine_sym);
+                    let trailing: u32 = match direct_trailing > 0u32 {
+                        true -> direct_trailing,
+                        false -> runtime_value_binder_count(resolved, typed, prepared, machine_sym)
+                    };
                     let arity: u32 = pspan.count +| trailing;
                     lower_params(
                         source,
                         tables,
                         resolved,
                         typed,
+                        prepared,
                         parameters,
                         machine_sym,
                         declaration.return_type,
@@ -6238,6 +6579,7 @@ machine lower_instance(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
         parameters: @|machines|::ParameterPage,
         machine_sym: u32,
         result_reference: |rel|::PageHandle,
@@ -6255,7 +6597,7 @@ machine lower_instance(
                 let ordinary: u64 = span.count as u64;
                 let pslot: u64 = ((span.start.arena_index as u64) -| 1) +| offset;
                 let param_sym: u32 = match {
-                    offset >= ordinary -> value_binder(resolved, machine_sym, offset - ordinary),
+                    offset >= ordinary -> nth_runtime_value_binder(resolved, typed, prepared, machine_sym, offset - ordinary),
                     span.start.arena_index == 0 || pslot >= parameters.items.length -> 0,
                     _ -> |rside|::find_child_by_decl_and_kind(resolved, machine_sym, pslot as u32, |rside|::KIND_PARAMETER)
                 };
@@ -6328,6 +6670,7 @@ machine lower_instance(
                             tables,
                             resolved,
                             typed,
+                            prepared,
                             parameters,
                             machine_sym,
                             result_reference,
