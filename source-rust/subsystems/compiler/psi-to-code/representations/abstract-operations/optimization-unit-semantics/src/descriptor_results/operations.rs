@@ -16,6 +16,9 @@ where
     ) -> Option<()> {
         let position = (block.id, u32::try_from(index).ok()?);
         let selected = (self.operation_projection)(self.function, node)?;
+        if matches!(selected, Cow::Owned(_)) {
+            self.boundary_adjusted = true;
+        }
         let operation = selected.as_ref();
 
         if let Some(guarantees) = scalar_call_guarantees(

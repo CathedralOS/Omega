@@ -22,11 +22,27 @@ pub struct PreparedCallableInvocations {
 }
 
 impl PreparedCallableInvocations {
+    #[allow(dead_code)]
     pub fn new(
         unit: &optimization_unit::PsiOptimizationUnit,
         bindings: &NativeCallableBindings,
     ) -> Result<Self, &'static str> {
-        let rows = callable_program_with_providers(unit, bindings)?.into_rows();
+        Self::new_reusing(unit, bindings, None, &[])
+    }
+
+    pub fn new_reusing(
+        unit: &optimization_unit::PsiOptimizationUnit,
+        bindings: &NativeCallableBindings,
+        reusable: Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
+        invalidated_machines: &[semantic_vocabulary::MachineId],
+    ) -> Result<Self, &'static str> {
+        let rows = callable_program_with_providers_reusing(
+            unit,
+            bindings,
+            reusable,
+            invalidated_machines,
+        )?
+        .into_rows();
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             unit.structural_types.as_slice(),
         );
@@ -125,6 +141,19 @@ pub(super) fn callable_program_with_providers<'unit>(
     unit: &'unit optimization_unit::PsiOptimizationUnit,
     bindings: &NativeCallableBindings,
 ) -> Result<CallableValueProgram<'unit>, &'static str> {
-    optimization_unit_semantics::callable_values::optimized_callable_values(unit)?
-        .with_boundary_implementations(bindings.checked_bodies())
+    callable_program_with_providers_reusing(unit, bindings, None, &[])
+}
+
+pub(super) fn callable_program_with_providers_reusing<'unit>(
+    unit: &'unit optimization_unit::PsiOptimizationUnit,
+    bindings: &NativeCallableBindings,
+    reusable: Option<optimization_unit_semantics::descriptor_results::ReusableReferenceGraph>,
+    invalidated_machines: &[semantic_vocabulary::MachineId],
+) -> Result<CallableValueProgram<'unit>, &'static str> {
+    optimization_unit_semantics::callable_values::optimized_callable_values_reusing(
+        unit,
+        reusable,
+        invalidated_machines,
+    )?
+    .with_boundary_implementations(bindings.checked_bodies())
 }
