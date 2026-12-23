@@ -72,10 +72,16 @@ pub(super) fn parse(
                 .with_refusal_kind(DriverRefusalKind::SourcePageOverflow),
         ]);
     }
+    #[derive(Default)]
+    struct WorkerScratch {
+        tokens: tokens::TokenScratch,
+        bitmask: source_lexer::NonTriviaBitmaskScratch,
+        ends: Vec<u32>,
+    }
     let restore_or_parse = |page_index: usize,
                             reused: Option<ReusableUnit<'_>>,
                             sources: &mut [LoadedSource],
-                            scratch: &mut tokens::TokenScratch|
+                            worker: &mut WorkerScratch|
      -> (SyntaxTrees, ParsedPageSources) {
         if let Some(unit) = reused {
             let [file] = sources else {
@@ -121,7 +127,14 @@ pub(super) fn parse(
         }
         let mut syntax =
             SyntaxTrees::new_with_generation(sources[0].source_id, first_page + page_index as u32);
-        let page = parse_page(sources, &mut syntax, scratch, timings_enabled);
+        let page = parse_page(
+            sources,
+            &mut syntax,
+            &mut worker.tokens,
+            &mut worker.bitmask,
+            &mut worker.ends,
+            timings_enabled,
+        );
         (syntax, page)
     };
     let mut page_files = Vec::with_capacity(page_count);
@@ -142,8 +155,8 @@ pub(super) fn parse(
     let mut pages = Vec::with_capacity(if page_count == 1 { 0 } else { page_count });
     let mut single_page_sources = worker_budget::within_budget(|| {
         if let [(reused, files)] = page_files.as_mut_slice() {
-            let mut scratch = tokens::TokenScratch::default();
-            let (syntax, page) = restore_or_parse(0, reused.take(), files, &mut scratch);
+            let mut worker = WorkerScratch::default();
+            let (syntax, page) = restore_or_parse(0, reused.take(), files, &mut worker);
             trees.push(syntax);
             Some(page)
         } else {
@@ -152,9 +165,9 @@ pub(super) fn parse(
                 .par_iter_mut()
                 .enumerate()
                 .map_init(
-                    tokens::TokenScratch::default,
-                    |scratch, (index, (reused, files))| {
-                        restore_or_parse(index, reused.take(), files, scratch)
+                    WorkerScratch::default,
+                    |worker, (index, (reused, files))| {
+                        restore_or_parse(index, reused.take(), files, worker)
                     },
                 )
                 .collect_into_vec(&mut results);
@@ -322,6 +335,8 @@ fn parse_page(
     sources: &mut [LoadedSource],
     syntax: &mut SyntaxTrees,
     scratch: &mut tokens::TokenScratch,
+    bitmask_scratch: &mut source_lexer::NonTriviaBitmaskScratch,
+    ends_scratch: &mut Vec<u32>,
     timings_enabled: bool,
 ) -> ParsedPageSources {
     let page_bytes: usize = sources.iter().map(|source| source.source.len()).sum();
@@ -334,13 +349,12 @@ fn parse_page(
     // `NonTriviaBitmaskIndex` (whitespace/comment starts cleared in SIMD registers),
     // and Stage 01 consumes only non-trivia tokens via recycled per-worker buffers.
     // After a parse error we still scan later units to preserve lexical-error precedence.
-    let mut bitmask_scratch = source_lexer::NonTriviaBitmaskScratch::default();
-    let mut ends_scratch = Vec::new();
+
     if !timings_enabled {
         for source in sources {
             let index = match source_lexer::index_unit_non_trivia_bitmask_reusing(
                 &source.source,
-                &mut bitmask_scratch,
+                bitmask_scratch,
             ) {
                 Ok(index) => index,
                 Err(error) => {
@@ -353,7 +367,7 @@ fn parse_page(
                 let tokens = source_lexer::materialize_non_trivia_stream_with_ends_reusing(
                     &index,
                     scratch,
-                    &mut ends_scratch,
+                    ends_scratch,
                 );
                 let path = std::mem::take(&mut source.path);
                 match source_parser::parse_non_trivia_with_shared_source(
@@ -361,7 +375,7 @@ fn parse_page(
                     source.source_id,
                     source.source.clone(),
                     &tokens,
-                    &ends_scratch,
+                    ends_scratch,
                 ) {
                     Ok(root_items) => page.sources.push(ParsedSource {
                         source_id: source.source_id,
@@ -383,7 +397,7 @@ fn parse_page(
                 }
                 tokens.recycle(scratch);
             }
-            index.recycle(&mut bitmask_scratch);
+            index.recycle(bitmask_scratch);
         }
         return page;
     }
@@ -391,10 +405,8 @@ fn parse_page(
     for source in sources {
         let bytes = source.source.len() as u64;
         let lex_start = Instant::now();
-        let lexed = source_lexer::index_unit_non_trivia_bitmask_reusing(
-            &source.source,
-            &mut bitmask_scratch,
-        );
+        let lexed =
+            source_lexer::index_unit_non_trivia_bitmask_reusing(&source.source, bitmask_scratch);
         page.timings.lex_us = page
             .timings
             .lex_us
@@ -416,7 +428,7 @@ fn parse_page(
             let tokens = source_lexer::materialize_non_trivia_stream_with_ends_reusing(
                 &index,
                 scratch,
-                &mut ends_scratch,
+                ends_scratch,
             );
             let path = std::mem::take(&mut source.path);
             let parsed = source_parser::parse_non_trivia_with_shared_source(
@@ -424,7 +436,7 @@ fn parse_page(
                 source.source_id,
                 source.source.clone(),
                 &tokens,
-                &ends_scratch,
+                ends_scratch,
             );
             page.timings.parse_us = page
                 .timings
@@ -459,7 +471,7 @@ fn parse_page(
                 }
             }
         }
-        index.recycle(&mut bitmask_scratch);
+        index.recycle(bitmask_scratch);
     }
     page
 }
