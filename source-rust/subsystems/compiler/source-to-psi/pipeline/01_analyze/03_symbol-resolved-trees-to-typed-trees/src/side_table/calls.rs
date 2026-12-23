@@ -1338,21 +1338,10 @@ impl<'input> SideTableTyper<'input> {
                         .as_ref()
                         .is_none_or(|app| app.lifetime_arguments.is_empty())
                 {
-                    let lt_params: Vec<String> = self
-                        .ast
-                        .roots
-                        .items
-                        .iter()
-                        .find_map(|&item_handle| {
-                            if self
-                                .resolved
-                                .item_symbol(self.dense_index, item_handle)
-                                .map(SymbolId::raw)
-                                != Some(data_sym)
-                            {
-                                return None;
-                            }
-                            if let Item::Data(data) = self.ast.items.item(item_handle) {
+                    let lt_params: Vec<String> = SymbolId::new(data_sym)
+                        .and_then(|symbol| self.root_declaration(symbol))
+                        .and_then(|item| {
+                            if let Item::Data(data) = item {
                                 Some(
                                     data.lifetime_parameters
                                         .iter()
@@ -1452,7 +1441,7 @@ impl<'input> SideTableTyper<'input> {
                 return Some(self.typed.type_pool.intern_data(symbol.raw()));
             }
             if self.type_argument_depth > 0 && argument.path.len() == 1 {
-                let mut declarations = self.ast.roots.items.iter().filter_map(|&item| {
+                let mut declarations = self.const_items.iter().filter_map(|&item| {
                     let Item::Const(constant) = self.ast.items.item(item) else {
                         return None;
                     };

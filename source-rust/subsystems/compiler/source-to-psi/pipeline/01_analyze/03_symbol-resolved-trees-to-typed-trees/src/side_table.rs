@@ -318,8 +318,24 @@ fn new_typer<'input>(
     // queried while lowering declarations, including in member-only queries.
     // Keep the first root for shared scope symbols, just like a source-order scan.
     let mut domains_by_source = FlatFnvMap::<usize, Vec<SymbolId>>::new();
+    let mut all_domain_items = Vec::new();
+    let mut type_alias_items = Vec::new();
+    let mut const_items = Vec::new();
     let mut root_by_symbol = Vec::with_capacity(ast.roots.items.len());
     for &handle in &ast.roots.items {
+        match ast.items.item(handle) {
+            Item::Domain(_) => all_domain_items.push(handle),
+            Item::TypeAlias(_) => type_alias_items.push(handle),
+            Item::Const(_) => const_items.push(handle),
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Data(_)
+            | Item::Machine(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Trait(_)
+            | Item::Use(_) => {}
+        }
         if let Some(symbol) = resolved.item_symbol(dense_index, handle) {
             if let Item::Domain(domain) = ast.items.item(handle)
                 && domain.is_public
@@ -360,6 +376,9 @@ fn new_typer<'input>(
     // Appended Build bodies already have the installed conformances.
     typer.pending_data_implementations = Some(Vec::new());
     typer.domains_by_source = DeclarationTable(std::borrow::Cow::Owned(domains_by_source));
+    typer.all_domain_items = DeclarationTable(std::borrow::Cow::Owned(all_domain_items));
+    typer.type_alias_items = DeclarationTable(std::borrow::Cow::Owned(type_alias_items));
+    typer.const_items = DeclarationTable(std::borrow::Cow::Owned(const_items));
     typer
         .const_values_by_symbol
         .resize(counts.symbol_count, None);
@@ -385,6 +404,9 @@ fn empty_typer<'input>(
         root_by_symbol: Vec::new(),
         deferred_body_symbol_set: DeclarationTable::default(),
         domains_by_source: DeclarationTable::default(),
+        all_domain_items: DeclarationTable::default(),
+        type_alias_items: DeclarationTable::default(),
+        const_items: DeclarationTable::default(),
         data_names: FlatFnvMap::new(),
         data_symbols_by_name: DeclarationNames::new(),
         data_symbols_by_source_name: DeclarationNames::new(),
@@ -944,6 +966,9 @@ struct SideTableTyper<'input> {
     root_by_symbol: Vec<ItemHandle>,
     deferred_body_symbol_set: DeclarationTable<'input, FlatFnvMap<u32, ()>>,
     domains_by_source: DeclarationTable<'input, FlatFnvMap<usize, Vec<SymbolId>>>,
+    all_domain_items: DeclarationTable<'input, Vec<ItemHandle>>,
+    type_alias_items: DeclarationTable<'input, Vec<ItemHandle>>,
+    const_items: DeclarationTable<'input, Vec<ItemHandle>>,
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,

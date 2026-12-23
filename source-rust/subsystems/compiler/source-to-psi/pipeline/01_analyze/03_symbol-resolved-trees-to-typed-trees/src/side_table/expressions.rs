@@ -324,7 +324,7 @@ impl<'input> SideTableTyper<'input> {
         let owner = pool.row(carrier).and_then(|row| {
             matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance).then_some(row.data_first)
         });
-        self.ast.roots.items.iter().any(|&item| {
+        self.all_domain_items.iter().any(|&item| {
             let Item::Domain(domain) = self.ast.items.item(item) else {
                 return false;
             };
@@ -3102,10 +3102,30 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn machine_service_reaches_for_symbol(&self, symbol: SymbolId) -> Vec<SymbolId> {
-        for &item_handle in &self.ast.roots.items {
-            match self.ast.items.item(item_handle) {
-                Item::Machine(machine)
-                    if self.resolved.item_symbol(self.dense_index, item_handle) == Some(symbol) =>
+        if let Some(Item::Machine(machine)) = self.root_declaration(symbol) {
+            return self
+                .ast
+                .type_references
+                .type_reference_handles(machine.service_reaches)
+                .iter()
+                .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
+                .collect();
+        }
+        if let Some(owner) = self.resolved.conformance_member_owner(symbol)
+            && let Some(Item::Conformance(conf)) = self.root_declaration(owner)
+        {
+            for (ordinal, member) in self
+                .ast
+                .items
+                .conformance_members(conf.members)
+                .iter()
+                .enumerate()
+            {
+                if let syntax_trees::item::ConformanceMember::Machine(machine) = member
+                    && self
+                        .resolved
+                        .conformance_member_symbol(owner.raw(), ordinal)
+                        == Some(symbol)
                 {
                     return self
                         .ast
@@ -3115,42 +3135,6 @@ impl<'input> SideTableTyper<'input> {
                         .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
                         .collect();
                 }
-                Item::Conformance(conf) => {
-                    if let Some(owner) = self.resolved.item_symbol(self.dense_index, item_handle) {
-                        for (ordinal, member) in self
-                            .ast
-                            .items
-                            .conformance_members(conf.members)
-                            .iter()
-                            .enumerate()
-                        {
-                            if let syntax_trees::item::ConformanceMember::Machine(machine) = member
-                                && self
-                                    .resolved
-                                    .conformance_member_symbol(owner.raw(), ordinal)
-                                    == Some(symbol)
-                            {
-                                return self
-                                    .ast
-                                    .type_references
-                                    .type_reference_handles(machine.service_reaches)
-                                    .iter()
-                                    .filter_map(|&r| self.resolved.type_symbol(self.dense_index, r))
-                                    .collect();
-                            }
-                        }
-                    }
-                }
-                Item::Capability(_)
-                | Item::Const(_)
-                | Item::Data(_)
-                | Item::Domain(_)
-                | Item::Measure(_)
-                | Item::Package(_)
-                | Item::Use(_)
-                | Item::Machine(_)
-                | Item::Trait(_)
-                | Item::TypeAlias(_) => {}
             }
         }
         Vec::new()
