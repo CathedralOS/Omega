@@ -1,3 +1,4 @@
+use vectors/vec256-promotion/vec256_promotion_test.omg as wide;
 use {omega}/build/dependency.omg;
 use vector_promotion_test.omg as test;
 
@@ -19,6 +20,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "scalar/strength-reduce-and-cleanup" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "slot-analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "vectors/packed-inst-promotion" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "vectors/vec256-promotion" }));
     _ = builder.tests.group::<|test|::VectorPromotionTests::run, |test|::run_vector_promotion_test>();
+    _ = builder.tests.group::<|wide|::Vec256PromotionTests::run, |wide|::run_vec256_promotion_test>();
 }

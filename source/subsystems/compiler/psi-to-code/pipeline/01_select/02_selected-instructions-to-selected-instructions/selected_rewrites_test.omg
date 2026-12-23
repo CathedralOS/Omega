@@ -64,7 +64,7 @@ use {selected_structural_and_progress}/pre_allocation_driver.omg as sp_pad;
 use {selected_structural_and_progress}/structural_and_progress_entrypoints.omg as structural;
 use {slot_analysis}/slot_analysis.omg as slots;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength;
-use {vec256_promotion}/splat_and_block_params.omg as vec256;
+use {vector_promotion}/vectors/vec256-promotion/splat_and_block_params.omg as vec256;
 use {vector_promotion}/instruction.omg as vp_vz;
 
 public trait SelectedRewritesTests {

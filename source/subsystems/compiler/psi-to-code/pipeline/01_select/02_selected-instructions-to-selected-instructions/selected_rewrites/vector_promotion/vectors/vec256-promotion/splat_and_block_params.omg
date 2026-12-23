@@ -2,7 +2,7 @@
 // splat-store coalescing, predecessor inheritance, wide block-parameter
 // planning, exit flush classification, and edge-binding copy interference.
 
-use vec256_promotion.omg as base;
+use vectors/vec256-promotion/vec256_promotion.omg as base;
 
 public const MAX_WIDE_PARAMETERS_PER_BLOCK: u32 = 8u32;
 public const NO_BLOCK: u32 = 4294967295u32;

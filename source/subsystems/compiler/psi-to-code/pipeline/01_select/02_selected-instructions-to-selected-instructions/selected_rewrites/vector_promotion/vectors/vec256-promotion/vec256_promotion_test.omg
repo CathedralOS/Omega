@@ -1,6 +1,8 @@
-use vec256_promotion.omg as vp;
-use splat_and_block_params.omg as sbp;
-use vec256_promotion_entrypoints.omg as entry;
+use vectors/vec256-promotion/vec256_promotion.omg as vp;
+use vectors/vec256-promotion/splat_and_block_params.omg as sbp;
+use cfg.omg;
+use chunk_liveness.omg as flow;
+use vectors/vec256-promotion/liveness.omg as wide;
 
 public trait Vec256PromotionTests {
     machine run()
@@ -161,33 +163,9 @@ public machine test_escape_and_chunk_liveness()
     ];
 
     let blocks: [|vp|::BlockSpan; 3] = [
-        |vp|::BlockSpan {
-            inst_start: 0u32,
-            inst_count: 5u32,
-            succ0: 1u32,
-            succ1: 0u32,
-            succ_count: 1u32,
-            edge_read_mask: 0u64,
-            escape_mask: 0u32
-        },
-        |vp|::BlockSpan {
-            inst_start: 5u32,
-            inst_count: 2u32,
-            succ0: 1u32,
-            succ1: 2u32,
-            succ_count: 2u32,
-            edge_read_mask: 0u64,
-            escape_mask: 0u32
-        },
-        |vp|::BlockSpan {
-            inst_start: 7u32,
-            inst_count: 1u32,
-            succ0: 0u32,
-            succ1: 0u32,
-            succ_count: 0u32,
-            edge_read_mask: 0u64,
-            escape_mask: 0u32
-        }
+        |vp|::BlockSpan { inst_start: 0u32, inst_count: 5u32, escape_mask: 0u32 },
+        |vp|::BlockSpan { inst_start: 5u32, inst_count: 2u32, escape_mask: 0u32 },
+        |vp|::BlockSpan { inst_start: 7u32, inst_count: 1u32, escape_mask: 0u32 }
     ];
 
     mutable vreg_slot: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
@@ -199,18 +177,40 @@ public machine test_escape_and_chunk_liveness()
         |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 32u32 }
     ];
     mutable written: [u32; 2] = [0u32, 0u32];
-    mutable use_masks: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable kill_masks: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable live_in: [u64; 3] = [0u64, 0u64, 0u64];
-    |vp|::compute_vec256_chunk_liveness(
+    let offsets: [u64; 4] = [0, 1, 3, 3];
+    let targets: [u64; 3] = [1, 1, 2];
+    mutable nodes: [|cfg|::Block; 3];
+    mutable calls: [bool8; 3];
+    mutable incoming: [u64; 3];
+    mutable order: [u64; 3];
+    mutable work: [|cfg|::Work; 3];
+    let graph: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0,
+        @offsets[..],
+        @targets[..],
+        @calls[..],
+        @mutable nodes[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    let reads: [|wide|::EdgeRead; 0] = [];
+    mutable pending: [|flow|::Pending; 3];
+    mutable words: [|flow|::ChunkWord; 3];
+    require_true(|wide|::compute(
+        graph,
+        @nodes[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
         @blocks[..],
         @insts[..],
         @chunks[..],
+        @reads[..],
         @mutable written[..],
-        @mutable use_masks[..],
-        @mutable kill_masks[..],
-        @mutable live_in[..]
-    );
+        @mutable words[..],
+        @mutable pending[..]
+    ));
 
     // Slot 0 & 1 eligible (mask 3), slot 1 escaped (mask 2), only slot 0 promotable (mask 1).
     // Chunk 0 (bit 0) is killed in block 0 (full 32B store), NOT killed in block 1 (only 8B store),
@@ -218,11 +218,11 @@ public machine test_escape_and_chunk_liveness()
     require_true(esc.eligible_mask == 3u32);
     require_true(esc.escaped_mask == 2u32);
     require_true(esc.promotable_mask == 1u32);
-    require_true(kill_masks[0u64] == 1u64);
-    require_true(kill_masks[1u64] == 0u64);
-    require_true(live_in[2u64] == 1u64);
-    require_true(live_in[1u64] == 3u64);
-    require_true(live_in[0u64] == 2u64);
+    require_true(words[0].killed == 1u64);
+    require_true(words[1].killed == 0u64);
+    require_true(words[2].live == 1u64);
+    require_true(words[1].live == 3u64);
+    require_true(words[0].live == 2u64);
 }
 
 public machine test_symbolic_forwarding_reassembly_and_flush()
@@ -680,56 +680,252 @@ public machine test_sorted_slot_vector_qword_range_lookup()
     require_true(!|vp|::find_covering_slot_vector_qword(@slot_vectors[..], 4u64, 2u32, 32u32, 32u32).matched);
 }
 
-public machine test_vec256_chunk_liveness_worklist_loop_and_kill()
+public machine test_vec256_loop_and_kill()
     satisfies Vec256PromotionTests::run
     crashes? Trap {
-    // CFG: 0 -> 1, 1 -> {2, 3}, 2 -> 1 (loop backedge), 3 -> {}
-    let blocks: [|vp|::BlockSpan; 4] = [
-        |vp|::BlockSpan {
-            inst_start: 0u32,
-            inst_count: 0u32,
-            succ0: 1u32,
-            succ1: 0u32,
-            succ_count: 1u32,
-            edge_read_mask: 0u64,
-            escape_mask: 0u32
+    let offsets: [u64; 5] = [0, 1, 3, 4, 4];
+    let targets: [u64; 4] = [1, 2, 3, 1];
+    mutable blocks: [|cfg|::Block; 4];
+    mutable calls: [bool8; 4];
+    mutable incoming: [u64; 4];
+    mutable order: [u64; 4];
+    mutable work: [|cfg|::Work; 4];
+    let graph: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0,
+        @offsets[..],
+        @targets[..],
+        @calls[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    mutable pending: [|flow|::Pending; 4];
+    mutable words: [|flow|::ChunkWord; 4];
+    words[1].killed = 2;
+    words[2].used = 7;
+    words[3].used = 8;
+    require_true(|flow|::compute_chunk_liveness(graph, @blocks[..], @targets[..], @incoming[..], @order[..], 1, @mutable words[..], @mutable pending[..]));
+    require_true(words[0].live == 13 && words[1].live == 13 && words[2].live == 15 && words[3].live == 8);
+}
+
+public machine test_multiword_slot_reads_and_partial_writes()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap {
+    mutable offsets: [u64; 41];
+    mutable targets: [u64; 39];
+    chain(@mutable offsets[..], @mutable targets[..], 0);
+    mutable blocks: [|cfg|::Block; 40];
+    mutable calls: [bool8; 40];
+    mutable incoming: [u64; 39];
+    mutable order: [u64; 40];
+    mutable work: [|cfg|::Work; 40];
+    let graph: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0,
+        @offsets[..],
+        @targets[..],
+        @calls[..],
+        @mutable blocks[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    mutable pending: [|flow|::Pending; 40];
+    mutable words: [|flow|::ChunkWord; 80];
+    mutable written: [u32; 66];
+    mutable chunks: [|vp|::ChunkDesc; 66];
+    seed_chunks(@mutable chunks[..], 0);
+    chunks[65] = |vp|::ChunkDesc { slot_id: 64, chunk_offset: 32 };
+    mutable spans: [|vp|::BlockSpan; 40];
+    spans[1].inst_count = 2;
+    spans[39].inst_start = 2;
+    spans[39].inst_count = 1;
+    let ops: [|vp|::InstOp; 3] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE128,
+            slot_id: 64,
+            offset: 0,
+            access_bytes: 16,
+            ..
         },
-        |vp|::BlockSpan {
-            inst_start: 0u32,
-            inst_count: 0u32,
-            succ0: 2u32,
-            succ1: 3u32,
-            succ_count: 2u32,
-            edge_read_mask: 0u64,
-            escape_mask: 0u32
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE128,
+            slot_id: 64,
+            offset: 16,
+            access_bytes: 16,
+            ..
         },
-        |vp|::BlockSpan {
-            inst_start: 0u32,
-            inst_count: 0u32,
-            succ0: 1u32,
-            succ1: 0u32,
-            succ_count: 1u32,
-            edge_read_mask: 0u64,
-            escape_mask: 0u32
-        },
-        |vp|::BlockSpan {
-            inst_start: 0u32,
-            inst_count: 0u32,
-            succ0: 0u32,
-            succ1: 0u32,
-            succ_count: 0u32,
-            edge_read_mask: 0u64,
-            escape_mask: 0u32
+        |vp|::InstOp {
+            kind: |vp|::OP_LOAD64,
+            slot_id: 63,
+            offset: 8,
+            access_bytes: 8,
+            ..
         }
     ];
-    let use_masks: [u64; 4] = [0u64, 0u64, 7u64, 8u64];
-    let kill_masks: [u64; 4] = [0u64, 2u64, 0u64, 0u64];
-    mutable live_in: [u64; 4];
-    |vp|::solve_vec256_chunk_liveness_worklist(@blocks[..], @use_masks[..], @kill_masks[..], @mutable live_in[..]);
-    require_true(live_in[0u64] == 13u64);
-    require_true(live_in[1u64] == 13u64);
-    require_true(live_in[2u64] == 15u64);
-    require_true(live_in[3u64] == 8u64);
+    mutable reads: [|wide|::EdgeRead; 1] = [|wide|::EdgeRead { block: 39, slot: 64 }];
+    words[0].killed = 18446744073709551615u64;
+    words[1].live = 99;
+    written[64] = 4294967295u32;
+    pending[0].queued = true;
+    require_true(|wide|::compute(
+        graph,
+        @blocks[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
+        @spans[..],
+        @ops[..],
+        @chunks[..],
+        @reads[..],
+        @mutable written[..],
+        @mutable words[..],
+        @mutable pending[..]
+    ));
+    require_true(words[0].live == 9223372036854775808u64 && words[78].used == words[0].live);
+    require_true(words[79].edge_reads == 3 && words[79].live == 3 && words[5].live == 3);
+    require_true(words[3].killed == 1 && words[1].live == 2);
+    spans[1].inst_count = 1;
+    require_true(|wide|::compute(
+        graph,
+        @blocks[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
+        @spans[..],
+        @ops[..],
+        @chunks[..],
+        @reads[..],
+        @mutable written[..],
+        @mutable words[..],
+        @mutable pending[..]
+    ));
+    require_true(words[3].killed == 0 && words[1].live == 3);
+    require_true(!|wide|::compute(
+        graph,
+        @blocks[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
+        @spans[..],
+        @ops[..],
+        @chunks[..],
+        @reads[..],
+        @mutable written[..65],
+        @mutable words[..],
+        @mutable pending[..]
+    ));
+    require_true(words[0].live == 18446744073709551615u64 && words[79].live == 18446744073709551615u64);
+    require_true(!|wide|::compute(
+        graph,
+        @blocks[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
+        @spans[..],
+        @ops[..],
+        @chunks[..],
+        @reads[..],
+        @mutable written[..],
+        @mutable words[..79],
+        @mutable pending[..]
+    ));
+    reads[0].block = 40;
+    require_true(!|wide|::compute(
+        graph,
+        @blocks[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
+        @spans[..],
+        @ops[..],
+        @chunks[..],
+        @reads[..],
+        @mutable written[..],
+        @mutable words[..],
+        @mutable pending[..]
+    ));
+    spans[39].inst_count = 2;
+    require_true(!|wide|::compute(
+        graph,
+        @blocks[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
+        @spans[..],
+        @ops[..],
+        @chunks[..],
+        @reads[..0],
+        @mutable written[..],
+        @mutable words[..],
+        @mutable pending[..]
+    ));
+    spans[39].inst_count = 1;
+    require_true(!|wide|::compute(
+        graph,
+        @blocks[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
+        @spans[..],
+        @ops[..],
+        @chunks[..],
+        @reads[..0],
+        @mutable written[..],
+        @mutable words[..],
+        @mutable pending[..39]
+    ));
+    require_true(words[0].live == 18446744073709551615u64 && words[79].live == 18446744073709551615u64);
+    chunks[65] = chunks[64];
+    require_true(!|wide|::compute(
+        graph,
+        @blocks[..],
+        @targets[..],
+        @incoming[..],
+        @order[..],
+        @spans[..],
+        @ops[..],
+        @chunks[..],
+        @reads[..0],
+        @mutable written[..],
+        @mutable words[..],
+        @mutable pending[..]
+    ));
+
+    machine chain(
+        offsets: @mutable [u64],
+        targets: @mutable [u64],
+        i: u64
+    )
+        requires offsets.length == 41 && targets.length == 39 && i <= 39
+        terminates by 39 - i {
+        transition i < 39 {
+            false -> {
+                offsets[39] = 39;
+                offsets[40] = 39;
+            },
+            true -> {
+                offsets[i] = i;
+                targets[i] = i + 1;
+                chain(offsets, targets, i + 1)
+            }
+        }
+    }
+
+    machine seed_chunks(
+        chunks: @mutable [|vp|::ChunkDesc],
+        i: u64
+    )
+        requires chunks.length == 66 && i <= 66
+        terminates by 66 - i {
+        transition i < 66 {
+            false -> {},
+            true -> {
+                chunks[i] = |vp|::ChunkDesc { slot_id: i as u32, chunk_offset: 0 };
+                seed_chunks(chunks, i + 1)
+            }
+        }
+    }
 }
 
 public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
@@ -749,7 +945,7 @@ public machine test_wide_ptr_origin_bfs_reverse_chain_and_escape()
             is_dedicated_local: false
         }
     ];
-    let blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 7u32, succ0: 0u32, succ1: 0u32, succ_count: 0u32, edge_read_mask: 0u64, escape_mask: 0u32 }];
+    let blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 7u32, escape_mask: 0u32 }];
     // Reverse-ordered chain for slot 0: v0 (+0) -> v1 (+8) -> v2 (+0) -> v3 (+16) = offset 24 (non-escaping).
     // Reverse-ordered chain for slot 1: v4 (+0) -> v5 (+8) -> escape use on v5 (slot 1 escapes!).
     let insts: [|vp|::InstOp; 7] = [
@@ -1035,7 +1231,7 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
     // 1. analyze_vec256_slots_with_scratch tracks pointer escapes through vregs >= 64
     //    even out of order and with dirty edge_counts scratch.
     let slots: [|vp|::SlotSpec; 1] = [|vp|::SlotSpec { slot_id: 0u32, size_bytes: 64u32, is_foreign_result_home: false, is_dedicated_local: false }];
-    let empty_blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 3u32, succ0: 0u32, succ1: 0u32, succ_count: 0u32, edge_read_mask: 0u64, escape_mask: 0u32 }];
+    let empty_blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 3u32, escape_mask: 0u32 }];
     let wide_insts: [|vp|::InstOp; 3] = [
         // Out-of-order copy: v70 -> v68 before v70 is defined!
         |vp|::InstOp {
@@ -1075,7 +1271,7 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
     mutable edge_dsts: [u64; 8];
     mutable edge_deltas: [u32; 8];
     edge_counts[70u64] = 99u64;
-    let esc_wide: |vp|::EscapeResult = |entry|::analyze_vec256_slots_with_scratch(
+    let esc_wide: |vp|::EscapeResult = |vp|::analyze_vec256_slots_with_scratch(
         @slots[..],
         @empty_blocks[..],
         @wide_insts[..],
@@ -1092,7 +1288,7 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
 
     // Undersized CSR scratch fails closed (escapes all eligible slots).
     mutable tiny_wl: [u64; 4];
-    let esc_ovf: |vp|::EscapeResult = |entry|::analyze_vec256_slots_with_scratch(
+    let esc_ovf: |vp|::EscapeResult = |vp|::analyze_vec256_slots_with_scratch(
         @slots[..],
         @empty_blocks[..],
         @wide_insts[..],
@@ -1106,75 +1302,6 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
         @mutable edge_deltas[..]
     );
     require_true(esc_ovf.escaped_mask == 1u32 && esc_ovf.promotable_mask == 0u32);
-
-    // 2. solve_vec256_chunk_liveness_worklist_with_scratch solves 40-block chain (> 32) with dirty scratch.
-    mutable chain_blocks: [|vp|::BlockSpan; 40];
-    fill_liveness_chain(@mutable chain_blocks[..], 0u64);
-    mutable use_masks: [u64; 40];
-    mutable kill_masks: [u64; 40];
-    mutable live_in: [u64; 40];
-    use_masks[39u64] = 1u64;
-    mutable pred_counts: [u64; 40];
-    mutable pred_offsets: [u64; 41];
-    mutable liveness_cursors: [u64; 40];
-    mutable pred_targets: [u64; 80];
-    mutable liveness_wl: [u64; 40];
-    mutable in_wl: [bool8; 40];
-    pred_counts[0u64] = 99u64;
-    require_true(|entry|::solve_vec256_chunk_liveness_worklist_with_scratch(
-        @chain_blocks[..],
-        @use_masks[..],
-        @kill_masks[..],
-        @mutable live_in[..],
-        @mutable pred_counts[..],
-        @mutable pred_offsets[..],
-        @mutable liveness_cursors[..],
-        @mutable pred_targets[..],
-        @mutable liveness_wl[..],
-        @mutable in_wl[..]
-    ));
-    require_true(live_in[0u64] == 1u64 && live_in[39u64] == 1u64);
-
-    // 3. 32-block wrapper fails closed (fills live_in with u64::MAX) when blocks.length > 32.
-    mutable fc_live: [u64; 40];
-    |vp|::solve_vec256_chunk_liveness_worklist(@chain_blocks[..], @use_masks[..], @kill_masks[..], @mutable fc_live[..]);
-    require_true(fc_live[0u64] == 18446744073709551615u64 && fc_live[39u64] == 18446744073709551615u64);
-
-    machine fill_liveness_chain(
-        bs: @mutable [|vp|::BlockSpan],
-        i: u64
-    )
-        requires i <= bs.length && bs.length == 40u64
-        terminates by bs.length - i {
-        transition i < bs.length {
-            false -> {},
-            true -> {
-                bs[i] = match i + 1u64 < bs.length {
-                    true ->
-                        |vp|::BlockSpan {
-                            inst_start: 0u32,
-                            inst_count: 0u32,
-                            succ0: (i + 1u64) as u32,
-                            succ1: 0u32,
-                            succ_count: 1u32,
-                            edge_read_mask: 0u64,
-                            escape_mask: 0u32
-                        },
-                    false ->
-                        |vp|::BlockSpan {
-                            inst_start: 0u32,
-                            inst_count: 0u32,
-                            succ0: 0u32,
-                            succ1: 0u32,
-                            succ_count: 0u32,
-                            edge_read_mask: 0u64,
-                            escape_mask: 0u32
-                        }
-                };
-                fill_liveness_chain(bs, i + 1u64)
-            }
-        }
-    }
 }
 
 public machine test_vec256_promotion_fail_closed()
@@ -1279,30 +1406,24 @@ public machine test_vec256_promotion_fail_closed()
     );
     require_true(r_big.escaped_mask == 3u32 && r_big.promotable_mask == 0u32);
 
-    // 5. Malformed CFG successor (succ_count > 2 or out-of-bounds succ0) fails closed in chunk liveness.
-    let bad_blocks: [|vp|::BlockSpan; 1] = [|vp|::BlockSpan { inst_start: 0u32, inst_count: 0u32, succ0: 5u32, succ1: 0u32, succ_count: 1u32, edge_read_mask: 0u64, escape_mask: 0u32 }];
-    let uses: [u64; 1] = [0u64];
-    let kills: [u64; 1] = [0u64];
-    mutable live_in: [u64; 1] = [0u64];
-    mutable pc: [u64; 1];
-    mutable po: [u64; 2];
-    mutable wc: [u64; 1];
-    mutable pt: [u64; 2];
-    mutable wl: [u64; 1];
-    mutable in_wl: [bool8; 1];
-    require_true(!|entry|::solve_vec256_chunk_liveness_worklist_with_scratch(
-        @bad_blocks[..],
-        @uses[..],
-        @kills[..],
-        @mutable live_in[..],
-        @mutable pc[..],
-        @mutable po[..],
-        @mutable wc[..],
-        @mutable pt[..],
-        @mutable wl[..],
-        @mutable in_wl[..]
-    ));
-    require_true(live_in[0u64] == 18446744073709551615u64);
+    let offsets: [u64; 2] = [0, 1];
+    let targets: [u64; 1] = [5];
+    mutable calls: [bool8; 1];
+    mutable nodes: [|cfg|::Block; 1];
+    mutable incoming: [u64; 1];
+    mutable order: [u64; 1];
+    mutable work: [|cfg|::Work; 1];
+    let graph: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0,
+        @offsets[..],
+        @targets[..],
+        @calls[..],
+        @mutable nodes[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    require_true(!graph.valid);
 }
 
 public machine test_splat_and_block_params_fail_closed()
@@ -1395,22 +1516,6 @@ public machine test_boundary_settlements_gate_for_wide_vector_promotion()
     require_true(!|sbp|::can_promote_wide_vectors_in_function(0u64, false));
 }
 
-public machine test_vec256_promotion_entrypoints_wiring()
-    satisfies Vec256PromotionTests::run
-    crashes? Trap {
-    require_true(|entry|::can_promote_wide_vectors_in_function(0u64, true));
-    require_true(|entry|::splat_lane_mask(1u8) == 255u64);
-
-    let entries: [|vp|::SortedSlotVectorEntry; 1] = [|vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 9u32 }];
-    let hit: |vp|::CoveringVectorQwordMatch = |entry|::find_covering_slot_vector_qword(@entries[..], 1u64, 1u32, 8u32, 32u32);
-    require_true(hit.matched && (hit.vector_vreg == 9u32) && (hit.qword_index == 1u8));
-    let half_hit: |vp|::CoveringVectorQwordMatch = |entry|::find_covering_slot_vector_half(@entries[..], 1u64, 1u32, 16u32, 32u32);
-    require_true(half_hit.matched && (half_hit.vector_vreg == 9u32) && (half_hit.qword_index == 2u8));
-}
-
-// Mirrors Rust #26366 (`vec256_promotion.rs`): `vec128_half` tracking across
-// PackedLoad128 -> PackedCopy128 -> PackedStore128 forwards 32-byte copies
-// directly in YMM registers without stack round-trips.
 public machine test_vec128_half_copy_forwarding_and_lookup()
     satisfies Vec256PromotionTests::run
     crashes? Trap {
