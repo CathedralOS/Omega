@@ -76,10 +76,22 @@ pub(crate) fn validate_borrowed_argument(
     {
         return None;
     }
-    let parameters =
-        crate::instruction_selection::structural_inputs::structural_unit_input::parameter_views(
-            signature,
-        );
+    let target_declaration = source.geometry().declaration(target.structural_type).ok();
+    let is_byte_view_target = target_declaration.is_some_and(|declaration| {
+        matches!(
+            declaration.shape,
+            terminal_psi::StructuralTypeShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                    | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+            )
+        )
+    });
+    let is_element_view_target = target_declaration.is_some_and(|declaration| {
+        matches!(
+            declaration.shape,
+            terminal_psi::StructuralTypeShape::ElementView { .. }
+        )
+    });
     let exclusive = matches!(
         semantic.access,
         terminal_psi::exclusive_borrow_pair_pattern!()
@@ -152,7 +164,15 @@ pub(crate) fn validate_borrowed_argument(
                 ))
             .then_some(shape)
         });
-    let local_loan = aggregate_home
+    let local_loan_eligible = aggregate_home.is_some_and(|(_, result)| {
+        matches!(
+            semantic.access,
+            terminal_psi::reading_borrow_pair_pattern!()
+        ) && result.multiplicity != terminal_psi::StructuralMultiplicity::Linear
+    });
+    let local_loan = (is_byte_view_target || is_element_view_target)
+        .then_some(aggregate_home)
+        .flatten()
         .filter(|(_, result)| {
             matches!(
                 semantic.access,
@@ -171,49 +191,72 @@ pub(crate) fn validate_borrowed_argument(
         });
     let address_join =
         crate::instruction_selection::selection::address_join_input::join(source, semantic.place);
-    let view_root = signature
-        .parameters
-        .iter()
-        .find(|parameter| parameter.semantic.place == semantic.place)
-        .map(|parameter| &parameter.semantic)
-        .or(local_loan.as_ref())
-        .or(aggregate_block_home.map(|(_, declaration)| declaration))
-        .or(address_join.map(|(_, joined)| joined))
-        .or_else(|| {
-            source.block_structural_parameters().find(|parameter| {
-                parameter.place == semantic.place
-                    && signature.structural_types.iter().any(|declaration| {
-                        declaration.id == parameter.structural_type
-                            && matches!(
-                                declaration.shape,
-                                terminal_psi::StructuralTypeShape::ByteSequence(
-                                    terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+    let view_root = if is_byte_view_target || is_element_view_target {
+        signature
+            .parameters
+            .iter()
+            .find(|parameter| parameter.semantic.place == semantic.place)
+            .map(|parameter| &parameter.semantic)
+            .or(local_loan.as_ref())
+            .or(aggregate_block_home.map(|(_, declaration)| declaration))
+            .or(address_join.map(|(_, joined)| joined))
+            .or_else(|| {
+                source.block_structural_parameters().find(|parameter| {
+                    parameter.place == semantic.place
+                        && source
+                            .geometry()
+                            .declaration(parameter.structural_type)
+                            .ok()
+                            .is_some_and(|declaration| {
+                                matches!(
+                                    declaration.shape,
+                                    terminal_psi::StructuralTypeShape::ByteSequence(
+                                        terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                                    )
                                 )
-                            )
-                    })
+                            })
+                })
             })
-        });
-    let byte_view = view_root.and_then(|root| {
-        fixed_byte_array_view(root, semantic, target.structural_type, source.geometry())
-    });
-    let byte_field = crate::instruction_selection::selection::byte_owner_input::view_argument_at(
-        source, site, semantic, target, indices,
-    );
-    let byte_owner = signature
-        .parameters
-        .iter()
-        .find(|parameter| parameter.semantic.place == semantic.place)
-        .and_then(|parameter| {
-            bounded_byte_field_owner(
-                &parameter.semantic,
-                semantic,
-                target.structural_type,
-                source.geometry(),
-            )
-        });
-    let element_view = view_root.and_then(|root| {
-        fixed_element_array_view(root, semantic, target.structural_type, source.geometry())
-    });
+    } else {
+        None
+    };
+    let byte_view = if is_byte_view_target {
+        view_root.and_then(|root| {
+            fixed_byte_array_view(root, semantic, target.structural_type, source.geometry())
+        })
+    } else {
+        None
+    };
+    let byte_field = if is_byte_view_target {
+        crate::instruction_selection::selection::byte_owner_input::view_argument_at(
+            source, site, semantic, target, indices,
+        )
+    } else {
+        None
+    };
+    let byte_owner = if is_byte_view_target {
+        signature
+            .parameters
+            .iter()
+            .find(|parameter| parameter.semantic.place == semantic.place)
+            .and_then(|parameter| {
+                bounded_byte_field_owner(
+                    &parameter.semantic,
+                    semantic,
+                    target.structural_type,
+                    source.geometry(),
+                )
+            })
+    } else {
+        None
+    };
+    let element_view = if is_element_view_target {
+        view_root.and_then(|root| {
+            fixed_element_array_view(root, semantic, target.structural_type, source.geometry())
+        })
+    } else {
+        None
+    };
     let established_view_loan = element_view_type(source, semantic.place)
         .or_else(|| {
             if !semantic.path.is_empty() {
@@ -359,12 +402,11 @@ pub(crate) fn validate_borrowed_argument(
     } else if let Some(shape) = projected_loan {
         shape
     } else if exclusive
-        || signature.structural_types.iter().any(|declaration| {
-            declaration.id == target.structural_type
-                && matches!(
-                    declaration.shape,
-                    terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
-                )
+        || target_declaration.is_some_and(|declaration| {
+            matches!(
+                declaration.shape,
+                terminal_psi::StructuralTypeShape::PrimitiveScalar(_)
+            )
         })
     {
         return None;
@@ -384,14 +426,13 @@ pub(crate) fn validate_borrowed_argument(
         && element_view.is_none()
         && established_view_loan.is_none()
         && projected_loan.is_none();
-    if source.attachment.is_some_and(|attachment| {
-        source.geometry().declaration(attachment).is_err()
-    }) || (!parameters.is_empty()
-        && !crate::instruction_selection::structural_inputs::structural_unit_input::accepts_graph(
-            &source.call_plan,
-            &parameters,
-            source.geometry(),
-        ))
+    if source
+        .attachment
+        .is_some_and(|attachment| source.geometry().declaration(attachment).is_err())
+        || (!signature.parameters.is_empty()
+            && !crate::instruction_selection::selection::place_declaration::active_graph_accepted(
+                source,
+            ))
         || (no_indirect_home
             && (semantic.access != StructuralAccess::SharedBorrow || !semantic.path.is_empty()))
         || target.place != semantic.place
@@ -416,7 +457,7 @@ pub(crate) fn validate_borrowed_argument(
         _ if byte_field.is_some() => {}
         target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } => {
             let (producer, _) = aggregate_home?;
-            let home_view = local_loan.is_some() && (byte_view.is_some() || element_view.is_some());
+            let home_view = local_loan_eligible && (byte_view.is_some() || element_view.is_some());
             let descriptor_home = established_view_loan.is_some()
                 && view_access(source, semantic.place).is_some_and(|access| {
                     access == semantic.access

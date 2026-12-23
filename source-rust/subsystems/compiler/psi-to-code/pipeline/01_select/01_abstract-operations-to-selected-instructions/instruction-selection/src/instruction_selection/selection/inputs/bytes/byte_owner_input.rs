@@ -13,9 +13,6 @@ pub(crate) fn view_argument_at(
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
 ) -> Option<(u32, u64)> {
-    let used = crate::instruction_selection::selection::scalar_call_abi::input_site::use_cut(
-        function, site,
-    )?;
     function.structural.as_ref()?;
     if !matches!(
         semantic.access,
@@ -28,9 +25,25 @@ pub(crate) fn view_argument_at(
         || target.fixed_array_length.is_some()
         || target.element_stride.is_some()
         || target.shape != calling_conventions::ValueShape::borrowed_reference(16, 8)
+        || !function
+            .geometry()
+            .declaration(target.structural_type)
+            .ok()
+            .is_some_and(|declaration| {
+                matches!(
+                    declaration.shape,
+                    terminal_psi::StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                            | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                    )
+                )
+            })
     {
         return None;
     }
+    let used = crate::instruction_selection::selection::scalar_call_abi::input_site::use_cut(
+        function, site,
+    )?;
     let source = source_declaration(function, used, semantic, target)?;
     if target.root_structural_type != source.structural_type {
         return None;
@@ -126,6 +139,7 @@ fn source_declaration<'a>(
                 )
                 .is_none()
                 || result.multiplicity != StructuralMultiplicity::Unrestricted
+                || !result.projected_qualifications.is_empty()
             {
                 return None;
             }
@@ -136,7 +150,7 @@ fn source_declaration<'a>(
                 multiplicity: result.multiplicity,
                 access: StructuralAccess::Owned,
                 qualifications: result.qualifications.clone(),
-                projected_qualifications: result.projected_qualifications.clone(),
+                projected_qualifications: Vec::new(),
                 additional_input_qualifications: result.additional_input_qualifications.clone(),
             }))
         }

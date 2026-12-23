@@ -19,9 +19,6 @@
 use crate::instruction_selection::selection::aggregate_result_input::indirect_result;
 use crate::instruction_selection::selection::model::SelectedInstructionError;
 use crate::instruction_selection::structural_inputs::structural_reference_input::owned_storage_shape;
-use crate::instruction_selection::structural_inputs::structural_unit_input::{
-    accepts_graph, parameter_views,
-};
 use calling_conventions::{IndirectPointerLocation, ValueLocation};
 use register_model::{RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{SelectedConstraintKeys, SelectedInstructionKind};
@@ -71,10 +68,10 @@ pub(crate) fn accepts_stack_parameter_entry(
                         && ValueShape::for_internal_scalar(parameter.scalar_type)
                             == Some(placement.shape)
                 }))
-        || source.structural.as_ref().is_some_and(|signature| {
-            let parameters = parameter_views(signature);
-            accepts_graph(&source.call_plan, &parameters, source.geometry())
-        })
+        || (source.structural.is_some()
+            && crate::instruction_selection::selection::place_declaration::active_graph_accepted(
+                source,
+            ))
 }
 
 pub(crate) fn scalar_stack_placement(

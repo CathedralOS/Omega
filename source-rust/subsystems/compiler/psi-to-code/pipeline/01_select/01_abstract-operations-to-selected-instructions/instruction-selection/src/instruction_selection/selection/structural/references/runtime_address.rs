@@ -63,7 +63,8 @@ fn projection_base_classified(
         return Ok(Some(backing));
     };
     let base = transport_register(builder, place, byte_offset)?;
-    builder.emit_byte_view_address(backing, view_offset, base, super::super::provenance(row))?;
+    let row_provenance = builder.invocation_provenance(row.invocation_site());
+    builder.emit_byte_view_address(backing, view_offset, base, row_provenance)?;
     Ok(Some(base))
 }
 
@@ -453,7 +454,7 @@ pub(crate) fn scalar_reference(
         traversals,
         Written::None,
     )?;
-    let row_provenance = super::super::provenance(row);
+    let row_provenance = builder.invocation_provenance(row.invocation_site());
     builder.emit_load64(displacement, home, address, row_provenance.clone())?;
     let codec_offset = byte_offset.checked_add(8).ok_or(invalid())?;
     let codec = transport_register(builder, place, codec_offset)?;
@@ -486,6 +487,7 @@ pub(crate) fn scalar_reference_address(
     let (home, displacement) = super::super::memory_pointer(builder, row, place, pointer, 0, 8)?;
     let address = transport_register(builder, place, 0)?;
     footprint(builder, row, place, 0, 8, &[], Written::None)?;
-    builder.emit_load64(displacement, home, address, super::super::provenance(row))?;
+    let row_provenance = builder.invocation_provenance(row.invocation_site());
+    builder.emit_load64(displacement, home, address, row_provenance)?;
     Ok(address)
 }

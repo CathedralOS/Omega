@@ -144,10 +144,11 @@ pub(crate) fn copy(
                 .map(|(_, pointer)| *pointer),
         };
         if let Some(input) = referent_input {
+            let load_provenance = super::super::provenance_for(builder, row);
             super::super::vector_ssa::emit_load_into_packed_vectors(
                 builder,
                 crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
-                provenance(row),
+                load_provenance,
                 CopyEnd {
                     place: *source,
                     pointer: input,
@@ -225,19 +226,19 @@ pub(crate) fn copy(
             byte_offset: 0,
             elements: &[],
         };
-        if *byte_offset == 0
-            && indices.is_empty()
-            && super::super::vector_ssa::emit_store_from_packed_vectors(
+        if *byte_offset == 0 && indices.is_empty() {
+            let store_provenance = super::super::provenance_for(builder, row);
+            if super::super::vector_ssa::emit_store_from_packed_vectors(
                 builder,
                 crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
-                provenance(row),
+                store_provenance,
                 *source,
                 &dest,
                 shape.byte_size,
-            )?
-        {
-            builder.transport.pointers.push((result.place, pointer));
-            return Ok(());
+            )? {
+                builder.transport.pointers.push((result.place, pointer));
+                return Ok(());
+            }
         }
         copy_from_fragments(
             function,
@@ -1038,18 +1039,18 @@ pub(crate) fn copy_operand(
     }
     let projected = project_operand(source, row, builder, argument, indices)?;
     let Some(input) = projected.pointer else {
-        if projected.byte_offset == 0
-            && projected.indices.is_empty()
-            && super::super::vector_ssa::emit_store_from_packed_vectors(
+        if projected.byte_offset == 0 && projected.indices.is_empty() {
+            let store_provenance = super::super::provenance_for(builder, row);
+            if super::super::vector_ssa::emit_store_from_packed_vectors(
                 builder,
                 crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
-                provenance(row),
+                store_provenance,
                 argument.place,
                 &destination,
                 shape.byte_size,
-            )?
-        {
-            return Ok(());
+            )? {
+                return Ok(());
+            }
         }
         return copy_from_fragments(
             source,
