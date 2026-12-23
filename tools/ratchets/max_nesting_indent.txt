@@ -1281,7 +1281,6 @@
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/reads/selectors_and_extents.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/structure/shapes.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/views/backing_and_writes.omg
-136 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/views/byte_views_and_predicates.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/views/origin_algebra.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks/examination_and_diagnostics.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build/custody/receiver.omg
