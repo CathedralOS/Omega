@@ -10,7 +10,7 @@ use terminal_semantics::descriptor_results::{DescriptorCallOrigin, DescriptorSou
 
 pub(crate) fn through_resident(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,
     path: &[StructuralPathSegment],
@@ -41,7 +41,7 @@ pub(crate) fn through_resident(
 
 pub(crate) fn observe(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,
     path: &[StructuralPathSegment],

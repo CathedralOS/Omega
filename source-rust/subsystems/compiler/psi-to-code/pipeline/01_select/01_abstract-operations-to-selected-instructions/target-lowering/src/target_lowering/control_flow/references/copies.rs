@@ -9,7 +9,7 @@ type StorageRegion = (PlaceId, Vec<StructuralPathSegment>);
 pub(crate) fn storage_regions(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     source: PlaceId,
     path: &[StructuralPathSegment],
 ) -> Result<Vec<StorageRegion>, LoweringError> {
@@ -20,7 +20,7 @@ pub(crate) fn storage_regions(
 fn local_storage_regions(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     source: PlaceId,
     path: &[StructuralPathSegment],
 ) -> Result<Option<Vec<StorageRegion>>, LoweringError> {
@@ -116,7 +116,7 @@ fn local_storage_regions(
 pub(crate) fn storage_cursor(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     origin: target_operations::TargetReferenceOrigin,
     expected: StructuralTypeId,
 ) -> Result<(PlaceId, Vec<StructuralPathSegment>), LoweringError> {
@@ -152,7 +152,7 @@ pub(crate) fn storage_cursor(
 pub(crate) fn copied_leaves(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     result: &StructuralOperationResult,
     source: PlaceId,
     path: &abstract_operations::StructuralCopyPath,

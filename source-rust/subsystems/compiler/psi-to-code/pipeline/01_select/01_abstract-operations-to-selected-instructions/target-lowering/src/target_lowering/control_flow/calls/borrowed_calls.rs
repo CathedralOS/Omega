@@ -47,7 +47,7 @@ pub(crate) fn argument(
     destination: &TargetStructuralParameter,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
     if argument.path.contains(&StructuralPathSegment::Referent) {
@@ -157,7 +157,7 @@ pub(crate) fn argument(
                 && projected_shape
                     .byte_size
                     .checked_add(source_byte_offset)
-                    .is_none_or(|end| end > home.layout.shape().byte_size)
+                    .is_none_or(|end| end > home.shape.byte_size)
         {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
@@ -229,7 +229,7 @@ pub(crate) fn storage_argument(
     destination: &TargetStructuralParameter,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
     if !matches!(
@@ -321,7 +321,7 @@ pub(crate) fn address_join_window_argument(
     declaration: &terminal_psi::StructuralParameterDeclaration,
     destination: &TargetStructuralParameter,
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
     if !live.address_joins.contains(argument.place) {
@@ -351,7 +351,7 @@ fn stored_descriptor_argument(
     destination: &TargetStructuralParameter,
     root: &crate::target_lowering::unit::argument_roots::StructuralArgumentRoot,
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
     let unsupported = || {
@@ -432,7 +432,7 @@ pub(crate) fn established_view_source(
     argument: &terminal_psi::StructuralArgument,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<
     Option<(
@@ -516,7 +516,7 @@ pub(crate) fn byte_argument(
     destination: &TargetStructuralParameter,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
     if !argument.path.is_empty() {
@@ -552,8 +552,8 @@ pub(crate) fn byte_argument(
             types,
             &live.structural_homes,
         ) {
-        let access = terminal_semantics::descriptor_results::descriptor_value_access(
-            types.values().copied(),
+        let access = terminal_semantics::descriptor_results::descriptor_value_access_in(
+            types.declarations(),
             result.structural_type,
             result.multiplicity,
         )

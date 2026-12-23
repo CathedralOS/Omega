@@ -23,7 +23,7 @@ pub(crate) fn argument(
     destination: &TargetStructuralParameter,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
     let invalid = |reason| LoweringError::InvalidOwnedStructuralArgument {
@@ -33,7 +33,7 @@ pub(crate) fn argument(
         reason,
     };
     let expected_layout =
-        super::aggregate_results::value_home_layout(declaration.structural_type, types)?;
+        super::aggregate_results::lookup_home_layout(declaration.structural_type, types)?;
     // `expected_storage_shape` is the in-memory layout (checked for projected
     // sub-fields), whereas `expected_shape` is the ABI transport shape (checked
     // for whole-parameter moves and the destination placement).
@@ -58,7 +58,7 @@ pub(crate) fn argument(
             }
             let (offset, indices) = if argument.path.is_empty() {
                 if home.structural_type() != declaration.structural_type
-                    || home.layout != expected_layout
+                    || !home.matches_layout(&expected_layout, types)
                 {
                     return Err(invalid(
                         "source home type or layout differs from its formal",

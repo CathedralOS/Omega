@@ -15,7 +15,7 @@ use terminal_psi::{StructuralAccess, StructuralMultiplicity, StructuralTypeShape
 
 pub(crate) fn replace(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, structural_types, live, operations, provenance) = site.view();
@@ -143,7 +143,7 @@ fn writable_field(
     function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     destination: PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,
@@ -168,7 +168,7 @@ fn writable_field(
 
 pub(crate) fn replace_view_descriptor(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, structural_types, live, operations, provenance) = site.view();
@@ -253,7 +253,7 @@ fn writable_byte_field(
     function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     destination: PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,
@@ -368,7 +368,7 @@ fn writable_byte_field(
 
 pub(crate) fn replace_byte(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, structural_types, live, operations, provenance) = site.view();
@@ -437,7 +437,7 @@ pub(crate) fn replace_byte(
 
 pub(crate) fn lower(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, structural_types, live, operations, provenance) = site.view();

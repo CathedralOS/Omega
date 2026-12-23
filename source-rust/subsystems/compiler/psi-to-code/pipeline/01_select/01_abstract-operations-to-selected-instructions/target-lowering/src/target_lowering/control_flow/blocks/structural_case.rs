@@ -1,6 +1,6 @@
 // Lowers `StructuralCaseMembership` tag tests (`observe`) and `StructuralCase` terminators (`lower`), including pointer-chase slot spans, payload offsets, and per-case reference re-homing.
 
-use super::aggregate_results::value_home_layout;
+use super::aggregate_results::lookup_home_layout;
 use super::terminator::plain_home_cleanup;
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
@@ -21,7 +21,7 @@ use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
 pub(crate) fn observe(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::StructuralCaseMembership {
@@ -92,12 +92,14 @@ pub(crate) fn parameter_root(
 fn case_source(
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     structural_types: &StructuralTypeLookup<'_>,
     source: PlaceId,
 ) -> Result<TargetStructuralCaseSource, LoweringError> {
     if let Some(home) = live.structural_homes.get(&source) {
-        return Ok(TargetStructuralCaseSource::Home(home.as_ref().clone()));
+        return Ok(TargetStructuralCaseSource::Home(
+            home.to_requirement(structural_types)?,
+        ));
     }
     if live.address_joins.contains(source) || live.block_views.contains(source) {
         let parameter = function
@@ -169,7 +171,7 @@ fn case_parameter_layout(
             parameter_storage_shape(parameter, types)?,
         ));
     }
-    value_home_layout(parameter.structural_type, types)
+    lookup_home_layout(parameter.structural_type, types)
 }
 
 struct CaseProjection {
@@ -226,7 +228,7 @@ pub(crate) fn lower(
     operation: &AbstractOperation,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
     structural_types: &StructuralTypeLookup<'_>,
     provenance: &mut TerminalPsiProvenance,
 ) -> Result<TargetControlTerminator, LoweringError> {

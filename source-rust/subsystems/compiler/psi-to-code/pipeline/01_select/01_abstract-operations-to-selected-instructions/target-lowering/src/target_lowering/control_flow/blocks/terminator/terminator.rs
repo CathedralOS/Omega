@@ -32,7 +32,7 @@ use terminal_psi::BoundaryMachineDeclaration;
 use terminal_psi::{StructuralAccess, StructuralMultiplicity, TerminalAffineCleanupAction};
 
 fn disposable_view_carrier(
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,
@@ -75,7 +75,7 @@ fn disposable_view_carrier(
 }
 
 fn retirable_reference_arrival(
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,
@@ -107,7 +107,7 @@ fn retirable_reference_arrival(
 }
 
 fn owned_root_type(
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     function: &optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
 ) -> Option<StructuralTypeId> {
@@ -127,7 +127,7 @@ fn owned_root_type(
 }
 
 fn live_home_or_arrival(
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     function: &optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
 ) -> bool {
@@ -136,7 +136,7 @@ fn live_home_or_arrival(
 
 fn residual_cleanup(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     structural_types: &StructuralTypeLookup<'_>,
     discard: &terminal_psi::StructuralAffineDiscard,
 ) -> bool {
@@ -147,7 +147,7 @@ fn residual_cleanup(
 
 pub(crate) fn plain_home_cleanup(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
     structural_types: &StructuralTypeLookup<'_>,
     actions: &[TerminalAffineCleanupAction],
 ) -> Result<(), LoweringError> {
@@ -307,7 +307,7 @@ pub(crate) fn lower_terminator(
     operation: &AbstractOperation,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
     structural_types: &StructuralTypeLookup<'_>,
     target: target::NativeTarget,
     boundary_machines: &DenseIdMap<BoundaryMachineId, &BoundaryMachineDeclaration>,
@@ -315,13 +315,13 @@ pub(crate) fn lower_terminator(
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
     provenance: &mut TerminalPsiProvenance,
 ) -> Result<TargetControlTerminator, LoweringError> {
-    let cleanup = |live: &mut LiveDefinitions,
+    let cleanup = |live: &mut LiveDefinitions<'_>,
                    actions: &[TerminalAffineCleanupAction]|
      -> Result<Vec<TerminalAffineCleanupAction>, LoweringError> {
         plain_home_cleanup(function, live, structural_types, actions)?;
         Ok(actions.to_vec())
     };
-    let successor = |live: &mut LiveDefinitions,
+    let successor = |live: &mut LiveDefinitions<'_>,
                      edge: &abstract_operations::AbstractSuccessor|
      -> Result<TargetControlSuccessor, LoweringError> {
         let structural_indices = super::binding_indices(
@@ -702,7 +702,7 @@ pub(crate) fn lower_terminator(
             let expected_result_shape = structural_types.internal_owned_value_shape(
                 home.structural_type(),
                 prepared.call_plan.policy,
-                home.layout.shape(),
+                home.shape,
             );
             if !matches_result(home.structural_type(), home.multiplicity())
                 || prepared
@@ -718,7 +718,7 @@ pub(crate) fn lower_terminator(
             Ok(TargetControlTerminator::ReturnStructural {
                 psi_edge: *psi_edge,
                 source: target_operations::TargetStructuralReturnSource::Home(
-                    home.as_ref().clone(),
+                    home.to_requirement(structural_types)?,
                 ),
                 cleanup_actions,
             })

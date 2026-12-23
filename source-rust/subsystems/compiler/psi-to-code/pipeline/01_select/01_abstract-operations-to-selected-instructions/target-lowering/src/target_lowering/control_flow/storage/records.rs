@@ -12,9 +12,9 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
-pub(crate) fn establish(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn establish<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     #[allow(
@@ -388,10 +388,10 @@ pub(crate) fn establish(
             }
         }
     }
-    if live
+    if !live
         .references
-        .keys()
-        .any(|(carrier, _)| *carrier == result.place)
+        .entries_for_first_key(&result.place)
+        .is_empty()
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
@@ -401,8 +401,10 @@ pub(crate) fn establish(
         }
     }
     super::references::relocate_leaves(live, Some(result.place), relocations, moved_leaves);
-    live.structural_homes
-        .insert(result.place, std::sync::Arc::new(result_home.clone()));
+    live.structural_homes.insert(
+        result.place,
+        super::LiveStructuralHome::operation(*psi_operation, result, result_home.layout.shape()),
+    );
     operations.push(if let Some(elements) = elements {
         TargetUnitOperation::EstablishStructuralArray {
             psi_operation: *psi_operation,
@@ -429,9 +431,9 @@ pub(crate) fn establish(
     Ok(())
 }
 
-pub(crate) fn establish_trivial_affine_local(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn establish_trivial_affine_local<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::EstablishTrivialAffineLocal {
@@ -468,9 +470,9 @@ pub(crate) fn establish_trivial_affine_local(
     Ok(())
 }
 
-pub(crate) fn establish_structural_local(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn establish_structural_local<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::EstablishStructuralLocal {
@@ -499,9 +501,9 @@ pub(crate) fn establish_structural_local(
     Ok(())
 }
 
-pub(crate) fn establish_zeroed_structural(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn establish_zeroed_structural<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::EstablishZeroedStructural {

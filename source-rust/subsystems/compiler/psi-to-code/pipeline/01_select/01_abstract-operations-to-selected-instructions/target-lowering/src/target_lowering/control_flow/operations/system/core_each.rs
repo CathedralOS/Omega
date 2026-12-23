@@ -11,9 +11,9 @@ use abstract_operations::{AbstractBoundaryResult, AbstractOperation};
 use language_core::sealed_intrinsics::CoreEachOperation;
 use target_operations::{CoreResidentAddressSource, TargetUnitOperation};
 
-pub(crate) fn lower(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     settlement: &BoundarySettlementBinding,
     each_op: CoreEachOperation,
 ) -> Result<(), LoweringError> {

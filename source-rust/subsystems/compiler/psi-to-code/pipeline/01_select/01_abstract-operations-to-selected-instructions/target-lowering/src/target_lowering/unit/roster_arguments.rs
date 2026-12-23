@@ -29,7 +29,7 @@ pub(crate) fn lower_structural_argument(
     function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
-    local_homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
+    local_homes: &DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'_>>,
     established_views: &DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
     operations: &[TargetUnitOperation],
     scalar_sources: &ScalarSources<'_>,
@@ -48,7 +48,7 @@ pub(crate) fn lower_structural_argument(
                 place: argument.place,
             },
         )?;
-        let owner = home.layout.shape();
+        let owner = home.shape;
         if shape
             != crate::target_lowering::structural_signature::StructuralCallSignature::parameter_shape(
                 crate::target_lowering::structural_signature::ParameterLane::Internal,
@@ -121,13 +121,14 @@ pub(crate) fn lower_structural_argument(
         } else if let Some((home, placement)) = result_source {
             (home.structural_type(), home.layout.shape(), placement)
         } else if let Some(home) = local_homes.get(&argument.place) {
+            let home_req = home.to_requirement(structural_types)?;
             return local_array_loan(
                 argument,
                 callee_parameter,
                 shape,
                 destination,
                 callee,
-                home,
+                &home_req,
                 structural_types,
             )?
             .ok_or(LoweringError::UnknownStructuralArgumentPlace {
@@ -330,7 +331,7 @@ fn owned_owner_home(
     argument: &terminal_psi::StructuralArgument,
     callee_parameter: &terminal_psi::StructuralParameterDeclaration,
     function: &optimization_unit::PsiOptimizationFunction,
-    local_homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
+    local_homes: &DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'_>>,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> Option<OperationId> {
     if !argument.path.is_empty()

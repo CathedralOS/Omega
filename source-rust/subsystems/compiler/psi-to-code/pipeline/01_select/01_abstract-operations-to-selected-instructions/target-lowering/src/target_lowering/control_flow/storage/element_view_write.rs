@@ -12,7 +12,7 @@ use terminal_semantics::element_view_leaf_scalar;
 
 pub(crate) fn lower(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, structural_types, live, operations, provenance) = site.view();

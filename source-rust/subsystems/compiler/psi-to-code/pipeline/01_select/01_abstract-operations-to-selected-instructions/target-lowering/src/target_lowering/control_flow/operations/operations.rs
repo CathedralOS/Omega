@@ -1,6 +1,6 @@
 // Dispatches each non-terminator `AbstractOperation` in a basic block to its
 // scalar, structural, call, reference, or boundary-builtin lowering owner
-// while updating `LiveDefinitions` and recording Psi provenance.
+// while updating `LiveDefinitions<'_>` and recording Psi provenance.
 
 use super::RowSite;
 use super::observations;
@@ -21,9 +21,9 @@ use target_operations::{
 use terminal_psi::StructuralTypeShape;
 use terminal_semantics::ScalarRepresentationViewPair;
 
-pub(crate) fn lower_operation(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower_operation<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     target: NativeTarget,
     profile: Option<target::TargetProfile>,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
@@ -61,9 +61,21 @@ pub(crate) fn lower_operation(
             )
         })
         .transpose()?;
-    let operation = resolved
-        .as_ref()
-        .map_or(operation, |(operation, _)| operation);
+    if let (Some(selected), Some((resolved_operation, origin))) = (selected, resolved) {
+        let first_output = site.operations.len();
+        super::calls::lower_call_owned(
+            &resolved_operation,
+            site,
+            target,
+            functions,
+            callables,
+            scalar_abis,
+            prepared,
+            parameters_by_place,
+        )?;
+        retain_origin(&mut site.operations[first_output..], selected, origin)?;
+        return Ok(());
+    }
     let first_output = site.operations.len();
     match operation {
         AbstractOperation::EstablishActivationClaim {
@@ -695,9 +707,14 @@ pub(crate) fn lower_operation(
         } => {
             let result_home =
                 super::aggregate_results::home(*psi_operation, result, structural_types)?;
-            site.live
-                .structural_homes
-                .insert(result.place, std::sync::Arc::new(result_home.clone()));
+            site.live.structural_homes.insert(
+                result.place,
+                super::LiveStructuralHome::operation(
+                    *psi_operation,
+                    result,
+                    result_home.layout.shape(),
+                ),
+            );
             site.operations
                 .push(TargetUnitOperation::EstablishNativeCodeLayout {
                     psi_operation: *psi_operation,
@@ -912,12 +929,16 @@ pub(crate) fn lower_operation(
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
-            let home =
-                super::aggregate_results::home(*psi_operation, result, structural_types)?;
+            let home_shape =
+                super::aggregate_results::lookup_home_layout(result.structural_type, structural_types)?
+                    .shape();
             if site
                 .live
                 .structural_homes
-                .insert(*destination, std::sync::Arc::new(home))
+                .insert(
+                    *destination,
+                    super::LiveStructuralHome::operation(*psi_operation, result, home_shape),
+                )
                 .is_some()
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
@@ -1226,7 +1247,19 @@ pub(crate) fn lower_operation(
                         if site
                             .live
                             .structural_homes
-                            .insert(home.place(), std::sync::Arc::new(home.clone()))
+                                                        .insert(
+                                home.place(),
+                                {
+                                    let (op, res) = home.operation_result().ok_or_else(|| {
+                                        LoweringError::unsupported_control_flow(function.machine)
+                                    })?;
+                                    super::LiveStructuralHome::operation_owned(
+                                        op,
+                                        std::sync::Arc::new(res.clone()),
+                                        home.layout.shape(),
+                                    )
+                                },
+                            )
                             .is_some()
                         {
                             return Err(LoweringError::unsupported_control_flow(
@@ -1349,8 +1382,6 @@ pub(crate) fn lower_operation(
             Err(LoweringError::unsupported_control_flow(function.machine))
         }
     }?;
-    if let (Some(selected), Some((_, origin))) = (selected, resolved) {
-        retain_origin(&mut site.operations[first_output..], selected, origin)?;
-    }
+    let _ = (selected, first_output);
     Ok(())
 }

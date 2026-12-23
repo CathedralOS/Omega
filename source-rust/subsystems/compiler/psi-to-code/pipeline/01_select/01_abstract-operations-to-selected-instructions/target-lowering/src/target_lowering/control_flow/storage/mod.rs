@@ -1,6 +1,6 @@
 // This module lowers storage-touching abstract operations inside the target
 // control-flow graph into `TargetUnitOperation` rows while keeping each basic
-// block's `LiveDefinitions` synchronized with storage homes, view descriptors,
+// block's `LiveDefinitions<'_>` synchronized with storage homes, view descriptors,
 // observed lengths, and reference custody. Every submodule validates its input
 // places against `PreparedFunctionSignature`, `StructuralTypeLookup`, and live
 // ownership state before emitting a target operation and recording Psi

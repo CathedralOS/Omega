@@ -32,7 +32,7 @@ use semantic_vocabulary::{
 use structural_storage_queries::address_joins::is_address_join;
 use target_operations::{
     TargetElementView, TargetIntegerExpression, TargetStructuralArgumentSource,
-    TargetStructuralHomeOrigin, TargetStructuralHomeRequirement, TargetStructuralParameter,
+    TargetStructuralParameter,
 };
 use terminal_psi::{
     StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralParameterDeclaration,
@@ -45,7 +45,8 @@ mod establishment;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ElementViewBackings<'a> {
-    pub(crate) homes: &'a DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>, // Dominating structural homes live at the current block position.
+    pub(crate) homes:
+        &'a DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'a>>, // Dominating structural homes live at the current block position.
     views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>, // Live view descriptors mapped to their sole producing op and declared type.
     address_joins: &'a IdSet<PlaceId>, // Block parameters that join borrowed storage addresses across CFG edges.
     pub(crate) selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
@@ -53,7 +54,10 @@ pub(crate) struct ElementViewBackings<'a> {
 
 impl<'a> ElementViewBackings<'a> {
     pub(crate) fn new(
-        homes: &'a DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
+        homes: &'a DenseIdMap<
+            PlaceId,
+            crate::target_lowering::control_flow::LiveStructuralHome<'a>,
+        >,
         views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
         address_joins: &'a IdSet<PlaceId>,
         selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
@@ -902,7 +906,7 @@ pub(crate) fn resolve_element_view(
 /// local home that holds the claim, which stays in place while they are lent.
 pub(super) fn activation_claim_backing(
     structural_types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
+    homes: &DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'_>>,
     place: PlaceId,
 ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
     let home = homes.get(&place)?;
@@ -917,20 +921,18 @@ pub(super) fn activation_claim_backing(
     {
         return None;
     }
-    let TargetStructuralHomeOrigin::OperationResult { operation, .. } = &home.origin else {
-        return None;
-    };
+    let (operation, _) = home.operation_result()?;
     Some((
         home.structural_type(),
         TargetStructuralArgumentSource::StructuralHome {
-            psi_operation: *operation,
+            psi_operation: operation,
         },
     ))
 }
 
 fn live_aggregate_backing(
     structural_types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
+    homes: &DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'_>>,
     place: PlaceId,
 ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
     let home = homes.get(&place)?;
@@ -951,18 +953,6 @@ fn live_aggregate_backing(
     {
         return None;
     }
-    let source = match &home.origin {
-        TargetStructuralHomeOrigin::OperationResult { operation, .. } => {
-            TargetStructuralArgumentSource::StructuralHome {
-                psi_operation: *operation,
-            }
-        }
-        TargetStructuralHomeOrigin::BlockParameter { block, declaration } => {
-            TargetStructuralArgumentSource::BlockParameter {
-                block: *block,
-                place: declaration.place,
-            }
-        }
-    };
+    let source = home.argument_source();
     Some((home.structural_type(), source))
 }

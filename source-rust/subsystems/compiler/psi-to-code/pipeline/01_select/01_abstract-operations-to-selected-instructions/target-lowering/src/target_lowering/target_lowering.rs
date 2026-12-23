@@ -298,10 +298,21 @@ pub(crate) mod optimized {
                 let optimization_unit::OptimizedAbstractProgram { plan, unit, .. } = optimized;
                 // Run the three parallel drops sequentially to avoid nested
                 // rayon contention and mimalloc cross-thread free thrashing.
-                program.functions.into_par_iter().for_each(drop);
-                unit.functions.into_rows().into_par_iter().for_each(drop);
+                program
+                    .functions
+                    .into_par_iter()
+                    .with_max_len(16)
+                    .for_each(drop);
+                unit.functions
+                    .into_rows()
+                    .into_par_iter()
+                    .with_max_len(16)
+                    .for_each(drop);
                 if let Ok(plan) = Arc::try_unwrap(plan) {
-                    plan.functions.into_par_iter().for_each(drop);
+                    plan.functions
+                        .into_par_iter()
+                        .with_max_len(16)
+                        .for_each(drop);
                 }
             }
             None

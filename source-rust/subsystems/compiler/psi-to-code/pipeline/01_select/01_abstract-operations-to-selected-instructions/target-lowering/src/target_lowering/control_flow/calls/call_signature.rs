@@ -67,7 +67,7 @@ pub(crate) fn prepare(
     let policy = calling_conventions::CallingPolicy::for_machine(target, direct_only);
     let result = if let Some(result) = declaration.structural_result() {
         let storage =
-            super::aggregate_results::value_home_layout(result.structural_type, types)?.shape();
+            super::aggregate_results::lookup_home_layout(result.structural_type, types)?.shape();
         Some(types.internal_owned_value_shape(result.structural_type, policy, storage))
     } else {
         declaration

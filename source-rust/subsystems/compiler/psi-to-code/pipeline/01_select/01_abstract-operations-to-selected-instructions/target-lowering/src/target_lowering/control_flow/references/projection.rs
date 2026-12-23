@@ -6,7 +6,7 @@ use super::*;
 
 pub(crate) fn referent_projection(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     carrier: PlaceId,
     path: &[StructuralPathSegment],
@@ -52,7 +52,7 @@ pub(crate) fn referent_projection(
 
 pub(crate) fn window_projection(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     carrier: PlaceId,
     path: &[StructuralPathSegment],
@@ -99,7 +99,7 @@ pub(crate) fn reference_call_argument(
     destination: &TargetStructuralParameter,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
     if argument.access == StructuralAccess::Owned
@@ -410,7 +410,7 @@ pub(crate) fn leaf_type(
 
 pub(super) fn source_contract(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     place: PlaceId,
 ) -> Option<StructuralTypeId> {
     if let Some(parameter) = function.arrival_parameter(place) {
@@ -429,7 +429,7 @@ pub(super) fn source_contract(
 
 pub(crate) fn direct_storage_type(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
 ) -> Option<StructuralTypeId> {
@@ -462,7 +462,7 @@ pub(crate) fn direct_storage_type(
 
 pub(crate) fn reference_source_type(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
 ) -> Option<StructuralTypeId> {
@@ -500,7 +500,7 @@ pub(crate) fn reference_source_type(
 
 pub(super) fn storage_projection(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
 ) -> Option<optimization_unit_semantics::StructuralStorageProjection> {
@@ -536,7 +536,7 @@ pub(super) fn storage_projection(
 
 pub(super) fn reference_leaf<'live>(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &'live LiveDefinitions,
+    live: &'live LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,
     path: &[StructuralPathSegment],
@@ -546,7 +546,7 @@ pub(super) fn reference_leaf<'live>(
 
 pub(super) fn reference_leaf_following<'live>(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &'live LiveDefinitions,
+    live: &'live LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,
     path: &[StructuralPathSegment],
@@ -570,7 +570,7 @@ pub(super) fn reference_leaf_following<'live>(
 
 pub(crate) fn access_source(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
 ) -> Option<target_operations::TargetAccessInterpretation> {

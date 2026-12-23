@@ -36,7 +36,7 @@ pub(crate) fn re_home_bound_references(
     types: &StructuralTypeLookup<'_>,
     bindings: &[abstract_operations::AbstractStructuralBinding],
     parameters: &[terminal_psi::StructuralParameterDeclaration],
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
 ) -> Result<(), LoweringError> {
     if bindings.len() != parameters.len() {
         return Err(LoweringError::unsupported_control_flow(function.machine));
@@ -154,7 +154,7 @@ pub(crate) fn re_home_bound_references(
     Ok(())
 }
 
-pub(crate) fn enter(block: &optimization_unit::OptimizationBlock, live: &mut LiveDefinitions) {
+pub(crate) fn enter(block: &optimization_unit::OptimizationBlock, live: &mut LiveDefinitions<'_>) {
     for parameter in &block.parameters {
         match parameter.scalar_type {
             ScalarType::Integer(scalar_type) => {
@@ -192,7 +192,7 @@ pub(crate) fn is_address_join(
 
 pub(crate) fn address_parameter<'a>(
     function: &'a optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     place: semantic_vocabulary::PlaceId,
 ) -> Option<&'a terminal_psi::StructuralParameterDeclaration> {
     if !live.address_joins.contains(place) {
@@ -203,7 +203,7 @@ pub(crate) fn address_parameter<'a>(
 
 fn address_join_argument(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     structural_types: &StructuralTypeLookup<'_>,
     binding: &abstract_operations::AbstractStructuralBinding,
     parameter: &terminal_psi::StructuralParameterDeclaration,
@@ -283,7 +283,7 @@ fn address_join_argument(
 pub(crate) fn validate_successors(
     operation: &AbstractOperation,
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> Result<(), LoweringError> {
     let validate =

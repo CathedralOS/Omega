@@ -12,9 +12,9 @@ use terminal_psi::{
     StructuralAccess, StructuralArgument, StructuralMultiplicity, StructuralPathSegment,
 };
 
-pub(crate) fn move_field(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn move_field<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, types) = (site.function, site.types);
@@ -113,7 +113,7 @@ pub(crate) fn move_field(
 
 pub(crate) fn store_field(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
@@ -211,7 +211,7 @@ pub(crate) fn store_field(
         })
         .transpose()?;
     if value_type != opened_value_type.unwrap_or(field_type)
-        || super::aggregate_results::value_home_layout(value_type, types)?.shape() != shape
+        || super::aggregate_results::lookup_home_layout(value_type, types)?.shape() != shape
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
@@ -293,7 +293,7 @@ pub(crate) fn store_field(
 
 pub(crate) fn window_referent(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     root: &abstract_operations::StructuralWindowRoot,
     path: &[StructuralPathSegment],
@@ -312,7 +312,7 @@ pub(crate) fn window_referent(
 
 fn root_window_loan(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     root: &abstract_operations::StructuralWindowRoot,
     path: &[StructuralPathSegment],
@@ -384,15 +384,7 @@ fn root_window_loan(
             live.structural_homes.get(&place).is_some_and(|home| {
                 home.access() == StructuralAccess::Owned
                     && home.multiplicity() != StructuralMultiplicity::Linear
-                    && match &home.origin {
-                        target_operations::TargetStructuralHomeOrigin::OperationResult {
-                            result,
-                            ..
-                        } => result.claims.is_empty(),
-                        target_operations::TargetStructuralHomeOrigin::BlockParameter {
-                            ..
-                        } => true,
-                    }
+                    && !home.has_claims()
             }) || (live.owned_arrivals.contains(place)
                 && function
                     .structural_parameter(place)
@@ -411,7 +403,7 @@ fn root_window_loan(
 fn window_root(
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     root: &abstract_operations::StructuralWindowRoot,
     required_access: StructuralAccess,
 ) -> bool {
@@ -420,12 +412,13 @@ fn window_root(
             .structural_homes
             .get(&parameter.place)
             .is_some_and(|home| {
-                home.origin
-                    == target_operations::TargetStructuralHomeOrigin::BlockParameter {
-                        block: *block,
-                        declaration: parameter.clone(),
-                    }
-                    && parameter.access == StructuralAccess::Owned
+                matches!(
+                    &home.origin,
+                    super::LiveStructuralHomeOrigin::BlockParameter {
+                        block: home_block,
+                        declaration,
+                    } if *home_block == *block && *declaration == parameter
+                ) && parameter.access == StructuralAccess::Owned
             }),
         abstract_operations::StructuralWindowRoot::Parameter(root) => {
             required_access.admits(root.access)

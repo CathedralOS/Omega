@@ -6,7 +6,7 @@ use super::*;
 
 pub(crate) fn release(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::ReleaseReference {
@@ -46,7 +46,7 @@ pub(crate) fn release(
 pub(crate) fn discard_owned(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
     source: PlaceId,
 ) -> Result<bool, LoweringError> {
     if live.retired_reference_roots.contains(&source) {
@@ -62,7 +62,7 @@ pub(crate) fn discard_owned(
 pub(crate) fn discard_subtree(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
     source: PlaceId,
     prefix: &[StructuralPathSegment],
 ) -> Result<bool, LoweringError> {
@@ -85,7 +85,7 @@ pub(crate) fn discard_subtree(
 pub(crate) fn window_descriptors(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     place: PlaceId,
     path: &[StructuralPathSegment],
 ) -> Result<Vec<ReferenceStorage>, LoweringError> {
@@ -130,7 +130,7 @@ pub(crate) fn window_descriptors(
 pub(crate) fn is_native_window(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     place: PlaceId,
     path: &[StructuralPathSegment],
 ) -> bool {
@@ -152,7 +152,7 @@ pub(crate) fn is_native_window(
 pub(crate) fn window_storage(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     place: PlaceId,
     path: &[StructuralPathSegment],
 ) -> Result<(PlaceId, Vec<StructuralPathSegment>), LoweringError> {
@@ -168,7 +168,7 @@ pub(crate) fn window_storage(
 pub(crate) fn subtree_leaves(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     destination: &[StructuralPathSegment],
     nested: StructuralTypeId,
     argument: &StructuralArgument,
@@ -204,7 +204,7 @@ pub(crate) fn subtree_leaves(
 }
 
 pub(crate) fn relocate_leaves(
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
     result_place: Option<PlaceId>,
     relocations: Vec<(ReferenceStorage, Vec<StructuralPathSegment>)>,
     moved: Vec<(PlaceId, Vec<StructuralPathSegment>)>,

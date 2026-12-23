@@ -8,7 +8,7 @@ use target_operations::{TargetUnitOperation, TerminalPsiProvenance};
 pub(crate) type RowParts<'s, 'a> = (
     &'a optimization_unit::PsiOptimizationFunction,
     &'a StructuralTypeLookup<'a>,
-    &'s mut LiveDefinitions,
+    &'s mut LiveDefinitions<'a>,
     &'s mut Vec<TargetUnitOperation>,
     &'s mut TerminalPsiProvenance,
 );
@@ -16,28 +16,28 @@ pub(crate) type RowParts<'s, 'a> = (
 pub(crate) type RowView<'s, 'a> = (
     &'a optimization_unit::PsiOptimizationFunction,
     &'a StructuralTypeLookup<'a>,
-    &'s LiveDefinitions,
+    &'s LiveDefinitions<'a>,
     &'s mut Vec<TargetUnitOperation>,
     &'s mut TerminalPsiProvenance,
 );
 
-pub(crate) struct RowSite<'a> {
+pub(crate) struct RowSite<'s, 'a> {
     pub(crate) function: &'a optimization_unit::PsiOptimizationFunction, // Enclosing function being lowered.
     pub(crate) inlined_origins: &'a abstract_operations::InlinedProvenanceOrigins, // Caller inlined provenance origins.
     pub(crate) types: &'a StructuralTypeLookup<'a>, // Unit structural type and layout catalog.
-    pub(crate) live: &'a mut LiveDefinitions, // Dominator-scoped and flow-sensitive live state.
-    pub(crate) operations: &'a mut Vec<TargetUnitOperation>, // Output buffer for the current basic block.
-    pub(crate) provenance: &'a mut TerminalPsiProvenance, // Psi operation/edge provenance recorded for this block.
+    pub(crate) live: &'s mut LiveDefinitions<'a>, // Dominator-scoped and flow-sensitive live state.
+    pub(crate) operations: &'s mut Vec<TargetUnitOperation>, // Output buffer for the current basic block.
+    pub(crate) provenance: &'s mut TerminalPsiProvenance, // Psi operation/edge provenance recorded for this block.
 }
 
-impl<'a> RowSite<'a> {
+impl<'s, 'a> RowSite<'s, 'a> {
     pub(crate) fn new(
         function: &'a optimization_unit::PsiOptimizationFunction,
         inlined_origins: &'a abstract_operations::InlinedProvenanceOrigins,
         types: &'a StructuralTypeLookup<'a>,
-        live: &'a mut LiveDefinitions,
-        operations: &'a mut Vec<TargetUnitOperation>,
-        provenance: &'a mut TerminalPsiProvenance,
+        live: &'s mut LiveDefinitions<'a>,
+        operations: &'s mut Vec<TargetUnitOperation>,
+        provenance: &'s mut TerminalPsiProvenance,
     ) -> Self {
         Self {
             function,
@@ -72,7 +72,7 @@ impl<'a> RowSite<'a> {
     pub(crate) fn establish_home(
         &mut self,
         psi_operation: semantic_vocabulary::OperationId,
-        result: &terminal_psi::StructuralOperationResult,
+        result: &'a terminal_psi::StructuralOperationResult,
     ) -> Result<
         target_operations::TargetStructuralHomeRequirement,
         crate::target_lowering::LoweringError,

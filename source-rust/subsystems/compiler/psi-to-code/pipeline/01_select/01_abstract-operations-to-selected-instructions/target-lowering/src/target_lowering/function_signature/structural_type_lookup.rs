@@ -2,17 +2,20 @@
 // reference-bearing type sets, and borrowed-storage layouts for fast queries
 // during target lowering.
 
+use std::cell::RefCell;
 use std::ops::Deref;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use abstract_operations::StructuralTypeCatalog;
 use arena::NonDenseIdentities;
 use calling_conventions::terminal_layout::StructuralLayouts;
 use semantic_vocabulary::{
-    ClosedIntegerType, ClosedScalarType, IntegerType, ScalarType, StructuralTypeId,
+    ClosedIntegerType, ClosedScalarType, IntegerType, MachineId, ScalarType, StructuralTypeId,
     TargetCarrierLayout,
 };
 use target::NativeTarget;
+use target_operations::TargetStructuralHomeLayout;
 use terminal_psi::{
     LayoutApplicationId, StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
     StructuralTypeDeclaration, StructuralTypeShape, TargetLayoutRealization,
@@ -27,6 +30,7 @@ use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
 pub(crate) struct SharedTypeFacts<'a> {
     leaf_types: Arc<[&'a StructuralTypeDeclaration]>,
     reference_bearing_types: Arc<DenseIdSet<StructuralTypeId>>,
+    home_layouts: Arc<DenseIdMap<StructuralTypeId, TargetStructuralHomeLayout>>,
     borrowed_layouts_sorted: bool,
     carriers: TargetCarrierLayout,
 }
@@ -35,6 +39,13 @@ pub(crate) struct StructuralTypeLookup<'a> {
     layouts: StructuralLayouts<'a>,
     leaf_types: Arc<[&'a StructuralTypeDeclaration]>, // Filtered subset of primitive scalar and byte-sequence declarations shared across worker threads.
     reference_bearing_types: Arc<DenseIdSet<StructuralTypeId>>, // Precomputed transitive closure shared across worker threads.
+    home_layouts: Arc<DenseIdMap<StructuralTypeId, TargetStructuralHomeLayout>>, // Precomputed value home layouts indexed by structural type.
+    machine_signatures: RefCell<
+        DenseIdMap<
+            MachineId,
+            Rc<crate::target_lowering::control_flow::call_signature::PreparedCallSignature>,
+        >,
+    >, // Worker-local prepared direct-call signatures.
     pub(crate) projections: legalized_operations::native_geometry::NativeGeometry<'a>,
     borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
     borrowed_layouts_sorted: bool, // True when `borrowed_layouts` is sorted by `structural_type`, enabling binary search.
@@ -187,10 +198,13 @@ impl<'a> StructuralTypeLookup<'a> {
         let borrowed_layouts_sorted =
             borrowed_layouts.is_sorted_by_key(|layout| layout.structural_type);
         let reference_bearing_types = Arc::new(compute_reference_bearing_types(&layouts));
+        let home_layouts = Arc::new(compute_home_layouts(&layouts));
         Ok(Self {
             layouts,
             leaf_types,
             reference_bearing_types,
+            home_layouts,
+            machine_signatures: RefCell::new(DenseIdMap::new()),
             projections:
                 legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
                     source,
@@ -209,6 +223,7 @@ impl<'a> StructuralTypeLookup<'a> {
         SharedTypeFacts {
             leaf_types: Arc::clone(&self.leaf_types),
             reference_bearing_types: Arc::clone(&self.reference_bearing_types),
+            home_layouts: Arc::clone(&self.home_layouts),
             borrowed_layouts_sorted: self.borrowed_layouts_sorted,
             carriers: self.carriers,
         }
@@ -229,6 +244,8 @@ impl<'a> StructuralTypeLookup<'a> {
             layouts,
             leaf_types: Arc::clone(&shared.leaf_types),
             reference_bearing_types: Arc::clone(&shared.reference_bearing_types),
+            home_layouts: Arc::clone(&shared.home_layouts),
+            machine_signatures: RefCell::new(DenseIdMap::new()),
             projections:
                 legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
                     source,
@@ -290,6 +307,34 @@ impl<'a> StructuralTypeLookup<'a> {
 
     pub(crate) fn contains_reference(&self, root: StructuralTypeId) -> bool {
         self.reference_bearing_types.contains(&root)
+    }
+
+    #[inline]
+    pub(crate) fn home_layout(
+        &self,
+        structural_type: StructuralTypeId,
+    ) -> Option<&TargetStructuralHomeLayout> {
+        self.home_layouts.get(&structural_type)
+    }
+
+    #[inline]
+    pub(crate) fn machine_signature(
+        &self,
+        machine: MachineId,
+    ) -> Option<Rc<crate::target_lowering::control_flow::call_signature::PreparedCallSignature>>
+    {
+        self.machine_signatures.borrow().get(&machine).cloned()
+    }
+
+    #[inline]
+    pub(crate) fn record_machine_signature(
+        &self,
+        machine: MachineId,
+        signature: Rc<crate::target_lowering::control_flow::call_signature::PreparedCallSignature>,
+    ) {
+        self.machine_signatures
+            .borrow_mut()
+            .insert(machine, signature);
     }
 
     pub(crate) fn declarations(&self) -> LayoutsDeclarations<'a, '_> {
@@ -594,6 +639,32 @@ fn compute_reference_bearing_types(
         }
     }
     reference_bearing
+}
+
+fn compute_home_layouts(
+    layouts: &StructuralLayouts<'_>,
+) -> DenseIdMap<StructuralTypeId, TargetStructuralHomeLayout> {
+    let mut home_layouts = DenseIdMap::new();
+    for declaration in layouts.values().copied() {
+        let layout = if matches!(
+            declaration.shape,
+            terminal_psi::sum_or_mixed_shape_pattern!()
+        ) {
+            layouts
+                .sum_layout(declaration.id)
+                .ok()
+                .map(TargetStructuralHomeLayout::Sum)
+        } else {
+            layouts
+                .shape(declaration.id)
+                .ok()
+                .map(TargetStructuralHomeLayout::Aggregate)
+        };
+        if let Some(layout) = layout {
+            home_layouts.insert(declaration.id, layout);
+        }
+    }
+    home_layouts
 }
 
 #[cfg(test)]

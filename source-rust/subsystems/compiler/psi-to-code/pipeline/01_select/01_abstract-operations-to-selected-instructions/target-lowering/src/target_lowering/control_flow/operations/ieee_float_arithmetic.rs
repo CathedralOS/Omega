@@ -15,9 +15,9 @@ use target_operations::{
     TargetUnitScalarHomeRequirement,
 };
 
-pub(crate) fn lower(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     target: NativeTarget,
     boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
@@ -98,8 +98,10 @@ pub(crate) fn lower(
             },
             layout,
         };
-        live.structural_homes
-            .insert(result.place, std::sync::Arc::new(home.clone()));
+        live.structural_homes.insert(
+            result.place,
+            super::LiveStructuralHome::operation(*psi_operation, result, home.layout.shape()),
+        );
         provenance.operations.push(*psi_operation);
         operations.push(TargetUnitOperation::IeeeFloatClassify {
             psi_operation: *psi_operation,

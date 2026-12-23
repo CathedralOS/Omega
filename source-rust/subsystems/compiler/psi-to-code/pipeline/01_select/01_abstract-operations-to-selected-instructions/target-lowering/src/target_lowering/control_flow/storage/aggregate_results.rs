@@ -7,14 +7,13 @@ use crate::target_lowering::structural_layout::structural_sum_layout;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use calling_conventions::terminal_layout::StructuralLayouts;
 use semantic_vocabulary::{OperationId, StructuralTypeId};
-use std::sync::Arc;
 use target_operations::{TargetStructuralHomeLayout, TargetStructuralHomeRequirement};
 use terminal_semantics::canonical_static_projection;
 
 pub(crate) fn value_input(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &super::LiveDefinitions,
+    live: &super::LiveDefinitions<'_>,
     argument: &terminal_psi::StructuralArgument,
 ) -> Result<(StructuralTypeId, terminal_psi::StructuralMultiplicity), LoweringError> {
     let invalid = |reason| LoweringError::InvalidStructuralValueInput {
@@ -93,7 +92,7 @@ pub(crate) fn block_home(
             block,
             declaration: declaration.clone(),
         },
-        layout: value_home_layout(declaration.structural_type, types)?,
+        layout: lookup_home_layout(declaration.structural_type, types)?,
     })
 }
 
@@ -101,7 +100,18 @@ pub(crate) fn result_home_layout(
     result: &terminal_psi::StructuralResultDeclaration,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralHomeLayout, LoweringError> {
-    value_home_layout(result.structural_type, types)
+    lookup_home_layout(result.structural_type, types)
+}
+
+#[inline]
+pub(crate) fn lookup_home_layout(
+    structural_type: StructuralTypeId,
+    types: &StructuralTypeLookup<'_>,
+) -> Result<TargetStructuralHomeLayout, LoweringError> {
+    if let Some(layout) = types.home_layout(structural_type) {
+        return Ok(layout.clone());
+    }
+    value_home_layout(structural_type, types)
 }
 
 pub(crate) fn value_home_layout(
@@ -135,28 +145,41 @@ pub(crate) fn home(
             operation,
             result: result.clone(),
         },
-        layout: value_home_layout(result.structural_type, types)?,
+        layout: lookup_home_layout(result.structural_type, types)?,
     })
 }
 
-pub(crate) fn publish_home(
-    live: &mut super::LiveDefinitions,
+pub(crate) fn publish_home<'a>(
+    live: &mut super::LiveDefinitions<'a>,
     operation_id: OperationId,
-    result: &terminal_psi::StructuralOperationResult,
+    result: &'a terminal_psi::StructuralOperationResult,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<Option<TargetStructuralHomeRequirement>, LoweringError> {
-    let result_home = home(operation_id, result, types)?;
-    Ok(live
+    let layout = lookup_home_layout(result.structural_type, types)?;
+    let shape = layout.shape();
+    if live
         .structural_homes
-        .insert(result.place, Arc::new(result_home.clone()))
-        .is_none()
-        .then_some(result_home))
+        .insert(
+            result.place,
+            super::LiveStructuralHome::operation(operation_id, result, shape),
+        )
+        .is_some()
+    {
+        return Ok(None);
+    }
+    Ok(Some(TargetStructuralHomeRequirement {
+        origin: target_operations::TargetStructuralHomeOrigin::OperationResult {
+            operation: operation_id,
+            result: result.clone(),
+        },
+        layout,
+    }))
 }
 
-pub(crate) fn established_home(
-    live: &mut super::LiveDefinitions,
+pub(crate) fn established_home<'a>(
+    live: &mut super::LiveDefinitions<'a>,
     operation_id: OperationId,
-    result: &terminal_psi::StructuralOperationResult,
+    result: &'a terminal_psi::StructuralOperationResult,
     types: &StructuralTypeLookup<'_>,
     machine: semantic_vocabulary::MachineId,
 ) -> Result<TargetStructuralHomeRequirement, LoweringError> {

@@ -23,7 +23,7 @@ pub(crate) fn lower_write_only_primitive_store(
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     structural_homes: &DenseIdMap<
         PlaceId,
-        std::sync::Arc<target_operations::TargetStructuralHomeRequirement>,
+        crate::target_lowering::control_flow::LiveStructuralHome<'_>,
     >,
     scalar_values: &DenseIdMap<ValueId, KnownUnitInteger>,
     boolean_constants: &DenseIdMap<ValueId, (OperationId, bool, semantic_vocabulary::ScalarType)>,

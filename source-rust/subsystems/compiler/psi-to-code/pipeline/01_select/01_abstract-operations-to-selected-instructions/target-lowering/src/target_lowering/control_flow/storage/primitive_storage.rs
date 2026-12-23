@@ -10,7 +10,6 @@ use abstract_operations::AbstractOperation;
 use calling_conventions::ValueShape;
 use calling_conventions::terminal_layout::StructuralLayouts;
 use semantic_vocabulary::{IntegerSign, IntegerType, OperationId, ScalarType, StructuralTypeId};
-use target_operations::{TargetStructuralHomeLayout, TargetStructuralHomeRequirement};
 use target_operations::{TargetUnitOperation, TargetUnitScalarHomeRequirement};
 use terminal_psi::{
     StructuralAccess, StructuralFieldType, StructuralMultiplicity, StructuralTypeShape,
@@ -69,7 +68,7 @@ pub(crate) fn byte_field_observation(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     source: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
     field: semantic_vocabulary::StructuralFieldId,
@@ -96,7 +95,7 @@ pub(crate) fn field_root(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     place: semantic_vocabulary::PlaceId,
 ) -> Result<(StructuralTypeId, StructuralAccess), LoweringError> {
     let structural_type = live
@@ -150,7 +149,7 @@ pub(crate) fn field_indices(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     argument: &terminal_psi::StructuralArgument,
 ) -> Result<Vec<target_operations::TargetStructuralRuntimeIndex>, LoweringError> {
     let (root, _) = field_root(function, types, prepared, live, argument.place)?;
@@ -175,7 +174,7 @@ pub(crate) fn field_indices(
 pub(crate) fn retain_result(
     operation: OperationId,
     result: abstract_operations::AbstractResult,
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
 ) -> Result<TargetUnitScalarHomeRequirement, LoweringError> {
     let home = TargetUnitScalarHomeRequirement {
         defining_operation: operation,
@@ -188,9 +187,9 @@ pub(crate) fn retain_result(
     Ok(home)
 }
 
-pub(crate) fn lower(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     prepared: &PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
@@ -445,13 +444,7 @@ pub(crate) fn lower(
                 .structural_homes
                 .insert(
                     result.place,
-                    std::sync::Arc::new(TargetStructuralHomeRequirement {
-                        origin: target_operations::TargetStructuralHomeOrigin::OperationResult {
-                            operation: *psi_operation,
-                            result: result.clone(),
-                        },
-                        layout: TargetStructuralHomeLayout::Aggregate(shape),
-                    }),
+                    super::LiveStructuralHome::operation(*psi_operation, result, shape),
                 )
                 .is_some()
             {

@@ -8,7 +8,7 @@
 // `retired_reference_roots`) across post-transfer, post-cleanup edges until a
 // fixed point.
 //
-// `LiveDefinitions` separates dominator-scoped maps (which checkpoint and roll
+// `LiveDefinitions<'_>` separates dominator-scoped maps (which checkpoint and roll
 // back on dominator-tree exit and around each branch arm in `with_edge_scope`,
 // avoiding full-map clones per block) from flow-sensitive reference state. When
 // the CFG has backedges, `block_deltas` records each dominating block's scoped
@@ -71,7 +71,7 @@ fn binding_indices(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
 ) -> Result<Vec<Vec<target_operations::TargetStructuralRuntimeIndex>>, LoweringError> {
     bindings
         .iter()
@@ -136,15 +136,253 @@ pub(crate) struct ReferenceEdgeStorage {
 // the full map at every block.
 pub(crate) type ScalarHomes = ScopedDenseIdMap<ValueId, TargetUnitScalarHomeRequirement>;
 
-pub(crate) struct LiveDefinitions {
+#[derive(Debug, Clone)]
+pub(crate) enum LiveStructuralHomeOrigin<'a> {
+    OperationResult {
+        operation: OperationId,
+        result: &'a terminal_psi::StructuralOperationResult,
+    },
+    OwnedOperationResult {
+        operation: OperationId,
+        result: Arc<terminal_psi::StructuralOperationResult>,
+    },
+    BlockParameter {
+        block: semantic_vocabulary::BlockId,
+        declaration: &'a terminal_psi::StructuralParameterDeclaration,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum LiveHomeLayout {
+    Standard,
+    Custom(Arc<target_operations::TargetStructuralHomeLayout>),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct LiveStructuralHome<'a> {
+    pub(crate) origin: LiveStructuralHomeOrigin<'a>,
+    pub(crate) shape: calling_conventions::ValueShape,
+    pub(crate) layout: LiveHomeLayout,
+}
+
+impl<'a> LiveStructuralHome<'a> {
+    #[inline]
+    pub(crate) const fn operation(
+        operation: OperationId,
+        result: &'a terminal_psi::StructuralOperationResult,
+        shape: calling_conventions::ValueShape,
+    ) -> Self {
+        Self {
+            origin: LiveStructuralHomeOrigin::OperationResult { operation, result },
+            shape,
+            layout: LiveHomeLayout::Standard,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn operation_owned(
+        operation: OperationId,
+        result: Arc<terminal_psi::StructuralOperationResult>,
+        shape: calling_conventions::ValueShape,
+    ) -> Self {
+        Self {
+            origin: LiveStructuralHomeOrigin::OwnedOperationResult { operation, result },
+            shape,
+            layout: LiveHomeLayout::Standard,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn operation_custom(
+        operation: OperationId,
+        result: &'a terminal_psi::StructuralOperationResult,
+        layout: Arc<target_operations::TargetStructuralHomeLayout>,
+        shape: calling_conventions::ValueShape,
+    ) -> Self {
+        Self {
+            origin: LiveStructuralHomeOrigin::OperationResult { operation, result },
+            shape,
+            layout: LiveHomeLayout::Custom(layout),
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn block_parameter(
+        block: semantic_vocabulary::BlockId,
+        declaration: &'a terminal_psi::StructuralParameterDeclaration,
+        shape: calling_conventions::ValueShape,
+    ) -> Self {
+        Self {
+            origin: LiveStructuralHomeOrigin::BlockParameter { block, declaration },
+            shape,
+            layout: LiveHomeLayout::Standard,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn operation_result(
+        &self,
+    ) -> Option<(OperationId, &terminal_psi::StructuralOperationResult)> {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { operation, result } => {
+                Some((*operation, result))
+            }
+            LiveStructuralHomeOrigin::OwnedOperationResult { operation, result } => {
+                Some((*operation, result.as_ref()))
+            }
+            LiveStructuralHomeOrigin::BlockParameter { .. } => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn place(&self) -> PlaceId {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { result, .. } => result.place,
+            LiveStructuralHomeOrigin::OwnedOperationResult { result, .. } => result.place,
+            LiveStructuralHomeOrigin::BlockParameter { declaration, .. } => declaration.place,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn argument_source(&self) -> target_operations::TargetStructuralArgumentSource {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { operation, .. }
+            | LiveStructuralHomeOrigin::OwnedOperationResult { operation, .. } => {
+                target_operations::TargetStructuralArgumentSource::StructuralHome {
+                    psi_operation: *operation,
+                }
+            }
+            LiveStructuralHomeOrigin::BlockParameter { block, declaration } => {
+                target_operations::TargetStructuralArgumentSource::BlockParameter {
+                    block: *block,
+                    place: declaration.place,
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn structural_type(&self) -> StructuralTypeId {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { result, .. } => result.structural_type,
+            LiveStructuralHomeOrigin::OwnedOperationResult { result, .. } => result.structural_type,
+            LiveStructuralHomeOrigin::BlockParameter { declaration, .. } => {
+                declaration.structural_type
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn multiplicity(&self) -> terminal_psi::StructuralMultiplicity {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { result, .. } => result.multiplicity,
+            LiveStructuralHomeOrigin::OwnedOperationResult { result, .. } => result.multiplicity,
+            LiveStructuralHomeOrigin::BlockParameter { declaration, .. } => {
+                declaration.multiplicity
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn access(&self) -> StructuralAccess {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { .. }
+            | LiveStructuralHomeOrigin::OwnedOperationResult { .. } => StructuralAccess::Owned,
+            LiveStructuralHomeOrigin::BlockParameter { declaration, .. } => declaration.access,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn qualifications(&self) -> &[semantic_vocabulary::StructuralDomainId] {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { result, .. } => &result.qualifications,
+            LiveStructuralHomeOrigin::OwnedOperationResult { result, .. } => &result.qualifications,
+            LiveStructuralHomeOrigin::BlockParameter { declaration, .. } => {
+                &declaration.qualifications
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn projected_qualifications(&self) -> &[terminal_psi::StructuralPathQualification] {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { result, .. } => {
+                &result.projected_qualifications
+            }
+            LiveStructuralHomeOrigin::OwnedOperationResult { result, .. } => {
+                &result.projected_qualifications
+            }
+            LiveStructuralHomeOrigin::BlockParameter { declaration, .. } => {
+                &declaration.projected_qualifications
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn has_claims(&self) -> bool {
+        match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { result, .. } => !result.claims.is_empty(),
+            LiveStructuralHomeOrigin::OwnedOperationResult { result, .. } => {
+                !result.claims.is_empty()
+            }
+            LiveStructuralHomeOrigin::BlockParameter { .. } => false,
+        }
+    }
+
+    pub(crate) fn to_requirement(
+        &self,
+        types: &StructuralTypeLookup<'_>,
+    ) -> Result<target_operations::TargetStructuralHomeRequirement, LoweringError> {
+        let origin = match &self.origin {
+            LiveStructuralHomeOrigin::OperationResult { operation, result } => {
+                target_operations::TargetStructuralHomeOrigin::OperationResult {
+                    operation: *operation,
+                    result: (*result).clone(),
+                }
+            }
+            LiveStructuralHomeOrigin::OwnedOperationResult { operation, result } => {
+                target_operations::TargetStructuralHomeOrigin::OperationResult {
+                    operation: *operation,
+                    result: result.as_ref().clone(),
+                }
+            }
+            LiveStructuralHomeOrigin::BlockParameter { block, declaration } => {
+                target_operations::TargetStructuralHomeOrigin::BlockParameter {
+                    block: *block,
+                    declaration: (*declaration).clone(),
+                }
+            }
+        };
+        let layout = match &self.layout {
+            LiveHomeLayout::Standard => {
+                aggregate_results::lookup_home_layout(self.structural_type(), types)?
+            }
+            LiveHomeLayout::Custom(layout) => layout.as_ref().clone(),
+        };
+        Ok(target_operations::TargetStructuralHomeRequirement { origin, layout })
+    }
+
+    #[inline]
+    pub(crate) fn matches_layout(
+        &self,
+        expected: &target_operations::TargetStructuralHomeLayout,
+        types: &StructuralTypeLookup<'_>,
+    ) -> bool {
+        match &self.layout {
+            LiveHomeLayout::Standard => types.home_layout(self.structural_type()) == Some(expected),
+            LiveHomeLayout::Custom(layout) => layout.as_ref() == expected,
+        }
+    }
+}
+
+pub(crate) struct LiveDefinitions<'a> {
     // Flow-sensitive reference and access-view state (merged across CFG edges).
     borrowed_reference_sources: references::BorrowedSources, // Arc-shared map of borrowed block-parameter origins.
     stored_reference_effects: references::StoredEffectCatalog, // Unit-wide precomputed call effects and observations.
     reference_position: terminal_semantics::descriptor_lifetimes::DescriptorPosition, // Current (block, op_index) for observation lookup.
     access_formals: Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>, // Entry formals bound to access-view plans.
     // Dominator-scoped value and storage maps (checkpointed/rolled back on DFS exit).
-    pub(super) structural_homes:
-        ScopedDenseIdMap<PlaceId, Arc<target_operations::TargetStructuralHomeRequirement>>, // Live owned/view structural homes.
+    pub(super) structural_homes: ScopedDenseIdMap<PlaceId, LiveStructuralHome<'a>>, // Live owned/view structural homes.
     pub(super) integers: ScopedDenseIdMap<ValueId, KnownUnitInteger>, // Known integer constants, params, and homes.
     booleans: ScopedDenseIdMap<ValueId, (OperationId, bool, semantic_vocabulary::ScalarType)>, // Known boolean immediates.
     pub(super) scalar_homes: ScalarHomes, // Materialized non-immediate scalar homes.
@@ -180,11 +418,8 @@ struct LiveCheckpoint {
     trivial_affine_locals: usize,
 }
 
-struct LiveBlockDelta {
-    structural_homes: Vec<(
-        PlaceId,
-        Option<Arc<target_operations::TargetStructuralHomeRequirement>>,
-    )>,
+struct LiveBlockDelta<'a> {
+    structural_homes: Vec<(PlaceId, Option<LiveStructuralHome<'a>>)>,
     integers: Vec<(ValueId, Option<KnownUnitInteger>)>,
     booleans: Vec<(
         ValueId,
@@ -361,7 +596,7 @@ impl ReferenceBlockExit {
     }
 }
 
-impl LiveDefinitions {
+impl<'a> LiveDefinitions<'a> {
     fn checkpoint(&self) -> LiveCheckpoint {
         LiveCheckpoint {
             structural_homes: self.structural_homes.checkpoint(),
@@ -397,7 +632,7 @@ impl LiveDefinitions {
             .rollback(mark.trivial_affine_locals);
     }
 
-    fn capture_delta(&self, mark: LiveCheckpoint) -> LiveBlockDelta {
+    fn capture_delta(&self, mark: LiveCheckpoint) -> LiveBlockDelta<'a> {
         LiveBlockDelta {
             structural_homes: self.structural_homes.capture_delta(mark.structural_homes),
             integers: self.integers.capture_delta(mark.integers),
@@ -420,7 +655,7 @@ impl LiveDefinitions {
         }
     }
 
-    fn apply_delta(&mut self, delta: &LiveBlockDelta) {
+    fn apply_delta(&mut self, delta: &LiveBlockDelta<'a>) {
         self.structural_homes.apply_delta(&delta.structural_homes);
         self.integers.apply_delta(&delta.integers);
         self.booleans.apply_delta(&delta.booleans);
@@ -479,7 +714,7 @@ impl LiveDefinitions {
 
     /// Run one outgoing branch arm against `self`, capture its post-transfer
     /// reference exit, and roll back all scoped writes so sibling arms see the
-    /// exact same pre-branch state without cloning `LiveDefinitions`.
+    /// exact same pre-branch state without cloning `LiveDefinitions<'_>`.
     pub(super) fn with_edge_scope<T>(
         &mut self,
         target: semantic_vocabulary::BlockId,
@@ -869,7 +1104,7 @@ pub(crate) fn lower(
     }
     let mut reference_exits: Vec<Option<ReferenceBlockExit>> =
         (0..entries.len()).map(|_| None).collect();
-    let mut block_deltas: Vec<Option<LiveBlockDelta>> = if dom_tree.has_backedge {
+    let mut block_deltas: Vec<Option<LiveBlockDelta<'_>>> = if dom_tree.has_backedge {
         (0..entries.len()).map(|_| None).collect()
     } else {
         Vec::new()
@@ -1055,7 +1290,14 @@ pub(crate) fn lower(
                                 block_home(entries[position].id, parameter, structural_types)?;
                             if live
                                 .structural_homes
-                                .insert(parameter.place, Arc::new(home))
+                                .insert(
+                                    parameter.place,
+                                    LiveStructuralHome::block_parameter(
+                                        entries[position].id,
+                                        parameter,
+                                        home.layout.shape(),
+                                    ),
+                                )
                                 .is_some()
                             {
                                 return Err(LoweringError::unsupported_control_flow(

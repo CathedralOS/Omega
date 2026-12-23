@@ -10,8 +10,7 @@ use crate::target_lowering::structural_layout::structural_shape;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use calling_conventions::ValueShape;
 use target_operations::{
-    TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralHomeOrigin,
-    TargetStructuralParameter,
+    TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralParameter,
 };
 use terminal_psi::{
     ByteSequenceCarrier, StructuralAccess, StructuralArgument, StructuralMultiplicity,
@@ -24,7 +23,7 @@ pub(crate) fn shared_owner_view(
     destination: &TargetStructuralParameter,
     function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<Option<TargetStructuralArgument>, LoweringError> {
     if argument.access != StructuralAccess::SharedBorrow
@@ -48,19 +47,7 @@ pub(crate) fn shared_owner_view(
         Owned(TargetStructuralArgumentSource),
     }
     let (root_type, access, multiplicity, projected, source) = if let Some(home) = home {
-        let source = match &home.origin {
-            TargetStructuralHomeOrigin::OperationResult { operation, .. } => {
-                TargetStructuralArgumentSource::StructuralHome {
-                    psi_operation: *operation,
-                }
-            }
-            TargetStructuralHomeOrigin::BlockParameter { block, declaration } => {
-                TargetStructuralArgumentSource::BlockParameter {
-                    block: *block,
-                    place: declaration.place,
-                }
-            }
-        };
+        let source = home.argument_source();
         (
             home.structural_type(),
             home.access(),
