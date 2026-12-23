@@ -301,20 +301,6 @@ public machine cd_verify_retained_provider_plan_input_unbounded(
 }
 
 // 4. wire_format.omg
-public machine cd_encode_component_description(
-    desc: @|r|::ComponentDescription,
-    out: @mutable [u8]
-) -> |wf|::EncodeResult {
-    |wf|::encode_component_description(desc, out)
-}
-
-public machine cd_decode_component_description(
-    bytes: @[u8],
-    out: @mutable |r|::ComponentDescription
-) -> u8 {
-    |wf|::decode_component_description(bytes, out)
-}
-
 public machine cd_encode_component_description_slices(
     header: @|r|::ComponentDescriptionHeader,
     artifact_bytes: @[u8],

@@ -268,7 +268,16 @@ public machine verify_component_description_contracts(
                 detail_code: described.frontier as u32
             },
         false -> {
-            let entries_status: u8 = |comp_verify|::verify_entries(described, derived);
+            let entries_status: u8 = |comp_verify|::verify_entries_slices(
+                @described.entries[..],
+                described.entry_count,
+                @described.text_pool[..],
+                @described.assumptions[..],
+                described.assumption_count,
+                @derived.entries[..],
+                derived.entry_count,
+                @derived.text_pool[..]
+            );
             transition entries_status != |comp_verify|::VER_OK {
                 true -> PolicyCheckResult {
                         passed: false,
@@ -276,7 +285,14 @@ public machine verify_component_description_contracts(
                         detail_code: entries_status as u32
                     },
                 false -> {
-                    let exports_status: u8 = |comp_verify|::verify_exports(described, derived);
+                    let exports_status: u8 = |comp_verify|::verify_exports_slices(
+                        @described.exports[..],
+                        described.export_count,
+                        @described.text_pool[..],
+                        @derived.exports[..],
+                        derived.export_count,
+                        @derived.text_pool[..]
+                    );
                     transition exports_status != |comp_verify|::VER_OK {
                         true -> PolicyCheckResult {
                                 passed: false,
@@ -284,7 +300,13 @@ public machine verify_component_description_contracts(
                                 detail_code: exports_status as u32
                             },
                         false -> {
-                            let imports_status: u8 = |comp_verify|::verify_imports(described);
+                            let imports_status: u8 = |comp_verify|::verify_imports_slices(
+                                @described.imports[..],
+                                described.import_count,
+                                @described.outgoing[..],
+                                described.outgoing_count,
+                                @described.text_pool[..]
+                            );
                             transition imports_status != |comp_verify|::VER_OK {
                                 true -> PolicyCheckResult {
                                         passed: false,
@@ -292,7 +314,15 @@ public machine verify_component_description_contracts(
                                         detail_code: imports_status as u32
                                     },
                                 false -> {
-                                    let obligations_status: u8 = |comp_verify|::verify_obligations(described);
+                                    let obligations_status: u8 = |comp_verify|::verify_obligations_slices(
+                                        @described.imports[..],
+                                        described.import_count,
+                                        @described.custody[..],
+                                        described.custody_count,
+                                        @described.obligations[..],
+                                        described.obligation_count,
+                                        @described.text_pool[..]
+                                    );
                                     transition obligations_status != |comp_verify|::VER_OK {
                                         true ->
                                             PolicyCheckResult {
@@ -301,7 +331,11 @@ public machine verify_component_description_contracts(
                                                 detail_code: obligations_status as u32
                                             },
                                         false -> {
-                                            let roster_status: u8 = |comp_verify|::verify_provider_roster_invariants(described);
+                                            let roster_status: u8 = |comp_verify|::verify_provider_roster_invariants_slices(
+                                                @described.providers[..],
+                                                described.provider_count,
+                                                @described.provider_closure_digest[..]
+                                            );
                                             transition roster_status != |comp_verify|::VER_OK {
                                                 true ->
                                                     PolicyCheckResult {
@@ -310,7 +344,13 @@ public machine verify_component_description_contracts(
                                                         detail_code: roster_status as u32
                                                     },
                                                 false -> {
-                                                    let claims_status: u8 = |comp_verify|::verify_provider_claims_disjoint(described);
+                                                    let claims_status: u8 = |comp_verify|::verify_provider_claims_disjoint_slices(
+                                                        @described.providers[..],
+                                                        described.provider_count,
+                                                        @described.req_spans[..],
+                                                        described.req_span_count,
+                                                        @described.text_pool[..]
+                                                    );
                                                     transition claims_status != |comp_verify|::VER_OK {
                                                         true ->
                                                             PolicyCheckResult {

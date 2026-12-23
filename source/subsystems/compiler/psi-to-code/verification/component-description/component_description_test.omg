@@ -64,6 +64,151 @@ machine make_digest(
     }
 }
 
+machine test_intern_checked(
+    desc: @mutable |r|::ComponentDescription,
+    src: @[u8]
+) -> |r|::InternBytesResult {
+    mutable next_text_len: u64 = desc.text_len;
+    let res: |r|::InternBytesResult = |r|::intern_bytes_slice_checked(@mutable desc.text_pool[..], @mutable next_text_len, src);
+    desc.text_len = next_text_len;
+    res
+}
+
+machine test_intern(
+    desc: @mutable |r|::ComponentDescription,
+    src: @[u8]
+) -> |r|::ByteSpan {
+    test_intern_checked(desc, src).span
+}
+
+machine test_encode(
+    desc: @|r|::ComponentDescription,
+    out: @mutable [u8]
+) -> |wf|::EncodeResult {
+    let header: |r|::ComponentDescriptionHeader = |r|::header_from_description(desc);
+    |cde|::cd_encode_component_description_slices(
+        @header,
+        @desc.artifact_bytes[..],
+        @desc.text_pool[..],
+        @desc.service_ids[..],
+        @desc.req_spans[..],
+        @desc.imports[..],
+        @desc.exports[..],
+        @desc.entries[..],
+        @desc.outgoing[..],
+        @desc.service_bounds[..],
+        @desc.custody[..],
+        @desc.providers[..],
+        @desc.obligations[..],
+        @desc.assumptions[..],
+        out
+    )
+}
+
+machine test_decode(
+    bytes: @[u8],
+    out: @mutable |r|::ComponentDescription
+) -> u8 {
+    mutable header: |r|::ComponentDescriptionHeader = |r|::header_from_description(out);
+    let status: u8 = |cde|::cd_decode_component_description_slices(
+        bytes,
+        @mutable header,
+        @mutable out.artifact_bytes[..],
+        @mutable out.text_pool[..],
+        @mutable out.service_ids[..],
+        @mutable out.req_spans[..],
+        @mutable out.imports[..],
+        @mutable out.exports[..],
+        @mutable out.entries[..],
+        @mutable out.outgoing[..],
+        @mutable out.service_bounds[..],
+        @mutable out.custody[..],
+        @mutable out.providers[..],
+        @mutable out.obligations[..],
+        @mutable out.assumptions[..]
+    );
+    |r|::apply_header_to_description(@header, out);
+    status
+}
+
+machine test_verify_entries(
+    desc: @|r|::ComponentDescription,
+    derived_desc: @|r|::ComponentDescription
+) -> u8 {
+    |ver|::verify_entries_slices(
+        @desc.entries[..],
+        desc.entry_count,
+        @desc.text_pool[..],
+        @desc.assumptions[..],
+        desc.assumption_count,
+        @derived_desc.entries[..],
+        derived_desc.entry_count,
+        @derived_desc.text_pool[..]
+    )
+}
+
+machine test_verify_exports(
+    desc: @|r|::ComponentDescription,
+    derived_desc: @|r|::ComponentDescription
+) -> u8 {
+    |ver|::verify_exports_slices(
+        @desc.exports[..],
+        desc.export_count,
+        @desc.text_pool[..],
+        @derived_desc.exports[..],
+        derived_desc.export_count,
+        @derived_desc.text_pool[..]
+    )
+}
+
+machine test_verify_imports(
+    desc: @|r|::ComponentDescription
+) -> u8 {
+    |ver|::verify_imports_slices(@desc.imports[..], desc.import_count, @desc.outgoing[..], desc.outgoing_count, @desc.text_pool[..])
+}
+
+machine test_verify_obligations(
+    desc: @|r|::ComponentDescription
+) -> u8 {
+    |ver|::verify_obligations_slices(
+        @desc.imports[..],
+        desc.import_count,
+        @desc.custody[..],
+        desc.custody_count,
+        @desc.obligations[..],
+        desc.obligation_count,
+        @desc.text_pool[..]
+    )
+}
+
+machine test_verify_provider_roster_invariants(
+    desc: @|r|::ComponentDescription
+) -> u8 {
+    |ver|::verify_provider_roster_invariants_slices(@desc.providers[..], desc.provider_count, @desc.provider_closure_digest[..])
+}
+
+machine test_verify_provider_claims_disjoint(
+    desc: @|r|::ComponentDescription
+) -> u8 {
+    |ver|::verify_provider_claims_disjoint_slices(@desc.providers[..], desc.provider_count, @desc.req_spans[..], desc.req_span_count, @desc.text_pool[..])
+}
+
+machine test_verify_outgoing_boundary_evidence(
+    desc: @|r|::ComponentDescription
+) -> u8 {
+    |ver|::verify_outgoing_boundary_evidence_slices(
+        @desc.outgoing[..],
+        desc.outgoing_count,
+        @desc.providers[..],
+        desc.provider_count,
+        @desc.imports[..],
+        desc.import_count,
+        @desc.req_spans[..],
+        desc.req_span_count,
+        @desc.text_pool[..]
+    )
+}
+
 machine populate_full_description(
     desc: @mutable |r|::ComponentDescription
 ) {
@@ -77,8 +222,8 @@ machine populate_full_description(
     desc.text_len = 0u64;
 
     // 1. Imports (canonical by (slot, requirement_identity))
-    let imp0_req: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "alpha:import");
-    let imp1_req: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "beta:import");
+    let imp0_req: |r|::ByteSpan = test_intern(desc, "alpha:import");
+    let imp1_req: |r|::ByteSpan = test_intern(desc, "beta:import");
     desc.imports[0u64] = |r|::ImportSlot {
         slot: 0u32,
         requirement_identity: imp0_req,
@@ -92,15 +237,15 @@ machine populate_full_description(
     desc.import_count = 2u64;
 
     // 2. Exports (canonical by identity)
-    let exp0: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "export:a");
-    let exp1: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "export:b");
+    let exp0: |r|::ByteSpan = test_intern(desc, "export:a");
+    let exp1: |r|::ByteSpan = test_intern(desc, "export:b");
     desc.exports[0u64] = |r|::ExportSurface { identity: exp0 };
     desc.exports[1u64] = |r|::ExportSurface { identity: exp1 };
     desc.export_count = 2u64;
 
     // 3. Entries (canonical by (kind, identity))
-    let ent0: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "entry:main");
-    let ent1: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "entry:timer");
+    let ent0: |r|::ByteSpan = test_intern(desc, "entry:main");
+    let ent1: |r|::ByteSpan = test_intern(desc, "entry:timer");
     desc.entries[0u64] = |r|::ComponentEntry {
         kind: |r|::ENTRY_CANONICAL,
         identity: ent0,
@@ -116,8 +261,8 @@ machine populate_full_description(
     desc.entry_count = 2u64;
 
     // 4. Outgoing authority (canonical by (class, identity))
-    let out0: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "req:clock");
-    let out1: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "reg:uart");
+    let out0: |r|::ByteSpan = test_intern(desc, "req:clock");
+    let out1: |r|::ByteSpan = test_intern(desc, "reg:uart");
     desc.outgoing[0u64] = |r|::OutgoingAuthority {
         class_tag: |r|::OUT_BOUNDARY_REQUIREMENT,
         identity: out0,
@@ -133,7 +278,7 @@ machine populate_full_description(
     desc.outgoing_count = 2u64;
 
     // 5. Service bounds (canonical by (requirement_identity, bound))
-    let sb0: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "req:clock");
+    let sb0: |r|::ByteSpan = test_intern(desc, "req:clock");
     desc.service_ids[0u64] = 10u64;
     desc.service_ids[1u64] = 25u64;
     desc.service_id_count = 2u64;
@@ -145,8 +290,8 @@ machine populate_full_description(
     desc.service_bound_count = 1u64;
 
     // 6. Custody constraints (non-contiguous tags 3 and 10)
-    let c0: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "custody:reborrow");
-    let c1: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "custody:lease");
+    let c0: |r|::ByteSpan = test_intern(desc, "custody:reborrow");
+    let c1: |r|::ByteSpan = test_intern(desc, "custody:lease");
     desc.custody[0u64] = |r|::CustodyConstraint {
         kind: |r|::CUSTODY_REBORROW_RESTORED_CALL,
         identity: c0,
@@ -162,9 +307,9 @@ machine populate_full_description(
     desc.custody_count = 2u64;
 
     // 7. Retained providers + closure digest
-    let pi0: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "plan:raw:bytes");
-    let pr0: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "req:a");
-    let pr1: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "req:b");
+    let pi0: |r|::ByteSpan = test_intern(desc, "plan:raw:bytes");
+    let pr0: |r|::ByteSpan = test_intern(desc, "req:a");
+    let pr1: |r|::ByteSpan = test_intern(desc, "req:b");
     desc.req_spans[0u64] = pr0;
     desc.req_spans[1u64] = pr1;
     desc.req_span_count = 2u64;
@@ -179,10 +324,10 @@ machine populate_full_description(
     desc.provider_closure_digest = make_digest(0x80u8);
 
     // 8. Installation obligations (non-contiguous tags 1 and 5)
-    let ob0_id: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "obl:stack");
-    let ob0_dt: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "4096");
-    let ob1_id: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "obl:res");
-    let ob1_dt: |r|::ByteSpan = |r|::desc_intern_bytes(desc, "dma0");
+    let ob0_id: |r|::ByteSpan = test_intern(desc, "obl:stack");
+    let ob0_dt: |r|::ByteSpan = test_intern(desc, "4096");
+    let ob1_id: |r|::ByteSpan = test_intern(desc, "obl:res");
+    let ob1_dt: |r|::ByteSpan = test_intern(desc, "dma0");
     desc.obligations[0u64] = |r|::InstallationObligation {
         kind: |r|::OBL_STACK_PROVISION,
         identity: ob0_id,
@@ -243,11 +388,11 @@ public machine test_component_round_trip_all_nine_rosters(
     satisfies ComponentDescriptionTests::run
     crashes? Trap {
     populate_full_description(@mutable bufs.src);
-    let enc: |wf|::EncodeResult = |wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]);
+    let enc: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc.ok);
     require_true(enc.written > 64u64 && enc.written <= 4096u64);
 
-    let err: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
+    let err: u8 = test_decode(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
     require_true(err == |r|::DEC_OK);
     require_true(bufs.dst.schema == |r|::COMPONENT_DESCRIPTION_SCHEMA);
     require_true(bufs.dst.frontier == |r|::FRONTIER_TERMINAL_ARTIFACT_CLOSURE);
@@ -285,50 +430,48 @@ public machine test_decode_rejects_bad_magic_schema_tags_zero_service_utf8_and_t
     satisfies ComponentDescriptionTests::run
     crashes? Trap {
     populate_full_description(@mutable bufs.src);
-    let enc: |wf|::EncodeResult = |wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]);
+    let enc: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc.ok && enc.written < 4096u64);
 
     // 1. Trailing byte rejected as corrupt.
     bufs.wire[enc.written] = 0xAAu8;
-    let err_trail: u8 = |wf|::decode_component_description(@bufs.wire[0u64..(enc.written + 1u64)], @mutable bufs.dst);
+    let err_trail: u8 = test_decode(@bufs.wire[0u64..(enc.written + 1u64)], @mutable bufs.dst);
     require_true(err_trail == |r|::DEC_ERR_CORRUPT);
 
     // 2. Bad magic rejected as InvalidMagic.
     bufs.wire[0u64] = 0x58u8;
-    let err_magic: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
+    let err_magic: u8 = test_decode(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
     require_true(err_magic == |r|::DEC_ERR_INVALID_MAGIC);
     bufs.wire[0u64] = 0x4Fu8;
 
     // 3. Unsupported schema v2 rejected as UnsupportedTag.
     bufs.wire[8u64] = 2u8;
-    let err_schema: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
+    let err_schema: u8 = test_decode(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
     require_true(err_schema == |r|::DEC_ERR_UNSUPPORTED_TAG);
     bufs.wire[8u64] = 3u8;
-    let previous_schema: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
+    let previous_schema: u8 = test_decode(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
     require_true(previous_schema == |r|::DEC_ERR_UNSUPPORTED_TAG);
     bufs.wire[8u64] = |r|::COMPONENT_DESCRIPTION_SCHEMA as u8;
 
     // 4. Unsupported frontier tag rejected as UnsupportedTag.
     bufs.wire[12u64] = 9u8;
-    let err_frontier: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
+    let err_frontier: u8 = test_decode(@bufs.wire[0u64..enc.written], @mutable bufs.dst);
     require_true(err_frontier == |r|::DEC_ERR_UNSUPPORTED_TAG);
 
     // 5. Zero ServiceId in service_bounds rejected as Corrupt.
     bufs.src.service_ids[0u64] = 0u64;
-    let enc_zero: |wf|::EncodeResult = |wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]);
+    let enc_zero: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc_zero.ok && enc_zero.written <= 4096u64);
-    let err_zero_sid: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc_zero.written], @mutable bufs.dst);
+    let err_zero_sid: u8 = test_decode(@bufs.wire[0u64..enc_zero.written], @mutable bufs.dst);
     require_true(err_zero_sid == |r|::DEC_ERR_CORRUPT);
     bufs.src.service_ids[0u64] = 10u64;
 
     // 6. Invalid UTF-8 in export identity rejected as IdentityInvalid.
     let bad_utf8: [u8; 2] = [0xFFu8, 0xFEu8];
-    bufs.src.exports[0u64] = |r|::ExportSurface {
-        identity: |r|::desc_intern_bytes(@mutable bufs.src, @bad_utf8[..])
-    };
-    let enc_utf8: |wf|::EncodeResult = |wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]);
+    bufs.src.exports[0u64] = |r|::ExportSurface { identity: test_intern(@mutable bufs.src, @bad_utf8[..]) };
+    let enc_utf8: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc_utf8.ok && enc_utf8.written <= 4096u64);
-    let err_utf8: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc_utf8.written], @mutable bufs.dst);
+    let err_utf8: u8 = test_decode(@bufs.wire[0u64..enc_utf8.written], @mutable bufs.dst);
     require_true(err_utf8 == |r|::DEC_ERR_IDENTITY_INVALID);
 }
 
@@ -344,26 +487,26 @@ public machine test_decode_rejects_non_canonical_roster_order_and_duplicates(
     let e1: |r|::ExportSurface = bufs.src.exports[1u64];
     bufs.src.exports[0u64] = e1;
     bufs.src.exports[1u64] = e0;
-    let enc_exp: |wf|::EncodeResult = |wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]);
+    let enc_exp: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc_exp.ok && enc_exp.written <= 4096u64);
-    let err_exp: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc_exp.written], @mutable bufs.dst);
+    let err_exp: u8 = test_decode(@bufs.wire[0u64..enc_exp.written], @mutable bufs.dst);
     require_true(err_exp == |r|::DEC_ERR_NON_CANONICAL_ORDER);
     bufs.src.exports[0u64] = e0;
     bufs.src.exports[1u64] = e1;
 
     // Duplicate service id inside service_bounds -> DEC_ERR_NON_CANONICAL_ORDER.
     bufs.src.service_ids[1u64] = 10u64;
-    let enc_sid: |wf|::EncodeResult = |wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]);
+    let enc_sid: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc_sid.ok && enc_sid.written <= 4096u64);
-    let err_sid: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc_sid.written], @mutable bufs.dst);
+    let err_sid: u8 = test_decode(@bufs.wire[0u64..enc_sid.written], @mutable bufs.dst);
     require_true(err_sid == |r|::DEC_ERR_NON_CANONICAL_ORDER);
     bufs.src.service_ids[1u64] = 25u64;
 
     // Duplicate assumption digest -> DEC_ERR_NON_CANONICAL_ORDER.
     bufs.src.assumptions[1u64] = bufs.src.assumptions[0u64];
-    let enc_assump: |wf|::EncodeResult = |wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]);
+    let enc_assump: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc_assump.ok && enc_assump.written <= 4096u64);
-    let err_assump: u8 = |wf|::decode_component_description(@bufs.wire[0u64..enc_assump.written], @mutable bufs.dst);
+    let err_assump: u8 = test_decode(@bufs.wire[0u64..enc_assump.written], @mutable bufs.dst);
     require_true(err_assump == |r|::DEC_ERR_NON_CANONICAL_ORDER);
 }
 
@@ -382,30 +525,30 @@ public machine test_verify_entries_exports_and_assumptions(
     bufs.dst.entry_count = 1u64;
 
     // 1. Valid entries + assumption bound + matching exports -> VER_OK.
-    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_OK);
-    require_true(|ver|::verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_OK);
+    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_OK);
+    require_true(test_verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_OK);
 
     // 2. Undeclared assumption on entry[1] -> VER_UNBOUND_ASSUMPTION.
     bufs.src.assumption_count = 0u64;
-    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_UNBOUND_ASSUMPTION);
+    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_UNBOUND_ASSUMPTION);
     bufs.src.assumption_count = 1u64;
 
     // 3. Extra ModuleDerived entry not in derived inventory -> VER_UNEXPECTED_DERIVED_ENTRY.
     bufs.dst.entry_count = 0u64;
-    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_UNEXPECTED_DERIVED_ENTRY);
+    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_UNEXPECTED_DERIVED_ENTRY);
     bufs.dst.entry_count = 1u64;
 
     // 4. Missing derived entry -> VER_MISSING_COMPONENT_ENTRY.
     bufs.src.entry_count = 0u64;
-    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_MISSING_COMPONENT_ENTRY);
+    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_MISSING_COMPONENT_ENTRY);
     bufs.src.entry_count = 2u64;
 
     // 5. Missing and unexpected exports.
     bufs.src.export_count = 1u64;
-    require_true(|ver|::verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_MISSING_EXPORT);
+    require_true(test_verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_MISSING_EXPORT);
     bufs.src.export_count = 2u64;
     bufs.dst.export_count = 1u64;
-    require_true(|ver|::verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_UNEXPECTED_DERIVED_EXPORT);
+    require_true(test_verify_exports(@bufs.src, @bufs.dst) == |ver|::VER_UNEXPECTED_DERIVED_EXPORT);
 }
 
 public machine test_verify_imports_obligations_and_providers(
@@ -417,9 +560,9 @@ public machine test_verify_imports_obligations_and_providers(
 
     // Configure matching unsealed outgoing requirement, import slot, import obligation,
     // and local-root custody + resource admission obligation.
-    let req0: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:net");
-    let root0: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "root:local0");
-    let det0: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "detail");
+    let req0: |r|::ByteSpan = test_intern(@mutable bufs.src, "req:net");
+    let root0: |r|::ByteSpan = test_intern(@mutable bufs.src, "root:local0");
+    let det0: |r|::ByteSpan = test_intern(@mutable bufs.src, "detail");
 
     bufs.src.outgoing[0u64] = |r|::OutgoingAuthority {
         class_tag: |r|::OUT_BOUNDARY_REQUIREMENT,
@@ -453,29 +596,29 @@ public machine test_verify_imports_obligations_and_providers(
     bufs.src.obligation_count = 2u64;
 
     // 1. Valid imports, obligations, and provider roster -> VER_OK.
-    require_true(|ver|::verify_imports(@bufs.src) == |ver|::VER_OK);
-    require_true(|ver|::verify_obligations(@bufs.src) == |ver|::VER_OK);
-    require_true(|ver|::verify_provider_roster_invariants(@bufs.src) == |ver|::VER_OK);
+    require_true(test_verify_imports(@bufs.src) == |ver|::VER_OK);
+    require_true(test_verify_obligations(@bufs.src) == |ver|::VER_OK);
+    require_true(test_verify_provider_roster_invariants(@bufs.src) == |ver|::VER_OK);
 
     // 2. Missing import slot for unsealed requirement -> VER_UNBOUND_REQUIREMENT.
     bufs.src.import_count = 0u64;
-    require_true(|ver|::verify_imports(@bufs.src) == |ver|::VER_UNBOUND_REQUIREMENT);
+    require_true(test_verify_imports(@bufs.src) == |ver|::VER_UNBOUND_REQUIREMENT);
     bufs.src.import_count = 1u64;
 
     // 3. Smuggled import slot with no unsealed outgoing requirement -> VER_SMUGGLED_IMPORT.
     bufs.src.outgoing_count = 0u64;
-    require_true(|ver|::verify_imports(@bufs.src) == |ver|::VER_SMUGGLED_IMPORT);
+    require_true(test_verify_imports(@bufs.src) == |ver|::VER_SMUGGLED_IMPORT);
     bufs.src.outgoing_count = 1u64;
 
     // 4. Missing resource-admission obligation -> VER_MISSING_OBLIGATION.
     bufs.src.obligation_count = 1u64;
-    require_true(|ver|::verify_obligations(@bufs.src) == |ver|::VER_MISSING_OBLIGATION);
+    require_true(test_verify_obligations(@bufs.src) == |ver|::VER_MISSING_OBLIGATION);
     bufs.src.obligation_count = 2u64;
 
     // 5. Duplicate provider plan digest -> VER_INCONSISTENT_PROVIDER.
     bufs.src.providers[1u64] = bufs.src.providers[0u64];
     bufs.src.provider_count = 2u64;
-    require_true(|ver|::verify_provider_roster_invariants(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
+    require_true(test_verify_provider_roster_invariants(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
 }
 
 public machine test_realized_permissions_and_assumption_binding_index(
@@ -530,11 +673,11 @@ public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_eviden
     // Configure two disjoint providers with strictly sorted requirement lists:
     // provider 0 (digest 0x70): ["req:a", "req:b"]
     // provider 1 (digest 0x71): ["req:c"]
-    let r_a: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:a");
-    let r_b: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:b");
-    let r_c: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:c");
-    let r_imp: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "req:imp");
-    let pi: |r|::ByteSpan = |r|::desc_intern_bytes(@mutable bufs.src, "plan");
+    let r_a: |r|::ByteSpan = test_intern(@mutable bufs.src, "req:a");
+    let r_b: |r|::ByteSpan = test_intern(@mutable bufs.src, "req:b");
+    let r_c: |r|::ByteSpan = test_intern(@mutable bufs.src, "req:c");
+    let r_imp: |r|::ByteSpan = test_intern(@mutable bufs.src, "req:imp");
+    let pi: |r|::ByteSpan = test_intern(@mutable bufs.src, "plan");
 
     bufs.src.req_spans[0u64] = r_a;
     bufs.src.req_spans[1u64] = r_b;
@@ -558,17 +701,17 @@ public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_eviden
     bufs.src.provider_count = 2u64;
 
     // 1. Disjoint, strictly sorted provider claims pass.
-    require_true(|ver|::verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_OK);
+    require_true(test_verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_OK);
 
     // 2. Duplicate requirement claimed by second provider fails.
     bufs.src.req_spans[2u64] = r_b;
-    require_true(|ver|::verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
+    require_true(test_verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
     bufs.src.req_spans[2u64] = r_c;
 
     // 3. Non-canonical requirement order within a single provider fails.
     bufs.src.req_spans[0u64] = r_b;
     bufs.src.req_spans[1u64] = r_a;
-    require_true(|ver|::verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
+    require_true(test_verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_INCONSISTENT_PROVIDER);
     bufs.src.req_spans[0u64] = r_a;
     bufs.src.req_spans[1u64] = r_b;
 
@@ -592,50 +735,50 @@ public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_eviden
         contract_identity: make_digest(0x11u8)
     };
     bufs.src.import_count = 1u64;
-    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_OK);
+    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_OK);
 
     // 5. Sealed boundary citing a provider that does not claim it fails with VER_UNSEALED_PROVIDER.
     bufs.src.outgoing[0u64].evidence_digest = make_digest(0x71u8);
-    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_UNSEALED_PROVIDER);
+    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_UNSEALED_PROVIDER);
     bufs.src.outgoing[0u64].evidence_digest = make_digest(0x70u8);
 
     // 6. Unsealed ModuleDerived boundary without an import slot fails with VER_UNBOUND_REQUIREMENT.
     bufs.src.import_count = 0u64;
-    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_UNBOUND_REQUIREMENT);
+    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_UNBOUND_REQUIREMENT);
     bufs.src.import_count = 1u64;
 
     // 7. Forbidden evidence kind on a boundary requirement fails with VER_INVALID_AUTHORITY_EVIDENCE.
     bufs.src.outgoing[1u64].evidence_kind = |r|::OUT_EV_PHYSICAL_MECHANISM;
-    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
+    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
 
     // 8. Unknown outgoing class_tag must not silently return VER_OK.
     bufs.src.outgoing[1u64].class_tag = 99u8;
     bufs.src.outgoing[1u64].evidence_kind = |r|::OUT_EV_MODULE_DERIVED;
-    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
+    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
     bufs.src.outgoing[1u64].class_tag = |r|::OUT_BOUNDARY_REQUIREMENT;
 
     // 9. Roster count > CAP_ROSTER fails closed with VER_MALFORMED_DESCRIPTION rather than clamping.
     bufs.src.outgoing_count = |r|::CAP_ROSTER + 1u64;
-    require_true(|ver|::verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_MALFORMED_DESCRIPTION);
+    require_true(test_verify_outgoing_boundary_evidence(@bufs.src) == |ver|::VER_MALFORMED_DESCRIPTION);
     bufs.src.outgoing_count = 2u64;
 
-    // 10. OOB ByteSpan in provider req_spans fails closed with VER_MALFORMED_DESCRIPTION (and span_cmp_checked returns !ok).
+    // 10. OOB ByteSpan in provider req_spans fails closed with VER_MALFORMED_DESCRIPTION (and span_cmp_checked_slice returns !ok).
     let oob_span: |r|::ByteSpan = |r|::ByteSpan { start: 2040u32, len: 20u32 };
-    require_true(!|r|::span_cmp_checked(@bufs.src.text_pool[..], r_a, oob_span).ok);
+    require_true(!|r|::span_cmp_checked_slice(@bufs.src.text_pool[..], r_a, oob_span).ok);
     bufs.src.req_spans[2u64] = oob_span;
-    require_true(|ver|::verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_MALFORMED_DESCRIPTION);
+    require_true(test_verify_provider_claims_disjoint(@bufs.src) == |ver|::VER_MALFORMED_DESCRIPTION);
     bufs.src.req_spans[2u64] = r_c;
 
     // 11. Unknown entry evidence_kind fails closed with VER_INVALID_AUTHORITY_EVIDENCE instead of falling through.
     populate_full_description(@mutable bufs.src);
     populate_full_description(@mutable bufs.dst);
     bufs.src.entries[0u64].evidence_kind = 99u8;
-    require_true(|ver|::verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
-    require_true(!|wf|::encode_component_description(@bufs.src, @mutable bufs.wire[..]).ok);
+    require_true(test_verify_entries(@bufs.src, @bufs.dst) == |ver|::VER_INVALID_AUTHORITY_EVIDENCE);
+    require_true(!test_encode(@bufs.src, @mutable bufs.wire[..]).ok);
 
-    // 12. desc_intern_bytes_checked fails closed on text pool overflow.
+    // 12. intern_bytes_slice_checked fails closed on text pool overflow.
     bufs.src.text_len = |r|::CAP_TEXT_POOL;
-    require_true(!|r|::desc_intern_bytes_checked(@mutable bufs.src, "x").ok);
+    require_true(!test_intern_checked(@mutable bufs.src, "x").ok);
 }
 
 public machine test_retained_provider_plan_closure_wiring(
@@ -1005,13 +1148,13 @@ public machine test_wired_all_component_description_entrypoints(
     require_true(|cde|::cd_digest32_is_zero(@zero_digest[..]));
     require_true(!|cde|::cd_digest32_is_zero(@nonzero_digest[..]));
 
-    // 4. wire_format.omg (encode/decode positive round-trip + fail-closed truncated decode)
+    // 4. wire_format.omg (encode/decode positive round-trip + fail-closed truncated decode via *_slices facade)
     populate_full_description(@mutable bufs.src);
-    let enc: |wf|::EncodeResult = |cde|::cd_encode_component_description(@bufs.src, @mutable bufs.wire[..]);
+    let enc: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc.ok && enc.written > 0u64 && enc.written <= bufs.wire.length);
-    require_true(|cde|::cd_decode_component_description(@bufs.wire[0u64..enc.written], @mutable bufs.dst) == 0u8);
+    require_true(test_decode(@bufs.wire[0u64..enc.written], @mutable bufs.dst) == 0u8);
     require_true(bufs.dst.schema == |r|::COMPONENT_DESCRIPTION_SCHEMA);
-    require_true(|cde|::cd_decode_component_description(@bufs.wire[0u64..4u64], @mutable bufs.dst) != 0u8);
+    require_true(test_decode(@bufs.wire[0u64..4u64], @mutable bufs.dst) != 0u8);
 }
 
 machine init_cd_unbounded_methods_48(
@@ -2046,7 +2189,7 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
     src_desc.has_realization_identity = true;
     src_desc.realization_identity = make_digest(77u8);
 
-    let full_enc: |wf|::EncodeResult = |wf|::encode_component_description(@src_desc, @mutable bufs.wire[..]);
+    let full_enc: |wf|::EncodeResult = test_encode(@src_desc, @mutable bufs.wire[..]);
     require_true(full_enc.ok && full_enc.written > 32u64 && full_enc.written <= bufs.wire.length);
 
     // Buffer too small by 1 byte inside realization digest must fail with written == 0.
@@ -2054,7 +2197,7 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
     let short_len: u64 = full_enc.written - 1u64;
     match short_len <= short_buf.length {
         true -> {
-            let short_enc: |wf|::EncodeResult = |wf|::encode_component_description(@src_desc, @mutable short_buf[0u64..short_len]);
+            let short_enc: |wf|::EncodeResult = test_encode(@src_desc, @mutable short_buf[0u64..short_len]);
             require_true(!short_enc.ok && short_enc.written == 0u64);
         },
         false -> require_true(false)
@@ -2062,12 +2205,12 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
 
     // Decode native description, then reuse same dst_desc to decode a portable description.
     mutable dst_desc: |r|::ComponentDescription;
-    require_true(|wf|::decode_component_description(@bufs.wire[0u64..full_enc.written], @mutable dst_desc) == |r|::DEC_OK);
+    require_true(test_decode(@bufs.wire[0u64..full_enc.written], @mutable dst_desc) == |r|::DEC_OK);
     require_true(dst_desc.has_realization_identity && !|ver|::digest32_is_zero(@dst_desc.realization_identity[..]));
 
     src_desc.has_realization_identity = false;
-    let portable_enc: |wf|::EncodeResult = |wf|::encode_component_description(@src_desc, @mutable bufs.wire[..]);
+    let portable_enc: |wf|::EncodeResult = test_encode(@src_desc, @mutable bufs.wire[..]);
     require_true(portable_enc.ok && portable_enc.written > 0u64 && portable_enc.written <= bufs.wire.length);
-    require_true(|wf|::decode_component_description(@bufs.wire[0u64..portable_enc.written], @mutable dst_desc) == |r|::DEC_OK);
+    require_true(test_decode(@bufs.wire[0u64..portable_enc.written], @mutable dst_desc) == |r|::DEC_OK);
     require_true(!dst_desc.has_realization_identity && |ver|::digest32_is_zero(@dst_desc.realization_identity[..]));
 }

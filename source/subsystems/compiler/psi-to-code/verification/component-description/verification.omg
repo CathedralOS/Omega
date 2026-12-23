@@ -107,16 +107,6 @@ public machine require_bound_assumption_slices(
     }
 }
 
-/// 1:1 port of `require_bound_assumption`: returns `VER_OK` iff `digest` is
-/// non-zero and present in `desc.assumptions[0..desc.assumption_count]`.
-public machine require_bound_assumption(
-    desc: @|r|::ComponentDescription,
-    digest: @[u8]
-) -> u8
-    requires digest.length == 32u64 {
-    require_bound_assumption_slices(@desc.assumptions[..], desc.assumption_count, digest)
-}
-
 /// Compare `(kind, identity)` spans across arbitrarily sized text pools.
 machine kind_span_eq(
     pool_a: @[u8],
@@ -364,25 +354,6 @@ public machine verify_entries_slices(
     }
 }
 
-/// 1:1 port of `check_entries`: every `ModuleDerived` entry must be in `derived`,
-/// every `AssumptionBound` entry must cite a declared non-zero assumption, and
-/// every derived entry must appear in `desc.entries`.
-public machine verify_entries(
-    desc: @|r|::ComponentDescription,
-    derived_desc: @|r|::ComponentDescription
-) -> u8 {
-    verify_entries_slices(
-        @desc.entries[..],
-        desc.entry_count,
-        @desc.text_pool[..],
-        @desc.assumptions[..],
-        desc.assumption_count,
-        @derived_desc.entries[..],
-        derived_desc.entry_count,
-        @derived_desc.text_pool[..]
-    )
-}
-
 /// Unbounded caller-slice port of `check_exports`.
 public machine verify_exports_slices(
     described_exports: @[|r|::ExportSurface],
@@ -547,21 +518,6 @@ public machine verify_exports_slices(
     }
 }
 
-/// 1:1 port of `check_exports`: described exports and derived exports must match 1:1.
-public machine verify_exports(
-    desc: @|r|::ComponentDescription,
-    derived_desc: @|r|::ComponentDescription
-) -> u8 {
-    verify_exports_slices(
-        @desc.exports[..],
-        desc.export_count,
-        @desc.text_pool[..],
-        @derived_desc.exports[..],
-        derived_desc.export_count,
-        @derived_desc.text_pool[..]
-    )
-}
-
 /// Unbounded caller-slice port of `check_imports`.
 public machine verify_imports_slices(
     imports: @[|r|::ImportSlot],
@@ -686,15 +642,6 @@ public machine verify_imports_slices(
             }
         }
     }
-}
-
-/// 1:1 port of `check_imports`: every import slot must correspond to an unsealed
-/// `BoundaryRequirement` (`OUT_EV_MODULE_DERIVED`) in `desc.outgoing`, and every
-/// such unsealed requirement must have an import slot.
-public machine verify_imports(
-    desc: @|r|::ComponentDescription
-) -> u8 {
-    verify_imports_slices(@desc.imports[..], desc.import_count, @desc.outgoing[..], desc.outgoing_count, @desc.text_pool[..])
 }
 
 /// Unbounded caller-slice port of `check_obligations`.
@@ -833,23 +780,6 @@ public machine verify_obligations_slices(
     }
 }
 
-/// 1:1 port of `check_obligations` for import bindings and local-root admissions:
-/// every import slot requires `OBL_IMPORT_BINDING`, and every
-/// `CUSTODY_PROGRAM_LOCAL_ROOT_INTRO` requires `OBL_RESOURCE_ADMISSION`.
-public machine verify_obligations(
-    desc: @|r|::ComponentDescription
-) -> u8 {
-    verify_obligations_slices(
-        @desc.imports[..],
-        desc.import_count,
-        @desc.custody[..],
-        desc.custody_count,
-        @desc.obligations[..],
-        desc.obligation_count,
-        @desc.text_pool[..]
-    )
-}
-
 /// Unbounded caller-slice port of provider closure consistency checks.
 public machine verify_provider_roster_invariants_slices(
     providers: @[|r|::RetainedProvider],
@@ -913,15 +843,6 @@ public machine verify_provider_roster_invariants_slices(
             }
         }
     }
-}
-
-/// 1:1 port of provider closure consistency checks from `check_providers`:
-/// rejects zero plan digests, duplicate plan digests, empty provider claims,
-/// and non-empty provider rosters with a zero closure digest.
-public machine verify_provider_roster_invariants(
-    desc: @|r|::ComponentDescription
-) -> u8 {
-    verify_provider_roster_invariants_slices(@desc.providers[..], desc.provider_count, @desc.provider_closure_digest[..])
 }
 
 /// Unbounded caller-slice port of provider requirement canonical ordering and
@@ -1072,16 +993,6 @@ public machine verify_provider_claims_disjoint_slices(
             }
         }
     }
-}
-
-/// 1:1 port of provider requirement canonical ordering and cross-provider
-/// disjointness from `check_providers`: each provider's claimed requirement
-/// spans must be strictly sorted and no two providers may claim the same
-/// requirement identity.
-public machine verify_provider_claims_disjoint(
-    desc: @|r|::ComponentDescription
-) -> u8 {
-    verify_provider_claims_disjoint_slices(@desc.providers[..], desc.provider_count, @desc.req_spans[..], desc.req_span_count, @desc.text_pool[..])
 }
 
 /// Unbounded caller-slice port of outgoing boundary-requirement evidence validation.
@@ -1251,26 +1162,6 @@ public machine verify_outgoing_boundary_evidence_slices(
             }
         }
     }
-}
-
-/// 1:1 port of outgoing boundary-requirement evidence validation from
-/// `check_outgoing`: every `BoundaryRequirement` row must either be
-/// `ProviderSealed` to a declared provider claiming that requirement, or
-/// `ModuleDerived` with a matching import slot.
-public machine verify_outgoing_boundary_evidence(
-    desc: @|r|::ComponentDescription
-) -> u8 {
-    verify_outgoing_boundary_evidence_slices(
-        @desc.outgoing[..],
-        desc.outgoing_count,
-        @desc.providers[..],
-        desc.provider_count,
-        @desc.imports[..],
-        desc.import_count,
-        @desc.req_spans[..],
-        desc.req_span_count,
-        @desc.text_pool[..]
-    )
 }
 
 /// Called boundary requirement sealed to a specific provider plan digest

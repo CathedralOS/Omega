@@ -1115,30 +1115,6 @@ public machine encode_component_description_slices(
     }
 }
 
-public machine encode_component_description(
-    description: @|records_mod|::ComponentDescription,
-    output_bytes: @mutable [u8]
-) -> EncodeResult {
-    let header: |records_mod|::ComponentDescriptionHeader = |records_mod|::header_from_description(description);
-    encode_component_description_slices(
-        @header,
-        @description.artifact_bytes[..],
-        @description.text_pool[..],
-        @description.service_ids[..],
-        @description.req_spans[..],
-        @description.imports[..],
-        @description.exports[..],
-        @description.entries[..],
-        @description.outgoing[..],
-        @description.service_bounds[..],
-        @description.custody[..],
-        @description.providers[..],
-        @description.obligations[..],
-        @description.assumptions[..],
-        output_bytes
-    )
-}
-
 machine read_digest32(
     cursor_pos: @mutable |wire_cursor|::Cursor,
     bytes: @[u8]
@@ -2690,30 +2666,4 @@ public machine decode_component_description_slices(
             }
         }
     }
-}
-
-public machine decode_component_description(
-    bytes: @[u8],
-    output_bytes: @mutable |records_mod|::ComponentDescription
-) -> u8 {
-    mutable header: |records_mod|::ComponentDescriptionHeader = |records_mod|::header_from_description(output_bytes);
-    let status: u8 = decode_component_description_slices(
-        bytes,
-        @mutable header,
-        @mutable output_bytes.artifact_bytes[..],
-        @mutable output_bytes.text_pool[..],
-        @mutable output_bytes.service_ids[..],
-        @mutable output_bytes.req_spans[..],
-        @mutable output_bytes.imports[..],
-        @mutable output_bytes.exports[..],
-        @mutable output_bytes.entries[..],
-        @mutable output_bytes.outgoing[..],
-        @mutable output_bytes.service_bounds[..],
-        @mutable output_bytes.custody[..],
-        @mutable output_bytes.providers[..],
-        @mutable output_bytes.obligations[..],
-        @mutable output_bytes.assumptions[..]
-    );
-    |records_mod|::apply_header_to_description(@header, output_bytes);
-    status
 }
