@@ -69,6 +69,34 @@ struct SweptBranch {
     displacement: i64,        // Prospective short-form displacement measured before batch reflow.
 }
 
+pub(crate) fn stage_optimized_x86_branch_relaxation_owned(
+    physical: &ValidatedPhysicalRegisterModel,
+    mut source: Arc<ResolvedMachineLayout>,
+    controls: &[EncodedControlIndex],
+    budget: OptimizationWorkBudget,
+) -> Result<X86BranchRelaxationRecord, OptimizedX86BranchRelaxationError> {
+    validate_roots(&source, physical)?;
+    let roots = RevisionRoots {
+        target: source.target(),
+    };
+    let layout_mut = Arc::make_mut(&mut source);
+    let usage = relax_branches(roots, &mut layout_mut.functions, controls, budget, None)?;
+    let machine = layout_mut.machine().clone();
+    let pre_layout = layout_mut.pre_layout().clone();
+    let target = layout_mut.target();
+    let policy = X86BranchRelaxationPolicy::X86RelaxConditionalBranchesToRel8;
+    Ok(X86BranchRelaxationRecord {
+        machine,
+        pre_layout,
+        target,
+        policy,
+        budget,
+        usage,
+        audit: None,
+        layout: source,
+    })
+}
+
 pub(crate) fn stage_optimized_x86_branch_relaxation(
     physical: &ValidatedPhysicalRegisterModel,
     source: &ResolvedMachineLayout,
@@ -343,6 +371,62 @@ const fn near_width(bytes: usize) -> Option<bool> {
     }
 }
 
+fn scan_function_branches(
+    function_index: usize,
+    function: &ResolvedSelectedFunctionLayout,
+    controls: &EncodedControlIndex,
+    block_offsets: &mut Vec<(SelectedBlockId, u64)>,
+) -> Result<(u64, Vec<SweptBranch>), OptimizedX86BranchRelaxationError> {
+    let mut rule_evaluations = 0_u64;
+    let mut swept = Vec::new();
+    let mut blocks_sorted: Option<bool> = None;
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        for (instruction_index, row) in block.instructions.iter().enumerate() {
+            let Some(_branch) = row
+                .branch
+                .as_deref()
+                .and_then(ResolvedBranchEvidence::as_conditional)
+            else {
+                continue;
+            };
+            let sorted = *blocks_sorted.get_or_insert_with(|| {
+                let sorted = function.blocks.is_sorted_by_key(|entry| entry.block);
+                if !sorted {
+                    collect_block_offsets(function, block_offsets);
+                }
+                sorted
+            });
+            let offsets = if sorted {
+                BlockOffsets::Direct(&function.blocks)
+            } else {
+                BlockOffsets::Sorted(block_offsets)
+            };
+            rule_evaluations = rule_evaluations.checked_add(1).ok_or(
+                OptimizedX86BranchRelaxationError::BudgetExceeded(
+                    X86BranchRelaxationWorkAxis::RuleEvaluations,
+                ),
+            )?;
+            let (outcome, short_displacement) = inspect_production_branch_with_offsets(
+                function,
+                offsets,
+                block_index,
+                instruction_index,
+                controls,
+            )?;
+            if outcome == X86BranchRelaxationAttemptOutcome::SelectedForRelaxation {
+                let displacement = short_displacement.ok_or_else(|| malformed(row.instruction))?;
+                swept.push(SweptBranch {
+                    function_index,
+                    block_index,
+                    instruction_index,
+                    displacement,
+                });
+            }
+        }
+    }
+    Ok((rule_evaluations, swept))
+}
+
 fn relax_branches(
     roots: RevisionRoots,
     functions: &mut [ResolvedSelectedFunctionLayout],
@@ -350,7 +434,13 @@ fn relax_branches(
     budget: OptimizationWorkBudget,
     mut history: Option<&mut SweepHistory>,
 ) -> Result<OptimizationWorkUsage, OptimizedX86BranchRelaxationError> {
+    if functions.len() != controls.len() {
+        return Err(OptimizedX86BranchRelaxationError::ArtifactMismatch);
+    }
     let mut usage = OptimizationWorkUsage::default();
+    if history.is_none() {
+        return relax_branches_fast(functions, controls, budget, &mut usage);
+    }
     let mut block_offsets = Vec::new();
     let mut swept: Vec<SweptBranch> = Vec::new();
     loop {
@@ -467,6 +557,144 @@ fn relax_branches(
     Ok(usage)
 }
 
+fn relax_branches_fast(
+    functions: &mut [ResolvedSelectedFunctionLayout],
+    controls: &[EncodedControlIndex],
+    budget: OptimizationWorkBudget,
+    usage: &mut OptimizationWorkUsage,
+) -> Result<OptimizationWorkUsage, OptimizedX86BranchRelaxationError> {
+    let mut cond_branch_counts = vec![0_u64; functions.len()];
+    let mut active_functions = vec![true; functions.len()];
+    let mut block_offsets = Vec::new();
+    let parallel = worker_budget::current_workers() > 1 && functions.len() >= 2;
+    let mut previous_bytes = total_bytes(functions)?;
+    loop {
+        charge_axis!(usage, budget, iterations, Iterations);
+        let iteration = usage.iterations;
+        let scan_results = if parallel {
+            use worker_budget::prelude::*;
+            functions
+                .par_iter()
+                .enumerate()
+                .map_init(Vec::new, |local_offsets, (function_index, function)| {
+                    if !active_functions[function_index] {
+                        return Ok((cond_branch_counts[function_index], Vec::new()));
+                    }
+                    scan_function_branches(
+                        function_index,
+                        function,
+                        &controls[function_index],
+                        local_offsets,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            let mut results = Vec::with_capacity(functions.len());
+            for (function_index, function) in functions.iter().enumerate() {
+                if !active_functions[function_index] {
+                    results.push((cond_branch_counts[function_index], Vec::new()));
+                    continue;
+                }
+                results.push(scan_function_branches(
+                    function_index,
+                    function,
+                    &controls[function_index],
+                    &mut block_offsets,
+                )?);
+            }
+            results
+        };
+        let mut total_swept = 0_u64;
+        for (function_index, (rule_evals, fn_swept)) in scan_results.iter().enumerate() {
+            if iteration == 1 {
+                cond_branch_counts[function_index] = *rule_evals;
+            }
+            charge_count(
+                &mut usage.rule_evaluations,
+                *rule_evals,
+                budget.rule_evaluations(),
+                X86BranchRelaxationWorkAxis::RuleEvaluations,
+            )?;
+            let count = u64::try_from(fn_swept.len())
+                .map_err(|_| OptimizedX86BranchRelaxationError::OffsetOverflow)?;
+            if count > 0 {
+                charge_count(
+                    &mut usage.candidates,
+                    count,
+                    budget.candidates(),
+                    X86BranchRelaxationWorkAxis::Candidates,
+                )?;
+                charge_count(
+                    &mut usage.validation_steps,
+                    count,
+                    budget.validation_steps(),
+                    X86BranchRelaxationWorkAxis::ValidationSteps,
+                )?;
+                total_swept = total_swept
+                    .checked_add(count)
+                    .ok_or(OptimizedX86BranchRelaxationError::OffsetOverflow)?;
+                active_functions[function_index] = true;
+            } else {
+                active_functions[function_index] = false;
+            }
+        }
+        if total_swept == 0 {
+            break;
+        }
+        charge_count(
+            &mut usage.commits,
+            total_swept,
+            budget.commits(),
+            X86BranchRelaxationWorkAxis::Commits,
+        )?;
+        if parallel {
+            use worker_budget::prelude::*;
+            functions
+                .par_iter_mut()
+                .zip(controls.par_iter())
+                .zip(scan_results.into_par_iter())
+                .map_init(
+                    Vec::new,
+                    |local_offsets, ((function, fn_controls), (_, fn_swept))| {
+                        if fn_swept.is_empty() {
+                            return Ok(());
+                        }
+                        for branch in &fn_swept {
+                            let row = &mut function.blocks[branch.block_index].instructions
+                                [branch.instruction_index];
+                            commit_short_form(row, branch.displacement, fn_controls)?;
+                        }
+                        reflow_production_function(function, fn_controls, local_offsets)
+                    },
+                )
+                .collect::<Result<Vec<_>, _>>()?;
+        } else {
+            for (function_index, (_, fn_swept)) in scan_results.into_iter().enumerate() {
+                if fn_swept.is_empty() {
+                    continue;
+                }
+                let function = &mut functions[function_index];
+                let fn_controls = &controls[function_index];
+                for branch in &fn_swept {
+                    let row = &mut function.blocks[branch.block_index].instructions
+                        [branch.instruction_index];
+                    commit_short_form(row, branch.displacement, fn_controls)?;
+                }
+                reflow_production_function(function, fn_controls, &mut block_offsets)?;
+            }
+        }
+        let expected_saving = total_swept
+            .checked_mul(SHORT_FORM_SAVED_BYTES)
+            .ok_or(OptimizedX86BranchRelaxationError::OffsetOverflow)?;
+        let current_bytes = total_bytes(functions)?;
+        if previous_bytes.checked_sub(current_bytes) != Some(expected_saving) {
+            return Err(OptimizedX86BranchRelaxationError::NonDecreasingByteMeasure);
+        }
+        previous_bytes = current_bytes;
+    }
+    Ok(*usage)
+}
+
 fn commit_short_form(
     row: &mut ResolvedSelectedFormRow,
     displacement: i64,
@@ -530,6 +758,7 @@ fn relaxation_action(
     })
 }
 
+#[cfg(test)]
 pub(super) fn reflow_production_functions(
     functions: &mut [ResolvedSelectedFunctionLayout],
     controls: &[EncodedControlIndex],
@@ -544,7 +773,7 @@ pub(super) fn reflow_production_functions(
     Ok(())
 }
 
-fn reflow_production_function(
+pub(super) fn reflow_production_function(
     function: &mut ResolvedSelectedFunctionLayout,
     controls: &EncodedControlIndex,
     offsets: &mut Vec<(SelectedBlockId, u64)>,
@@ -715,8 +944,17 @@ pub(super) fn charge(
     limit: u64,
     axis: X86BranchRelaxationWorkAxis,
 ) -> Result<(), OptimizedX86BranchRelaxationError> {
+    charge_count(usage, 1, limit, axis)
+}
+
+pub(super) fn charge_count(
+    usage: &mut u64,
+    amount: u64,
+    limit: u64,
+    axis: X86BranchRelaxationWorkAxis,
+) -> Result<(), OptimizedX86BranchRelaxationError> {
     *usage = usage
-        .checked_add(1)
+        .checked_add(amount)
         .ok_or(OptimizedX86BranchRelaxationError::BudgetExceeded(axis))?;
     if *usage > limit {
         return Err(OptimizedX86BranchRelaxationError::BudgetExceeded(axis));
