@@ -19,6 +19,26 @@ public data Constraint [copy] {
     last: bool8;
 }
 
+public const SMALL_SUBJECTS: u64 = 64u64;
+public const SMALL_TERMS: u64 = 256u64;
+public const RESULT_MATRIX_FULL: u8 = 255u8;
+
+public data MatrixMeta [copy] {
+    axes: u64;
+    first_stable: u64;
+    count: u64;
+}
+
+public data SmallMatrix {
+    used: [bool8; SMALL_SUBJECTS];
+    owners: [u32; SMALL_SUBJECTS];
+    order: [u32; SMALL_SUBJECTS];
+    assignment: [u32; SMALL_SUBJECTS];
+    guards: [|guards|::Test; SMALL_SUBJECTS];
+    terms: [Constraint; SMALL_TERMS];
+    meta: MatrixMeta;
+}
+
 public data Matrix {
     // An axis belongs to one saved subject. Owner zero denotes Bool,
     // where 1 and 2 denote false and true. Other values are case symbols.
@@ -34,51 +54,108 @@ public data Matrix {
     count: u64;
 }
 
+public machine constrain_in(
+    used: @mutable [bool8],
+    owners: @mutable [u32],
+    order: @mutable [u32],
+    terms: @mutable [Constraint],
+    axes: @mutable u64,
+    count: @mutable u64,
+    subject: u32,
+    owner: u32,
+    expected: u32
+) -> u8 {
+    let at: u64 = subject as u64;
+    let next: u64 = $count;
+    let axis: u64 = $axes;
+    transition {
+        expected == 0 || at >= |exprs|::SUBJECT_CAPTURE_CAPACITY -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        at >= used.length || at >= owners.length || next >= terms.length -> |ir|::LOWER_REFUSAL_CAPACITY,
+        used[at] && owners[at] != owner -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        !used[at] && axis >= order.length -> |ir|::LOWER_REFUSAL_CAPACITY,
+        _ -> {
+            match !used[at] && axis < order.length {
+                true -> {
+                    order[axis] = subject;
+                    $axes = axis + 1;
+                    owners[at] = owner;
+                    used[at] = true;
+                },
+                false -> {}
+            };
+            terms[next] = Constraint { subject: subject, expected: expected, last: false };
+            $count = next + 1;
+            |ir|::LOWER_REFUSAL_NONE
+        }
+    }
+}
+
 public machine constrain(
     matrix: @mutable Matrix,
     subject: u32,
     owner: u32,
     expected: u32
 ) -> u8 {
-    let at: u64 = subject as u64;
-    let next: u64 = matrix.count;
-    let axis: u64 = matrix.axes;
-    transition {
-        at >= |exprs|::SUBJECT_CAPTURE_CAPACITY || expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
-        next >= matrix.terms.length -> |ir|::LOWER_REFUSAL_CAPACITY,
-        matrix.used[at] && matrix.owners[at] != owner -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
-        !matrix.used[at] && axis >= matrix.order.length -> |ir|::LOWER_REFUSAL_CAPACITY,
-        _ -> {
-            match !matrix.used[at] && axis < matrix.order.length {
-                true -> {
-                    matrix.order[axis] = subject;
-                    matrix.axes = axis + 1;
-                    matrix.owners[at] = owner;
-                    matrix.used[at] = true;
-                },
-                false -> {}
-            };
-            matrix.terms[next] = Constraint { subject: subject, expected: expected, last: false };
-            matrix.count = next + 1;
-            |ir|::LOWER_REFUSAL_NONE
-        }
+    constrain_in(
+        @mutable matrix.used[..],
+        @mutable matrix.owners[..],
+        @mutable matrix.order[..],
+        @mutable matrix.terms[..],
+        @mutable matrix.axes,
+        @mutable matrix.count,
+        subject,
+        owner,
+        expected
+    )
+}
+
+public machine constrain_small(
+    matrix: @mutable SmallMatrix,
+    subject: u32,
+    owner: u32,
+    expected: u32
+) -> u8 {
+    let status: u8 = constrain_in(
+        @mutable matrix.used[..],
+        @mutable matrix.owners[..],
+        @mutable matrix.order[..],
+        @mutable matrix.terms[..],
+        @mutable matrix.meta.axes,
+        @mutable matrix.meta.count,
+        subject,
+        owner,
+        expected
+    );
+    match status == |ir|::LOWER_REFUSAL_CAPACITY {
+        true -> RESULT_MATRIX_FULL,
+        false -> status
     }
 }
 
-public machine end_row(
-    matrix: @mutable Matrix
+public machine end_row_in(
+    terms: @mutable [Constraint],
+    count: u64
 ) {
-    let n: u64 = matrix.count;
-    match n > 0 && n <= matrix.terms.length {
+    match count > 0 && count <= terms.length {
         true -> {
-            matrix.terms[n - 1].last = true;
+            terms[count - 1].last = true;
         },
         false -> {}
     };
 }
 
-// Zero is unassigned. Walk the declared case symbols of this carrier,
-// without assuming that its declarations are contiguous.
+public machine end_row(
+    matrix: @mutable Matrix
+) {
+    end_row_in(@mutable matrix.terms[..], matrix.count);
+}
+
+public machine end_row_small(
+    matrix: @mutable SmallMatrix
+) {
+    end_row_in(@mutable matrix.terms[..], matrix.meta.count);
+}
+
 machine next_value(
     owners: @[u32],
     owner: u32,
@@ -98,41 +175,61 @@ machine next_value(
     }
 }
 
-machine classify(
-    matrix: @Matrix,
+machine classify_in(
+    assignment: @[u32],
+    terms: @[Constraint],
+    count: u64,
     index: u64,
     state: Prefix,
     pending: bool8,
     work: @mutable u64
 ) -> Prefix
-    requires index <= matrix.count
-    terminates by matrix.count - index {
+    requires index <= count
+    terminates by count - index {
     transition {
-        index >= matrix.count ->
+        index >= count ->
             match pending {
                 true -> Prefix::Pending,
                 false -> Prefix::Impossible
             },
         $work == 0 -> Prefix::Exhausted,
-        index >= matrix.terms.length -> Prefix::Invalid,
+        index >= terms.length -> Prefix::Invalid,
         _ -> {
             $work = $work - 1;
-            let term: Constraint = matrix.terms[index];
+            let term: Constraint = terms[index];
             let at: u64 = term.subject as u64;
             let result: Prefix = match {
-                at >= matrix.assignment.length -> Prefix::Invalid,
+                at >= assignment.length -> Prefix::Invalid,
                 state in Prefix::Impossible -> Prefix::Impossible,
-                matrix.assignment[at] == 0 -> Prefix::Pending,
-                matrix.assignment[at] == term.expected -> state,
+                assignment[at] == 0 -> Prefix::Pending,
+                assignment[at] == term.expected -> state,
                 _ -> Prefix::Impossible
             };
             transition {
                 result in Prefix::Invalid -> result,
                 term.last && result in Prefix::Satisfied -> Prefix::Satisfied,
-                term.last -> classify(matrix, index + 1, Prefix::Satisfied, pending || result in Prefix::Pending, work),
-                _ -> classify(matrix, index + 1, result, pending, work)
+                term.last -> classify_in(assignment, terms, count, index + 1, Prefix::Satisfied, pending || result in Prefix::Pending, work),
+                _ -> classify_in(assignment, terms, count, index + 1, result, pending, work)
             }
         }
+    }
+}
+
+public machine complete_in(
+    owners_map: @[u32],
+    order: @[u32],
+    assignment: @mutable [u32],
+    terms: @[Constraint],
+    axes: u64,
+    count: u64,
+    typed: @|types|::TypedSyntaxSideTable,
+    symbols: u64,
+    budget: u64
+) -> u8 {
+    mutable work: u64 = budget;
+    transition symbols <= typed.variant_owner.length && count <= terms.length {
+        true -> search_in(owners_map, order, assignment, terms, axes, count, @typed.variant_owner[..symbols], 0, false, @mutable work, budget),
+        false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
     }
 }
 
@@ -142,17 +239,35 @@ public machine complete(
     symbols: u64,
     budget: u64
 ) -> u8 {
-    mutable work: u64 = budget;
-    transition symbols <= typed.variant_owner.length && matrix.count <= matrix.terms.length {
-        true -> search(matrix, @typed.variant_owner[..symbols], 0, false, @mutable work, budget),
-        false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
-    }
+    complete_in(@matrix.owners[..], @matrix.order[..], @mutable matrix.assignment[..], @matrix.terms[..], matrix.axes, matrix.count, typed, symbols, budget)
 }
 
-// Advancing tries the next assignment at the current depth. An exhausted
-// axis is cleared before backing up. No recursive call retains a frame.
-machine search(
-    matrix: @mutable Matrix,
+public machine complete_small(
+    matrix: @mutable SmallMatrix,
+    typed: @|types|::TypedSyntaxSideTable,
+    symbols: u64,
+    budget: u64
+) -> u8 {
+    complete_in(
+        @matrix.owners[..],
+        @matrix.order[..],
+        @mutable matrix.assignment[..],
+        @matrix.terms[..],
+        matrix.meta.axes,
+        matrix.meta.count,
+        typed,
+        symbols,
+        budget
+    )
+}
+
+machine search_in(
+    owners_map: @[u32],
+    order: @[u32],
+    assignment: @mutable [u32],
+    terms: @[Constraint],
+    axes: u64,
+    count: u64,
     owners: @[u32],
     depth: u64,
     advancing: bool8,
@@ -160,15 +275,14 @@ machine search(
     fuel: u64
 ) -> u8
     terminates by fuel {
-    let count: u64 = matrix.count;
     transition {
         fuel == 0 || $work == 0 -> |ir|::LOWER_REFUSAL_CAPACITY,
-        count > matrix.terms.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        count > terms.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             $work = $work - 1;
             let result: Prefix = match advancing {
                 true -> Prefix::Satisfied,
-                false -> classify(matrix, 0, Prefix::Satisfied, false, work)
+                false -> classify_in(@assignment[..], terms, count, 0, Prefix::Satisfied, false, work)
             };
             let back: bool8 = result in Prefix::Satisfied;
             let index: u64 = match back && depth > 0 {
@@ -180,20 +294,20 @@ machine search(
                 result in Prefix::Invalid -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
                 result in Prefix::Impossible -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION,
                 back && depth == 0 -> |ir|::LOWER_REFUSAL_NONE,
-                index >= matrix.axes || index >= matrix.order.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+                index >= axes || index >= order.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
                 _ -> {
-                    let at: u64 = matrix.order[index] as u64;
-                    transition at < |exprs|::SUBJECT_CAPTURE_CAPACITY {
+                    let at: u64 = order[index] as u64;
+                    transition at < owners_map.length && at < assignment.length {
                         false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
                         true -> {
-                            let owner: u32 = matrix.owners[at];
-                            let previous: u64 = matrix.assignment[at] as u64;
+                            let owner: u32 = owners_map[at];
+                            let previous: u64 = assignment[at] as u64;
                             let value: u32 = next_value(owners, owner, previous);
-                            matrix.assignment[at] = value;
+                            assignment[at] = value;
                             transition {
                                 value == 0 && !back -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
-                                value == 0 -> search(matrix, owners, index, true, work, fuel - 1),
-                                _ -> search(matrix, owners, index + 1, false, work, fuel - 1)
+                                value == 0 -> search_in(owners_map, order, assignment, terms, axes, count, owners, index, true, work, fuel - 1),
+                                _ -> search_in(owners_map, order, assignment, terms, axes, count, owners, index + 1, false, work, fuel - 1)
                             }
                         }
                     }
