@@ -1,7 +1,5 @@
 // Unit tests for squashed quotient relations, effectivity equivalence premises, and receiver assumption-closure policies.
 
-use std::collections::BTreeSet;
-
 use crate::unit_tests::{
     apply, box_elim, box_intro, boxed, constant, default_budget, equivalence_hypotheses,
     equivalence_proofs, id, lambda, quotient_signature, refl, sigma, squash, squash_elim,
@@ -387,8 +385,8 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
         "a checked definition drags no admitted assumption into the closure"
     );
 
-    let quotient_refusing: BTreeSet<u32> = BTreeSet::new();
-    let quotient_admitting: BTreeSet<u32> = [
+    let quotient_refusing: [u32; 0] = [];
+    let quotient_admitting: [u32; 7] = [
         QUOTIENT,
         QUOTIENT_PROJECT,
         QUOTIENT_SET,
@@ -396,9 +394,7 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
         QUOTIENT_EFFECTIVE,
         QUOTIENT_ELIM,
         QUOTIENT_BETA,
-    ]
-    .into_iter()
-    .collect();
+    ];
     assert!(
         representative_closure
             .iter()
@@ -424,9 +420,7 @@ fn a_quotient_refusing_policy_distinguishes_the_same_proof_evidence() {
     let mut expected_effectivity_closure = vec![QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE];
     expected_effectivity_closure.sort_unstable();
     assert_eq!(effectivity_closure, expected_effectivity_closure);
-    let elim_refusing: BTreeSet<u32> = [QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE]
-        .into_iter()
-        .collect();
+    let elim_refusing: [u32; 3] = [QUOTIENT, QUOTIENT_PROJECT, QUOTIENT_EFFECTIVE];
     assert!(
         effectivity_closure
             .iter()

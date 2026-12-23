@@ -1,7 +1,6 @@
 // Narrow Rayon-compatible indexed parallel iterator traits and combinators driven over `worker_budget::execute_indexed`.
 
 use std::cell::UnsafeCell;
-use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::ops::Range;
 use std::sync::Mutex;
@@ -552,18 +551,6 @@ impl<T: Send, C: FromParallelIterator<T>> FromParallelIterator<Option<T>> for Op
             some.push(item?);
         }
         Some(C::from_par_vec(some))
-    }
-}
-
-impl<T: Send + Ord> FromParallelIterator<T> for BTreeSet<T> {
-    fn from_par_vec(items: Vec<T>) -> Self {
-        items.into_iter().collect()
-    }
-}
-
-impl<K: Send + Ord, V: Send> FromParallelIterator<(K, V)> for BTreeMap<K, V> {
-    fn from_par_vec(items: Vec<(K, V)>) -> Self {
-        items.into_iter().collect()
     }
 }
 

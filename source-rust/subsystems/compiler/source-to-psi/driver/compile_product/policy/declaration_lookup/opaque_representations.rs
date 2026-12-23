@@ -107,7 +107,7 @@ impl<'syntax> CarrierGraph<'syntax> {
             Finish(SymbolId),
         }
 
-        let mut shapes = std::collections::BTreeMap::<usize, Shape>::new();
+        let mut shapes = Vec::<(usize, Shape)>::new();
         let types = &self.syntax.type_references;
         let items = &self.syntax.items;
         let mut disposition = OpaqueRepresentationCopyDisposition::CheckedSemanticCopy;
@@ -144,7 +144,9 @@ impl<'syntax> CarrierGraph<'syntax> {
                     let symbol = self.resolved.type_symbol(self.dense, handle)?;
                     if let Some(scope) = owner
                         && let Some((_, used)) = shapes
-                            .get_mut(&scope.zero_based_index())?
+                            .iter_mut()
+                            .find(|(slot, _)| *slot == scope.zero_based_index())
+                            .map(|(_, shape)| shape)?
                             .parameters
                             .iter_mut()
                             .find(|(parameter, _)| *parameter == symbol)
@@ -156,7 +158,8 @@ impl<'syntax> CarrierGraph<'syntax> {
                 }
                 Work::Apply(owner, symbol, arguments) => {
                     let slot = symbol.zero_based_index();
-                    if let Some(shape) = shapes.get(&slot) {
+                    if let Some((_, shape)) = shapes.iter().find(|(existing, _)| *existing == slot)
+                    {
                         if !shape.complete || arguments.len() != shape.parameters.len() {
                             return None;
                         }
@@ -191,7 +194,7 @@ impl<'syntax> CarrierGraph<'syntax> {
                             .parameter_symbol(parameter.name.source_span())?;
                         shape.parameters.push((formal, false));
                     }
-                    shapes.insert(slot, shape);
+                    shapes.push((slot, shape));
                     pending.push(Work::Apply(owner, symbol, arguments));
                     pending.push(Work::Finish(symbol));
                     for member in items.data_members(data.members) {
@@ -209,7 +212,13 @@ impl<'syntax> CarrierGraph<'syntax> {
                         }
                     }
                 }
-                Work::Finish(symbol) => shapes.get_mut(&symbol.zero_based_index())?.complete = true,
+                Work::Finish(symbol) => {
+                    shapes
+                        .iter_mut()
+                        .find(|(slot, _)| *slot == symbol.zero_based_index())
+                        .map(|(_, shape)| shape)?
+                        .complete = true;
+                }
             }
         }
         Some(disposition)

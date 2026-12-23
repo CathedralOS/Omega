@@ -1,13 +1,13 @@
 // Unit tests for content-term place substitution and aliasing refusal in `substitution`.
 
 use super::{substitute_proposition_structural_places, substitute_result_place};
+use crate::descriptors::descriptor_results::FlatIdMap;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Path, ContentAlgebra, ContentAlgebraKind,
     ContentConservation, ContentDomainId, ContentPlaceSegment as Segment, ContentPlaceVersion,
     ContentProjectionIdentity, ContentStructuralPlace, ContentTerm, PlaceId, Proposition,
     StructuralFieldId, StructuralTypeId,
 };
-use std::collections::BTreeMap;
 use terminal_psi::{
     StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
     StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityTableBuilder, TerminalModule,
@@ -116,7 +116,7 @@ fn projected_content_keeps_its_sibling_field_prefix_revision_and_suffix() {
         assert!(
             substitute_proposition_structural_places(
                 &template,
-                &BTreeMap::from([(place(1), actual)])
+                &FlatIdMap::from_iter([(place(1), actual)])
             )
             .is_err()
         );
@@ -135,7 +135,7 @@ fn separated_content_recovers_canonical_order_and_refuses_aliased_actuals() {
     let input = ContentTerm::separate([current(1, vec![]), current(2, vec![])]).unwrap();
     let output = current(3, vec![]);
     let template = conservation(input, output.clone());
-    let mut inputs = BTreeMap::from([
+    let mut inputs = FlatIdMap::from_iter([
         (place(1), (place(5), vec![Path::FixedIndex(4)])),
         (place(2), (place(5), vec![Path::FixedIndex(3)])),
     ]);

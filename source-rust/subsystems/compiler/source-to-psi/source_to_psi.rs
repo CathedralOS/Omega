@@ -239,7 +239,7 @@ pub struct CheckedDeployment {
 /// refusals belong to their target even when a sibling can be prepared.
 pub struct CheckedDeployments {
     source: CheckedDeployment,
-    admissions: std::collections::BTreeMap<String, Result<(), Vec<Diagnostic>>>,
+    admissions: Arc<[(String, Result<(), Vec<Diagnostic>>)]>,
 }
 
 impl CheckedDeployments {
@@ -248,12 +248,14 @@ impl CheckedDeployments {
     }
 
     pub fn contains(&self, target: &str) -> bool {
-        self.admissions.contains_key(target)
+        self.admissions.iter().any(|(name, _)| name == target)
     }
 
     pub fn for_target(&self, target: &str) -> Result<CheckedDeployment, Vec<Diagnostic>> {
         self.admissions
-            .get(target)
+            .iter()
+            .find(|(name, _)| name == target)
+            .map(|(_, result)| result)
             .ok_or_else(|| unselected_deployment(target))?
             .as_ref()
             .map_err(Clone::clone)?;

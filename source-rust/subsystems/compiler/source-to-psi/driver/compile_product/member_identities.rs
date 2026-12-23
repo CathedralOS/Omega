@@ -341,19 +341,19 @@ fn canonical_opaque_type_identity(
     use syntax_trees::types::TypeReferenceHandle;
     enum Part {
         Type(TypeReferenceHandle),
-        Finish(u32),
+        Finish,
         Text(&'static str),
         Length(String),
     }
     let syntax = &program.ast;
     let types = &syntax.type_references;
-    let mut active = std::collections::BTreeSet::new();
+    let mut active = Vec::new();
     let mut result = String::new();
     let mut pending = vec![Part::Type(reference)];
     while let Some(part) = pending.pop() {
         let reference = match part {
-            Part::Finish(index) => {
-                active.remove(&index);
+            Part::Finish => {
+                active.pop();
                 continue;
             }
             Part::Text(text) => {
@@ -372,10 +372,11 @@ fn canonical_opaque_type_identity(
             .dense_index
             .type_reference_slot(reference)
             .ok_or("opaque carrier lost its type reference")?;
-        if !active.insert(index) {
+        if active.contains(&index) {
             return Err("cyclic opaque carrier type reference".into());
         }
-        pending.push(Part::Finish(index));
+        active.push(index);
+        pending.push(Part::Finish);
         let node = types.type_reference(reference);
         match node {
             TypeReferenceNode::Named(name)
