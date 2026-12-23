@@ -74,21 +74,31 @@ public machine find_structural_linear_loop(
     }
 }
 
-// O(1) dense 1-based probe with linear fallback into `structural_types`.
+// O(1) dense 1-based and nonzero-base offset probes with linear fallback into `structural_types`.
 public machine find_structural_type_index(
     decls: @[StructuralDeclRow],
     target_id: u64
 ) -> u64
     ensures result <= decls.length {
-    match target_id > 0u64 && target_id - 1u64 < decls.length {
-        true -> {
-            let probe: u64 = target_id - 1u64;
-            match decls[probe].id == target_id {
-                true -> probe,
-                false -> find_structural_linear_loop(decls, target_id, 0u64)
+    match decls.length == 0u64 {
+        true -> 0u64,
+        false ->
+            match target_id > 0u64 && target_id - 1u64 < decls.length && decls[target_id - 1u64].id == target_id {
+                true -> target_id - 1u64,
+                false -> {
+                    let first_id: u64 = decls[0u64].id;
+                    match target_id >= first_id {
+                        true -> {
+                            let delta: u64 = target_id - first_id;
+                            match delta < decls.length && decls[delta].id == target_id {
+                                true -> delta,
+                                false -> find_structural_linear_loop(decls, target_id, 0u64)
+                            }
+                        },
+                        false -> find_structural_linear_loop(decls, target_id, 0u64)
+                    }
+                }
             }
-        },
-        false -> find_structural_linear_loop(decls, target_id, 0u64)
     }
 }
 
@@ -340,7 +350,11 @@ machine scan_region_projected_quals(
             let entry: ProjectedQualRow = projected_quals[entry_index];
             match entry.field_id == region_field_id && entry.domain_id != 0u64 {
                 false -> scan_region_projected_quals(projected_quals, region_field_id, entry_index + 1u64, found_count, found_domain),
-                true -> scan_region_projected_quals(projected_quals, region_field_id, entry_index + 1u64, found_count +| 1u64, entry.domain_id)
+                true ->
+                    match found_count >= 1u64 {
+                        true -> UniqueDomainScan { count: 2u64, domain_id: entry.domain_id },
+                        false -> scan_region_projected_quals(projected_quals, region_field_id, entry_index + 1u64, 1u64, entry.domain_id)
+                    }
             }
         }
     }
