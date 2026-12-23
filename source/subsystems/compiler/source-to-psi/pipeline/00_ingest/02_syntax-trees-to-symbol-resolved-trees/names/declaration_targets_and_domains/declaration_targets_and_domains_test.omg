@@ -318,31 +318,41 @@ public machine test_role_argument_lazy_subject_and_proposition_scope_walk()
 }
 
 machine insert_generic_sub_reverse_step(
-    table: @mutable |domain_homes_and_static_namespaces|::GenericSubstitutionTable,
+    rows: @mutable [|domain_homes_and_static_namespaces|::GenericSubstitutionRow],
+    state: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState,
+    slots: @mutable [u64],
     remaining: u64
-)
+) -> |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState
     requires remaining <= 40u64
     terminates by remaining
     crashes? Trap {
     transition remaining == 0u64 {
-        true -> {},
+        true -> state,
         false -> {
             let param_index: u64 = remaining - 1u64;
-            let ok: bool8 = |domain_homes_and_static_namespaces|::generic_substitution_insert(table, param_index, (param_index + 1u64) as u32);
+            let res: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |domain_homes_and_static_namespaces|::generic_substitution_insert_slices(
+                rows,
+                state,
+                slots,
+                param_index,
+                (param_index + 1u64) as u32
+            );
             assert_equal_u32(
-                match ok {
+                match res.ok {
                     true -> 1u32,
                     false -> 0u32
                 },
                 1u32
             );
-            insert_generic_sub_reverse_step(table, param_index)
+            insert_generic_sub_reverse_step(rows, res.state, slots, param_index)
         }
     }
 }
 
 machine verify_generic_sub_step(
-    table: @|domain_homes_and_static_namespaces|::GenericSubstitutionTable,
+    rows: @[|domain_homes_and_static_namespaces|::GenericSubstitutionRow],
+    state: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState,
+    slots: @[u64],
     param_index: u64,
     limit: u64
 )
@@ -357,8 +367,8 @@ machine verify_generic_sub_step(
                 true -> 999u32,
                 false -> (param_index + 1u64) as u32
             };
-            assert_equal_u32(|domain_homes_and_static_namespaces|::generic_substitution_get(table, param_index), expected);
-            verify_generic_sub_step(table, param_index + 1u64, limit)
+            assert_equal_u32(|domain_homes_and_static_namespaces|::generic_substitution_get_slices(rows, state, slots, param_index), expected);
+            verify_generic_sub_step(rows, state, slots, param_index + 1u64, limit)
         }
     }
 }
@@ -367,27 +377,42 @@ machine verify_generic_sub_step(
 public machine test_generic_substitution_open_table_promotion()
     satisfies Stage02DeclarationTargetsAndDomainsTests::run
     crashes? Trap {
-    mutable table: |domain_homes_and_static_namespaces|::GenericSubstitutionTable;
-    |domain_homes_and_static_namespaces|::generic_substitution_init(@mutable table);
-    insert_generic_sub_reverse_step(@mutable table, 32u64);
+    mutable rows: [|domain_homes_and_static_namespaces|::GenericSubstitutionRow; 64];
+    mutable slots: [u64; 128];
+    let init_state: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState {
+        row_count: 0u64,
+        using_open_slots: false
+    };
+    let filled: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = insert_generic_sub_reverse_step(
+        @mutable rows[..],
+        init_state,
+        @mutable slots[..],
+        32u64
+    );
     assert_equal_u32(
-        match table.using_open_slots {
+        match filled.using_open_slots {
             true -> 1u32,
             false -> 0u32
         },
         1u32
     );
-    let updated: bool8 = |domain_homes_and_static_namespaces|::generic_substitution_insert(@mutable table, 5u64, 999u32);
+    let updated: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceInsertResult = |domain_homes_and_static_namespaces|::generic_substitution_insert_slices(
+        @mutable rows[..],
+        filled,
+        @mutable slots[..],
+        5u64,
+        999u32
+    );
     assert_equal_u32(
-        match updated {
+        match updated.ok {
             true -> 1u32,
             false -> 0u32
         },
         1u32
     );
-    verify_generic_sub_step(@table, 0u64, 32u64);
+    verify_generic_sub_step(@rows[..], updated.state, @slots[..], 0u64, 32u64);
     assert_equal_u32(
-        match |domain_homes_and_static_namespaces|::generic_substitution_contains(@table, 777u64) {
+        match |domain_homes_and_static_namespaces|::generic_substitution_contains_slices(@rows[..], updated.state, @slots[..], 777u64) {
             true -> 1u32,
             false -> 0u32
         },
@@ -400,10 +425,14 @@ public machine test_wired_all_declaration_targets_and_domains_entrypoints()
     crashes? Trap {
     assert_equal_u32(|entry|::decl_targets_normalize_terminal_call_target(10u32, true, 5u32, true), 5u32);
 
-    mutable table: |domain_homes_and_static_namespaces|::GenericSubstitutionTable;
-    |entry|::decl_targets_generic_substitution_init(@mutable table);
+    mutable rows: [|domain_homes_and_static_namespaces|::GenericSubstitutionRow; 4];
+    mutable slots: [u64; 8];
+    let empty_state: |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState = |domain_homes_and_static_namespaces|::GenericSubstitutionSliceState {
+        row_count: 0u64,
+        using_open_slots: false
+    };
     assert_equal_u32(
-        match |entry|::decl_targets_generic_substitution_contains(@table, 1u64) {
+        match |entry|::decl_targets_generic_substitution_contains_slices(@rows[..], empty_state, @slots[..], 1u64) {
             true -> 1u32,
             false -> 0u32
         },

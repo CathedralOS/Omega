@@ -46,7 +46,17 @@ public machine names_membership_gates_zero(
     let nodes: [|n_clause|::ZeroFoldExpressionNode; 1] = [|n_clause|::ZeroFoldExpressionNode { node_kind: 0u32, symbol: 0u32, integer_value: 0i64, boolean_value: false, binary_operator: 0u32, left_expression: 0u32, right_expression: 0u32 }];
     let fields: [u32; 1] = [0u32];
     let facts: [u32; 1] = [0u32];
-    |n_clause_ep|::cr_evaluate_data_zero_gate(summary, @nodes[0u64..0u64], @fields[0u64..0u64], @facts[0u64..0u64])
+    mutable work_stack: [|n_clause|::FoldWorkFrame; 1];
+    mutable value_stack: [|n_clause|::ZeroFoldValue; 1];
+    |n_clause_ep|::cr_evaluate_data_zero_gate_with_scratch(
+        summary,
+        @nodes[0u64..0u64],
+        @fields[0u64..0u64],
+        @facts[0u64..0u64],
+        @mutable work_stack[..],
+        @mutable value_stack[..],
+        1u32
+    )
 }
 
 public machine names_validate_content_projection_home(

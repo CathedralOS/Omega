@@ -20,19 +20,6 @@ public machine decl_targets_normalize_terminal_call_target(
     |ctt|::normalize_terminal_call_target(target_symbol, target_is_state, parent_symbol, parent_is_machine)
 }
 
-public machine decl_targets_generic_substitution_init(
-    table: @mutable |dh|::GenericSubstitutionTable
-) {
-    |dh|::generic_substitution_init(table);
-}
-
-public machine decl_targets_generic_substitution_contains(
-    table: @|dh|::GenericSubstitutionTable,
-    parameter_id: u64
-) -> bool8 {
-    |dh|::generic_substitution_contains(table, parameter_id)
-}
-
 public machine decl_targets_generic_substitution_get_slices(
     rows: @[|dh|::GenericSubstitutionRow],
     state: |dh|::GenericSubstitutionSliceState,

@@ -108,6 +108,9 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
     fact_indices[0u64] = 3u32;
     fact_indices[1u64] = 5u32;
 
+    mutable work_stack: [|domain_zero_gates|::FoldWorkFrame; 32];
+    mutable value_stack: [|domain_zero_gates|::ZeroFoldValue; 32];
+
     let admitted_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
         has_membership_fact: false,
         all_memberships_admit_zero: true,
@@ -116,7 +119,18 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
         first_variant_fact_start: 0u32,
         first_variant_fact_count: 0u32
     };
-    assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(admitted_summary, @nodes[..], @fields[..], @fact_indices[..]), false);
+    assert_equal_bool(
+        |domain_zero_gates|::evaluate_data_zero_gate_with_scratch(
+            admitted_summary,
+            @nodes[..],
+            @fields[..],
+            @fact_indices[..],
+            @mutable work_stack[..],
+            @mutable value_stack[..],
+            32u32
+        ),
+        false
+    );
 
     let gated_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
         has_membership_fact: false,
@@ -126,7 +140,18 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
         first_variant_fact_start: 0u32,
         first_variant_fact_count: 0u32
     };
-    assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(gated_summary, @nodes[..], @fields[..], @fact_indices[..]), true);
+    assert_equal_bool(
+        |domain_zero_gates|::evaluate_data_zero_gate_with_scratch(
+            gated_summary,
+            @nodes[..],
+            @fields[..],
+            @fact_indices[..],
+            @mutable work_stack[..],
+            @mutable value_stack[..],
+            32u32
+        ),
+        true
+    );
 
     // Truncated expression or first-variant fact index slices must conservatively gate zero.
     let truncated_expr_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
@@ -137,7 +162,18 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
         first_variant_fact_start: 0u32,
         first_variant_fact_count: 0u32
     };
-    assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(truncated_expr_summary, @nodes[..], @fields[..], @fact_indices[0u64..1u64]), true);
+    assert_equal_bool(
+        |domain_zero_gates|::evaluate_data_zero_gate_with_scratch(
+            truncated_expr_summary,
+            @nodes[..],
+            @fields[..],
+            @fact_indices[0u64..1u64],
+            @mutable work_stack[..],
+            @mutable value_stack[..],
+            32u32
+        ),
+        true
+    );
 
     let truncated_variant_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
         has_membership_fact: false,
@@ -147,7 +183,18 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
         first_variant_fact_start: 0u32,
         first_variant_fact_count: 1u32
     };
-    assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(truncated_variant_summary, @nodes[..], @fields[..], @fact_indices[0u64..0u64]), true);
+    assert_equal_bool(
+        |domain_zero_gates|::evaluate_data_zero_gate_with_scratch(
+            truncated_variant_summary,
+            @nodes[..],
+            @fields[..],
+            @fact_indices[0u64..0u64],
+            @mutable work_stack[..],
+            @mutable value_stack[..],
+            32u32
+        ),
+        true
+    );
 }
 
 // 2. Guarded case payload selection rejects conflicting variants and lexical subjects preserve ambiguity.
@@ -431,22 +478,7 @@ public machine test_guarded_case_selection_and_subject_identity()
         }
     ];
     mutable stack: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     mutable selections: [|contract_and_case_guards|::CaseSelectionRow; 8] = [
         |contract_and_case_guards|::CaseSelectionRow { subject_expr: 0u64, variant_symbol: 0u32 },
@@ -1318,11 +1350,7 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
     assert_equal_bool(folded_ok.is_known, true);
     assert_equal_bool(folded_ok.value == 40i64, true);
 
-    // Negative twin 1: legacy 32-frame wrapper fails closed on 40-deep sum.
-    let folded_capped: |domain_zero_gates|::ZeroFoldValue = |domain_zero_gates|::zero_fold_expression(@nodes[..], @fields[..], 41u32, 256u32);
-    assert_equal_bool(folded_capped.is_known, false);
-
-    // Negative twin 2: empty scratch buffer fails closed.
+    // Negative twin 1: empty scratch buffer fails closed.
     let folded_empty: |domain_zero_gates|::ZeroFoldValue = |cre|::cr_zero_fold_expression_with_scratch(
         @nodes[..],
         @fields[..],
@@ -1356,7 +1384,7 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
         false
     );
 
-    // Negative twin 3: empty scratch buffer on zero-gate fails closed (`true`).
+    // Negative twin 2: empty scratch buffer on zero-gate fails closed (`true`).
     assert_equal_bool(
         |cre|::cr_evaluate_data_zero_gate_with_scratch(
             summary,
@@ -1369,7 +1397,4 @@ public machine test_zero_fold_and_zero_gate_with_scratch_above_32_depth()
         ),
         true
     );
-
-    // Negative twin 4: legacy 32-frame/32-step zero-gate wrapper fails closed (`true`).
-    assert_equal_bool(|cre|::cr_evaluate_data_zero_gate(summary, @nodes[..], @fields[..], @fact_indices[..]), true);
 }

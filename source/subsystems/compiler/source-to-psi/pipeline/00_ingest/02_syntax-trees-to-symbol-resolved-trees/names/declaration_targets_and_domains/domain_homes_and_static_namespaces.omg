@@ -225,28 +225,12 @@ public machine resolve_static_namespace_call(
 // 1:1 mirror of Stage 02 `declarations/declaration_selection/lookup.rs::GenericApplicationSubstitution`:
 // hash-prefiltered inline-16-to-open-addressed generic parameter substitution map.
 public const GENERIC_SUB_INLINE_LIMIT: u64 = 16u64;
-public const GENERIC_SUB_MAX_ROWS: u64 = 64u64;
-public const GENERIC_SUB_SLOT_COUNT: u64 = 128u64;
 const GENERIC_SUB_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data GenericSubstitutionRow [copy] {
     key_hash: u64;
     parameter_id: u64;
     type_reference_id: u32;
-}
-
-public data GenericSubstitutionTable {
-    row_count: u64;
-    using_open_slots: bool8;
-    rows: [GenericSubstitutionRow; 64];
-    slots: [u64; 128];
-}
-
-public machine generic_substitution_init(
-    table: @mutable GenericSubstitutionTable
-) {
-    table.row_count = 0u64;
-    table.using_open_slots = false;
 }
 
 machine generic_substitution_hash(
@@ -552,52 +536,4 @@ public machine generic_substitution_insert_slices(
                 }
             }
     }
-}
-
-public machine generic_substitution_get(
-    table: @GenericSubstitutionTable,
-    parameter_id: u64
-) -> u32 {
-    let row_count: u64 = match table.row_count <= GENERIC_SUB_MAX_ROWS {
-        true -> table.row_count,
-        false -> GENERIC_SUB_MAX_ROWS
-    };
-    let state: GenericSubstitutionSliceState = GenericSubstitutionSliceState {
-        row_count: row_count,
-        using_open_slots: table.using_open_slots
-    };
-    generic_substitution_get_slices(@table.rows[..], state, @table.slots[..], parameter_id)
-}
-
-public machine generic_substitution_contains(
-    table: @GenericSubstitutionTable,
-    parameter_id: u64
-) -> bool8 {
-    generic_substitution_get(table, parameter_id) != TARGET_ABSENT
-}
-
-public machine generic_substitution_insert(
-    table: @mutable GenericSubstitutionTable,
-    parameter_id: u64,
-    type_reference_id: u32
-) -> bool8 {
-    let state: GenericSubstitutionSliceState = GenericSubstitutionSliceState {
-        row_count: table.row_count,
-        using_open_slots: table.using_open_slots
-    };
-    let res: GenericSubstitutionSliceInsertResult = generic_substitution_insert_slices(
-        @mutable table.rows[..],
-        state,
-        @mutable table.slots[..],
-        parameter_id,
-        type_reference_id
-    );
-    match res.ok {
-        true -> {
-            table.row_count = res.state.row_count;
-            table.using_open_slots = res.state.using_open_slots;
-        },
-        false -> {}
-    };
-    res.ok
 }

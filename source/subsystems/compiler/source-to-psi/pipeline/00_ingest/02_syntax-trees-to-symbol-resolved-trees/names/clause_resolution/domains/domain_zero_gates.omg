@@ -197,21 +197,8 @@ machine evaluate_binary_zero_fold(
     }
 }
 
-// Evaluate a declaration `requires` expression assuming every stored field is zero,
-// using a 32-frame stack wrapper over `zero_fold_expression_with_scratch`.
-public machine zero_fold_expression(
-    nodes: @[ZeroFoldExpressionNode],
-    data_field_symbols: @[u32],
-    expression_index: u32,
-    remaining_steps: u32
-) -> ZeroFoldValue {
-    mutable work_stack: [FoldWorkFrame; 32];
-    mutable value_stack: [ZeroFoldValue; 32];
-    zero_fold_expression_with_scratch(nodes, data_field_symbols, expression_index, @mutable work_stack[..], @mutable value_stack[..], remaining_steps)
-}
-
-// Unbounded scratch-backed post-order zero-folding evaluator, lifting the
-// legacy 32-frame work/value stack caps.
+// Unbounded scratch-backed post-order zero-folding evaluator for declaration `requires`
+// expressions assuming every stored field is zero.
 public machine zero_fold_expression_with_scratch(
     nodes: @[ZeroFoldExpressionNode],
     data_field_symbols: @[u32],
@@ -542,19 +529,6 @@ public machine evaluate_data_zero_gate_with_scratch(
             }
         }
     }
-}
-
-// Compute conservative `definition.zero_gated` from declaration requires facts,
-// membership byte-predicate zero admission, and first-variant constant-false facts.
-public machine evaluate_data_zero_gate(
-    summary: DeclarationFactSummary,
-    nodes: @[ZeroFoldExpressionNode],
-    data_field_symbols: @[u32],
-    fact_expression_indices: @[u32]
-) -> bool8 {
-    mutable work_stack: [FoldWorkFrame; 32];
-    mutable value_stack: [ZeroFoldValue; 32];
-    evaluate_data_zero_gate_with_scratch(summary, nodes, data_field_symbols, fact_expression_indices, @mutable work_stack[..], @mutable value_stack[..], 32u32)
 }
 
 // Resolve a guarded case payload projection when every matching case guard on the

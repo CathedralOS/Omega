@@ -1144,52 +1144,60 @@ public machine test_copied_type_names_watermark_gate()
 }
 
 machine insert_env_range_step(
-    env: @mutable |gds|::GenericEnvMap,
+    rows: @mutable [|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @mutable [u64],
     item_index: u64,
     limit: u64
-)
+) -> |gds|::GenericEnvSliceState
     requires limit <= 40u64
     requires item_index <= limit
     terminates by limit - item_index
     crashes? Trap {
     transition item_index == limit {
-        true -> {},
+        true -> state,
         false -> {
-            assert_true(|gds|::generic_env_insert(env, item_index, item_index * 3u64));
-            insert_env_range_step(env, item_index + 1u64, limit)
+            let res: |gds|::GenericEnvSliceInsertResult = |gds|::generic_env_insert_slices(rows, state, slots, item_index, item_index * 3u64);
+            assert_true(res.ok);
+            insert_env_range_step(rows, res.state, slots, item_index + 1u64, limit)
         }
     }
 }
 
 machine remove_even_env_keys_step(
-    env: @mutable |gds|::GenericEnvMap,
+    rows: @mutable [|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @mutable [u64],
     item_index: u64,
     limit: u64
-)
+) -> |gds|::GenericEnvSliceState
     requires limit <= 40u64
     requires item_index <= limit
     terminates by limit - item_index
     crashes? Trap {
     transition item_index == limit {
-        true -> {},
+        true -> state,
         false -> {
-            match (item_index & 1u64) == 0u64 {
+            let next_state: |gds|::GenericEnvSliceState = match (item_index & 1u64) == 0u64 {
                 true -> {
-                    let removed: |gds|::GenericEnvLookup = |gds|::generic_env_remove(env, item_index);
+                    let removed: |gds|::GenericEnvSliceRemoveResult = |gds|::generic_env_remove_slices(rows, state, slots, item_index);
                     assert_true(removed.found);
                     assert_true(removed.value == item_index * 3u64);
-                    let after: |gds|::GenericEnvLookup = |gds|::generic_env_get(env, item_index);
+                    let after: |gds|::GenericEnvLookup = |gds|::generic_env_get_slices(@rows[..], removed.state, @slots[..], item_index);
                     assert_true(!after.found);
+                    removed.state
                 },
-                false -> {}
+                false -> state
             };
-            remove_even_env_keys_step(env, item_index + 1u64, limit)
+            remove_even_env_keys_step(rows, next_state, slots, item_index + 1u64, limit)
         }
     }
 }
 
 machine verify_odd_env_keys_step(
-    env: @|gds|::GenericEnvMap,
+    rows: @[|gds|::GenericEnvEntry],
+    state: |gds|::GenericEnvSliceState,
+    slots: @[u64],
     item_index: u64,
     limit: u64
 )
@@ -1200,7 +1208,7 @@ machine verify_odd_env_keys_step(
     transition item_index == limit {
         true -> {},
         false -> {
-            let found: |gds|::GenericEnvLookup = |gds|::generic_env_get(env, item_index);
+            let found: |gds|::GenericEnvLookup = |gds|::generic_env_get_slices(rows, state, slots, item_index);
             match (item_index & 1u64) == 0u64 {
                 true -> assert_true(!found.found),
                 false -> {
@@ -1211,7 +1219,7 @@ machine verify_odd_env_keys_step(
                     assert_true(found.found && found.value == expected);
                 }
             };
-            verify_odd_env_keys_step(env, item_index + 1u64, limit)
+            verify_odd_env_keys_step(rows, state, slots, item_index + 1u64, limit)
         }
     }
 }
@@ -1219,18 +1227,20 @@ machine verify_odd_env_keys_step(
 public machine test_generic_env_map_open_table_and_removal()
     satisfies GenericDataSubstitutionTests::run
     crashes? Trap {
-    mutable env: |gds|::GenericEnvMap;
-    |gds|::generic_env_init(@mutable env);
-    insert_env_range_step(@mutable env, 0u64, 32u64);
-    assert_true(env.len == 32u64);
-    assert_true(env.using_open_slots);
+    mutable rows: [|gds|::GenericEnvEntry; 64];
+    mutable slots: [u64; 128];
+    let init_state: |gds|::GenericEnvSliceState = |gds|::GenericEnvSliceState { len: 0u64, using_open_slots: false };
+    let filled: |gds|::GenericEnvSliceState = insert_env_range_step(@mutable rows[..], init_state, @mutable slots[..], 0u64, 32u64);
+    assert_true(filled.len == 32u64);
+    assert_true(filled.using_open_slots);
 
     // Overwrite an existing key, remove all 16 even keys via backward-shift + swap_remove,
     // and verify every odd key remains reachable with its exact value.
-    assert_true(|gds|::generic_env_insert(@mutable env, 7u64, 700u64));
-    remove_even_env_keys_step(@mutable env, 0u64, 32u64);
-    assert_true(env.len == 16u64);
-    verify_odd_env_keys_step(@env, 0u64, 32u64);
+    let updated: |gds|::GenericEnvSliceInsertResult = |gds|::generic_env_insert_slices(@mutable rows[..], filled, @mutable slots[..], 7u64, 700u64);
+    assert_true(updated.ok);
+    let pruned: |gds|::GenericEnvSliceState = remove_even_env_keys_step(@mutable rows[..], updated.state, @mutable slots[..], 0u64, 32u64);
+    assert_true(pruned.len == 16u64);
+    verify_odd_env_keys_step(@rows[..], pruned, @slots[..], 0u64, 32u64);
 }
 
 public machine test_const_eval_rejects_signed_overflow_and_alias_truncation()

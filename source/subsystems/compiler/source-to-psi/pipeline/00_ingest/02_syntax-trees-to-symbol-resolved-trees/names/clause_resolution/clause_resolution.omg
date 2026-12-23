@@ -50,15 +50,6 @@ public machine cr_classify_proof_free_call_target(
 }
 
 // 4. domain_zero_gates.omg
-public machine cr_evaluate_data_zero_gate(
-    summary: |dzg|::DeclarationFactSummary,
-    nodes: @[|dzg|::ZeroFoldExpressionNode],
-    data_field_symbols: @[u32],
-    fact_expression_indices: @[u32]
-) -> bool8 {
-    |dzg|::evaluate_data_zero_gate(summary, nodes, data_field_symbols, fact_expression_indices)
-}
-
 public machine cr_fact_expression_is_constant_false(
     nodes: @[|dzg|::ZeroFoldExpressionNode],
     expression_index: u32
