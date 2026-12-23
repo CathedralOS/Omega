@@ -14,15 +14,6 @@ use semantic-records/storage/value_ids.omg;
 public const MATH_ARG_FORMAL: u8 = 0u8;
 public const MATH_ARG_SCALAR: u8 = 1u8;
 
-public const MAX_PROOF_TERM_ENTRIES: u64 = 32u64;
-public const MAX_PROOF_TERM_CHILDREN: u64 = 32u64;
-public const MAX_PROOF_TERM_FIELDS: u64 = 32u64;
-public const MAX_PROOF_TERM_ARGS: u64 = 32u64;
-public const MAX_PROOF_TERM_PROJ_FIELDS: u64 = 32u64;
-public const MAX_PROOF_TERM_BYTES: u64 = 256u64;
-public const MAX_PROOF_WORK_STACK: u64 = 64u64;
-public const MAX_PROOF_WORK_STEPS: u64 = 512u64;
-
 const PROOF_CMP_STEP_TERM: u8 = 0u8;
 const PROOF_CMP_STEP_ORDER: u8 = 1u8;
 
@@ -56,21 +47,6 @@ public data ProofTermEntry [copy] {
     child_len: u16;
 }
 
-public data ProofTermArena {
-    entries: [ProofTermEntry; 32];
-    entry_len: u64;
-    elements: [u16; 32];
-    element_len: u64;
-    fields: [ProofTermFieldEntry; 32];
-    field_len: u64;
-    arguments: [MathArgumentEntry; 32];
-    argument_len: u64;
-    proj_fields: [ByteSliceSpan; 32];
-    proj_field_len: u64;
-    bytes: [u8; 256];
-    byte_len: u64;
-}
-
 public data ProofBuildResult [copy] {
     some: bool8;
     term_index: u16;
@@ -81,16 +57,6 @@ public data ProofWorkStep [copy] {
     order: u8;
     left_index: u16;
     right_index: u16;
-}
-
-public data ProofWorkScratch {
-    steps: [ProofWorkStep; 64];
-    index_stack: [u16; 64];
-    visited_values: [u64; 32];
-    visited_value_len: u64;
-    expr_scratch: |expression_ops|::ExprWorkScratch;
-    walk_scratch: |value_ids|::WalkScratch;
-    overflowed: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -115,17 +81,6 @@ public machine zero_proof_term_entry(
         evidence: zero_span(),
         child_start: 0u16,
         child_len: 0u16
-    }
-}
-
-machine clamp_u64(
-    v: u64,
-    cap: u64
-) -> u64
-    ensures result <= cap {
-    match v <= cap {
-        true -> v,
-        false -> cap
     }
 }
 
@@ -165,13 +120,6 @@ public machine proof_arena_intern_bytes_into(
     }
 }
 
-public machine proof_arena_intern_bytes(
-    arena: @mutable ProofTermArena,
-    input: @[u8]
-) -> ByteSliceSpan {
-    proof_arena_intern_bytes_into(@mutable arena.bytes[..], @mutable arena.byte_len, input)
-}
-
 public machine proof_arena_push_entry_into(
     entries: @mutable [ProofTermEntry],
     entry_len: @mutable u64,
@@ -186,13 +134,6 @@ public machine proof_arena_push_entry_into(
             ProofBuildResult { some: true, term_index: slot as u16 }
         }
     }
-}
-
-public machine proof_arena_push_entry(
-    arena: @mutable ProofTermArena,
-    entry: ProofTermEntry
-) -> ProofBuildResult {
-    proof_arena_push_entry_into(@mutable arena.entries[..], @mutable arena.entry_len, entry)
 }
 
 public machine proof_arena_push_array_into(
@@ -244,21 +185,6 @@ public machine proof_arena_push_array_into(
         machine done() {
         }
     }
-}
-
-public machine proof_arena_push_array(
-    arena: @mutable ProofTermArena,
-    type_id: ByteSliceSpan,
-    elements: @[u16]
-) -> ProofBuildResult {
-    proof_arena_push_array_into(
-        @mutable arena.entries[..],
-        @mutable arena.entry_len,
-        @mutable arena.elements[..],
-        @mutable arena.element_len,
-        type_id,
-        elements
-    )
 }
 
 public machine proof_arena_push_construction_into(
@@ -316,25 +242,6 @@ public machine proof_arena_push_construction_into(
     }
 }
 
-public machine proof_arena_push_construction(
-    arena: @mutable ProofTermArena,
-    type_id: ByteSliceSpan,
-    has_case_id: bool8,
-    case_id: ByteSliceSpan,
-    fields: @[ProofTermFieldEntry]
-) -> ProofBuildResult {
-    proof_arena_push_construction_into(
-        @mutable arena.entries[..],
-        @mutable arena.entry_len,
-        @mutable arena.fields[..],
-        @mutable arena.field_len,
-        type_id,
-        has_case_id,
-        case_id,
-        fields
-    )
-}
-
 public machine proof_arena_push_math_app_into(
     entries: @mutable [ProofTermEntry],
     entry_len: @mutable u64,
@@ -390,25 +297,6 @@ public machine proof_arena_push_math_app_into(
     }
 }
 
-public machine proof_arena_push_math_app(
-    arena: @mutable ProofTermArena,
-    type_id: ByteSliceSpan,
-    evidence: ByteSliceSpan,
-    formal_scope: u8,
-    arguments: @[MathArgumentEntry]
-) -> ProofBuildResult {
-    proof_arena_push_math_app_into(
-        @mutable arena.entries[..],
-        @mutable arena.entry_len,
-        @mutable arena.arguments[..],
-        @mutable arena.argument_len,
-        type_id,
-        evidence,
-        formal_scope,
-        arguments
-    )
-}
-
 public machine proof_arena_push_projection_into(
     entries: @mutable [ProofTermEntry],
     entry_len: @mutable u64,
@@ -461,23 +349,6 @@ public machine proof_arena_push_projection_into(
         machine done() {
         }
     }
-}
-
-public machine proof_arena_push_projection(
-    arena: @mutable ProofTermArena,
-    type_id: ByteSliceSpan,
-    formal_position: u32,
-    field_spans: @[ByteSliceSpan]
-) -> ProofBuildResult {
-    proof_arena_push_projection_into(
-        @mutable arena.entries[..],
-        @mutable arena.entry_len,
-        @mutable arena.proj_fields[..],
-        @mutable arena.proj_field_len,
-        type_id,
-        formal_position,
-        field_spans
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -752,27 +623,6 @@ public machine proof_term_validate_entry_slice(
     }
 }
 
-public machine proof_term_arena_validate_entry(
-    arena: @ProofTermArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    entry_index: u64
-) -> u8
-    requires entry_index < MAX_PROOF_TERM_ENTRIES {
-    let elem_len: u64 = clamp_u64(arena.element_len, MAX_PROOF_TERM_CHILDREN);
-    let field_len: u64 = clamp_u64(arena.field_len, MAX_PROOF_TERM_FIELDS);
-    let arg_len: u64 = clamp_u64(arena.argument_len, MAX_PROOF_TERM_ARGS);
-    let proj_len: u64 = clamp_u64(arena.proj_field_len, MAX_PROOF_TERM_PROJ_FIELDS);
-    proof_term_validate_entry_slice(
-        @arena.entries[..],
-        @arena.elements[0u64..elem_len],
-        @arena.fields[0u64..field_len],
-        @arena.arguments[0u64..arg_len],
-        @arena.proj_fields[0u64..proj_len],
-        scalars,
-        entry_index
-    )
-}
-
 public machine proof_term_validate_slice(
     entries: @[ProofTermEntry],
     elements: @[u16],
@@ -808,31 +658,6 @@ public machine proof_term_validate_slice(
                     false -> status
                 }
             }
-        }
-    }
-}
-
-public machine proof_term_arena_validate(
-    arena: @ProofTermArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    limit: u64
-) -> u8 {
-    match limit > arena.entry_len || limit > MAX_PROOF_TERM_ENTRIES {
-        true -> |proof_terms|::PROOF_ERR_INVALID_KIND,
-        false -> {
-            let elem_len: u64 = clamp_u64(arena.element_len, MAX_PROOF_TERM_CHILDREN);
-            let field_len: u64 = clamp_u64(arena.field_len, MAX_PROOF_TERM_FIELDS);
-            let arg_len: u64 = clamp_u64(arena.argument_len, MAX_PROOF_TERM_ARGS);
-            let proj_len: u64 = clamp_u64(arena.proj_field_len, MAX_PROOF_TERM_PROJ_FIELDS);
-            proof_term_validate_slice(
-                @arena.entries[0u64..limit],
-                @arena.elements[0u64..elem_len],
-                @arena.fields[0u64..field_len],
-                @arena.arguments[0u64..arg_len],
-                @arena.proj_fields[0u64..proj_len],
-                scalars,
-                limit
-            )
         }
     }
 }
@@ -1435,46 +1260,6 @@ public machine proof_term_visit_value_ids_into(
             }
         }
     }
-}
-
-// Visits every ValueId referenced by `root_term` in `arena` (using `scalars`
-// for embedded scalar terms and mathematical-application arguments).
-// Returns the number of ValueIds collected into `scratch.visited_values` and
-// sets `scratch.overflowed = true` if stack, output, or step bounds are exceeded.
-public machine proof_term_arena_visit_value_ids(
-    arena: @ProofTermArena,
-    _props_dummy: @|value_ids|::FullPropArena,
-    _maths_dummy: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    root_term: u16,
-    scratch: @mutable ProofWorkScratch
-) -> u64 {
-    let entry_len: u64 = clamp_u64(arena.entry_len, MAX_PROOF_TERM_ENTRIES);
-    let elem_len: u64 = clamp_u64(arena.element_len, MAX_PROOF_TERM_CHILDREN);
-    let field_len: u64 = clamp_u64(arena.field_len, MAX_PROOF_TERM_FIELDS);
-    let arg_len: u64 = clamp_u64(arena.argument_len, MAX_PROOF_TERM_ARGS);
-    let snode_len: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sproj_len: u64 = clamp_u64(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sarg_len: u64 = clamp_u64(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    proof_term_visit_value_ids_into(
-        @arena.entries[0u64..entry_len],
-        @arena.elements[0u64..elem_len],
-        @arena.fields[0u64..field_len],
-        @arena.arguments[0u64..arg_len],
-        @scalars.nodes[0u64..snode_len],
-        @scalars.projections[0u64..sproj_len],
-        @scalars.arguments[0u64..sarg_len],
-        root_term,
-        MAX_PROOF_WORK_STEPS,
-        @mutable scratch.index_stack[..],
-        @mutable scratch.visited_values[..],
-        @mutable scratch.visited_value_len,
-        @mutable scratch.walk_scratch.pending[..],
-        @mutable scratch.walk_scratch.visited_values[..],
-        @mutable scratch.walk_scratch.visited_scalars[..],
-        @mutable scratch.walk_scratch.visited_maths[..],
-        @mutable scratch.overflowed
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -2353,54 +2138,6 @@ public machine proof_term_cmp_into(
     }
 }
 
-// Mirrors `cmp_proof_term_iterative` in `proof_terms.rs` 1:1.
-// Returns `EXPR_CMP_ERROR` if the worklist overflows, step budget exhausts, or
-// either index is out of bounds.
-public machine proof_term_arena_cmp(
-    left_arena: @ProofTermArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
-    left_root: u16,
-    right_arena: @ProofTermArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
-    right_root: u16,
-    scratch: @mutable ProofWorkScratch
-) -> u8 {
-    let l_elen: u64 = clamp_u64(left_arena.entry_len, MAX_PROOF_TERM_ENTRIES);
-    let l_clen: u64 = clamp_u64(left_arena.element_len, MAX_PROOF_TERM_CHILDREN);
-    let l_flen: u64 = clamp_u64(left_arena.field_len, MAX_PROOF_TERM_FIELDS);
-    let l_alen: u64 = clamp_u64(left_arena.argument_len, MAX_PROOF_TERM_ARGS);
-    let l_plen: u64 = clamp_u64(left_arena.proj_field_len, MAX_PROOF_TERM_PROJ_FIELDS);
-    let l_blen: u64 = clamp_u64(left_arena.byte_len, MAX_PROOF_TERM_BYTES);
-    let r_elen: u64 = clamp_u64(right_arena.entry_len, MAX_PROOF_TERM_ENTRIES);
-    let r_clen: u64 = clamp_u64(right_arena.element_len, MAX_PROOF_TERM_CHILDREN);
-    let r_flen: u64 = clamp_u64(right_arena.field_len, MAX_PROOF_TERM_FIELDS);
-    let r_alen: u64 = clamp_u64(right_arena.argument_len, MAX_PROOF_TERM_ARGS);
-    let r_plen: u64 = clamp_u64(right_arena.proj_field_len, MAX_PROOF_TERM_PROJ_FIELDS);
-    let r_blen: u64 = clamp_u64(right_arena.byte_len, MAX_PROOF_TERM_BYTES);
-    proof_term_cmp_into(
-        @left_arena.entries[0u64..l_elen],
-        @left_arena.elements[0u64..l_clen],
-        @left_arena.fields[0u64..l_flen],
-        @left_arena.arguments[0u64..l_alen],
-        @left_arena.proj_fields[0u64..l_plen],
-        @left_arena.bytes[0u64..l_blen],
-        left_scalars,
-        left_root,
-        @right_arena.entries[0u64..r_elen],
-        @right_arena.elements[0u64..r_clen],
-        @right_arena.fields[0u64..r_flen],
-        @right_arena.arguments[0u64..r_alen],
-        @right_arena.proj_fields[0u64..r_plen],
-        @right_arena.bytes[0u64..r_blen],
-        right_scalars,
-        right_root,
-        MAX_PROOF_WORK_STEPS,
-        @mutable scratch.steps[..],
-        @mutable scratch.expr_scratch,
-        @mutable scratch.overflowed
-    )
-}
-
 public machine proof_term_eq_into(
     left_entries: @[ProofTermEntry],
     left_elements: @[u16],
@@ -2445,18 +2182,6 @@ public machine proof_term_eq_into(
         expr_scratch,
         overflowed
     ) == |expression_ops|::EXPR_CMP_EQ
-}
-
-public machine proof_term_arena_eq(
-    left_arena: @ProofTermArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
-    left_root: u16,
-    right_arena: @ProofTermArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
-    right_root: u16,
-    scratch: @mutable ProofWorkScratch
-) -> bool8 {
-    proof_term_arena_cmp(left_arena, left_scalars, left_root, right_arena, right_scalars, right_root, scratch) == |expression_ops|::EXPR_CMP_EQ
 }
 
 // Mirrors `hash_proof_term_iterative` in `proof_terms.rs` 1:1 over caller-owned slices.
@@ -2887,35 +2612,6 @@ public machine proof_term_hash_into(
     }
 }
 
-// Mirrors `hash_proof_term_iterative` in `proof_terms.rs` 1:1.
-public machine proof_term_arena_hash(
-    arena: @ProofTermArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    root: u16,
-    scratch: @mutable ProofWorkScratch
-) -> u64 {
-    let elen: u64 = clamp_u64(arena.entry_len, MAX_PROOF_TERM_ENTRIES);
-    let clen: u64 = clamp_u64(arena.element_len, MAX_PROOF_TERM_CHILDREN);
-    let flen: u64 = clamp_u64(arena.field_len, MAX_PROOF_TERM_FIELDS);
-    let alen: u64 = clamp_u64(arena.argument_len, MAX_PROOF_TERM_ARGS);
-    let plen: u64 = clamp_u64(arena.proj_field_len, MAX_PROOF_TERM_PROJ_FIELDS);
-    let blen: u64 = clamp_u64(arena.byte_len, MAX_PROOF_TERM_BYTES);
-    proof_term_hash_into(
-        @arena.entries[0u64..elen],
-        @arena.elements[0u64..clen],
-        @arena.fields[0u64..flen],
-        @arena.arguments[0u64..alen],
-        @arena.proj_fields[0u64..plen],
-        @arena.bytes[0u64..blen],
-        scalars,
-        root,
-        MAX_PROOF_WORK_STEPS,
-        @mutable scratch.index_stack[..],
-        @mutable scratch.expr_scratch,
-        @mutable scratch.overflowed
-    )
-}
-
 // Mirrors `clone_nested_proof_term`: deep clones proof-term table slices cleanly, failing closed on undersized destinations.
 public machine proof_term_clone_into(
     src_entries: @[ProofTermEntry],
@@ -3075,37 +2771,5 @@ public machine proof_term_clone_into(
 
         machine done() {
         }
-    }
-}
-
-// Mirrors `clone_nested_proof_term`: deep clones a ProofTermArena cleanly.
-public machine proof_term_arena_clone(
-    source: @ProofTermArena,
-    destination: @mutable ProofTermArena
-) -> u8 {
-    match source.entry_len > MAX_PROOF_TERM_ENTRIES || source.element_len > MAX_PROOF_TERM_CHILDREN || source.field_len > MAX_PROOF_TERM_FIELDS
-            || source.argument_len > MAX_PROOF_TERM_ARGS || source.proj_field_len > MAX_PROOF_TERM_PROJ_FIELDS || source.byte_len > MAX_PROOF_TERM_BYTES {
-        true -> |proof_terms|::PROOF_ERR_INVALID_KIND,
-        false ->
-            proof_term_clone_into(
-                @source.entries[0u64..source.entry_len],
-                @source.elements[0u64..source.element_len],
-                @source.fields[0u64..source.field_len],
-                @source.arguments[0u64..source.argument_len],
-                @source.proj_fields[0u64..source.proj_field_len],
-                @source.bytes[0u64..source.byte_len],
-                @mutable destination.entries[..],
-                @mutable destination.entry_len,
-                @mutable destination.elements[..],
-                @mutable destination.element_len,
-                @mutable destination.fields[..],
-                @mutable destination.field_len,
-                @mutable destination.arguments[..],
-                @mutable destination.argument_len,
-                @mutable destination.proj_fields[..],
-                @mutable destination.proj_field_len,
-                @mutable destination.bytes[..],
-                @mutable destination.byte_len
-            )
     }
 }

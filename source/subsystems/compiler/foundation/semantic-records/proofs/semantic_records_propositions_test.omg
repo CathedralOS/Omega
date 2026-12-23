@@ -15,6 +15,31 @@ use semantic-records/proofs/proof_terms_ops.omg;
 use semantic-records/proofs/propositions.omg as props_mod;
 use foundation.omg as fe;
 
+data TestProofArena {
+    entries: [|proof_terms_ops|::ProofTermEntry; 32];
+    entry_len: u64;
+    elements: [u16; 32];
+    element_len: u64;
+    fields: [|proof_terms_ops|::ProofTermFieldEntry; 32];
+    field_len: u64;
+    arguments: [|proof_terms_ops|::MathArgumentEntry; 32];
+    argument_len: u64;
+    proj_fields: [|proof_terms_ops|::ByteSliceSpan; 32];
+    proj_field_len: u64;
+    bytes: [u8; 256];
+    byte_len: u64;
+}
+
+data TestProofScratch {
+    steps: [|proof_terms_ops|::ProofWorkStep; 64];
+    index_stack: [u16; 64];
+    visited_values: [u64; 32];
+    visited_value_len: u64;
+    expr_scratch: |expression_ops|::ExprWorkScratch;
+    walk_scratch: |value_ids|::WalkScratch;
+    overflowed: bool8;
+}
+
 public data PropositionsTestBufs {
     scalars_a: |scalar_terms|::FullScalarArena;
     scalars_b: |scalar_terms|::FullScalarArena;
@@ -29,9 +54,9 @@ public data PropositionsTestBufs {
     value_set: |value_ids|::ValueIdOccurrenceSet;
     remap_table: |value_ids|::ValueIdRemapTable;
     prop_scratch: |value_operations|::PropWorkScratch;
-    proof_arena_a: |proof_terms_ops|::ProofTermArena;
-    proof_arena_b: |proof_terms_ops|::ProofTermArena;
-    proof_scratch: |proof_terms_ops|::ProofWorkScratch;
+    proof_arena_a: TestProofArena;
+    proof_arena_b: TestProofArena;
+    proof_scratch: TestProofScratch;
     operand_buf: [u16; 16];
 }
 
@@ -90,6 +115,26 @@ machine require_index(
     }
 }
 
+machine require_bound(
+    value: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
+    crashes? Trap {
+    transition value <= limit {
+        true -> value,
+        false -> fail(limit)
+    }
+
+    machine fail(
+        upper: u64
+    ) -> u64
+        ensures result <= upper
+        crashes? Trap {
+        crash Trap;
+    }
+}
+
 machine reset_scalar_arena(
     arena: @mutable |scalar_terms|::FullScalarArena
 ) {
@@ -109,7 +154,7 @@ machine reset_prop_arena(
 }
 
 machine reset_proof_arena(
-    arena: @mutable |proof_terms_ops|::ProofTermArena
+    arena: @mutable TestProofArena
 ) {
     arena.entry_len = 0u64;
     arena.element_len = 0u64;
@@ -1964,6 +2009,162 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
     require_true(|value_operations|::full_prop_validate_node(@bufs.props_a, @bufs.maths_a, @bufs.scalars_a, pw_bad_idx, @mutable bufs.prop_scratch) == |value_operations|::FULL_PROP_ERR_TYPE_MISMATCH);
 }
 
+machine test_proof_cmp(
+    left: @TestProofArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right: @TestProofArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable TestProofScratch
+) -> u8
+    crashes? Trap {
+    let l_elen: u64 = require_bound(left.entry_len, 32u64);
+    let l_clen: u64 = require_bound(left.element_len, 32u64);
+    let l_flen: u64 = require_bound(left.field_len, 32u64);
+    let l_alen: u64 = require_bound(left.argument_len, 32u64);
+    let l_plen: u64 = require_bound(left.proj_field_len, 32u64);
+    let l_blen: u64 = require_bound(left.byte_len, 256u64);
+    let r_elen: u64 = require_bound(right.entry_len, 32u64);
+    let r_clen: u64 = require_bound(right.element_len, 32u64);
+    let r_flen: u64 = require_bound(right.field_len, 32u64);
+    let r_alen: u64 = require_bound(right.argument_len, 32u64);
+    let r_plen: u64 = require_bound(right.proj_field_len, 32u64);
+    let r_blen: u64 = require_bound(right.byte_len, 256u64);
+    |proof_terms_ops|::proof_term_cmp_into(
+        @left.entries[0u64..l_elen],
+        @left.elements[0u64..l_clen],
+        @left.fields[0u64..l_flen],
+        @left.arguments[0u64..l_alen],
+        @left.proj_fields[0u64..l_plen],
+        @left.bytes[0u64..l_blen],
+        left_scalars,
+        left_root,
+        @right.entries[0u64..r_elen],
+        @right.elements[0u64..r_clen],
+        @right.fields[0u64..r_flen],
+        @right.arguments[0u64..r_alen],
+        @right.proj_fields[0u64..r_plen],
+        @right.bytes[0u64..r_blen],
+        right_scalars,
+        right_root,
+        512u64,
+        @mutable scratch.steps[..],
+        @mutable scratch.expr_scratch,
+        @mutable scratch.overflowed
+    )
+}
+
+machine test_proof_eq(
+    left: @TestProofArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right: @TestProofArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable TestProofScratch
+) -> bool8
+    crashes? Trap {
+    let l_elen: u64 = require_bound(left.entry_len, 32u64);
+    let l_clen: u64 = require_bound(left.element_len, 32u64);
+    let l_flen: u64 = require_bound(left.field_len, 32u64);
+    let l_alen: u64 = require_bound(left.argument_len, 32u64);
+    let l_plen: u64 = require_bound(left.proj_field_len, 32u64);
+    let l_blen: u64 = require_bound(left.byte_len, 256u64);
+    let r_elen: u64 = require_bound(right.entry_len, 32u64);
+    let r_clen: u64 = require_bound(right.element_len, 32u64);
+    let r_flen: u64 = require_bound(right.field_len, 32u64);
+    let r_alen: u64 = require_bound(right.argument_len, 32u64);
+    let r_plen: u64 = require_bound(right.proj_field_len, 32u64);
+    let r_blen: u64 = require_bound(right.byte_len, 256u64);
+    |proof_terms_ops|::proof_term_eq_into(
+        @left.entries[0u64..l_elen],
+        @left.elements[0u64..l_clen],
+        @left.fields[0u64..l_flen],
+        @left.arguments[0u64..l_alen],
+        @left.proj_fields[0u64..l_plen],
+        @left.bytes[0u64..l_blen],
+        left_scalars,
+        left_root,
+        @right.entries[0u64..r_elen],
+        @right.elements[0u64..r_clen],
+        @right.fields[0u64..r_flen],
+        @right.arguments[0u64..r_alen],
+        @right.proj_fields[0u64..r_plen],
+        @right.bytes[0u64..r_blen],
+        right_scalars,
+        right_root,
+        512u64,
+        @mutable scratch.steps[..],
+        @mutable scratch.expr_scratch,
+        @mutable scratch.overflowed
+    )
+}
+
+machine test_proof_hash(
+    arena: @TestProofArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    root: u16,
+    scratch: @mutable TestProofScratch
+) -> u64
+    crashes? Trap {
+    let elen: u64 = require_bound(arena.entry_len, 32u64);
+    let clen: u64 = require_bound(arena.element_len, 32u64);
+    let flen: u64 = require_bound(arena.field_len, 32u64);
+    let alen: u64 = require_bound(arena.argument_len, 32u64);
+    let plen: u64 = require_bound(arena.proj_field_len, 32u64);
+    let blen: u64 = require_bound(arena.byte_len, 256u64);
+    |proof_terms_ops|::proof_term_hash_into(
+        @arena.entries[0u64..elen],
+        @arena.elements[0u64..clen],
+        @arena.fields[0u64..flen],
+        @arena.arguments[0u64..alen],
+        @arena.proj_fields[0u64..plen],
+        @arena.bytes[0u64..blen],
+        scalars,
+        root,
+        512u64,
+        @mutable scratch.index_stack[..],
+        @mutable scratch.expr_scratch,
+        @mutable scratch.overflowed
+    )
+}
+
+machine test_proof_visit(
+    arena: @TestProofArena,
+    scalars: @|scalar_terms|::FullScalarArena,
+    root: u16,
+    scratch: @mutable TestProofScratch
+) -> u64
+    crashes? Trap {
+    let elen: u64 = require_bound(arena.entry_len, 32u64);
+    let clen: u64 = require_bound(arena.element_len, 32u64);
+    let flen: u64 = require_bound(arena.field_len, 32u64);
+    let alen: u64 = require_bound(arena.argument_len, 32u64);
+    let snode_len: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sproj_len: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let sarg_len: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    |proof_terms_ops|::proof_term_visit_value_ids_into(
+        @arena.entries[0u64..elen],
+        @arena.elements[0u64..clen],
+        @arena.fields[0u64..flen],
+        @arena.arguments[0u64..alen],
+        @scalars.nodes[0u64..snode_len],
+        @scalars.projections[0u64..sproj_len],
+        @scalars.arguments[0u64..sarg_len],
+        root,
+        512u64,
+        @mutable scratch.index_stack[..],
+        @mutable scratch.visited_values[..],
+        @mutable scratch.visited_value_len,
+        @mutable scratch.walk_scratch.pending[..],
+        @mutable scratch.walk_scratch.visited_values[..],
+        @mutable scratch.walk_scratch.visited_scalars[..],
+        @mutable scratch.walk_scratch.visited_maths[..],
+        @mutable scratch.overflowed
+    )
+}
+
 public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     bufs: @mutable PropositionsTestBufs
 )
@@ -1987,18 +2188,46 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     let field_right_bytes: [u8; 5] = "right";
     let ev_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
 
-    let sp_u8: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @ty_u8_bytes[..]);
-    let sp_pair: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @ty_pair_bytes[..]);
-    let sp_ok: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @case_ok_bytes[..]);
-    let sp_left: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @field_left_bytes[..]);
-    let sp_right: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @field_right_bytes[..]);
-    let sp_ev: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes(@mutable bufs.proof_arena_a, @ev_bytes[..]);
+    let sp_u8: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(
+        @mutable bufs.proof_arena_a.bytes[..],
+        @mutable bufs.proof_arena_a.byte_len,
+        @ty_u8_bytes[..]
+    );
+    let sp_pair: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(
+        @mutable bufs.proof_arena_a.bytes[..],
+        @mutable bufs.proof_arena_a.byte_len,
+        @ty_pair_bytes[..]
+    );
+    let sp_ok: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(
+        @mutable bufs.proof_arena_a.bytes[..],
+        @mutable bufs.proof_arena_a.byte_len,
+        @case_ok_bytes[..]
+    );
+    let sp_left: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(
+        @mutable bufs.proof_arena_a.bytes[..],
+        @mutable bufs.proof_arena_a.byte_len,
+        @field_left_bytes[..]
+    );
+    let sp_right: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(
+        @mutable bufs.proof_arena_a.bytes[..],
+        @mutable bufs.proof_arena_a.byte_len,
+        @field_right_bytes[..]
+    );
+    let sp_ev: |proof_terms_ops|::ByteSliceSpan = |proof_terms_ops|::proof_arena_intern_bytes_into(
+        @mutable bufs.proof_arena_a.bytes[..],
+        @mutable bufs.proof_arena_a.byte_len,
+        @ev_bytes[..]
+    );
 
     // Scalar(v7)
     mutable scalar_entry: |proof_terms_ops|::ProofTermEntry = |proof_terms_ops|::zero_proof_term_entry();
     scalar_entry.kind = |proof_terms|::PROOF_TERM_SCALAR;
     scalar_entry.scalar_node = sv7.node_index;
-    let t_scalar: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_entry(@mutable bufs.proof_arena_a, scalar_entry);
+    let t_scalar: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_entry_into(
+        @mutable bufs.proof_arena_a.entries[..],
+        @mutable bufs.proof_arena_a.entry_len,
+        scalar_entry
+    );
 
     // MathematicalApplication(Formal(0), Scalar("u8", v9))
     let math_args: [|proof_terms_ops|::MathArgumentEntry; 2] = [
@@ -2015,8 +2244,11 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
             scalar_node: sv9.node_index
         }
     ];
-    let t_mapp: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_math_app(
-        @mutable bufs.proof_arena_a,
+    let t_mapp: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_math_app_into(
+        @mutable bufs.proof_arena_a.entries[..],
+        @mutable bufs.proof_arena_a.entry_len,
+        @mutable bufs.proof_arena_a.arguments[..],
+        @mutable bufs.proof_arena_a.argument_len,
         sp_pair,
         sp_ev,
         |proof_terms|::FORMAL_SCOPE_BLOCK,
@@ -2028,8 +2260,11 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
         |proof_terms_ops|::ProofTermFieldEntry { field_id: sp_left, term_index: t_scalar.term_index },
         |proof_terms_ops|::ProofTermFieldEntry { field_id: sp_right, term_index: t_mapp.term_index }
     ];
-    let t_ctor: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_construction(
-        @mutable bufs.proof_arena_a,
+    let t_ctor: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_construction_into(
+        @mutable bufs.proof_arena_a.entries[..],
+        @mutable bufs.proof_arena_a.entry_len,
+        @mutable bufs.proof_arena_a.fields[..],
+        @mutable bufs.proof_arena_a.field_len,
         sp_pair,
         true,
         sp_ok,
@@ -2038,26 +2273,60 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
 
     // Projection(Pair, formal=1, [left, right])
     let pfields: [|proof_terms_ops|::ByteSliceSpan; 2] = [sp_left, sp_right];
-    let t_proj: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_projection(@mutable bufs.proof_arena_a, sp_pair, 1u32, @pfields[..]);
+    let t_proj: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_projection_into(
+        @mutable bufs.proof_arena_a.entries[..],
+        @mutable bufs.proof_arena_a.entry_len,
+        @mutable bufs.proof_arena_a.proj_fields[..],
+        @mutable bufs.proof_arena_a.proj_field_len,
+        sp_pair,
+        1u32,
+        @pfields[..]
+    );
     require_true(t_scalar.some && t_mapp.some && t_ctor.some && t_proj.some);
 
     // 1. Validation passes across entire tree.
-    require_true(|proof_terms_ops|::proof_term_arena_validate(@bufs.proof_arena_a, @bufs.scalars_a, bufs.proof_arena_a.entry_len) == |proof_terms|::PROOF_OK);
+    let a_elen: u64 = require_bound(bufs.proof_arena_a.entry_len, 32u64);
+    let a_clen: u64 = require_bound(bufs.proof_arena_a.element_len, 32u64);
+    let a_flen: u64 = require_bound(bufs.proof_arena_a.field_len, 32u64);
+    let a_alen: u64 = require_bound(bufs.proof_arena_a.argument_len, 32u64);
+    let a_plen: u64 = require_bound(bufs.proof_arena_a.proj_field_len, 32u64);
+    let a_blen: u64 = require_bound(bufs.proof_arena_a.byte_len, 256u64);
+    require_true(|proof_terms_ops|::proof_term_validate_slice(
+        @bufs.proof_arena_a.entries[0u64..a_elen],
+        @bufs.proof_arena_a.elements[0u64..a_clen],
+        @bufs.proof_arena_a.fields[0u64..a_flen],
+        @bufs.proof_arena_a.arguments[0u64..a_alen],
+        @bufs.proof_arena_a.proj_fields[0u64..a_plen],
+        @bufs.scalars_a,
+        a_elen
+    ) == |proof_terms|::PROOF_OK);
 
     // 2. Occurrence-order ValueId visit on Construction yields [7, 9].
-    let visited_count: u64 = |proof_terms_ops|::proof_term_arena_visit_value_ids(
-        @bufs.proof_arena_a,
-        @bufs.props_a,
-        @bufs.maths_a,
-        @bufs.scalars_a,
-        t_ctor.term_index,
-        @mutable bufs.proof_scratch
-    );
+    let visited_count: u64 = test_proof_visit(@bufs.proof_arena_a, @bufs.scalars_a, t_ctor.term_index, @mutable bufs.proof_scratch);
     require_true(visited_count == 2u64 && bufs.proof_scratch.visited_values[0u64] == 7u64 && bufs.proof_scratch.visited_values[1u64] == 9u64);
 
     // 3. Clone, structural equality, canonical Ord, and hash agreement.
-    require_true(|proof_terms_ops|::proof_term_arena_clone(@bufs.proof_arena_a, @mutable bufs.proof_arena_b) == |proof_terms|::PROOF_OK);
-    require_true(|proof_terms_ops|::proof_term_arena_eq(
+    require_true(|proof_terms_ops|::proof_term_clone_into(
+        @bufs.proof_arena_a.entries[0u64..a_elen],
+        @bufs.proof_arena_a.elements[0u64..a_clen],
+        @bufs.proof_arena_a.fields[0u64..a_flen],
+        @bufs.proof_arena_a.arguments[0u64..a_alen],
+        @bufs.proof_arena_a.proj_fields[0u64..a_plen],
+        @bufs.proof_arena_a.bytes[0u64..a_blen],
+        @mutable bufs.proof_arena_b.entries[..],
+        @mutable bufs.proof_arena_b.entry_len,
+        @mutable bufs.proof_arena_b.elements[..],
+        @mutable bufs.proof_arena_b.element_len,
+        @mutable bufs.proof_arena_b.fields[..],
+        @mutable bufs.proof_arena_b.field_len,
+        @mutable bufs.proof_arena_b.arguments[..],
+        @mutable bufs.proof_arena_b.argument_len,
+        @mutable bufs.proof_arena_b.proj_fields[..],
+        @mutable bufs.proof_arena_b.proj_field_len,
+        @mutable bufs.proof_arena_b.bytes[..],
+        @mutable bufs.proof_arena_b.byte_len
+    ) == |proof_terms|::PROOF_OK);
+    require_true(test_proof_eq(
         @bufs.proof_arena_a,
         @bufs.scalars_a,
         t_ctor.term_index,
@@ -2066,11 +2335,11 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
         t_ctor.term_index,
         @mutable bufs.proof_scratch
     ));
-    let h1: u64 = |proof_terms_ops|::proof_term_arena_hash(@bufs.proof_arena_a, @bufs.scalars_a, t_ctor.term_index, @mutable bufs.proof_scratch);
-    let h2: u64 = |proof_terms_ops|::proof_term_arena_hash(@bufs.proof_arena_b, @bufs.scalars_a, t_ctor.term_index, @mutable bufs.proof_scratch);
+    let h1: u64 = test_proof_hash(@bufs.proof_arena_a, @bufs.scalars_a, t_ctor.term_index, @mutable bufs.proof_scratch);
+    let h2: u64 = test_proof_hash(@bufs.proof_arena_b, @bufs.scalars_a, t_ctor.term_index, @mutable bufs.proof_scratch);
     require_true(h1 == h2);
     // Construction (rank 3) < Scalar (rank 6) < Projection (rank 7).
-    require_true(|proof_terms_ops|::proof_term_arena_cmp(
+    require_true(test_proof_cmp(
         @bufs.proof_arena_a,
         @bufs.scalars_a,
         t_ctor.term_index,
@@ -2079,7 +2348,7 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
         t_scalar.term_index,
         @mutable bufs.proof_scratch
     ) == |expression_ops|::EXPR_CMP_LT);
-    require_true(|proof_terms_ops|::proof_term_arena_cmp(
+    require_true(test_proof_cmp(
         @bufs.proof_arena_a,
         @bufs.scalars_a,
         t_scalar.term_index,
@@ -2091,16 +2360,31 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
 
     // 4. Negative twin: Construction with empty field_id fails validation.
     let bad_cfields: [|proof_terms_ops|::ProofTermFieldEntry; 1] = [|proof_terms_ops|::ProofTermFieldEntry { field_id: |proof_terms_ops|::zero_span(), term_index: t_scalar.term_index }];
-    let t_bad_ctor: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_construction(
-        @mutable bufs.proof_arena_a,
+    let t_bad_ctor: |proof_terms_ops|::ProofBuildResult = |proof_terms_ops|::proof_arena_push_construction_into(
+        @mutable bufs.proof_arena_a.entries[..],
+        @mutable bufs.proof_arena_a.entry_len,
+        @mutable bufs.proof_arena_a.fields[..],
+        @mutable bufs.proof_arena_a.field_len,
         sp_pair,
         false,
         |proof_terms_ops|::zero_span(),
         @bad_cfields[..]
     );
     require_true(t_bad_ctor.some);
-    let bad_ctor_idx: u64 = require_index(t_bad_ctor.term_index as u64, |proof_terms_ops|::MAX_PROOF_TERM_ENTRIES);
-    require_true(|proof_terms_ops|::proof_term_arena_validate_entry(@bufs.proof_arena_a, @bufs.scalars_a, bad_ctor_idx) == |proof_terms|::PROOF_ERR_EMPTY_FIELD_IDENTITY);
+    let bad_ctor_idx: u64 = require_index(t_bad_ctor.term_index as u64, 32u64);
+    let a_clen2: u64 = require_bound(bufs.proof_arena_a.element_len, 32u64);
+    let a_flen2: u64 = require_bound(bufs.proof_arena_a.field_len, 32u64);
+    let a_alen2: u64 = require_bound(bufs.proof_arena_a.argument_len, 32u64);
+    let a_plen2: u64 = require_bound(bufs.proof_arena_a.proj_field_len, 32u64);
+    require_true(|proof_terms_ops|::proof_term_validate_entry_slice(
+        @bufs.proof_arena_a.entries[..],
+        @bufs.proof_arena_a.elements[0u64..a_clen2],
+        @bufs.proof_arena_a.fields[0u64..a_flen2],
+        @bufs.proof_arena_a.arguments[0u64..a_alen2],
+        @bufs.proof_arena_a.proj_fields[0u64..a_plen2],
+        @bufs.scalars_a,
+        bad_ctor_idx
+    ) == |proof_terms|::PROOF_ERR_EMPTY_FIELD_IDENTITY);
 
     // 5. Fail-closed twins for term/math/proposition/proof comparisons and walks:
     //    Equal out-of-bounds indices must return EXPR_CMP_ERROR (eq == false), never EXPR_CMP_EQ.
@@ -2148,24 +2432,8 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
         99u16,
         @mutable bufs.prop_scratch
     ));
-    require_true(|proof_terms_ops|::proof_term_arena_cmp(
-        @bufs.proof_arena_a,
-        @bufs.scalars_a,
-        99u16,
-        @bufs.proof_arena_a,
-        @bufs.scalars_a,
-        99u16,
-        @mutable bufs.proof_scratch
-    ) == |expression_ops|::EXPR_CMP_ERROR);
-    require_true(!|proof_terms_ops|::proof_term_arena_eq(
-        @bufs.proof_arena_a,
-        @bufs.scalars_a,
-        99u16,
-        @bufs.proof_arena_a,
-        @bufs.scalars_a,
-        99u16,
-        @mutable bufs.proof_scratch
-    ));
+    require_true(test_proof_cmp(@bufs.proof_arena_a, @bufs.scalars_a, 99u16, @bufs.proof_arena_a, @bufs.scalars_a, 99u16, @mutable bufs.proof_scratch) == |expression_ops|::EXPR_CMP_ERROR);
+    require_true(!test_proof_eq(@bufs.proof_arena_a, @bufs.scalars_a, 99u16, @bufs.proof_arena_a, @bufs.scalars_a, 99u16, @mutable bufs.proof_scratch));
 
     // Step-budget / stack exhaustion on a cyclic scalar node fails closed with EXPR_CMP_ERROR (eq == false).
     reset_scalar_arena(@mutable bufs.scalars_b);
@@ -2188,14 +2456,7 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     require_true(cyc_walk.status == |value_ids|::WALK_STATUS_EXHAUSTED && !cyc_walk.complete);
 
     // ProofTerm ValueId visit flags `scratch.overflowed = true` on out-of-bounds root.
-    _ = |proof_terms_ops|::proof_term_arena_visit_value_ids(
-        @bufs.proof_arena_a,
-        @bufs.props_a,
-        @bufs.maths_a,
-        @bufs.scalars_a,
-        99u16,
-        @mutable bufs.proof_scratch
-    );
+    _ = test_proof_visit(@bufs.proof_arena_a, @bufs.scalars_a, 99u16, @mutable bufs.proof_scratch);
     require_true(bufs.proof_scratch.overflowed);
 
     // Oversized ValueIdOccurrenceSet and ValueIdRemapTable fail closed instead of clamping.
