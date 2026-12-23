@@ -38,10 +38,21 @@ public data SemanticRecordsTestBufs {
     fm_pending: [u32; 32];
     fm_slots: [u32; 16];
     dde: |dde|::DomainDigestEncoder;
-    scalars: |pr|::ScalarArena;
-    props: |pr|::PropArena;
-    prop_ctx: |pr|::PropContext;
-    eval_table: |pr|::ScalarEvalTable;
+    scalar_nodes: [|pr|::ScalarNode; 16];
+    scalar_len: u64;
+    prop_nodes: [|pr|::PropNode; 20];
+    prop_len: u64;
+    prop_children: [u16; 20];
+    prop_child_len: u64;
+    prop_ctx_values: [|pr|::CtxValueEntry; 8];
+    prop_ctx_value_len: u64;
+    prop_ctx_places: [|pr|::CtxPlaceEntry; 8];
+    prop_ctx_place_len: u64;
+    eval_ints: [|pr|::OptTypedInt; 16];
+    eval_bools: [|pr|::OptBool; 16];
+    comm_frames: [|pr|::CommFrame; 16];
+    comm_left_stack: [u16; 32];
+    comm_right_stack: [u16; 32];
 }
 
 public trait SemanticRecordsTests {
@@ -1744,6 +1755,26 @@ machine mk_prop_list(
     p
 }
 
+machine check_prop_comm(
+    bufs: @mutable SemanticRecordsTestBufs,
+    nlen: u64,
+    clen: u64,
+    a: u64,
+    b: u64
+) -> bool8
+    requires nlen <= 20u64 && clen <= 20u64 {
+    |pr|::prop_same_commutative_into(
+        @bufs.prop_nodes[0u64..nlen],
+        @bufs.prop_children[0u64..clen],
+        a,
+        b,
+        @mutable bufs.comm_frames[..],
+        @mutable bufs.comm_left_stack[..],
+        @mutable bufs.comm_right_stack[..],
+        4096u64
+    )
+}
+
 machine check_scalar_arena_eval_and_validation(
     bufs: @mutable SemanticRecordsTestBufs
 )
@@ -1757,19 +1788,19 @@ machine check_scalar_arena_eval_and_validation(
     // 0: u8(250), 1: u8(10), 2: wrap_add(0, 1) -> u8(4), 3: exact_add(0, 1) -> none,
     // 4: widen u8->u16 of node 2 -> u16(4), 5: bool(true), 6: bool_not(5) -> false,
     // 7: int_lt(2, 1) -> true (4 < 10), 8: opaque callable, 9: Value(v=7, u8)
-    bufs.scalars.nodes[0u64] = mk_scalar_int(u8_t, |it|::int_val_u(250u64));
-    bufs.scalars.nodes[1u64] = mk_scalar_int(u8_t, |it|::int_val_u(10u64));
-    bufs.scalars.nodes[2u64] = mk_scalar_bin(|pr|::ST_INT_WRAP_ADD, u8_t, 0u16, 1u16);
-    bufs.scalars.nodes[3u64] = mk_scalar_bin(|pr|::ST_INT_EXACT_ADD, u8_t, 0u16, 1u16);
-    bufs.scalars.nodes[4u64] = mk_scalar_widen(u8_t, u16_t, 2u16);
+    bufs.scalar_nodes[0u64] = mk_scalar_int(u8_t, |it|::int_val_u(250u64));
+    bufs.scalar_nodes[1u64] = mk_scalar_int(u8_t, |it|::int_val_u(10u64));
+    bufs.scalar_nodes[2u64] = mk_scalar_bin(|pr|::ST_INT_WRAP_ADD, u8_t, 0u16, 1u16);
+    bufs.scalar_nodes[3u64] = mk_scalar_bin(|pr|::ST_INT_EXACT_ADD, u8_t, 0u16, 1u16);
+    bufs.scalar_nodes[4u64] = mk_scalar_widen(u8_t, u16_t, 2u16);
     mutable n5: |pr|::ScalarNode = zero_scalar_node();
     n5.bool_val = true;
-    bufs.scalars.nodes[5u64] = n5;
+    bufs.scalar_nodes[5u64] = n5;
     mutable n6: |pr|::ScalarNode = zero_scalar_node();
     n6.kind = |pr|::ST_BOOL_NOT;
     n6.left = 5u16;
-    bufs.scalars.nodes[6u64] = n6;
-    bufs.scalars.nodes[7u64] = mk_scalar_bin(|pr|::ST_INT_LT, u8_t, 2u16, 1u16);
+    bufs.scalar_nodes[6u64] = n6;
+    bufs.scalar_nodes[7u64] = mk_scalar_bin(|pr|::ST_INT_LT, u8_t, 2u16, 1u16);
     mutable n8: |pr|::ScalarNode = zero_scalar_node();
     n8.kind = |pr|::ST_CALLABLE;
     n8.scalar_type = |sc|::ScalarTypeDesc {
@@ -1780,17 +1811,17 @@ machine check_scalar_arena_eval_and_validation(
         float_format: 0u8,
         callable_contract_id: 99u64
     };
-    bufs.scalars.nodes[8u64] = n8;
+    bufs.scalar_nodes[8u64] = n8;
     mutable n9: |pr|::ScalarNode = zero_scalar_node();
     n9.kind = |pr|::ST_VALUE;
     n9.scalar_type = |pr|::scalar_type_from_int(u8_t);
     n9.value_id = 7u64;
-    bufs.scalars.nodes[9u64] = n9;
-    bufs.scalars.len = 10u64;
+    bufs.scalar_nodes[9u64] = n9;
+    bufs.scalar_len = 10u64;
 
-    require_true(|pr|::scalar_arena_validate_prefix(@bufs.scalars, 8u64) == |pr|::PROP_OK);
-    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 8u64) == |pr|::PROP_ERR_OPAQUE_CALLABLE);
-    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 9u64) == |pr|::PROP_OK);
+    require_true(|pr|::scalar_arena_validate_slice(@bufs.scalar_nodes[0u64..10u64], 8u64) == |pr|::PROP_OK);
+    require_true(|pr|::scalar_node_validate_slice(@bufs.scalar_nodes[..], 8u64) == |pr|::PROP_ERR_OPAQUE_CALLABLE);
+    require_true(|pr|::scalar_node_validate_slice(@bufs.scalar_nodes[..], 9u64) == |pr|::PROP_OK);
 
     // Negative twins: invalid scalar kind and invalid float format fail closed.
     mutable n10: |pr|::ScalarNode = zero_scalar_node();
@@ -1803,33 +1834,33 @@ machine check_scalar_arena_eval_and_validation(
         float_format: 0u8,
         callable_contract_id: 0u64
     };
-    bufs.scalars.nodes[10u64] = n10;
-    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 10u64) == |pr|::PROP_ERR_TYPE_MISMATCH);
+    bufs.scalar_nodes[10u64] = n10;
+    require_true(|pr|::scalar_node_validate_slice(@bufs.scalar_nodes[..], 10u64) == |pr|::PROP_ERR_TYPE_MISMATCH);
 
     mutable n11: |pr|::ScalarNode = zero_scalar_node();
     n11.kind = |pr|::ST_FLOAT_LITERAL;
     n11.scalar_type = |pr|::scalar_type_float(99u8);
-    bufs.scalars.nodes[11u64] = n11;
-    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 11u64) == |pr|::PROP_ERR_TYPE_MISMATCH);
+    bufs.scalar_nodes[11u64] = n11;
+    require_true(|pr|::scalar_node_validate_slice(@bufs.scalar_nodes[..], 11u64) == |pr|::PROP_ERR_TYPE_MISMATCH);
 
     mutable n12: |pr|::ScalarNode = zero_scalar_node();
     n12.kind = |pr|::ST_FLOAT_BITS;
     n12.left = 11u16;
     n12.scalar_type = |pr|::scalar_type_float(99u8);
-    bufs.scalars.nodes[12u64] = n12;
-    require_true(|pr|::scalar_node_type(@bufs.scalars.nodes[12u64]).kind == 0u8);
-    require_true(|pr|::scalar_node_validate_at(@bufs.scalars, 12u64) == |pr|::PROP_ERR_TYPE_MISMATCH);
+    bufs.scalar_nodes[12u64] = n12;
+    require_true(|pr|::scalar_node_type(@bufs.scalar_nodes[12u64]).kind == 0u8);
+    require_true(|pr|::scalar_node_validate_slice(@bufs.scalar_nodes[..], 12u64) == |pr|::PROP_ERR_TYPE_MISMATCH);
     require_true(!|pr|::scalar_type_eq(|pr|::scalar_type_float(99u8), |pr|::scalar_type_float(99u8)));
 
-    |pr|::scalar_arena_eval_all(@bufs.scalars, @mutable bufs.eval_table);
-    let ev_wrap: |pr|::OptTypedInt = bufs.eval_table.ints[2u64];
+    require_true(|pr|::scalar_arena_eval_all_into(@bufs.scalar_nodes[0u64..10u64], @mutable bufs.eval_ints[..], @mutable bufs.eval_bools[..]));
+    let ev_wrap: |pr|::OptTypedInt = bufs.eval_ints[2u64];
     require_true(ev_wrap.some && ev_wrap.value.unsigned_val == 4u64);
-    require_true(!bufs.eval_table.ints[3u64].some);
-    let ev_widen: |pr|::OptTypedInt = bufs.eval_table.ints[4u64];
+    require_true(!bufs.eval_ints[3u64].some);
+    let ev_widen: |pr|::OptTypedInt = bufs.eval_ints[4u64];
     require_true(ev_widen.some && ev_widen.int_type.width.bits == 16u16 && ev_widen.value.unsigned_val == 4u64);
-    let ev_not: |pr|::OptBool = bufs.eval_table.bools[6u64];
+    let ev_not: |pr|::OptBool = bufs.eval_bools[6u64];
     require_true(ev_not.some && !ev_not.value);
-    let ev_lt: |pr|::OptBool = bufs.eval_table.bools[7u64];
+    let ev_lt: |pr|::OptBool = bufs.eval_bools[7u64];
     require_true(ev_lt.some && ev_lt.value);
 }
 
@@ -1844,26 +1875,26 @@ machine check_prop_arena_and_context(
     // Build propositions over the scalar arena populated by check_scalar_arena_eval_and_validation:
     // 0: Equal(0, 1), 1: Equal(1, 0), 2: LessThan(5, 6) [invalid: bool], 3: Conjunction([0]) [invalid arity],
     // 4: Conjunction([0, 1]), 5: Conjunction([1, 0]), 6: PortWritten(u16=4, u8=2) [valid].
-    bufs.props.nodes[0u64] = mk_prop_bin(|pr|::PROP_EQUAL, 0u16, 1u16);
-    bufs.props.nodes[1u64] = mk_prop_bin(|pr|::PROP_EQUAL, 1u16, 0u16);
-    bufs.props.nodes[2u64] = mk_prop_bin(|pr|::PROP_LESS_THAN, 5u16, 6u16);
-    bufs.props.nodes[3u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 0u16, 1u16);
-    bufs.props.nodes[4u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 0u16, 2u16);
-    bufs.props.nodes[5u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 2u16, 2u16);
-    bufs.props.nodes[6u64] = mk_prop_bin(|pr|::PROP_PORT_WRITTEN, 4u16, 2u16);
-    bufs.props.nodes[7u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 4u16, 3u16);
-    bufs.props.nodes[8u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 7u16, 2u16);
-    bufs.props.len = 9u64;
-    bufs.props.children[0u64] = 0u16;
-    bufs.props.children[1u64] = 1u16;
-    bufs.props.children[2u64] = 1u16;
-    bufs.props.children[3u64] = 0u16;
-    bufs.props.children[4u64] = 0u16;
-    bufs.props.children[5u64] = 0u16;
-    bufs.props.children[6u64] = 1u16;
-    bufs.props.children[7u64] = 0u16;
-    bufs.props.children[8u64] = 2u16;
-    bufs.props.child_len = 9u64;
+    bufs.prop_nodes[0u64] = mk_prop_bin(|pr|::PROP_EQUAL, 0u16, 1u16);
+    bufs.prop_nodes[1u64] = mk_prop_bin(|pr|::PROP_EQUAL, 1u16, 0u16);
+    bufs.prop_nodes[2u64] = mk_prop_bin(|pr|::PROP_LESS_THAN, 5u16, 6u16);
+    bufs.prop_nodes[3u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 0u16, 1u16);
+    bufs.prop_nodes[4u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 0u16, 2u16);
+    bufs.prop_nodes[5u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 2u16, 2u16);
+    bufs.prop_nodes[6u64] = mk_prop_bin(|pr|::PROP_PORT_WRITTEN, 4u16, 2u16);
+    bufs.prop_nodes[7u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 4u16, 3u16);
+    bufs.prop_nodes[8u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 7u16, 2u16);
+    bufs.prop_len = 9u64;
+    bufs.prop_children[0u64] = 0u16;
+    bufs.prop_children[1u64] = 1u16;
+    bufs.prop_children[2u64] = 1u16;
+    bufs.prop_children[3u64] = 0u16;
+    bufs.prop_children[4u64] = 0u16;
+    bufs.prop_children[5u64] = 0u16;
+    bufs.prop_children[6u64] = 1u16;
+    bufs.prop_children[7u64] = 0u16;
+    bufs.prop_children[8u64] = 2u16;
+    bufs.prop_child_len = 9u64;
 
     require_true(|pr|::prop_is_atomic(|pr|::PROP_EQUAL));
     require_true(!|pr|::prop_is_atomic(|pr|::PROP_CONJUNCTION));
@@ -1873,31 +1904,31 @@ machine check_prop_arena_and_context(
     require_true(|pr|::prop_kind_rank(|pr|::PROP_CONJUNCTION) == 12u8);
     require_true(|pr|::prop_kind_rank(|pr|::PROP_MSR_WRITTEN) == 25u8);
     require_true(|pr|::prop_kind_rank(99u8) == 255u8);
-    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 0u64) == |pr|::PROP_OK);
-    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 2u64) == |pr|::PROP_ERR_ORDERED_REQUIRES_INT);
-    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 3u64) == |pr|::PROP_ERR_ARITY);
-    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 4u64) == |pr|::PROP_OK);
-    require_true(|pr|::prop_node_validate_at(@bufs.props, @bufs.scalars, 6u64) == |pr|::PROP_OK);
-    require_true(|pr|::prop_same_commutative(@bufs.props, 0u64, 0u64));
-    require_true(|pr|::prop_same_commutative(@bufs.props, 0u64, 1u64));
-    require_true(|pr|::prop_same_commutative(@bufs.props, 4u64, 5u64));
-    require_true(|pr|::prop_same_commutative(@bufs.props, 4u64, 7u64));
-    require_true(|pr|::prop_same_commutative(@bufs.props, 7u64, 4u64));
-    require_true(!|pr|::prop_same_commutative(@bufs.props, 4u64, 8u64));
-    require_true(!|pr|::prop_same_commutative(@bufs.props, 8u64, 4u64));
+    require_true(|pr|::prop_node_validate_slice(@bufs.prop_nodes[0u64..9u64], @bufs.prop_children[0u64..9u64], @bufs.scalar_nodes[0u64..10u64], 0u64) == |pr|::PROP_OK);
+    require_true(|pr|::prop_node_validate_slice(@bufs.prop_nodes[0u64..9u64], @bufs.prop_children[0u64..9u64], @bufs.scalar_nodes[0u64..10u64], 2u64) == |pr|::PROP_ERR_ORDERED_REQUIRES_INT);
+    require_true(|pr|::prop_node_validate_slice(@bufs.prop_nodes[0u64..9u64], @bufs.prop_children[0u64..9u64], @bufs.scalar_nodes[0u64..10u64], 3u64) == |pr|::PROP_ERR_ARITY);
+    require_true(|pr|::prop_node_validate_slice(@bufs.prop_nodes[0u64..9u64], @bufs.prop_children[0u64..9u64], @bufs.scalar_nodes[0u64..10u64], 4u64) == |pr|::PROP_OK);
+    require_true(|pr|::prop_node_validate_slice(@bufs.prop_nodes[0u64..9u64], @bufs.prop_children[0u64..9u64], @bufs.scalar_nodes[0u64..10u64], 6u64) == |pr|::PROP_OK);
+    require_true(check_prop_comm(bufs, 9u64, 9u64, 0u64, 0u64));
+    require_true(check_prop_comm(bufs, 9u64, 9u64, 0u64, 1u64));
+    require_true(check_prop_comm(bufs, 9u64, 9u64, 4u64, 5u64));
+    require_true(check_prop_comm(bufs, 9u64, 9u64, 4u64, 7u64));
+    require_true(check_prop_comm(bufs, 9u64, 9u64, 7u64, 4u64));
+    require_true(!check_prop_comm(bufs, 9u64, 9u64, 4u64, 8u64));
+    require_true(!check_prop_comm(bufs, 9u64, 9u64, 8u64, 4u64));
 
     // Nested conjunctions compare children recursively; Universal compares binder_place; unknown kind fails closed.
     // 9: Conjunction([4, 6]), 10: Conjunction([5, 6]) (equivalent to 9), 11: Conjunction([8, 6]) (distinct from 9).
-    bufs.props.children[9u64] = 4u16;
-    bufs.props.children[10u64] = 6u16;
-    bufs.props.children[11u64] = 5u16;
-    bufs.props.children[12u64] = 6u16;
-    bufs.props.children[13u64] = 8u16;
-    bufs.props.children[14u64] = 6u16;
-    bufs.props.child_len = 15u64;
-    bufs.props.nodes[9u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 9u16, 2u16);
-    bufs.props.nodes[10u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 11u16, 2u16);
-    bufs.props.nodes[11u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 13u16, 2u16);
+    bufs.prop_children[9u64] = 4u16;
+    bufs.prop_children[10u64] = 6u16;
+    bufs.prop_children[11u64] = 5u16;
+    bufs.prop_children[12u64] = 6u16;
+    bufs.prop_children[13u64] = 8u16;
+    bufs.prop_children[14u64] = 6u16;
+    bufs.prop_child_len = 15u64;
+    bufs.prop_nodes[9u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 9u16, 2u16);
+    bufs.prop_nodes[10u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 11u16, 2u16);
+    bufs.prop_nodes[11u64] = mk_prop_list(|pr|::PROP_CONJUNCTION, 13u16, 2u16);
     mutable univ_a: |pr|::PropNode = zero_prop_node();
     univ_a.kind = |pr|::PROP_UNIVERSAL;
     univ_a.binder_place = 11u64;
@@ -1906,25 +1937,38 @@ machine check_prop_arena_and_context(
     univ_b.binder_place = 12u64;
     mutable unknown_node: |pr|::PropNode = zero_prop_node();
     unknown_node.kind = 15u8;
-    bufs.props.nodes[12u64] = univ_a;
-    bufs.props.nodes[13u64] = univ_a;
-    bufs.props.nodes[14u64] = univ_b;
-    bufs.props.nodes[15u64] = unknown_node;
-    bufs.props.len = 16u64;
-    require_true(|pr|::prop_same_commutative(@bufs.props, 9u64, 10u64));
-    require_true(!|pr|::prop_same_commutative(@bufs.props, 9u64, 11u64));
-    require_true(|pr|::prop_same_commutative(@bufs.props, 12u64, 13u64));
-    require_true(!|pr|::prop_same_commutative(@bufs.props, 12u64, 14u64));
-    require_true(!|pr|::prop_same_commutative(@bufs.props, 15u64, 15u64));
+    bufs.prop_nodes[12u64] = univ_a;
+    bufs.prop_nodes[13u64] = univ_a;
+    bufs.prop_nodes[14u64] = univ_b;
+    bufs.prop_nodes[15u64] = unknown_node;
+    bufs.prop_len = 16u64;
+    require_true(check_prop_comm(bufs, 16u64, 15u64, 9u64, 10u64));
+    require_true(!check_prop_comm(bufs, 16u64, 15u64, 9u64, 11u64));
+    require_true(check_prop_comm(bufs, 16u64, 15u64, 12u64, 13u64));
+    require_true(!check_prop_comm(bufs, 16u64, 15u64, 12u64, 14u64));
+    require_true(!check_prop_comm(bufs, 16u64, 15u64, 15u64, 15u64));
 
     // Context insertion, duplicate-consistent acceptance, conflict refusal, and value check.
-    bufs.prop_ctx.value_len = 0u64;
-    bufs.prop_ctx.place_len = 0u64;
-    require_true(|pr|::prop_context_check_scalar_node(@bufs.prop_ctx, @bufs.scalars, 9u64) == |pr|::PROP_ERR_UNKNOWN_VALUE);
-    require_true(|pr|::prop_context_insert_value(@mutable bufs.prop_ctx, 7u64, u8_desc) == |pr|::PROP_OK);
-    require_true(|pr|::prop_context_insert_value(@mutable bufs.prop_ctx, 7u64, u8_desc) == |pr|::PROP_OK);
-    require_true(|pr|::prop_context_insert_value(@mutable bufs.prop_ctx, 7u64, |pr|::scalar_type_bool()) == |pr|::PROP_ERR_CONFLICTING_VALUE);
-    require_true(|pr|::prop_context_check_scalar_node(@bufs.prop_ctx, @bufs.scalars, 9u64) == |pr|::PROP_OK);
+    bufs.prop_ctx_value_len = 0u64;
+    bufs.prop_ctx_place_len = 0u64;
+    require_true(|pr|::prop_context_check_scalar_slice(
+        @bufs.prop_ctx_values[0u64..0u64],
+        @bufs.prop_ctx_places[0u64..0u64],
+        @bufs.scalar_nodes[0u64..10u64],
+        9u64
+    ) == |pr|::PROP_ERR_UNKNOWN_VALUE);
+    mutable ctx_vlen: u64 = 0u64;
+    require_true(|pr|::prop_context_insert_value_into(@mutable bufs.prop_ctx_values[..], @mutable ctx_vlen, 7u64, u8_desc) == |pr|::PROP_OK);
+    require_true(|pr|::prop_context_insert_value_into(@mutable bufs.prop_ctx_values[..], @mutable ctx_vlen, 7u64, u8_desc) == |pr|::PROP_OK);
+    require_true(|pr|::prop_context_insert_value_into(@mutable bufs.prop_ctx_values[..], @mutable ctx_vlen, 7u64, |pr|::scalar_type_bool()) == |pr|::PROP_ERR_CONFLICTING_VALUE);
+    require_true(ctx_vlen == 1u64);
+    bufs.prop_ctx_value_len = ctx_vlen;
+    require_true(|pr|::prop_context_check_scalar_slice(
+        @bufs.prop_ctx_values[0u64..1u64],
+        @bufs.prop_ctx_places[0u64..0u64],
+        @bufs.scalar_nodes[0u64..10u64],
+        9u64
+    ) == |pr|::PROP_OK);
 }
 
 public machine test_propositions_and_scalar_terms_arena(
