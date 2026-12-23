@@ -1360,7 +1360,11 @@ machine same_scalar_operand(
         && (left_row.op == |ir|::OP_CONST_UINT || left_row.op == |ir|::OP_CONST_INT) && (right_row.op == |ir|::OP_CONST_UINT || right_row.op == |ir|::OP_CONST_INT)
         && verdict.ranges[left_slot - 1u64].known && verdict.ranges[right_slot - 1u64].known && verdict.ranges[left_slot - 1u64].minimum == verdict.ranges[left_slot - 1u64].maximum
         && verdict.ranges[right_slot - 1u64].minimum == verdict.ranges[right_slot - 1u64].maximum && verdict.ranges[left_slot - 1u64].minimum == verdict.ranges[right_slot - 1u64].minimum;
-    left != 0u32 && right != 0u32 && (left == right || (left_local != 0u32 && left_local == right_local) || same_const)
+    left != 0u32 && right != 0u32 && (left == right || (left_local != 0u32 && left_local == right_local) || same_const || |bounds|::fixed_field(
+        program,
+        left_row,
+        right_row
+    ))
 }
 
 machine same_difference_operand(
