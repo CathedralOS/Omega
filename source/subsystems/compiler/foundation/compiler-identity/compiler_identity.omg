@@ -6,7 +6,6 @@
 // unmarked Cargo target-directory filtering.
 
 public const COMPILER_IDENTITY_BYTES: u64 = 32u64;
-public const MAX_PATH_BYTES: u64 = 128u64;
 
 public const INPUT_TREE_RUST: u8 = 0u8;
 public const INPUT_TREE_INTEGRATION_TESTS: u8 = 1u8;
@@ -25,11 +24,6 @@ public const ENTRY_ACTION_REJECT_SYMLINK: u8 = 5u8;
 
 public data CompilerIdentity [copy] {
     bytes: [u8; 32];
-}
-
-public data PathBytes [copy] {
-    len: u64;
-    bytes: [u8; 128];
 }
 
 public data CargoOutputProbe [copy] {
@@ -129,18 +123,6 @@ public machine normalize_relative_path_separators_slice(
     }
 }
 
-// Normalizes Windows path separators (`\`) to POSIX (`/`) in place so relative
-// compiler input paths hash identically across host platforms.
-public machine normalize_relative_path_separators(
-    path: @mutable PathBytes
-) {
-    let n: u64 = match path.len <= MAX_PATH_BYTES {
-        true -> path.len,
-        _ -> MAX_PATH_BYTES
-    };
-    normalize_relative_path_separators_slice(@mutable path.bytes[0u64..n]);
-}
-
 // Mirrors `CargoOutputs::contains` in `cargo_outputs.rs`.
 // Excludes dedicated target dirs, active profile dir, `.rustc_info.json`, and
 // 1- or 2-component sibling locked profiles (`<profile>` or `<target>/<profile>`)
@@ -209,14 +191,4 @@ public machine is_tracked_cargo_env_prefix_slice(
         && name[5u64] == 95u8 && name[6u64] == 70u8 && name[7u64] == 69u8 && name[8u64] == 65u8 && name[9u64] == 84u8 && name[10u64] == 85u8 && name[11u64] == 82u8
         && name[12u64] == 69u8 && name[13u64] == 95u8;
     is_cfg || is_feature
-}
-
-// Mirrors `build.rs` environment variable selection for Cargo cfg/feature flags.
-public machine is_tracked_cargo_env_prefix(
-    name: @PathBytes
-) -> bool8 {
-    match name.len <= MAX_PATH_BYTES {
-        true -> is_tracked_cargo_env_prefix_slice(@name.bytes[0u64..name.len]),
-        _ -> false
-    }
 }

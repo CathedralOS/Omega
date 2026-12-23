@@ -1,6 +1,5 @@
 use {compiler_checked_output}/counts.omg as out_counts;
 use {compiler_hash_table}/fnv_table.omg as fnv_tbl;
-use check-site/check_site.omg as cs;
 use compiler-identity/compiler_identity.omg as ci;
 use declaration-identity/primitive.omg as prim;
 use measurements/compile_timings.omg as ct;
@@ -77,22 +76,7 @@ public machine test_bounded_span_collection_and_dirty_reset()
     // Source pool: "alpha_beta_alpha"
     // [0..5] = "alpha", [6..10] = "beta", [11..16] = "alpha" (duplicate bytes)
     let pool: [u8; 16] = [
-        97u8,
-        108u8,
-        112u8,
-        104u8,
-        97u8,
-        95u8,
-        98u8,
-        101u8,
-        116u8,
-        97u8,
-        95u8,
-        97u8,
-        108u8,
-        112u8,
-        104u8,
-        97u8
+        97u8, 108u8, 112u8, 104u8, 97u8, 95u8, 98u8, 101u8, 116u8, 97u8, 95u8, 97u8, 108u8, 112u8, 104u8, 97u8
     ];
     let rows: [|fw|::SpanKeyRow; 3] = [
         |fw|::SpanKeyRow {
@@ -193,10 +177,8 @@ public machine test_wired_all_foundation_entrypoints()
     satisfies FoundationWiringTests::run
     crashes? Trap {
     // 1. check-site/check_site.omg
-    let site_a: |cs|::CompilerCheckSite = |cs|::CompilerCheckSite { line: 10u32, column: 2u32, .. };
-    let site_b: |cs|::CompilerCheckSite = |cs|::CompilerCheckSite { line: 11u32, column: 2u32, .. };
-    require_true(|fe|::fe_check_site_equals(@site_a, @site_a));
-    require_true(!|fe|::fe_check_site_equals(@site_a, @site_b));
+    require_true(|fe|::fe_check_site_equals_slices("a.omg", 10u32, 2u32, "a.omg", 10u32, 2u32));
+    require_true(!|fe|::fe_check_site_equals_slices("a.omg", 10u32, 2u32, "a.omg", 11u32, 2u32));
 
     // 2. compiler-identity/compiler_identity.omg
     let zero_id: |ci|::CompilerIdentity = |ci|::CompilerIdentity { .. };

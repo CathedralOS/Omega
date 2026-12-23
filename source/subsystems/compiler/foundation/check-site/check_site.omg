@@ -5,21 +5,7 @@
 // internal checks compare unequal, while withholding the compiler source path in
 // rendered output unless `reveal_sites` (`OMEGA_COMPILER_CHECK_SITES`) is enabled.
 
-public const CHECK_SITE_MAX_FILE_BYTES: u64 = 128u64;
-public const CHECK_SITE_MAX_RENDERED_BYTES: u64 = 160u64;
 public const WITHHELD_MESSAGE_LEN: u64 = 53u64;
-
-public data CompilerCheckSite [copy] {
-    file_len: u64;
-    file: [u8; 128];
-    line: u32;
-    column: u32;
-}
-
-public data CheckSiteRendered {
-    len: u64;
-    bytes: [u8; 160];
-}
 
 public data CheckSiteFormatOutcome [copy] {
     ok: bool8;
@@ -30,23 +16,6 @@ public data CheckSiteFormatOutcome [copy] {
 public machine check_site_withheld_message(
 ) -> @[u8] {
     "withheld; set OMEGA_COMPILER_CHECK_SITES to reveal it"
-}
-
-machine copy_file_bytes(
-    src: @[u8],
-    dst: @mutable [u8],
-    byte_index: u64,
-    n: u64
-)
-    requires byte_index <= n && n <= src.length && n <= dst.length
-    terminates by n - byte_index {
-    transition byte_index < n {
-        true -> {
-            dst[byte_index] = src[byte_index];
-            copy_file_bytes(src, dst, byte_index + 1u64, n)
-        },
-        _ -> {}
-    }
 }
 
 machine equal_file_bytes(
@@ -202,53 +171,4 @@ public machine check_site_format_slice(
             }
         }
     }
-}
-
-public machine check_site_init(
-    site: @mutable CompilerCheckSite,
-    file: @[u8],
-    file_len: u64,
-    line: u32,
-    column: u32
-) {
-    let clamped_file: u64 = match file_len <= file.length {
-        true -> file_len,
-        _ -> file.length
-    };
-    let n: u64 = match clamped_file <= CHECK_SITE_MAX_FILE_BYTES {
-        true -> clamped_file,
-        _ -> CHECK_SITE_MAX_FILE_BYTES
-    };
-    site.file_len = n;
-    copy_file_bytes(file, @mutable site.file[..], 0u64, n);
-    site.line = line;
-    site.column = column;
-}
-
-public machine check_site_equals(
-    a: @CompilerCheckSite,
-    b: @CompilerCheckSite
-) -> bool8 {
-    let a_len: u64 = a.file_len;
-    let b_len: u64 = b.file_len;
-    transition a_len <= CHECK_SITE_MAX_FILE_BYTES && b_len <= CHECK_SITE_MAX_FILE_BYTES {
-        true -> check_site_equals_slices(@a.file[0u64..a_len], a.line, a.column, @b.file[0u64..b_len], b.line, b.column),
-        _ -> false
-    }
-}
-
-// Formats `site` according to `reveal_sites`:
-// - `false`: `"withheld; set OMEGA_COMPILER_CHECK_SITES to reveal it"`
-// - `true`: `"<file>:<line>"`
-public machine check_site_format(
-    site: @CompilerCheckSite,
-    reveal_sites: bool8,
-    out: @mutable CheckSiteRendered
-) {
-    let n: u64 = match site.file_len <= CHECK_SITE_MAX_FILE_BYTES {
-        true -> site.file_len,
-        _ -> CHECK_SITE_MAX_FILE_BYTES
-    };
-    let res: CheckSiteFormatOutcome = check_site_format_slice(@site.file[0u64..n], site.line, reveal_sites, @mutable out.bytes[..]);
-    out.len = res.written;
 }
