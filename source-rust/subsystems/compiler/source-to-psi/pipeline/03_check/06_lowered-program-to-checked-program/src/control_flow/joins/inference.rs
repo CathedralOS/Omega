@@ -2565,6 +2565,9 @@ pub(crate) fn arrival_goal<'a>(
                 "a join predicate row has no proposition",
             )
         })?;
+    if matches!(predicate, Proposition::Truth) {
+        return Ok(Proposition::Truth);
+    }
     let join = block(lowered, target).ok_or_else(|| {
         refusal(
             RefusalReason::ForeignIdentity,
