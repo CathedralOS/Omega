@@ -1288,12 +1288,30 @@ public machine br_write_display(
         requires byte_index <= copy_len && copy_len <= source.length
         requires dest_base <= dest.length && copy_len <= dest.length - dest_base
         terminates by copy_len - byte_index {
-        transition byte_index < copy_len {
-            true -> {
-                dest[dest_base + byte_index] = source[byte_index];
-                copy_bytes(source, byte_index + 1u64, copy_len, dest, dest_base)
-            },
-            false -> {}
+        copy_words(@mutable dest[dest_base + byte_index..dest_base + copy_len], @source[byte_index..copy_len], 0u64);
+
+        machine copy_words(
+            dst_slice: @mutable [u8],
+            src_slice: @[u8],
+            offset: u64
+        )
+            requires dst_slice.length == src_slice.length && offset <= src_slice.length
+            terminates by src_slice.length - offset {
+            transition {
+                src_slice.length - offset >= 8u64 -> {
+                    |byte_obs|::store_u64_le(dst_slice, offset, |byte_obs|::load_u64_le(src_slice, offset));
+                    copy_words(dst_slice, src_slice, offset + 8u64)
+                },
+                src_slice.length - offset >= 4u64 -> {
+                    |byte_obs|::store_u32_le(dst_slice, offset, |byte_obs|::load_u32_le(src_slice, offset));
+                    copy_words(dst_slice, src_slice, offset + 4u64)
+                },
+                offset < src_slice.length -> {
+                    dst_slice[offset] = src_slice[offset];
+                    copy_words(dst_slice, src_slice, offset + 1u64)
+                },
+                _ -> {}
+            }
         }
     }
 
