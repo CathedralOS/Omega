@@ -305,6 +305,33 @@ public data PreparedExtent [copy] {
     case Rows(count: u64);
 }
 
+public const PREP_WORKLIST_CAP: u64 = 512u64;
+public const MACHINE_WORKLIST_CAP: u64 = 256u64;
+
+// Reusable Stage 04 expression/statement worklist entry stored inside
+// `PreparedSyntaxSideTable` so per-machine/per-predicate/per-const calls
+// never allocate or zero a 10 KiB stack frame.
+public data PreparedWorkItem [copy] {
+    kind: u8;
+    require_const: bool8;
+    explicit_cast: bool8;
+    arena_index: u32;
+    generation: u32;
+    // Only the root of an initializer or closed argument has a destination.
+    // Fast finish tags reuse `destination_symbol` and `aux_arena` to carry
+    // child operand indices without reloading `ExpressionNode`.
+    destination_symbol: u32;
+    aux_arena: u32;
+    remaining: u32;
+}
+
+// Reusable nested-machine traversal entry stored inside `PreparedSyntaxSideTable`.
+public data MachineWorkItem [copy] {
+    machine_slot: u32;
+    machine_sym: u32;
+    parent_generic_count: u32;
+}
+
 public data PreparedSyntaxSideTable {
     // Plans have module lifetime. Loading a different syntax page must
     // not replace the targets selected for earlier declarations.
@@ -357,6 +384,12 @@ public data PreparedSyntaxSideTable {
     // A finished batch stores its expression facts in pages and leaves both
     // columns empty. False means the columns can hold facts at any index.
     expressions_empty: bool8;
+    // Internal reusable worklist storage owned by the prepared table.
+    // Active prefix is always `0..prep_work_length` / `0..machine_work_length`.
+    prep_work_items: [PreparedWorkItem; PREP_WORKLIST_CAP];
+    prep_work_length: u64;
+    machine_work_items: [MachineWorkItem; MACHINE_WORKLIST_CAP];
+    machine_work_length: u64;
 }
 
 public machine const_none(
@@ -668,24 +701,81 @@ machine clear_prepared_symbol_prefix(
     symbol_index: u64,
     symbol_limit: u64
 )
-    requires symbol_limit <= MAX_PREPARED_SYMS && symbol_index <= symbol_limit
-    terminates by symbol_limit - symbol_index {
-    transition symbol_index < symbol_limit {
-        false -> {},
-        true -> {
-            prepared.bodies[symbol_index] = BodyDemand::Unselected;
-            prepared.sym_const[symbol_index] = const_none();
-            prepared.sym_field_offset[symbol_index] = 0u32;
-            prepared.sym_field_count[symbol_index] = 0u32;
-            prepared.const_eval_state[symbol_index] = CONST_STATE_UNVISITED;
-            prepared.sym_param_count[symbol_index] = 0u32;
-            prepared.runtime_formals[symbol_index] = 0u32;
-            prepared.sym_generic_param_count[symbol_index] = 0u32;
-            prepared.forwarded_callback[symbol_index] = 0u32;
-            prepared.sym_enclosing_generic_param_count[symbol_index] = 0u32;
-            prepared.sym_lifetime_param_count[symbol_index] = 0u32;
-            prepared.sym_flags[symbol_index] = SYM_FLAG_NONE;
-            clear_prepared_symbol_prefix(prepared, symbol_index + 1u64, symbol_limit)
+    requires symbol_limit <= MAX_PREPARED_SYMS && symbol_index <= symbol_limit {
+    clear_u8_prefix(@mutable prepared.const_eval_state[..], symbol_index, symbol_limit);
+    clear_u8_prefix(@mutable prepared.sym_flags[..], symbol_index, symbol_limit);
+    clear_bodies_prefix(@mutable prepared.bodies[..], symbol_index, symbol_limit);
+    clear_u32_prefix(@mutable prepared.sym_field_offset[..], symbol_index, symbol_limit);
+    clear_u32_prefix(@mutable prepared.sym_field_count[..], symbol_index, symbol_limit);
+    clear_u32_prefix(@mutable prepared.sym_param_count[..], symbol_index, symbol_limit);
+    clear_u32_prefix(@mutable prepared.runtime_formals[..], symbol_index, symbol_limit);
+    clear_u32_prefix(@mutable prepared.sym_generic_param_count[..], symbol_index, symbol_limit);
+    clear_u32_prefix(@mutable prepared.forwarded_callback[..], symbol_index, symbol_limit);
+    clear_u32_prefix(@mutable prepared.sym_enclosing_generic_param_count[..], symbol_index, symbol_limit);
+    clear_u32_prefix(@mutable prepared.sym_lifetime_param_count[..], symbol_index, symbol_limit);
+    clear_sym_const_prefix(@mutable prepared.sym_const[..], symbol_index, symbol_limit);
+
+    machine clear_u8_prefix(
+        column: @mutable [u8],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= column.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                column[index] = 0u8;
+                clear_u8_prefix(column, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine clear_u32_prefix(
+        column: @mutable [u32],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= column.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                column[index] = 0u32;
+                clear_u32_prefix(column, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine clear_bodies_prefix(
+        column: @mutable [BodyDemand],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= column.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                column[index] = BodyDemand::Unselected;
+                clear_bodies_prefix(column, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine clear_sym_const_prefix(
+        column: @mutable [ConstValue],
+        index: u64,
+        limit: u64
+    )
+        requires limit <= column.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                column[index] = const_none();
+                clear_sym_const_prefix(column, index + 1u64, limit)
+            }
         }
     }
 }
@@ -820,6 +910,8 @@ machine init_prepared_side_table_with_extent(
     prepared.specs.indexed_count = 0u32;
     prepared.refusal = PrepareRefusal { .. };
     prepared.metrics = PreparedMetrics { .. };
+    prepared.prep_work_length = 0u64;
+    prepared.machine_work_length = 0u64;
 }
 
 public machine init_prepared_side_table_for_symbols(
@@ -1474,6 +1566,38 @@ public machine get_expr_const(
             transition expr_slot < MAX_PREPARED_EXPRS {
                 true -> prepared.expr_const[expr_slot],
                 false -> const_none()
+            }
+        }
+    }
+}
+
+public machine get_expr_const_kind(
+    prepared: @PreparedSyntaxSideTable,
+    expression_id: u32
+) -> u8 {
+    transition expression_id == 0u32 {
+        true -> CONST_NONE,
+        false -> {
+            let expr_slot: u64 = (expression_id - 1u32) as u64;
+            transition expr_slot < MAX_PREPARED_EXPRS {
+                true -> prepared.expr_const[expr_slot].kind,
+                false -> CONST_NONE
+            }
+        }
+    }
+}
+
+public machine get_sym_const_kind(
+    prepared: @PreparedSyntaxSideTable,
+    sym_id: u32
+) -> u8 {
+    transition sym_id == 0u32 {
+        true -> CONST_NONE,
+        false -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            transition slot < MAX_PREPARED_SYMS {
+                true -> prepared.sym_const[slot].kind,
+                false -> CONST_NONE
             }
         }
     }

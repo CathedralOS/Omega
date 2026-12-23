@@ -56,30 +56,39 @@ machine record_query(
         id == 0 || id > resolved.symbol_count as u64 || id > resolved.symbol_kind.length -> |pside|::const_none(),
         resolved.symbol_kind[id - 1] != |rside|::KIND_DATA || resolved.type_parameters[id - 1].count != 0 || resolved.data_lifetime_count[id - 1] != 0 || |rside|::layout_type(resolved, owner) == |rside|::LAYOUT_STORAGE ->
             |pside|::const_none(),
-        _ -> {
-            mutable fields: [|geom|::StorageGeometry; |trees|::DATA_MEMBER_CAPACITY];
-            mutable offsets: [u64; |trees|::DATA_MEMBER_CAPACITY];
-            let count: u64 = collect_fields(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                owner,
-                |rside|::first_child_symbol(resolved, owner),
-                @mutable fields[..],
-                0,
-                resolved.symbol_count as u64
-            );
-            transition count == 0 || count > fields.length {
-                true -> |pside|::const_none(),
-                false -> {
-                    let packed: |pack|::PackResult = |pack|::conventional_record_geometry(@fields[..count], @mutable offsets[..]);
-                    match {
-                        packed.error != |geom|::AGG_ERR_NONE -> |pside|::const_none(),
-                        alignment -> |pside|::const_uint(packed.geometry.byte_alignment),
-                        _ -> |pside|::const_uint(packed.geometry.byte_size)
-                    }
-                }
+        _ -> pack_record_query(tables, resolved, typed, prepared, owner, alignment)
+    }
+}
+
+machine pack_record_query(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    owner: u32,
+    alignment: bool8
+) -> |pside|::ConstValue {
+    mutable fields: [|geom|::StorageGeometry; |trees|::DATA_MEMBER_CAPACITY];
+    mutable offsets: [u64; |trees|::DATA_MEMBER_CAPACITY];
+    let count: u64 = collect_fields(
+        tables,
+        resolved,
+        typed,
+        prepared,
+        owner,
+        |rside|::first_child_symbol(resolved, owner),
+        @mutable fields[..],
+        0,
+        resolved.symbol_count as u64
+    );
+    transition count == 0 || count > fields.length {
+        true -> |pside|::const_none(),
+        false -> {
+            let packed: |pack|::PackResult = |pack|::conventional_record_geometry(@fields[..count], @mutable offsets[..]);
+            match {
+                packed.error != |geom|::AGG_ERR_NONE -> |pside|::const_none(),
+                alignment -> |pside|::const_uint(packed.geometry.byte_alignment),
+                _ -> |pside|::const_uint(packed.geometry.byte_size)
             }
         }
     }
