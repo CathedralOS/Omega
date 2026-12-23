@@ -63,12 +63,6 @@ public const PROP_ERR_UNKNOWN_PLACE: u8 = 12u8;
 public const PROP_ERR_CONFLICTING_VALUE: u8 = 13u8;
 public const PROP_ERR_CONFLICTING_PLACE: u8 = 14u8;
 
-public const MAX_SCALAR_NODES: u64 = 32u64;
-public const MAX_PROP_NODES: u64 = 32u64;
-public const MAX_PROP_CHILDREN: u64 = 32u64;
-public const MAX_CTX_VALUES: u64 = 16u64;
-public const MAX_CTX_PLACES: u64 = 16u64;
-
 public data ScalarNode [copy] {
     int_val: |it|::IntegerVal;
     int_type: |it|::IntegerType;
@@ -93,18 +87,6 @@ public data PropNode [copy] {
     child_len: u16;
 }
 
-public data ScalarArena {
-    nodes: [ScalarNode; 32];
-    len: u64;
-}
-
-public data PropArena {
-    nodes: [PropNode; 32];
-    len: u64;
-    children: [u16; 32];
-    child_len: u64;
-}
-
 public data CtxValueEntry [copy] {
     id: u64;
     scalar_type: |sc|::ScalarTypeDesc;
@@ -113,13 +95,6 @@ public data CtxValueEntry [copy] {
 public data CtxPlaceEntry [copy] {
     id: u64;
     kind: u8;
-}
-
-public data PropContext {
-    values: [CtxValueEntry; 16];
-    value_len: u64;
-    places: [CtxPlaceEntry; 16];
-    place_len: u64;
 }
 
 public data OptBool [copy] {
@@ -131,11 +106,6 @@ public data OptTypedInt [copy] {
     some: bool8;
     int_type: |it|::IntegerType;
     value: |it|::IntegerVal;
-}
-
-public data ScalarEvalTable {
-    ints: [OptTypedInt; 32];
-    bools: [OptBool; 32];
 }
 
 public machine scalar_type_bool(
@@ -479,15 +449,6 @@ public machine scalar_node_validate_slice(
     }
 }
 
-// Validate a single scalar node assuming all operands `op < idx` are already valid.
-public machine scalar_node_validate_at(
-    arena: @ScalarArena,
-    idx: u64
-) -> u8
-    requires idx < MAX_SCALAR_NODES {
-    scalar_node_validate_slice(@arena.nodes[..], idx)
-}
-
 // Single-pass bottom-up O(N) DAG validator over an arbitrary-length scalar node slice.
 public machine scalar_arena_validate_slice(
     nodes: @[ScalarNode],
@@ -515,17 +476,6 @@ public machine scalar_arena_validate_slice(
                 }
             }
         }
-    }
-}
-
-// Single-pass bottom-up O(N) DAG validator for the entire scalar arena.
-public machine scalar_arena_validate_prefix(
-    arena: @ScalarArena,
-    limit: u64
-) -> u8 {
-    match limit > arena.len || limit > MAX_SCALAR_NODES {
-        true -> PROP_ERR_OUT_OF_BOUNDS,
-        false -> scalar_arena_validate_slice(@arena.nodes[..], limit)
     }
 }
 
@@ -733,18 +683,6 @@ public machine scalar_arena_eval_all_into(
     }
 }
 
-// Single-pass bottom-up O(N) closed-term evaluator for both integer and boolean queries.
-public machine scalar_arena_eval_all(
-    arena: @ScalarArena,
-    out: @mutable ScalarEvalTable
-) {
-    let limit: u64 = match arena.len <= MAX_SCALAR_NODES {
-        true -> arena.len,
-        _ -> MAX_SCALAR_NODES
-    };
-    _ = scalar_arena_eval_all_into(@arena.nodes[0u64..limit], @mutable out.ints[..], @mutable out.bools[..]);
-}
-
 // Validate a single proposition node over arbitrary-length caller slices,
 // assuming all prior propositions `< idx` and scalar nodes are valid.
 public machine prop_node_validate_slice(
@@ -896,24 +834,6 @@ public machine prop_node_validate_slice(
     }
 }
 
-// Validate a single proposition node assuming all prior propositions `< idx` and scalar nodes are valid.
-public machine prop_node_validate_at(
-    props: @PropArena,
-    scalars: @ScalarArena,
-    idx: u64
-) -> u8
-    requires idx < MAX_PROP_NODES {
-    let child_limit: u64 = match props.child_len <= MAX_PROP_CHILDREN {
-        true -> props.child_len,
-        false -> MAX_PROP_CHILDREN
-    };
-    let scalar_limit: u64 = match scalars.len <= MAX_SCALAR_NODES {
-        true -> scalars.len,
-        false -> MAX_SCALAR_NODES
-    };
-    prop_node_validate_slice(@props.nodes[..], @props.children[0u64..child_limit], @scalars.nodes[0u64..scalar_limit], idx)
-}
-
 // Mirrors `PropositionContext` value insertion with duplicate/conflict checking over caller-owned slices.
 public machine prop_context_insert_value_into(
     values: @mutable [CtxValueEntry],
@@ -960,18 +880,6 @@ public machine prop_context_insert_value_into(
     }
 }
 
-// Mirrors `PropositionContext` insertion with duplicate/conflict checking.
-public machine prop_context_insert_value(
-    ctx: @mutable PropContext,
-    id: u64,
-    scalar_type: |sc|::ScalarTypeDesc
-) -> u8 {
-    mutable vlen: u64 = ctx.value_len;
-    let status: u8 = prop_context_insert_value_into(@mutable ctx.values[..], @mutable vlen, id, scalar_type);
-    ctx.value_len = vlen;
-    status
-}
-
 public machine prop_context_insert_place_into(
     places: @mutable [CtxPlaceEntry],
     place_len: @mutable u64,
@@ -1015,17 +923,6 @@ public machine prop_context_insert_place_into(
                 }
         }
     }
-}
-
-public machine prop_context_insert_place(
-    ctx: @mutable PropContext,
-    id: u64,
-    kind: u8
-) -> u8 {
-    mutable plen: u64 = ctx.place_len;
-    let status: u8 = prop_context_insert_place_into(@mutable ctx.places[..], @mutable plen, id, kind);
-    ctx.place_len = plen;
-    status
 }
 
 public machine prop_context_check_scalar_slice(
@@ -1088,26 +985,6 @@ public machine prop_context_check_scalar_slice(
                 }
         }
     }
-}
-
-public machine prop_context_check_scalar_node(
-    ctx: @PropContext,
-    arena: @ScalarArena,
-    idx: u64
-) -> u8 {
-    let vlen: u64 = match ctx.value_len <= MAX_CTX_VALUES {
-        true -> ctx.value_len,
-        false -> MAX_CTX_VALUES
-    };
-    let plen: u64 = match ctx.place_len <= MAX_CTX_PLACES {
-        true -> ctx.place_len,
-        false -> MAX_CTX_PLACES
-    };
-    let slen: u64 = match arena.len <= MAX_SCALAR_NODES {
-        true -> arena.len,
-        false -> MAX_SCALAR_NODES
-    };
-    prop_context_check_scalar_slice(@ctx.values[0u64..vlen], @ctx.places[0u64..plen], @arena.nodes[0u64..slen], idx)
 }
 
 // Mirrors `is_atomic_proposition` in `propositions/value_operations.rs`.
@@ -1788,28 +1665,4 @@ public machine prop_same_commutative_into(
                 }
         }
     }
-}
-
-// Mirrors `Proposition::same_commutative_predicate` recursively across Equal, Conjunction, Disjunction,
-// and structural comparison for all remaining valid proposition kinds using an explicit iterative frame stack.
-public machine prop_same_commutative(
-    props: @PropArena,
-    a: u64,
-    b: u64
-) -> bool8 {
-    let nlen: u64 = min_u64(props.len, MAX_PROP_NODES);
-    let clen: u64 = min_u64(props.child_len, MAX_PROP_CHILDREN);
-    mutable frames: [CommFrame; 32] = zero_value::<[CommFrame; 32]>();
-    mutable left_stack: [u16; 64] = zero_value::<[u16; 64]>();
-    mutable right_stack: [u16; 64] = zero_value::<[u16; 64]>();
-    prop_same_commutative_into(
-        @props.nodes[0u64..nlen],
-        @props.children[0u64..clen],
-        a,
-        b,
-        @mutable frames[..],
-        @mutable left_stack[..],
-        @mutable right_stack[..],
-        4096u64
-    )
 }
