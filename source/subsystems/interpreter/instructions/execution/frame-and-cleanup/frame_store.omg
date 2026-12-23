@@ -531,11 +531,8 @@ public machine pop_frame_slice(
                         true -> PopSliceResult { ok: false, saved_tag: 0u64, state: state },
                         false -> {
                             slots[current_slot] = FrameSlot { caller: state.vacant, has_saved: false, saved_tag: 0u64 };
-                            slots[caller_slot] = FrameSlot {
-                                caller: caller_entry.caller,
-                                has_saved: false,
-                                saved_tag: 0u64
-                            };
+                            slots[caller_slot].has_saved = false;
+                            slots[caller_slot].saved_tag = 0u64;
                             PopSliceResult {
                                 ok: true,
                                 saved_tag: caller_entry.saved_tag,
@@ -635,23 +632,11 @@ public machine park_frames_slice(
                                 state: state
                             },
                         false -> {
-                            slots[caller_slot] = FrameSlot {
-                                caller: outer_entry.caller,
-                                has_saved: false,
-                                saved_tag: 0u64
-                            };
-                            let current_entry: FrameSlot = slots[current_slot];
-                            slots[current_slot] = FrameSlot {
-                                caller: current_entry.caller,
-                                has_saved: true,
-                                saved_tag: leaf_tag
-                            };
-                            let root_entry: FrameSlot = slots[root];
-                            slots[root] = FrameSlot {
-                                caller: NO_FRAME_SLOT,
-                                has_saved: root_entry.has_saved,
-                                saved_tag: root_entry.saved_tag
-                            };
+                            slots[caller_slot].has_saved = false;
+                            slots[caller_slot].saved_tag = 0u64;
+                            slots[current_slot].has_saved = true;
+                            slots[current_slot].saved_tag = leaf_tag;
+                            slots[root].caller = NO_FRAME_SLOT;
                             ParkSliceResult {
                                 ok: true,
                                 outer_tag: outer_entry.saved_tag,
@@ -700,19 +685,11 @@ public machine enter_parked_frames_slice(
                 true -> PopSliceResult { ok: false, saved_tag: 0u64, state: state },
                 false -> {
                     let worker_tag: u64 = leaf_entry.saved_tag;
-                    slots[leaf] = FrameSlot { caller: leaf_entry.caller, has_saved: false, saved_tag: 0u64 };
-                    let current_entry: FrameSlot = slots[current_slot];
-                    slots[current_slot] = FrameSlot {
-                        caller: current_entry.caller,
-                        has_saved: true,
-                        saved_tag: caller_tag
-                    };
-                    let updated_root: FrameSlot = slots[root];
-                    slots[root] = FrameSlot {
-                        caller: current_slot,
-                        has_saved: updated_root.has_saved,
-                        saved_tag: updated_root.saved_tag
-                    };
+                    slots[leaf].has_saved = false;
+                    slots[leaf].saved_tag = 0u64;
+                    slots[current_slot].has_saved = true;
+                    slots[current_slot].saved_tag = caller_tag;
+                    slots[root].caller = current_slot;
                     PopSliceResult {
                         ok: true,
                         saved_tag: worker_tag,

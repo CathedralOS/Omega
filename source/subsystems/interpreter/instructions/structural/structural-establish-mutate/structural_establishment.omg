@@ -349,23 +349,19 @@ public machine establish_structural_local_slice(
     transition (place_index >= places.length || invalid_multiplicity) {
         true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
         false -> {
-            let slot: PlaceOccupancySlot = places[place_index];
-            let in_use: bool8 = slot.has_structural_value || slot.has_linear_home || slot.has_scalar_array || slot.has_live_claim || slot.in_affine_frontier;
+            let in_use: bool8 = places[place_index].has_structural_value || places[place_index].has_linear_home || places[place_index].has_scalar_array
+                || places[place_index].has_live_claim || places[place_index].in_affine_frontier;
             transition (in_use) {
                 true -> EstablishSliceOutcome { status: EST_MALFORMED, routed_to_linear_home: false },
                 false -> {
                     let is_linear: bool8 = multiplicity == MULT_LINEAR;
                     let is_affine: bool8 = multiplicity == MULT_AFFINE;
-                    places[place_index] = PlaceOccupancySlot {
-                        has_structural_value: !is_linear,
-                        has_linear_home: is_linear,
-                        has_scalar_array: slot.has_scalar_array,
-                        has_live_claim: slot.has_live_claim,
-                        in_affine_frontier: is_affine,
-                        is_literal: false,
-                        literal_digest: 0u64,
-                        literal_type: 0u64
-                    };
+                    places[place_index].has_structural_value = !is_linear;
+                    places[place_index].has_linear_home = is_linear;
+                    places[place_index].in_affine_frontier = is_affine;
+                    places[place_index].is_literal = false;
+                    places[place_index].literal_digest = 0u64;
+                    places[place_index].literal_type = 0u64;
                     EstablishSliceOutcome { status: EST_OK, routed_to_linear_home: is_linear }
                 }
             }

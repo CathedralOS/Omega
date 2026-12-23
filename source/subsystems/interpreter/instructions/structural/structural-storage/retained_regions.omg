@@ -585,7 +585,7 @@ machine chain_contains_region(
     region_count: u64,
     cursor: u64,
     remaining: u64,
-    target: RetainedRegion
+    target: @RetainedRegion
 ) -> bool8
     requires region_count <= regions.length
     requires region_count <= next_in_bucket.length
@@ -595,9 +595,23 @@ machine chain_contains_region(
     transition (remaining == 0u64 || cursor >= region_count) {
         true -> false,
         false -> {
-            let existing: RetainedRegion = regions[cursor];
-            let valid_existing: bool8 = existing.root.len <= 8u64 && existing.proj_len <= 8u64;
-            transition (valid_existing && retained_region_eq(existing, target)) {
+            let kind_match: bool8 = regions[cursor].kind == target.kind && regions[cursor].root.opaque_identity == target.root.opaque_identity
+                && regions[cursor].root.len == target.root.len && regions[cursor].proj_len == target.proj_len;
+            let valid_existing: bool8 = regions[cursor].root.len <= 8u64 && regions[cursor].proj_len <= 8u64;
+            transition (kind_match && valid_existing && retained_region_eq_slice(
+                    regions[cursor].kind,
+                    regions[cursor].root.opaque_identity,
+                    @regions[cursor].root.segments[0u64..regions[cursor].root.len],
+                    regions[cursor].window_start,
+                    regions[cursor].window_end,
+                    @regions[cursor].proj[0u64..regions[cursor].proj_len],
+                    target.kind,
+                    target.root.opaque_identity,
+                    @target.root.segments[0u64..target.root.len],
+                    target.window_start,
+                    target.window_end,
+                    @target.proj[0u64..target.proj_len]
+                )) {
                 true -> true,
                 false -> chain_contains_region(regions, next_in_bucket, region_count, next_in_bucket[cursor], remaining - 1u64, target)
             }
@@ -676,7 +690,7 @@ public machine retained_index_insert(
                                                     state.region_count,
                                                     b.head_region,
                                                     state.region_count,
-                                                    region
+                                                    @region
                                                 )) {
                                                 true -> RetainedInsertResult { status: RETAINED_DUPLICATE, state: state },
                                                 false -> {
@@ -745,7 +759,7 @@ machine chain_retains_place(
     region_count: u64,
     cursor: u64,
     remaining: u64,
-    place: RuntimePlace,
+    place: @RuntimePlace,
     as_view: bool8
 ) -> bool8
     requires region_count <= regions.length
@@ -755,14 +769,35 @@ machine chain_retains_place(
     transition (remaining == 0u64 || cursor >= region_count) {
         true -> false,
         false -> {
-            let r: RetainedRegion = regions[cursor];
-            let valid_r: bool8 = r.root.len <= 8u64 && r.proj_len <= 8u64;
+            let r_root_len: u64 = regions[cursor].root.len;
+            let r_proj_len: u64 = regions[cursor].proj_len;
+            let valid_r: bool8 = r_root_len <= 8u64 && r_proj_len <= 8u64;
             let hit: bool8 = match valid_r {
                 false -> false,
                 true ->
                     match as_view {
-                        true -> region_retains_view(r, place),
-                        false -> region_retains_reference(r, place)
+                        true ->
+                            region_retains_view_slice(
+                                regions[cursor].kind,
+                                regions[cursor].root.opaque_identity,
+                                @regions[cursor].root.segments[0u64..r_root_len],
+                                regions[cursor].window_start,
+                                regions[cursor].window_end,
+                                @regions[cursor].proj[0u64..r_proj_len],
+                                place.opaque_identity,
+                                @place.segments[0u64..place.len]
+                            ),
+                        false ->
+                            region_retains_reference_slice(
+                                regions[cursor].kind,
+                                regions[cursor].root.opaque_identity,
+                                @regions[cursor].root.segments[0u64..r_root_len],
+                                regions[cursor].window_start,
+                                regions[cursor].window_end,
+                                @regions[cursor].proj[0u64..r_proj_len],
+                                place.opaque_identity,
+                                @place.segments[0u64..place.len]
+                            )
                     }
             };
             transition (hit) {
@@ -792,7 +827,7 @@ public machine retained_index_reference_is_retained(
                     let b: IdentityBucket = buckets[hit.index];
                     transition (b.whole_identity) {
                         true -> true,
-                        false -> chain_retains_place(regions, next_in_bucket, state.region_count, b.head_region, state.region_count, place, false)
+                        false -> chain_retains_place(regions, next_in_bucket, state.region_count, b.head_region, state.region_count, @place, false)
                     }
                 }
             }
@@ -819,7 +854,7 @@ public machine retained_index_view_is_retained(
                     let b: IdentityBucket = buckets[hit.index];
                     transition (b.whole_identity) {
                         true -> true,
-                        false -> chain_retains_place(regions, next_in_bucket, state.region_count, b.head_region, state.region_count, place, true)
+                        false -> chain_retains_place(regions, next_in_bucket, state.region_count, b.head_region, state.region_count, @place, true)
                     }
                 }
             }
