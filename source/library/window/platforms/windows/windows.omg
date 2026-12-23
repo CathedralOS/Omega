@@ -117,6 +117,39 @@ machine focus(
     |api|::focus(@mutable window.input, event, focused)
 }
 
+public Win32PointerCursor satisfies |api|::PointerCursor {
+    machine set(
+        window: @mutable |api|::Window,
+        cursor: |api|::Cursor
+    ) -> bool8 {
+        let resource: u64 = match cursor {
+            |api|::Cursor::Default -> 32512,
+            |api|::Cursor::Text -> 32513,
+            |api|::Cursor::Pointer -> 32649,
+            |api|::Cursor::Grab -> 32649,
+            |api|::Cursor::Grabbing -> 32646,
+            |api|::Cursor::Move -> 32646,
+            |api|::Cursor::NoDrop -> 32648,
+            |api|::Cursor::ResizeHorizontal -> 32644,
+            |api|::Cursor::ResizeVertical -> 32645
+        };
+        transition window.backend == 3 && !window.hidden && |win|::WindowsGuiHost::is_window(window.handle) {
+            true -> {
+                let shared: u64 = |gui|::WindowsGuiIo::load_cursor(0, resource);
+                transition shared != 0 {
+                    true -> {
+                        // The return value is the previous cursor, which can be null.
+                        _ = |gui|::WindowsGuiIo::set_cursor(shared);
+                        true
+                    },
+                    false -> false
+                }
+            },
+            false -> false
+        }
+    }
+}
+
 public Win32WindowHost satisfies |api|::WindowHost {
     machine open(
         window: @mutable |api|::Window,

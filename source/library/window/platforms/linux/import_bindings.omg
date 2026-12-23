@@ -102,6 +102,21 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::X64Imports::resize_window>(builder, linux_x86_64, x64_resize_window);
+    let x64_create_font_cursor: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::create_font_cursor::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::create_font_cursor>(builder, linux_x86_64, x64_create_font_cursor);
+    let x64_define_cursor: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::define_cursor::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::define_cursor>(builder, linux_x86_64, x64_define_cursor);
+    let x64_free_cursor: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::free_cursor::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::free_cursor>(builder, linux_x86_64, x64_free_cursor);
     let x64_intern_atom: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::X64Imports::intern_atom::table),
         field: |reflect|::field(|imports|::Entry::target)
@@ -243,6 +258,21 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::Arm64Imports::resize_window>(builder, linux_arm64, arm64_resize_window);
+    let arm64_create_font_cursor: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::create_font_cursor::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::create_font_cursor>(builder, linux_arm64, arm64_create_font_cursor);
+    let arm64_define_cursor: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::define_cursor::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::define_cursor>(builder, linux_arm64, arm64_define_cursor);
+    let arm64_free_cursor: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::free_cursor::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::free_cursor>(builder, linux_arm64, arm64_free_cursor);
     let arm64_intern_atom: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::Arm64Imports::intern_atom::table),
         field: |reflect|::field(|imports|::Entry::target)

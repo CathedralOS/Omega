@@ -17,11 +17,96 @@ boundary trait Pause {
         blocks?;
 }
 
+// A local socket pair captures real Wayland requests even on a compositor
+// that predates the cursor-shape extension.
+boundary trait CursorWire {
+    machine socketpair(
+        domain: i32,
+        kind: i32,
+        protocol: i32,
+        descriptors: @mutable [i32; 2]
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+
+    machine recv(
+        descriptor: i32,
+        packet: @mutable [u32; 32],
+        length: u64,
+        flags: i32
+    ) -> i64
+        requires length <= 128
+        reaches |presentation|::WindowManagement;
+
+    machine close(
+        descriptor: i32
+    ) -> i32
+        reaches |presentation|::WindowManagement;
+}
+
+machine check_cursor()
+    crashes? Trap {
+    mutable pair: [i32; 2];
+    transition CursorWire::socketpair(1, 1, 0, @mutable pair) == 0 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let passed: bool8 = exchange(pair[0], pair[1]);
+            _ = CursorWire::close(pair[0]);
+            _ = CursorWire::close(pair[1]);
+            transition passed {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+
+    machine exchange(
+        client: i32,
+        peer: i32
+    ) -> bool8 {
+        mutable window: |api|::Window;
+        window.backend = 1;
+        window.descriptor = client;
+        window.pointer_id = 16;
+        window.next_object = 17;
+        mutable event: |api|::Event;
+        mutable words: [u32; 1024];
+        words[1] = 0x180000;
+        words[2] = 123;
+        words[3] = 7;
+        |seat|::pointer(@mutable window, @mutable event, @words);
+        let unavailable: bool8 = !|api|::PointerCursor::set(@mutable window, |api|::Cursor::Text);
+        window.wayland_cursor.manager_global = 39;
+        mutable packet: [u32; 32];
+        let first: bool8 = |api|::PointerCursor::set(@mutable window, |api|::Cursor::Text) && CursorWire::recv(peer, @mutable packet, 128, 64) == 84
+            && packet[0] == 2 && packet[1] == 0x340000 && packet[2] == 39 && packet[3] == 27 && packet[11] == 1 && packet[12] == 17 && packet[13] == 17
+            && packet[14] == 0x100001 && packet[15] == 18 && packet[16] == 16 && packet[17] == 18 && packet[18] == 0x100001 && packet[19] == 123
+            && packet[20] == 9;
+        let cached: bool8 = |api|::PointerCursor::set(@mutable window, |api|::Cursor::Text) && CursorWire::recv(peer, @mutable packet, 128, 64) < 0;
+        words[1] = 0x100001;
+        |seat|::pointer(@mutable window, @mutable event, @words);
+        let left: bool8 = !|api|::PointerCursor::set(@mutable window, |api|::Cursor::Default);
+        words[1] = 0x180000;
+        words[2] = 234;
+        |seat|::pointer(@mutable window, @mutable event, @words);
+        let entered: bool8 = |api|::PointerCursor::set(@mutable window, |api|::Cursor::Text) && CursorWire::recv(peer, @mutable packet, 128, 64) == 16
+            && packet[0] == 18 && packet[1] == 0x100001 && packet[2] == 234 && packet[3] == 9;
+        unavailable && first && cached && left && entered && window.next_object == 19 && |api|::PointerCursor::set(
+            @mutable window,
+            |api|::Cursor::ResizeHorizontal
+        ) && CursorWire::recv(peer, @mutable packet, 128, 64) == 16 && packet[0] == 18 && packet[2] == 234 && packet[3] == 26
+    }
+}
+
 public machine main()
     reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
     blocks?
     terminates? {
+    check_cursor();
     mutable window: |api|::Window;
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {

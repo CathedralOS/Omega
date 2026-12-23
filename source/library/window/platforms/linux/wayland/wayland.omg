@@ -307,6 +307,10 @@ machine record_global(
     words: @[u32; 1024]
 ) {
     transition {
+        // wp_cursor_shape_manager_v1. Bind only on the first pointer request.
+        words[1] == 0x300000 && words[3] == 27 && words[4] == 0x635f7077 && words[5] == 0x6f737275 && words[6] == 0x68735f72 && words[7] == 0x5f657061 && words[8] == 0x616e616d && words[9] == 0x5f726567 && (words[10] & 0xFFFFFF) == 0x003176 && words[11] > 0 -> {
+            window.wayland_cursor.manager_global = words[2];
+        },
         // wl_data_device_manager, subscribed only by an explicit clipboard user
         words[1] == 0x2C0000 && words[3] == 23 && words[4] == 0x645f6c77 && words[5] == 0x5f617461 && words[6] == 0x69766564 && words[7] == 0x6d5f6563 && words[8] == 0x67616e61 && (words[9] & 0xFFFFFF) == 0x7265 && words[10] > 0 -> {
             window.selection.manager = words[2];
@@ -422,6 +426,82 @@ public machine new_object(
     }
 }
 
+// Cursor shape protocol v1 uses the latest wl_pointer.enter serial,
+// including when the first motion follows a button press.
+public machine set_cursor(
+    window: @mutable |api|::Window,
+    cursor: |api|::Cursor
+) -> bool8 {
+    let shape: u32 = match cursor {
+        |api|::Cursor::Default -> 1,
+        |api|::Cursor::Text -> 9,
+        |api|::Cursor::Pointer -> 4,
+        |api|::Cursor::Grab -> 16,
+        |api|::Cursor::Grabbing -> 17,
+        |api|::Cursor::Move -> 13,
+        |api|::Cursor::NoDrop -> 14,
+        |api|::Cursor::ResizeHorizontal -> 26,
+        |api|::Cursor::ResizeVertical -> 27
+    };
+    transition {
+        window.backend != 1 || !window.pointer_inside || window.pointer_id == 0 || window.wayland_cursor.manager_global == 0 -> false,
+        window.wayland_cursor.applied == shape -> true,
+        window.wayland_cursor.device == 0 && !bind_cursor(window) -> false,
+        _ -> {
+            mutable packet: [u32; 64];
+            packet[0] = window.wayland_cursor.device;
+            packet[1] = 0x100001;
+            packet[2] = window.wayland_cursor.enter_serial;
+            packet[3] = shape;
+            transition Transport::send(window.descriptor, @packet, 16, 16384) == 16 {
+                true -> {
+                    window.wayland_cursor.applied = shape;
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+
+    machine bind_cursor(
+        window: @mutable |api|::Window
+    ) -> bool8 {
+        let manager: u32 = window.next_object;
+        transition manager >= 13 && manager < 0xFEFFFFFF {
+            true -> {
+                // Bind the manager at version 1 and request a device for this pointer.
+                mutable packet: [u32; 64];
+                packet[0] = 2;
+                packet[1] = 0x340000;
+                packet[2] = window.wayland_cursor.manager_global;
+                packet[3] = 27;
+                packet[4] = 0x635f7077;
+                packet[5] = 0x6f737275;
+                packet[6] = 0x68735f72;
+                packet[7] = 0x5f657061;
+                packet[8] = 0x616e616d;
+                packet[9] = 0x5f726567;
+                packet[10] = 0x003176;
+                packet[11] = 1;
+                packet[12] = manager;
+                packet[13] = manager;
+                packet[14] = 0x100001;
+                packet[15] = manager + 1;
+                packet[16] = window.pointer_id;
+                transition Transport::send(window.descriptor, @packet, 68, 16384) == 68 {
+                    true -> {
+                        window.next_object = manager + 2;
+                        window.wayland_cursor.device = manager + 1;
+                        true
+                    },
+                    false -> false
+                }
+            },
+            false -> false
+        }
+    }
+}
+
 machine bind_globals(
     window: @mutable |api|::Window
 ) -> bool8 {
@@ -516,6 +596,9 @@ machine handle(
                 },
                 false -> {}
             }
+        },
+        words[0] == 2 && words[1] == 0xC0001 && words[2] == window.wayland_cursor.manager_global -> {
+            window.wayland_cursor = |api|::WaylandCursor { .. };
         },
         // A removed output is no longer usable even if a mode event was queued.
         words[0] == 2 && words[1] == 0xC0001 && words[2] == window.output_global -> {
@@ -959,6 +1042,7 @@ public machine wayland_close(
             _ = Transport::close(window.descriptor);
             mutable fresh: |api|::WaylandSelection;
             window.selection = fresh;
+            window.wayland_cursor = |api|::WaylandCursor { .. };
             window.scale = |api|::WaylandScale { .. };
             window.display_size.width = 0;
             window.display_size.height = 0;
@@ -1058,6 +1142,7 @@ public machine wayland_open(
                     window.output_global = 0;
                     window.seat = 0;
                     window.pointer_inside = false;
+                    window.wayland_cursor = |api|::WaylandCursor { .. };
                     window.pointer_id = 0;
                     window.keyboard_id = 0;
                     |linux_input|::begin(window);

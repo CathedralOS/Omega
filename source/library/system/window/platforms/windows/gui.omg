@@ -60,6 +60,18 @@ public boundary trait WindowsGuiIo {
     ) -> u64
         reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
 
+    // Shared system cursors loaded with a null module stay owned by User32.
+    machine load_cursor(
+        instance: u64,
+        resource: u64
+    ) -> u64
+        reaches |presentation|::WindowManagement;
+
+    machine set_cursor(
+        cursor: u64
+    ) -> u64
+        reaches |presentation|::WindowManagement;
+
     // The return value is the previous visibility, zero on first show.
     machine show_window(
         window: u64,

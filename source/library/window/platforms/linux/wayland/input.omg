@@ -20,12 +20,15 @@ public machine pointer(
         words[1] == 0x180000 && words[3] == 7 -> {
             window.input.buttons = |input|::PointerButtons { .. };
             window.pointer_inside = true;
+            window.wayland_cursor.enter_serial = words[2];
+            window.wayland_cursor.applied = 0;
             // wl_pointer.enter has a serial but no timestamp.
             event.input.timestamp_ms = 0;
             motion(window, event, words[4], words[5]);
         },
         words[1] == 0x100001 -> {
             window.pointer_inside = false;
+            window.wayland_cursor.applied = 0;
             match window.input.drag_capture {
                 true -> {
                     window.input.drag_capture = false;
