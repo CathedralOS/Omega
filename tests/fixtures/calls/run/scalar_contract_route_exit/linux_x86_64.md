@@ -27,15 +27,15 @@ Keep the [historical specimen](#historical-wire-specimen) unchanged.
 
 ## Current publication
 
-The release compiler built from `ecec52fc33a` published semantic format 328. Two runs with the bundled library produced identical bytes from 65 source files.
+The release compiler built from `9fc6d9d1ee0` published semantic format 328. Two runs with the bundled library produced identical bytes from 58 source files.
 
 | Input or receipt | Digest (BLAKE3) |
 | --- | --- |
-| Canonical artifact manifest | `bec051996ed9c9bd1e2004996c241ec83ea08597f40e29f62f5e32758ff1453b` |
-| Saved file BLAKE3, 153245 bytes | `3069f813d3f3bebac1b66e62d13ea23a4bc74bdfa764566549591350d29bed1f` |
+| Canonical artifact manifest | `55e99c8d2310081a4ebff5340fa1a79bfbb517a2944deb1b1062920da0029597` |
+| Saved file BLAKE3, 120564 bytes | `d3ee255f87c22de450147f41d510001d23842161aa7bd461a0643ad277719495` |
 | main.omg BLAKE3 | `455b6c55a254c9e455e60e0c2f5ad041e886e034bf0d5d161f4fe4aa6b06c25f` |
 | build.omg BLAKE3 | `c6671a79100921271f350cf5f8ff886fc6a4f5d11b0bec872fdb7c2575fd5b1e` |
-| `source/library/system/entry/platforms/linux/x86_64/entry.omg` BLAKE3 | `f1e0b75a97e4615b221e4fce5827950663566d8c2c23e56263f6e155bf44ef57` |
+| `source/library/system/entry/platforms/linux/x86_64/entry.omg` BLAKE3 | `69adf4ca32c6da3c1ea942e8d5853101ea68376964c17d90f8c7bb384a671176` |
 
 ## Historical wire specimen
 
