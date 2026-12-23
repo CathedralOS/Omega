@@ -25,11 +25,8 @@ public const MAX_NONNEGATIVE_DIFF_ATOMS: u64 = 16u64;
 // Fixed flat-table capacities for zero-allocation Stage 06 proving.
 public const MAX_FORM_TERMS: u64 = 32u64;
 public const MAX_BASIS_EQUATIONS: u64 = 32u64;
-public const MAX_EXPR_DEPTH: u64 = 32u64;
-public const MAX_EXPR_WORK_STEPS: u64 = 1024u64;
 public const MAX_EUCLIDEAN_STEPS: u64 = 128u64;
 public const MAX_VALUE_DEPS: u64 = 8u64;
-public const MAX_VALUE_WORKLIST: u64 = 64u64;
 
 // Integer carrier classification mirroring `IntegerType` in `linear.rs`.
 public const CARRIER_MATHEMATICAL: u8 = 0u8;
@@ -2126,21 +2123,6 @@ public machine linear_form_from_expr_slice(
     }
 }
 
-public machine linear_form_from_expr(
-    nodes: @[LinearExprNode],
-    node_count: u64,
-    root_index: u64,
-    atoms: @mutable [AtomDescriptor],
-    atom_count: u64
-) -> ExprNormalizeResult
-    requires node_count <= nodes.length
-    requires atom_count <= atoms.length
-    ensures result.form.term_count <= MAX_FORM_TERMS
-    ensures result.next_atom_count <= atoms.length {
-    mutable frames: [ExprWorkFrame; 32];
-    linear_form_from_expr_slice(nodes, node_count, root_index, atoms, atom_count, @mutable frames[..], MAX_EXPR_WORK_STEPS)
-}
-
 // Read-only normalization mirroring `Form::of_existing` / `Form::of_existing_scalar`:
 // fails closed if any referenced atom is absent from `atoms[0..atom_count]`.
 machine expr_lookup_existing_atom_form(
@@ -2781,20 +2763,6 @@ public machine linear_form_from_existing_expr_slice(
     }
 }
 
-public machine linear_form_from_existing_expr(
-    nodes: @[LinearExprNode],
-    node_count: u64,
-    root_index: u64,
-    atoms: @[AtomDescriptor],
-    atom_count: u64
-) -> LinearFormResult
-    requires node_count <= nodes.length
-    requires atom_count <= atoms.length
-    ensures result.form.term_count <= MAX_FORM_TERMS {
-    mutable frames: [ExprWorkFrame; 32];
-    linear_form_from_existing_expr_slice(nodes, node_count, root_index, atoms, atom_count, @mutable frames[..], MAX_EXPR_WORK_STEPS)
-}
-
 // Mirrors `Form::is_linear_scalar` (`linear.rs` lines 472-527) over caller-owned
 // scratch atom and workstack slices.
 public machine is_linear_scalar_expr_slice(
@@ -2825,18 +2793,6 @@ public machine is_linear_scalar_expr_slice(
             normalized.succeeded
         }
     }
-}
-
-// Mirrors `Form::is_linear_scalar` (`linear.rs` lines 472-527).
-public machine is_linear_scalar_expr(
-    nodes: @[LinearExprNode],
-    node_count: u64,
-    root_index: u64
-) -> bool8
-    requires node_count <= nodes.length {
-    mutable scratch_atoms: [AtomDescriptor; 64];
-    mutable frames: [ExprWorkFrame; 32];
-    is_linear_scalar_expr_slice(nodes, node_count, root_index, @mutable scratch_atoms[..], @mutable frames[..], MAX_EXPR_WORK_STEPS)
 }
 
 // --- 6. Nonnegative Difference Predicates (1:1 with `linear.rs::diff_is_nonnegative`) ---
@@ -5630,7 +5586,6 @@ machine filter_acyclic_slice_step(
     definition_count: u64,
     definition_index: u64,
     linear_only: bool8,
-    fail_on_overflow: bool8,
     kept_def_indices: @mutable [u64],
     kept_fact_indices: @mutable [u64],
     worklist: @mutable [u64],
@@ -5657,7 +5612,6 @@ machine filter_acyclic_slice_step(
                         definition_count,
                         definition_index + 1u64,
                         linear_only,
-                        fail_on_overflow,
                         kept_def_indices,
                         kept_fact_indices,
                         worklist,
@@ -5666,23 +5620,7 @@ machine filter_acyclic_slice_step(
                     ),
                 true ->
                     match kept_count < kept_fact_indices.length && kept_count < kept_def_indices.length {
-                        false ->
-                            match fail_on_overflow {
-                                true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
-                                false ->
-                                    filter_acyclic_slice_step(
-                                        definitions,
-                                        definition_count,
-                                        definition_index + 1u64,
-                                        linear_only,
-                                        fail_on_overflow,
-                                        kept_def_indices,
-                                        kept_fact_indices,
-                                        worklist,
-                                        seen,
-                                        kept_count
-                                    )
-                            },
+                        false -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
                         true ->
                             match candidate.dep_count == 0u64 {
                                 true -> {
@@ -5693,7 +5631,6 @@ machine filter_acyclic_slice_step(
                                         definition_count,
                                         definition_index + 1u64,
                                         linear_only,
-                                        fail_on_overflow,
                                         kept_def_indices,
                                         kept_fact_indices,
                                         worklist,
@@ -5711,7 +5648,6 @@ machine filter_acyclic_slice_step(
                                                         definition_count,
                                                         definition_index + 1u64,
                                                         linear_only,
-                                                        fail_on_overflow,
                                                         kept_def_indices,
                                                         kept_fact_indices,
                                                         worklist,
@@ -5726,7 +5662,6 @@ machine filter_acyclic_slice_step(
                                                         definition_count,
                                                         definition_index + 1u64,
                                                         linear_only,
-                                                        fail_on_overflow,
                                                         kept_def_indices,
                                                         kept_fact_indices,
                                                         worklist,
@@ -5766,23 +5701,7 @@ machine filter_acyclic_slice_step(
                                                     }
                                             };
                                             match reach.overflowed {
-                                                true ->
-                                                    match fail_on_overflow {
-                                                        true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
-                                                        false ->
-                                                            filter_acyclic_slice_step(
-                                                                definitions,
-                                                                definition_count,
-                                                                definition_index + 1u64,
-                                                                linear_only,
-                                                                fail_on_overflow,
-                                                                kept_def_indices,
-                                                                kept_fact_indices,
-                                                                worklist,
-                                                                seen,
-                                                                kept_count
-                                                            )
-                                                    },
+                                                true -> AcyclicFilterResult { succeeded: false, kept_count: 0u64 },
                                                 false ->
                                                     match reach.reaches_subject {
                                                         true ->
@@ -5791,7 +5710,6 @@ machine filter_acyclic_slice_step(
                                                                 definition_count,
                                                                 definition_index + 1u64,
                                                                 linear_only,
-                                                                fail_on_overflow,
                                                                 kept_def_indices,
                                                                 kept_fact_indices,
                                                                 worklist,
@@ -5806,7 +5724,6 @@ machine filter_acyclic_slice_step(
                                                                 definition_count,
                                                                 definition_index + 1u64,
                                                                 linear_only,
-                                                                fail_on_overflow,
                                                                 kept_def_indices,
                                                                 kept_fact_indices,
                                                                 worklist,
@@ -5825,8 +5742,7 @@ machine filter_acyclic_slice_step(
     }
 }
 
-// Unbounded slice entry mirroring `Prover::acyclic_value_equalities`: lifts the
-// 64-entry fixed `kept_def_indices`, `worklist`, and `seen` ceilings and fails
+// Unbounded slice entry mirroring `Prover::acyclic_value_equalities`: fails
 // closed (`succeeded == false`) on scratch or output buffer overflow.
 public machine filter_acyclic_value_equalities_slice(
     definitions: @[ValueEqualityDef],
@@ -5839,36 +5755,7 @@ public machine filter_acyclic_value_equalities_slice(
 ) -> AcyclicFilterResult
     requires definition_count <= definitions.length
     ensures result.kept_count <= kept_fact_indices.length {
-    filter_acyclic_slice_step(definitions, definition_count, 0u64, linear_only, true, kept_def_indices, kept_fact_indices, worklist, seen, 0u64)
-}
-
-// Mirrors `Prover::acyclic_value_equalities` (`linear.rs` lines 1748-1805):
-// filters integer value equalities to an acyclic substitution set, skipping non-linear
-// value definitions when `linear_only` is true.
-public machine filter_acyclic_value_equalities(
-    definitions: @[ValueEqualityDef],
-    definition_count: u64,
-    linear_only: bool8,
-    kept_fact_indices: @mutable [u64]
-) -> u64
-    requires definition_count <= definitions.length
-    ensures result <= kept_fact_indices.length {
-    mutable kept_def_indices: [u64; 64];
-    mutable worklist: [u64; 64];
-    mutable seen: [u64; 64];
-    let filtered: AcyclicFilterResult = filter_acyclic_slice_step(
-        definitions,
-        definition_count,
-        0u64,
-        linear_only,
-        false,
-        @mutable kept_def_indices[..],
-        kept_fact_indices,
-        @mutable worklist[..],
-        @mutable seen[..],
-        0u64
-    );
-    filtered.kept_count
+    filter_acyclic_slice_step(definitions, definition_count, 0u64, linear_only, kept_def_indices, kept_fact_indices, worklist, seen, 0u64)
 }
 
 // ============================================================================
