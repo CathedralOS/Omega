@@ -36,13 +36,14 @@ where
         }
 
         let result = operation.structural_result().map(|(_, result)| result);
-        let mut step = DescriptorFlowStep {
-            inputs: crate::unit_validation::function_structure::operation_place_inputs(operation)
-                .into_iter()
-                .map(|place| (Some(DescriptorLocation::whole(place)), None))
-                .collect(),
-            ..Default::default()
-        };
+        let mut step = DescriptorFlowStep::default();
+        crate::unit_validation::function_structure::visit_operation_place_inputs(
+            operation,
+            |place| {
+                step.inputs
+                    .push((Some(DescriptorLocation::whole(place)), None))
+            },
+        );
 
         self.record_scalar_observations(position, node, operation, &mut step)?;
         if let Some(result) = result {
@@ -578,7 +579,8 @@ where
                 | O::EstablishReference { .. }
                 | O::BorrowAt { .. }
                 | O::UpgradeMutability { .. }
-        ) {
+        ) && !step.derivations.is_empty()
+        {
             step.authority_derivations = step.derivations.clone();
         }
         self.adapt_cleanup_rosters(position, node, operation, &mut step)?;

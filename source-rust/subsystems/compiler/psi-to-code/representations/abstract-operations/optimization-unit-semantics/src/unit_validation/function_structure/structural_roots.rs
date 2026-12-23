@@ -1,4 +1,3 @@
-// Re-exports `operation_place_inputs` from `availability`.
-
+// Re-exports `visit_operation_place_inputs` from `availability`.
 mod availability;
-pub(crate) use availability::operation_place_inputs;
+pub(crate) use availability::visit_operation_place_inputs;

@@ -4,91 +4,125 @@ use abstract_operations::AbstractOperation as O;
 
 use semantic_vocabulary::PlaceId;
 
-pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
+pub(crate) fn visit_operation_place_accesses(operation: &O, mut visit: impl FnMut(PlaceId)) {
     match operation {
-        O::DecomposeStructuralValue { subject, .. } => vec![subject.place],
+        O::DecomposeStructuralValue { subject, .. } => visit(subject.place),
         O::ActivateTaskRegister {
             gdt,
             task_state,
             scratch,
             ..
-        } => vec![gdt.place, task_state.place, scratch.place],
-        O::ReloadSegmentDescriptors { gdt, scratch, .. } => {
-            vec![gdt.place, scratch.place]
+        } => {
+            visit(gdt.place);
+            visit(task_state.place);
+            visit(scratch.place);
         }
-        O::ReadTaskRegister { .. } | O::ReadSegmentSelector { .. } => vec![],
-        O::GlobalDescriptorTable { source, .. } | O::FxState { source, .. } => vec![source.place],
-        O::AtomicEvent { event, .. } => event.place().into_iter().collect(),
+        O::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+            visit(gdt.place);
+            visit(scratch.place);
+        }
+        O::ReadTaskRegister { .. } | O::ReadSegmentSelector { .. } => {}
+        O::GlobalDescriptorTable { source, .. } | O::FxState { source, .. } => {
+            visit(source.place);
+        }
+        O::AtomicEvent { event, .. } => {
+            if let Some(place) = event.place() {
+                visit(place);
+            }
+        }
         O::EstablishByteSequenceConcatenation { left, right, .. } => {
-            vec![left.source(), right.source()]
+            visit(left.source());
+            visit(right.source());
         }
         O::EstablishStructuralArray { elements, .. } => {
-            elements.iter().map(|argument| argument.place).collect()
+            for argument in elements {
+                visit(argument.place);
+            }
         }
-        abstract_operations::establish_case_or_record_fields_pattern!(fields) => fields
-            .iter()
-            .filter_map(|initializer| match &initializer.value {
-                terminal_psi::RecordFieldValue::Structural(argument) => Some(argument.place),
-                terminal_psi::RecordFieldValue::Uninitialized
-                | terminal_psi::RecordFieldValue::Scalar { .. }
-                | terminal_psi::RecordFieldValue::PendingScalar { .. } => None,
-            })
-            .collect(),
+        abstract_operations::establish_case_or_record_fields_pattern!(fields) => {
+            for initializer in fields {
+                match &initializer.value {
+                    terminal_psi::RecordFieldValue::Structural(argument) => visit(argument.place),
+                    terminal_psi::RecordFieldValue::Uninitialized
+                    | terminal_psi::RecordFieldValue::Scalar { .. }
+                    | terminal_psi::RecordFieldValue::PendingScalar { .. } => {}
+                }
+            }
+        }
         O::Jump {
             structural_bindings,
             ..
-        } => structural_bindings
-            .iter()
-            .map(|binding| binding.argument.place)
-            .collect(),
+        } => {
+            for binding in structural_bindings {
+                visit(binding.argument.place);
+            }
+        }
         O::Conditional {
             when_true,
             when_false,
             ..
-        } => when_true
-            .structural_bindings
-            .iter()
-            .chain(&when_false.structural_bindings)
-            .map(|binding| binding.argument.place)
-            .collect(),
-        O::PrimitiveLocalStore { destination, .. } => vec![*destination],
-        O::WriteOnlyPrimitiveStore { destination, .. } => vec![destination.place()],
-        O::StructuralScalarFieldStore { destination, .. } => vec![destination.place()],
+        } => {
+            for binding in &when_true.structural_bindings {
+                visit(binding.argument.place);
+            }
+            for binding in &when_false.structural_bindings {
+                visit(binding.argument.place);
+            }
+        }
+        O::PrimitiveLocalStore { destination, .. } => visit(*destination),
+        O::WriteOnlyPrimitiveStore { destination, .. } => visit(destination.place()),
+        O::StructuralScalarFieldStore { destination, .. } => visit(destination.place()),
         abstract_operations::boundary_or_structural_call_pair_pattern!(
             structural_arguments,
             ..
-        ) => structural_arguments
-            .iter()
-            .map(|argument| argument.place)
-            .collect(),
+        ) => {
+            for argument in structural_arguments {
+                visit(argument.place);
+            }
+        }
         abstract_operations::byte_sequence_store_pair_pattern!(destination, source, ..)
         | O::StructuralByteViewFieldStore {
             destination,
             source,
             ..
-        } => vec![*destination, *source],
-        O::MoveStructuralField { source, .. } => vec![source.place()],
+        } => {
+            visit(*destination);
+            visit(*source);
+        }
+        O::MoveStructuralField { source, .. } => visit(source.place()),
         O::StoreStructuralField {
             destination, value, ..
-        } => vec![destination.place(), value.place],
+        } => {
+            visit(destination.place());
+            visit(value.place);
+        }
         O::PackedIntegerUnary { source, .. } | O::PackedFloatUnary { source, .. } => {
-            vec![source.place]
+            visit(source.place);
         }
         O::PackedIntegerBinary { left, right, .. } | O::PackedFloatBinary { left, right, .. } => {
-            vec![left.place, right.place]
+            visit(left.place);
+            visit(right.place);
         }
         O::PackedIntegerTernary { a, b, c, .. } | O::PackedFloatTernary { a, b, c, .. } => {
-            vec![a.place, b.place, c.place]
+            visit(a.place);
+            visit(b.place);
+            visit(c.place);
         }
-        O::StructuralLeafCopy { source, .. } => vec![*source],
+        O::StructuralLeafCopy { source, .. } => visit(*source),
         O::ReleaseActivationClaim { source, .. }
         | O::SplitActivationClaim { source, .. }
         | O::MoveStructuralValue { source, .. } => {
-            vec![source.place]
+            visit(source.place);
         }
-        O::MergeActivationClaim { lower, upper, .. } => vec![lower.place, upper.place],
-        O::ByteSequencePredicate { operand, .. } => vec![operand.source()],
-        O::ByteSequenceEqual { left, right, .. } => vec![left.source(), right.source()],
+        O::MergeActivationClaim { lower, upper, .. } => {
+            visit(lower.place);
+            visit(upper.place);
+        }
+        O::ByteSequencePredicate { operand, .. } => visit(operand.source()),
+        O::ByteSequenceEqual { left, right, .. } => {
+            visit(left.source());
+            visit(right.source());
+        }
         O::InvokeNoNormal {
             structural_arguments,
             ..
@@ -96,15 +130,19 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | O::ExternalCompletion {
             structural_arguments,
             ..
-        } => structural_arguments
-            .iter()
-            .map(|argument| argument.place)
-            .collect(),
+        } => {
+            for argument in structural_arguments {
+                visit(argument.place);
+            }
+        }
         O::TransformContent {
             source, parents, ..
-        } => std::iter::once(source.place)
-            .chain(parents.iter().map(|parent| parent.place))
-            .collect(),
+        } => {
+            visit(source.place);
+            for parent in parents {
+                visit(parent.place);
+            }
+        }
         O::EstablishReference { source, .. }
         | O::UpgradeMutability { source, .. }
         | O::EstablishAccessReference { source, .. }
@@ -116,16 +154,16 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | O::ElementViewRead { source, .. }
         | O::ElementViewSubslice { source, .. }
         | O::ElementViewFixedArray { source, .. } => {
-            vec![source.place]
+            visit(source.place);
         }
         O::ElementViewWrite { destination, .. } | O::ByteSequenceWrite { destination, .. } => {
-            vec![destination.place]
+            visit(destination.place);
         }
         O::ReleaseReference { source, .. }
         | O::RegisterAccess {
             event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. },
             ..
-        } => vec![*source],
+        } => visit(*source),
         abstract_operations::primitive_storage_observation_pattern!(source, ..)
         | O::StructuralByteSequenceFieldByteStore {
             destination: source,
@@ -134,16 +172,16 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | abstract_operations::byte_len_or_field_read_pattern!(source, ..)
         | O::StructuralScalarFieldRead { source, .. }
         | O::ReturnStructural { source, .. } => {
-            vec![*source]
+            visit(*source);
         }
-        O::StructuralCase { source, cases, .. } => std::iter::once(*source)
-            .chain(
-                cases
-                    .iter()
-                    .flat_map(|case| &case.structural_bindings)
-                    .map(|binding| binding.argument.place),
-            )
-            .collect(),
+        O::StructuralCase { source, cases, .. } => {
+            visit(*source);
+            for case in cases {
+                for binding in &case.structural_bindings {
+                    visit(binding.argument.place);
+                }
+            }
+        }
         O::EstablishActivationClaim { .. }
         | O::EstablishNativeCodeLayout { .. }
         | O::EstablishScalarArray { .. }
@@ -187,20 +225,30 @@ pub(crate) fn operation_place_accesses(operation: &O) -> Vec<PlaceId> {
         | O::PrivilegeExit {
             restored_registers: None,
             ..
-        } => Vec::new(),
+        } => {}
         O::PrivilegeExit {
             restored_registers: Some(source),
             ..
-        } => vec![source.place],
+        } => visit(source.place),
+    }
+}
+
+/// Zero-allocation visitor over every direct operation place access and every
+/// place named by attached edge cleanup rosters.
+pub(crate) fn visit_operation_place_inputs(operation: &O, mut visit: impl FnMut(PlaceId)) {
+    visit_operation_place_accesses(operation, &mut visit);
+    for (_, actions) in operation.cleanup_rosters() {
+        for action in actions {
+            visit(action.place());
+        }
     }
 }
 
 // Includes both direct operation place accesses and places named by edge cleanup rosters.
+#[cfg(test)]
 pub(crate) fn operation_place_inputs(operation: &O) -> Vec<PlaceId> {
-    let mut inputs = operation_place_accesses(operation);
-    for (_, actions) in operation.cleanup_rosters() {
-        inputs.extend(actions.iter().map(|action| action.place()));
-    }
+    let mut inputs = Vec::new();
+    visit_operation_place_inputs(operation, |place| inputs.push(place));
     inputs
 }
 

@@ -294,21 +294,10 @@ impl VerifiedPsiOptimizationInput {
                 .map(|&index| (calls.results[index].key.0, index))
                 .collect();
             by_machine.sort_unstable_by_key(|&(machine, index)| (machine, index));
-            let mut groups: Vec<(usize, usize)> = Vec::new();
-            let mut start = 0usize;
-            while start < by_machine.len() {
-                let machine = by_machine[start].0;
-                let mut end = start + 1;
-                while end < by_machine.len() && by_machine[end].0 == machine {
-                    end += 1;
-                }
-                groups.push((start, end));
-                start = end;
-            }
             let mut analysis =
                 DescriptorAnalysis::for_native_returned_views(&plan.structural_types, &graph);
             let mut resolved = Vec::with_capacity(pending.len());
-            for &index in &pending {
+            for &(_, index) in &by_machine {
                 let row = &calls.results[index];
                 let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
                 resolved.push((index, origins));

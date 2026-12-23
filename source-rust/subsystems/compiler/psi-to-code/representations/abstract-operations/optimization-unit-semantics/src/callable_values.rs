@@ -820,8 +820,11 @@ fn project<'a, 'f>(
         }
         body.retain_unexposed_call_inputs(flow, catalog, |(id, index)| {
             let node = function.block(id)?.nodes.get(index as usize)?;
-            let mut operands =
-                crate::unit_validation::function_structure::operation_place_inputs(&node.operation);
+            let mut operands = Vec::new();
+            crate::unit_validation::function_structure::visit_operation_place_inputs(
+                &node.operation,
+                |place| operands.push(place),
+            );
             for edge in &node.successors {
                 operands.extend(
                     edge.structural_bindings
