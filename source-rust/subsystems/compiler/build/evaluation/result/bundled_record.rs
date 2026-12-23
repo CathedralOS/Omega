@@ -28,6 +28,18 @@ fn valid_test_group_tags(tags: &[String]) -> bool {
         .all(|tag| !tag.is_empty() && !tag.contains('\0'))
 }
 
+// A test invocation has the same identity whether equal buffers were
+// allocated separately or share storage. Arc's record encoding tracks aliases.
+fn write_contents(
+    bytes: &std::sync::Arc<[u8]>,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    output.record(|output| {
+        output.sequence(bytes.len())?;
+        output.extend(bytes)
+    })
+}
+
 fn write_test_group_config(
     config: &TestGroupConfiguration,
     output: &mut RecordWriter,
@@ -40,26 +52,27 @@ fn write_test_group_config(
         config.tags.write(output)?;
         write_slice_with(&config.providers, output, write_executed_product_selection)?;
         config.inputs.private_filesystem.write(output)?;
-        config.inputs.stdin.write(output)?;
-        config.inputs.files.write(output)?;
-        config.expected.stdout.write(output)?;
-        config.expected.stderr.write(output)?;
-        output.record(|output| {
-            config.expected.files.len().write(output)?;
-            for (path, exp) in &config.expected.files {
-                output.record(|output| {
-                    path.write(output)?;
-                    match exp {
-                        TestFileExpectation::Observe => 0u8.write(output),
-                        TestFileExpectation::Missing => 1u8.write(output),
-                        TestFileExpectation::Bytes(bytes) => {
-                            2u8.write(output)?;
-                            bytes.write(output)
-                        }
+        write_option_with(config.inputs.stdin.as_ref(), output, write_contents)?;
+        write_slice_with(&config.inputs.files, output, |(path, bytes), output| {
+            output.record(|output| {
+                path.write(output)?;
+                write_contents(bytes, output)
+            })
+        })?;
+        write_option_with(config.expected.stdout.as_ref(), output, write_contents)?;
+        write_option_with(config.expected.stderr.as_ref(), output, write_contents)?;
+        write_slice_with(&config.expected.files, output, |(path, exp), output| {
+            output.record(|output| {
+                path.write(output)?;
+                match exp {
+                    TestFileExpectation::Observe => 0u8.write(output),
+                    TestFileExpectation::Missing => 1u8.write(output),
+                    TestFileExpectation::Bytes(bytes) => {
+                        2u8.write(output)?;
+                        write_contents(bytes, output)
                     }
-                })?;
-            }
-            Ok(())
+                }
+            })
         })?;
         write_slice_with(&config.engines, output, |engine, output| {
             output.record(|output| {
@@ -264,6 +277,11 @@ mod tests {
         };
 
         let limits = record_storage::RecordLimits::default();
+        let encode = |config: &TestGroupConfiguration| {
+            let mut writer = RecordWriter::new(limits);
+            write_test_group_config(config, &mut writer).unwrap();
+            writer.finish()
+        };
         for disabled in [false, true] {
             for tagged in [false, true] {
                 let mut config = original.clone();
@@ -271,9 +289,7 @@ mod tests {
                 if !tagged {
                     config.tags.clear();
                 }
-                let mut writer = RecordWriter::new(limits);
-                write_test_group_config(&config, &mut writer).unwrap();
-                let bytes = writer.finish();
+                let bytes = encode(&config);
                 assert_eq!(bytes[0], u8::from(disabled));
                 let prefix: &[u8] = if tagged {
                     b"\x02\x04unit\x07streams"
@@ -286,11 +302,25 @@ mod tests {
                 assert!(bytes.windows(files.len()).any(|field| field == files));
 
                 config.engines[0].selection.native = TestEnginePolicy::Required;
-                let mut changed = RecordWriter::new(limits);
-                write_test_group_config(&config, &mut changed).unwrap();
-                assert_ne!(bytes, changed.finish());
+                assert_ne!(bytes, encode(&config));
             }
         }
+
+        let mut shared = original.clone();
+        let content: Arc<[u8]> = Arc::from(b"same".as_slice());
+        shared.inputs.stdin = Some(content.clone());
+        shared.inputs.files[0].1 = content.clone();
+        shared.expected.stdout = Some(content.clone());
+        shared.expected.stderr = Some(content.clone());
+        shared.expected.files[0].1 = TestFileExpectation::Bytes(content);
+        let mut separate = shared.clone();
+        separate.inputs.files[0].1 = Arc::from(b"same".as_slice());
+        separate.expected.stdout = Some(Arc::from(b"same".as_slice()));
+        separate.expected.stderr = Some(Arc::from(b"same".as_slice()));
+        separate.expected.files[0].1 = TestFileExpectation::Bytes(Arc::from(b"same".as_slice()));
+        assert_eq!(encode(&shared), encode(&separate));
+        separate.expected.files[0].1 = TestFileExpectation::Bytes(Arc::from(b"diff".as_slice()));
+        assert_ne!(encode(&shared), encode(&separate));
 
         for tag in ["", "bad\0tag"] {
             let mut invalid = original.clone();
