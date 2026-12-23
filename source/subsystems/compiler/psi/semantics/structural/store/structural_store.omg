@@ -130,47 +130,135 @@ machine find_unique_type_step(
     }
 }
 
-// Evaluates leaf shapes directly; returns 0=false, 1=true, 2=composite.
+const LEAF_DISP_REJECT: u8 = 0u8;
+const LEAF_DISP_OK: u8 = 1u8;
+const LEAF_DISP_COMPOSITE: u8 = 2u8;
+
+// Evaluates leaf shapes directly; returns LEAF_DISP_REJECT, LEAF_DISP_OK, or LEAF_DISP_COMPOSITE.
 machine classify_leaf_disposable(
     type_row: StructuralTypeRow,
     descriptor_cleanup: bool8
 ) -> u8 {
-    transition type_row.shape == SHAPE_OPAQUE {
+    let is_composite: bool8 = type_row.shape == SHAPE_RECORD || type_row.shape == SHAPE_FIXED_ARRAY || type_row.shape == SHAPE_SUM || type_row.shape == SHAPE_MIXED
+        || type_row.shape == SHAPE_TARGET_SUM;
+    let is_desc_shape: bool8 = type_row.shape == SHAPE_BYTE_SEQ_OTHER || type_row.shape == SHAPE_REF_BORROWED || type_row.shape == SHAPE_ELEMENT_VIEW;
+    match {
+        type_row.shape == SHAPE_OPAQUE && type_row.no_code_affine_cleanup -> LEAF_DISP_OK,
+        type_row.shape == SHAPE_TYPE_PARAM && type_row.is_copyable -> LEAF_DISP_OK,
+        type_row.shape == SHAPE_PRIMITIVE_SCALAR || type_row.shape == SHAPE_ATOMIC_CELL || type_row.shape == SHAPE_BYTE_SEQ_BOUNDED_OWNED -> LEAF_DISP_OK,
+        is_desc_shape && descriptor_cleanup -> LEAF_DISP_OK,
+        is_composite -> LEAF_DISP_COMPOSITE,
+        _ -> LEAF_DISP_REJECT
+    }
+}
+
+data DisposableChildStep [copy] {
+    ok: bool8;
+    next_depth: u64;
+    next_edges: u64;
+    next_pushes: u64;
+}
+
+machine disposable_step_fail(
+) -> DisposableChildStep
+    ensures result.next_depth == 0u64 && result.next_edges == 0u64 && result.next_pushes == 0u64 {
+    DisposableChildStep {
+        ok: false,
+        next_depth: 0u64,
+        next_edges: 0u64,
+        next_pushes: 0u64
+    }
+}
+
+machine visit_disposable_child(
+    types: @[StructuralTypeRow],
+    types_len: u64,
+    fields_len: u64,
+    descriptor_cleanup: bool8,
+    frames: @mutable [WalkFrame],
+    stack_depth: u64,
+    visit_marks: @mutable [u8],
+    child_type_id: u32,
+    remaining_edges: u64,
+    next_edges: u64,
+    remaining_pushes: u64
+) -> DisposableChildStep
+    requires types_len <= types.length
+    requires types_len <= visit_marks.length
+    requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_STORE_FRAMES
+    requires remaining_edges <= MAX_UNBOUNDED_STORE_EDGES
+    requires next_edges <= MAX_UNBOUNDED_STORE_EDGES
+    requires remaining_pushes <= MAX_UNBOUNDED_STORE_PUSHES
+    ensures result.next_depth <= frames.length && result.next_depth <= MAX_UNBOUNDED_STORE_FRAMES
+    ensures result.next_edges <= MAX_UNBOUNDED_STORE_EDGES
+    ensures result.next_pushes <= MAX_UNBOUNDED_STORE_PUSHES {
+    let type_lookup: TypeLookup = find_unique_type_step(types, 0u64, types_len, child_type_id, 0u64, 0u64);
+    match type_lookup.unique && type_lookup.index < types_len {
+        false -> disposable_step_fail(),
         true -> {
-            match type_row.no_code_affine_cleanup {
-                true -> 1u8,
-                false -> 0u8
-            }
-        },
-        false -> {
-            transition type_row.shape == SHAPE_TYPE_PARAM {
-                true -> {
-                    match type_row.is_copyable {
-                        true -> 1u8,
-                        false -> 0u8
-                    }
-                },
-                false -> {
-                    transition type_row.shape == SHAPE_PRIMITIVE_SCALAR || type_row.shape == SHAPE_ATOMIC_CELL {
-                        true -> 1u8,
-                        false -> {
-                            transition type_row.shape == SHAPE_BYTE_SEQ_BOUNDED_OWNED {
-                                true -> 1u8,
-                                false -> {
-                                    transition type_row.shape == SHAPE_BYTE_SEQ_OTHER || type_row.shape == SHAPE_REF_BORROWED || type_row.shape == SHAPE_ELEMENT_VIEW {
-                                        true -> {
-                                            match descriptor_cleanup {
-                                                true -> 1u8,
-                                                false -> 0u8
-                                            }
-                                        },
-                                        false -> {
-                                            transition type_row.shape == SHAPE_RECORD || type_row.shape == SHAPE_FIXED_ARRAY || type_row.shape == SHAPE_SUM
-                                                    || type_row.shape == SHAPE_MIXED || type_row.shape == SHAPE_TARGET_SUM {
-                                                true -> 2u8,
-                                                false -> 0u8
-                                            }
-                                        }
+            let child_position: u64 = type_lookup.index;
+            let child_mark: u8 = visit_marks[child_position];
+            match {
+                child_mark == STORE_MARK_ACTIVE -> disposable_step_fail(),
+                child_mark == STORE_MARK_VERIFIED ->
+                    DisposableChildStep {
+                        ok: true,
+                        next_depth: stack_depth,
+                        next_edges: next_edges,
+                        next_pushes: remaining_pushes
+                    },
+                _ -> {
+                    let child_row: StructuralTypeRow = types[child_position];
+                    let leaf: u8 = classify_leaf_disposable(child_row, descriptor_cleanup);
+                    match {
+                        leaf == LEAF_DISP_REJECT -> disposable_step_fail(),
+                        leaf == LEAF_DISP_OK -> {
+                            visit_marks[child_position] = STORE_MARK_VERIFIED;
+                            DisposableChildStep {
+                                ok: true,
+                                next_depth: stack_depth,
+                                next_edges: next_edges,
+                                next_pushes: remaining_pushes
+                            }
+                        },
+                        stack_depth >= frames.length || stack_depth >= MAX_UNBOUNDED_STORE_FRAMES || remaining_pushes == 0u64 -> disposable_step_fail(),
+                        child_row.shape == SHAPE_FIXED_ARRAY -> {
+                            visit_marks[child_position] = STORE_MARK_ACTIVE;
+                            frames[stack_depth] = WalkFrame {
+                                type_id: child_row.type_id,
+                                type_pos: child_position,
+                                next_field: 0u64,
+                                end_field: 0u64,
+                                is_array_pending: true,
+                                array_elem_type_id: child_row.element_type_id
+                            };
+                            DisposableChildStep {
+                                ok: true,
+                                next_depth: stack_depth + 1u64,
+                                next_edges: remaining_edges,
+                                next_pushes: remaining_pushes - 1u64
+                            }
+                        },
+                        _ -> {
+                            let child_start: u64 = child_row.fields_start;
+                            let child_len: u64 = child_row.fields_len;
+                            match child_start <= fields_len && child_len <= fields_len - child_start && child_len <= MAX_UNBOUNDED_STORE_EDGES - next_edges {
+                                false -> disposable_step_fail(),
+                                true -> {
+                                    visit_marks[child_position] = STORE_MARK_ACTIVE;
+                                    frames[stack_depth] = WalkFrame {
+                                        type_id: child_row.type_id,
+                                        type_pos: child_position,
+                                        next_field: child_start,
+                                        end_field: child_start + child_len,
+                                        is_array_pending: false,
+                                        array_elem_type_id: 0u32
+                                    };
+                                    DisposableChildStep {
+                                        ok: true,
+                                        next_depth: stack_depth + 1u64,
+                                        next_edges: next_edges + child_len,
+                                        next_pushes: remaining_pushes - 1u64
                                     }
                                 }
                             }
@@ -202,347 +290,107 @@ machine disposable_dfs_step(
     transition stack_depth == 0u64 {
         true -> true,
         false -> {
+            let cur_measure: u64 = 4294967296u64 * remaining_pushes + 2u64 * remaining_edges + stack_depth;
             let top_index: u64 = stack_depth - 1u64;
             let top: WalkFrame = frames[top_index];
-            transition top.is_array_pending {
-                true -> {
-                    transition remaining_edges == 0u64 {
+            match {
+                top.is_array_pending && remaining_edges > 0u64 -> {
+                    let next_edges: u64 = remaining_edges - 1u64;
+                    frames[top_index] = WalkFrame {
+                        type_id: top.type_id,
+                        type_pos: top.type_pos,
+                        next_field: top.next_field,
+                        end_field: top.end_field,
+                        is_array_pending: false,
+                        array_elem_type_id: top.array_elem_type_id
+                    };
+                    let step: DisposableChildStep = visit_disposable_child(
+                        types,
+                        types_len,
+                        fields.length,
+                        descriptor_cleanup,
+                        frames,
+                        stack_depth,
+                        visit_marks,
+                        top.array_elem_type_id,
+                        remaining_edges,
+                        next_edges,
+                        remaining_pushes
+                    );
+                    let next_measure: u64 = 4294967296u64 * step.next_pushes + 2u64 * step.next_edges + step.next_depth;
+                    match !step.ok || next_measure >= cur_measure {
                         true -> false,
-                        false -> {
-                            let next_edges: u64 = remaining_edges - 1u64;
-                            frames[top_index] = WalkFrame {
-                                type_id: top.type_id,
-                                type_pos: top.type_pos,
-                                next_field: top.next_field,
-                                end_field: top.end_field,
-                                is_array_pending: false,
-                                array_elem_type_id: top.array_elem_type_id
-                            };
-                            let elem_id: u32 = top.array_elem_type_id;
-                            let type_lookup: TypeLookup = find_unique_type_step(types, 0u64, types_len, elem_id, 0u64, 0u64);
-                            transition type_lookup.unique && type_lookup.index < types_len {
-                                false -> false,
-                                true -> {
-                                    let child_position: u64 = type_lookup.index;
-                                    let child_mark: u8 = visit_marks[child_position];
-                                    transition child_mark == STORE_MARK_ACTIVE {
-                                        true -> false,
-                                        false -> {
-                                            transition child_mark == STORE_MARK_VERIFIED {
-                                                true ->
-                                                    disposable_dfs_step(
-                                                        types,
-                                                        types_len,
-                                                        fields,
-                                                        descriptor_cleanup,
-                                                        frames,
-                                                        stack_depth,
-                                                        visit_marks,
-                                                        next_edges,
-                                                        remaining_pushes
-                                                    ),
-                                                false -> {
-                                                    let child_row: StructuralTypeRow = types[child_position];
-                                                    let leaf: u8 = classify_leaf_disposable(child_row, descriptor_cleanup);
-                                                    transition leaf == 0u8 {
-                                                        true -> false,
-                                                        false -> {
-                                                            transition leaf == 1u8 {
-                                                                true -> {
-                                                                    visit_marks[child_position] = STORE_MARK_VERIFIED;
-                                                                    disposable_dfs_step(
-                                                                        types,
-                                                                        types_len,
-                                                                        fields,
-                                                                        descriptor_cleanup,
-                                                                        frames,
-                                                                        stack_depth,
-                                                                        visit_marks,
-                                                                        next_edges,
-                                                                        remaining_pushes
-                                                                    )
-                                                                },
-                                                                false -> {
-                                                                    transition stack_depth < frames.length && stack_depth < MAX_UNBOUNDED_STORE_FRAMES
-                                                                            && remaining_pushes > 0u64 {
-                                                                        false -> false,
-                                                                        true -> {
-                                                                            let next_pushes: u64 = remaining_pushes - 1u64;
-                                                                            let next_depth: u64 = stack_depth + 1u64;
-                                                                            transition child_row.shape == SHAPE_FIXED_ARRAY {
-                                                                                true -> {
-                                                                                    visit_marks[child_position] = STORE_MARK_ACTIVE;
-                                                                                    frames[stack_depth] = WalkFrame {
-                                                                                        type_id: child_row.type_id,
-                                                                                        type_pos: child_position,
-                                                                                        next_field: 0u64,
-                                                                                        end_field: 0u64,
-                                                                                        is_array_pending: true,
-                                                                                        array_elem_type_id: child_row.element_type_id
-                                                                                    };
-                                                                                    disposable_dfs_step(
-                                                                                        types,
-                                                                                        types_len,
-                                                                                        fields,
-                                                                                        descriptor_cleanup,
-                                                                                        frames,
-                                                                                        next_depth,
-                                                                                        visit_marks,
-                                                                                        remaining_edges,
-                                                                                        next_pushes
-                                                                                    )
-                                                                                },
-                                                                                false -> {
-                                                                                    let child_start: u64 = child_row.fields_start;
-                                                                                    let child_len: u64 = child_row.fields_len;
-                                                                                    transition child_start <= fields.length && child_len <= fields.length - child_start
-                                                                                            && child_len <= MAX_UNBOUNDED_STORE_EDGES - next_edges {
-                                                                                        false -> false,
-                                                                                        true -> {
-                                                                                            let pushed_edges: u64 = next_edges + child_len;
-                                                                                            visit_marks[child_position] = STORE_MARK_ACTIVE;
-                                                                                            frames[stack_depth] = WalkFrame {
-                                                                                                type_id: child_row.type_id,
-                                                                                                type_pos: child_position,
-                                                                                                next_field: child_start,
-                                                                                                end_field: child_start + child_len,
-                                                                                                is_array_pending: false,
-                                                                                                array_elem_type_id: 0u32
-                                                                                            };
-                                                                                            transition pushed_edges <= MAX_UNBOUNDED_STORE_EDGES
-                                                                                                    && 4294967296u64 * next_pushes + 2u64 * pushed_edges + next_depth < 4294967296u64 * remaining_pushes + 2u64 * remaining_edges + stack_depth {
-                                                                                                false -> false,
-                                                                                                true ->
-                                                                                                    disposable_dfs_step(
-                                                                                                        types,
-                                                                                                        types_len,
-                                                                                                        fields,
-                                                                                                        descriptor_cleanup,
-                                                                                                        frames,
-                                                                                                        next_depth,
-                                                                                                        visit_marks,
-                                                                                                        pushed_edges,
-                                                                                                        next_pushes
-                                                                                                    )
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        false ->
+                            disposable_dfs_step(
+                                types,
+                                types_len,
+                                fields,
+                                descriptor_cleanup,
+                                frames,
+                                step.next_depth,
+                                visit_marks,
+                                step.next_edges,
+                                step.next_pushes
+                            )
                     }
                 },
-                false -> {
-                    transition top.next_field >= top.end_field {
+                top.is_array_pending -> false,
+                top.next_field >= top.end_field -> {
+                    match top.type_pos < visit_marks.length {
                         true -> {
-                            match top.type_pos < visit_marks.length {
-                                true -> {
-                                    visit_marks[top.type_pos] = STORE_MARK_VERIFIED;
-                                },
-                                false -> {}
-                            };
-                            disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, top_index, visit_marks, remaining_edges, remaining_pushes)
+                            visit_marks[top.type_pos] = STORE_MARK_VERIFIED;
                         },
-                        false -> {
-                            transition top.next_field < fields.length && remaining_edges > 0u64 {
-                                false -> false,
-                                true -> {
-                                    let next_edges: u64 = remaining_edges - 1u64;
-                                    let field_row: StructuralFieldRow = fields[top.next_field];
-                                    frames[top_index] = WalkFrame {
-                                        type_id: top.type_id,
-                                        type_pos: top.type_pos,
-                                        next_field: top.next_field + 1u64,
-                                        end_field: top.end_field,
-                                        is_array_pending: false,
-                                        array_elem_type_id: 0u32
-                                    };
-                                    transition field_row.is_erased || field_row.field_kind == FIELD_SCALAR || field_row.field_kind == FIELD_BYTE_SEQ_BOUNDED_OWNED {
-                                        true ->
-                                            disposable_dfs_step(
-                                                types,
-                                                types_len,
-                                                fields,
-                                                descriptor_cleanup,
-                                                frames,
-                                                stack_depth,
-                                                visit_marks,
-                                                next_edges,
-                                                remaining_pushes
-                                            ),
-                                        false -> {
-                                            transition field_row.field_kind == FIELD_BYTE_SEQ_OTHER {
-                                                true -> {
-                                                    transition descriptor_cleanup {
-                                                        true ->
-                                                            disposable_dfs_step(
-                                                                types,
-                                                                types_len,
-                                                                fields,
-                                                                descriptor_cleanup,
-                                                                frames,
-                                                                stack_depth,
-                                                                visit_marks,
-                                                                next_edges,
-                                                                remaining_pushes
-                                                            ),
-                                                        false -> false
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition field_row.field_kind != FIELD_STRUCTURAL {
-                                                        true -> false,
-                                                        false -> {
-                                                            let child_type_id: u32 = field_row.structural_type_id;
-                                                            let type_lookup: TypeLookup = find_unique_type_step(
-                                                                types,
-                                                                0u64,
-                                                                types_len,
-                                                                child_type_id,
-                                                                0u64,
-                                                                0u64
-                                                            );
-                                                            transition type_lookup.unique && type_lookup.index < types_len {
-                                                                false -> false,
-                                                                true -> {
-                                                                    let child_position: u64 = type_lookup.index;
-                                                                    let child_mark: u8 = visit_marks[child_position];
-                                                                    transition child_mark == STORE_MARK_ACTIVE {
-                                                                        true -> false,
-                                                                        false -> {
-                                                                            transition child_mark == STORE_MARK_VERIFIED {
-                                                                                true ->
-                                                                                    disposable_dfs_step(
-                                                                                        types,
-                                                                                        types_len,
-                                                                                        fields,
-                                                                                        descriptor_cleanup,
-                                                                                        frames,
-                                                                                        stack_depth,
-                                                                                        visit_marks,
-                                                                                        next_edges,
-                                                                                        remaining_pushes
-                                                                                    ),
-                                                                                false -> {
-                                                                                    let child_row: StructuralTypeRow = types[child_position];
-                                                                                    let leaf: u8 = classify_leaf_disposable(child_row, descriptor_cleanup);
-                                                                                    transition leaf == 0u8 {
-                                                                                        true -> false,
-                                                                                        false -> {
-                                                                                            transition leaf == 1u8 {
-                                                                                                true -> {
-                                                                                                    visit_marks[child_position] = STORE_MARK_VERIFIED;
-                                                                                                    disposable_dfs_step(
-                                                                                                        types,
-                                                                                                        types_len,
-                                                                                                        fields,
-                                                                                                        descriptor_cleanup,
-                                                                                                        frames,
-                                                                                                        stack_depth,
-                                                                                                        visit_marks,
-                                                                                                        next_edges,
-                                                                                                        remaining_pushes
-                                                                                                    )
-                                                                                                },
-                                                                                                false -> {
-                                                                                                    transition stack_depth < frames.length && stack_depth < MAX_UNBOUNDED_STORE_FRAMES
-                                                                                                            && remaining_pushes > 0u64 {
-                                                                                                        false -> false,
-                                                                                                        true -> {
-                                                                                                            let next_pushes: u64 = remaining_pushes - 1u64;
-                                                                                                            let next_depth: u64 = stack_depth + 1u64;
-                                                                                                            transition child_row.shape == SHAPE_FIXED_ARRAY {
-                                                                                                                true -> {
-                                                                                                                    visit_marks[child_position] = STORE_MARK_ACTIVE;
-                                                                                                                    frames[stack_depth] = WalkFrame {
-                                                                                                                        type_id: child_row.type_id,
-                                                                                                                        type_pos: child_position,
-                                                                                                                        next_field: 0u64,
-                                                                                                                        end_field: 0u64,
-                                                                                                                        is_array_pending: true,
-                                                                                                                        array_elem_type_id: child_row.element_type_id
-                                                                                                                    };
-                                                                                                                    disposable_dfs_step(
-                                                                                                                        types,
-                                                                                                                        types_len,
-                                                                                                                        fields,
-                                                                                                                        descriptor_cleanup,
-                                                                                                                        frames,
-                                                                                                                        next_depth,
-                                                                                                                        visit_marks,
-                                                                                                                        remaining_edges,
-                                                                                                                        next_pushes
-                                                                                                                    )
-                                                                                                                },
-                                                                                                                false -> {
-                                                                                                                    let child_start: u64 = child_row.fields_start;
-                                                                                                                    let child_len: u64 = child_row.fields_len;
-                                                                                                                    transition child_start <= fields.length
-                                                                                                                            && child_len <= fields.length - child_start
-                                                                                                                            && child_len <= MAX_UNBOUNDED_STORE_EDGES - next_edges {
-                                                                                                                        false -> false,
-                                                                                                                        true -> {
-                                                                                                                            let pushed_edges: u64 = next_edges + child_len;
-                                                                                                                            visit_marks[child_position] = STORE_MARK_ACTIVE;
-                                                                                                                            frames[stack_depth] = WalkFrame {
-                                                                                                                                type_id: child_row.type_id,
-                                                                                                                                type_pos: child_position,
-                                                                                                                                next_field: child_start,
-                                                                                                                                end_field: child_start + child_len,
-                                                                                                                                is_array_pending: false,
-                                                                                                                                array_elem_type_id: 0u32
-                                                                                                                            };
-                                                                                                                            transition pushed_edges <= MAX_UNBOUNDED_STORE_EDGES
-                                                                                                                                    && 4294967296u64 * next_pushes + 2u64 * pushed_edges + next_depth < 4294967296u64 * remaining_pushes + 2u64 * remaining_edges + stack_depth {
-                                                                                                                                false -> false,
-                                                                                                                                true ->
-                                                                                                                                    disposable_dfs_step(
-                                                                                                                                        types,
-                                                                                                                                        types_len,
-                                                                                                                                        fields,
-                                                                                                                                        descriptor_cleanup,
-                                                                                                                                        frames,
-                                                                                                                                        next_depth,
-                                                                                                                                        visit_marks,
-                                                                                                                                        pushed_edges,
-                                                                                                                                        next_pushes
-                                                                                                                                    )
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                        false -> {}
+                    };
+                    disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, top_index, visit_marks, remaining_edges, remaining_pushes)
+                },
+                top.next_field >= fields.length || remaining_edges == 0u64 -> false,
+                _ -> {
+                    let next_edges: u64 = remaining_edges - 1u64;
+                    let field_row: StructuralFieldRow = fields[top.next_field];
+                    frames[top_index] = WalkFrame {
+                        type_id: top.type_id,
+                        type_pos: top.type_pos,
+                        next_field: top.next_field + 1u64,
+                        end_field: top.end_field,
+                        is_array_pending: false,
+                        array_elem_type_id: 0u32
+                    };
+                    let trivial_field: bool8 = field_row.is_erased || field_row.field_kind == FIELD_SCALAR || field_row.field_kind == FIELD_BYTE_SEQ_BOUNDED_OWNED
+                        || (field_row.field_kind == FIELD_BYTE_SEQ_OTHER && descriptor_cleanup);
+                    match {
+                        trivial_field ->
+                            disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, stack_depth, visit_marks, next_edges, remaining_pushes),
+                        field_row.field_kind != FIELD_STRUCTURAL -> false,
+                        _ -> {
+                            let step: DisposableChildStep = visit_disposable_child(
+                                types,
+                                types_len,
+                                fields.length,
+                                descriptor_cleanup,
+                                frames,
+                                stack_depth,
+                                visit_marks,
+                                field_row.structural_type_id,
+                                remaining_edges,
+                                next_edges,
+                                remaining_pushes
+                            );
+                            let next_measure: u64 = 4294967296u64 * step.next_pushes + 2u64 * step.next_edges + step.next_depth;
+                            match !step.ok || next_measure >= cur_measure {
+                                true -> false,
+                                false ->
+                                    disposable_dfs_step(
+                                        types,
+                                        types_len,
+                                        fields,
+                                        descriptor_cleanup,
+                                        frames,
+                                        step.next_depth,
+                                        visit_marks,
+                                        step.next_edges,
+                                        step.next_pushes
+                                    )
                             }
                         }
                     }
@@ -566,96 +414,51 @@ public machine discardable_store_value_with_scratch(
     visit_marks: @mutable [u8]
 ) -> bool8
     requires types_len <= types.length {
-    transition has_claims {
+    let type_lookup: TypeLookup = find_unique_type_step(types, 0u64, types_len, root_type_id, 0u64, 0u64);
+    match has_claims || !type_lookup.unique || type_lookup.index >= types_len {
         true -> false,
         false -> {
-            let type_lookup: TypeLookup = find_unique_type_step(types, 0u64, types_len, root_type_id, 0u64, 0u64);
-            transition type_lookup.unique && type_lookup.index < types_len {
-                false -> false,
-                true -> {
-                    let root_position: u64 = type_lookup.index;
-                    let decl: StructuralTypeRow = types[root_position];
-                    let mult_ok: bool8 = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && (decl.no_code_affine_cleanup || decl.descriptor_cleanup));
-                    transition !mult_ok {
-                        true -> false,
-                        false -> {
-                            let leaf: u8 = classify_leaf_disposable(decl, decl.descriptor_cleanup);
-                            transition leaf == 0u8 {
-                                true -> false,
-                                false -> {
-                                    transition leaf == 1u8 {
-                                        true -> true,
-                                        false -> {
-                                            transition frames.length > 0u64 && visit_marks.length >= types_len {
-                                                false -> false,
-                                                true -> {
-                                                    clear_store_visit_marks(visit_marks, 0u64, types_len);
-                                                    let push_budget: u64 = match types_len <= MAX_UNBOUNDED_STORE_PUSHES {
-                                                        true -> types_len,
-                                                        false -> MAX_UNBOUNDED_STORE_PUSHES
-                                                    };
-                                                    transition decl.shape == SHAPE_FIXED_ARRAY {
-                                                        true -> {
-                                                            visit_marks[root_position] = STORE_MARK_ACTIVE;
-                                                            frames[0u64] = WalkFrame {
-                                                                type_id: decl.type_id,
-                                                                type_pos: root_position,
-                                                                next_field: 0u64,
-                                                                end_field: 0u64,
-                                                                is_array_pending: true,
-                                                                array_elem_type_id: decl.element_type_id
-                                                            };
-                                                            disposable_dfs_step(
-                                                                types,
-                                                                types_len,
-                                                                fields,
-                                                                decl.descriptor_cleanup,
-                                                                frames,
-                                                                1u64,
-                                                                visit_marks,
-                                                                1u64,
-                                                                push_budget
-                                                            )
-                                                        },
-                                                        false -> {
-                                                            let decl_start: u64 = decl.fields_start;
-                                                            let decl_len: u64 = decl.fields_len;
-                                                            transition decl_start <= fields.length && decl_len <= fields.length - decl_start && decl_len <= MAX_UNBOUNDED_STORE_EDGES {
-                                                                false -> false,
-                                                                true -> {
-                                                                    visit_marks[root_position] = STORE_MARK_ACTIVE;
-                                                                    frames[0u64] = WalkFrame {
-                                                                        type_id: decl.type_id,
-                                                                        type_pos: root_position,
-                                                                        next_field: decl_start,
-                                                                        end_field: decl_start + decl_len,
-                                                                        is_array_pending: false,
-                                                                        array_elem_type_id: 0u32
-                                                                    };
-                                                                    disposable_dfs_step(
-                                                                        types,
-                                                                        types_len,
-                                                                        fields,
-                                                                        decl.descriptor_cleanup,
-                                                                        frames,
-                                                                        1u64,
-                                                                        visit_marks,
-                                                                        decl_len,
-                                                                        push_budget
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let root_position: u64 = type_lookup.index;
+            let decl: StructuralTypeRow = types[root_position];
+            let mult_ok: bool8 = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && (decl.no_code_affine_cleanup || decl.descriptor_cleanup));
+            let leaf: u8 = classify_leaf_disposable(decl, decl.descriptor_cleanup);
+            let push_budget: u64 = match types_len <= MAX_UNBOUNDED_STORE_PUSHES {
+                true -> types_len,
+                false -> MAX_UNBOUNDED_STORE_PUSHES
+            };
+            let decl_start: u64 = decl.fields_start;
+            let decl_len: u64 = decl.fields_len;
+            match {
+                !mult_ok || leaf == LEAF_DISP_REJECT -> false,
+                leaf == LEAF_DISP_OK -> true,
+                frames.length == 0u64 || visit_marks.length < types_len -> false,
+                decl.shape == SHAPE_FIXED_ARRAY -> {
+                    clear_store_visit_marks(visit_marks, 0u64, types_len);
+                    visit_marks[root_position] = STORE_MARK_ACTIVE;
+                    frames[0u64] = WalkFrame {
+                        type_id: decl.type_id,
+                        type_pos: root_position,
+                        next_field: 0u64,
+                        end_field: 0u64,
+                        is_array_pending: true,
+                        array_elem_type_id: decl.element_type_id
+                    };
+                    disposable_dfs_step(types, types_len, fields, decl.descriptor_cleanup, frames, 1u64, visit_marks, 1u64, push_budget)
+                },
+                decl_start <= fields.length && decl_len <= fields.length - decl_start && decl_len <= MAX_UNBOUNDED_STORE_EDGES -> {
+                    clear_store_visit_marks(visit_marks, 0u64, types_len);
+                    visit_marks[root_position] = STORE_MARK_ACTIVE;
+                    frames[0u64] = WalkFrame {
+                        type_id: decl.type_id,
+                        type_pos: root_position,
+                        next_field: decl_start,
+                        end_field: decl_start + decl_len,
+                        is_array_pending: false,
+                        array_elem_type_id: 0u32
+                    };
+                    disposable_dfs_step(types, types_len, fields, decl.descriptor_cleanup, frames, 1u64, visit_marks, decl_len, push_budget)
+                },
+                _ -> false
             }
         }
     }

@@ -948,7 +948,6 @@
 56 source/subsystems/compiler/psi/semantics/structural/effects/structural_effect.omg
 72 source/subsystems/compiler/psi/semantics/structural/element-effects/element_extent.omg
 80 source/subsystems/compiler/psi/semantics/structural/nominal-cleanup-and-carriers/nominal_cleanup.omg
-136 source/subsystems/compiler/psi/semantics/structural/owned-shape-transfers/owned_shape_transfers.omg
 52 source/subsystems/compiler/psi/semantics/structural/owned-structure-claims/claim_roster_and_intrinsic.omg
 60 source/subsystems/compiler/psi/semantics/structural/projections/static_path.omg
 72 source/subsystems/compiler/psi/semantics/structural/qualifications/model/default_requirements.omg
@@ -957,7 +956,6 @@
 76 source/subsystems/compiler/psi/semantics/structural/qualifications/rules/operation_permissions.omg
 72 source/subsystems/compiler/psi/semantics/structural/store/atomic_cell.omg
 56 source/subsystems/compiler/psi/semantics/structural/store/structural_claims.omg
-136 source/subsystems/compiler/psi/semantics/structural/store/structural_store.omg
 56 source/subsystems/compiler/psi/semantics/structural/substitution-clauses/sufficient_goal.omg
 56 source/subsystems/compiler/psi/semantics/structural/substitution-clauses/terms.omg
 96 source/subsystems/compiler/psi/semantics/structural/substitution/substitution.omg
