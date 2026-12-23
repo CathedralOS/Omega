@@ -334,32 +334,70 @@ public data LowerArmSharedDefsSummary [copy] {
     overflow_flag: u32;
 }
 
+machine find_remap_slot(
+    entries: @[VregRemapEntry],
+    n: u64,
+    target: u32
+) -> u64
+    requires n <= entries.length
+    ensures result <= n {
+    match n == 0u64 {
+        true -> 0u64,
+        false -> {
+            let t64: u64 = target as u64;
+            match t64 < n && entries[t64].from_vreg == target {
+                true -> t64,
+                false ->
+                    match t64 > 0u64 && t64 - 1u64 < n && entries[t64 - 1u64].from_vreg == target {
+                        true -> t64 - 1u64,
+                        false -> {
+                            let first_v: u64 = entries[0u64].from_vreg as u64;
+                            match t64 >= first_v {
+                                true -> {
+                                    let delta: u64 = t64 - first_v;
+                                    match delta < n && entries[delta].from_vreg == target {
+                                        true -> delta,
+                                        false -> scan(entries, n, 0u64, target)
+                                    }
+                                },
+                                false -> scan(entries, n, 0u64, target)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine scan(
+        rows: @[VregRemapEntry],
+        limit: u64,
+        i: u64,
+        wanted: u32
+    ) -> u64
+        requires limit <= rows.length && i <= limit
+        ensures result <= limit
+        terminates by limit - i {
+        transition i < limit {
+            true ->
+                match rows[i].from_vreg == wanted {
+                    true -> i,
+                    false -> scan(rows, limit, i + 1u64, wanted)
+                },
+            false -> limit
+        }
+    }
+}
+
 public machine lookup_remap_entry(
     remaps: @[VregRemapEntry],
     remap_count: u64,
     vreg: u32
 ) -> u32
     requires remap_count <= remaps.length {
-    scan(remaps, remap_count, 0u64, vreg)
-
-    machine scan(
-        entries: @[VregRemapEntry],
-        n: u64,
-        i: u64,
-        target: u32
-    ) -> u32
-        requires n <= entries.length && i <= n
-        terminates by n - i {
-        transition i < n {
-            true -> {
-                let row: VregRemapEntry = entries[i];
-                match row.from_vreg == target {
-                    true -> row.to_vreg,
-                    false -> scan(entries, n, i + 1u64, target)
-                }
-            },
-            false -> target
-        }
+    let slot: u64 = find_remap_slot(remaps, remap_count, vreg);
+    match slot < remap_count {
+        true -> remaps[slot].to_vreg,
+        false -> vreg
     }
 }
 
@@ -376,7 +414,7 @@ machine upsert_remap_entry(
 ) -> UpsertRemapResult
     requires remap_count <= remaps.length
     ensures result.next_count <= remaps.length {
-    let existing: u64 = find_slot(@remaps[..], remap_count, 0u64, from_vreg);
+    let existing: u64 = find_remap_slot(@remaps[..], remap_count, from_vreg);
     match existing < remap_count {
         true -> {
             remaps[existing] = VregRemapEntry { from_vreg: from_vreg, to_vreg: to_vreg };
@@ -390,25 +428,6 @@ machine upsert_remap_entry(
                 },
                 false -> UpsertRemapResult { next_count: remap_count, overflow_flag: 1u64 }
             }
-    }
-
-    machine find_slot(
-        entries: @[VregRemapEntry],
-        n: u64,
-        i: u64,
-        target: u32
-    ) -> u64
-        requires n <= entries.length && i <= n
-        ensures result <= n
-        terminates by n - i {
-        transition i < n {
-            true ->
-                match entries[i].from_vreg == target {
-                    true -> i,
-                    false -> find_slot(entries, n, i + 1u64, target)
-                },
-            false -> n
-        }
     }
 }
 
