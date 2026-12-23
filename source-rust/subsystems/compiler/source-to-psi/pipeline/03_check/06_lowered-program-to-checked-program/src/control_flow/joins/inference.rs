@@ -2543,6 +2543,39 @@ fn argument_bounds(
 
 /// Builds the `ArrivalInvariant { edge }` goal by substituting edge arguments into the
 /// destination predicate (or `Truth` if none).
+pub(super) struct PreparedTargetPredicate {
+    fact: terminal_check_tables::FactId,
+    predicate: Proposition,
+    has_structural_term: bool,
+    entry_reads: Vec<crate::places::bindings::join::EntryRead>,
+}
+
+pub(super) fn arrival_goal_reusing<'a>(
+    lowered: &TerminalMachine,
+    id: MachineId,
+    obligation: ObligationId,
+    edge: EdgeId,
+    tables: &MachineTables,
+    storage: &crate::places::Storage<'a>,
+    invariants: &[ScalarBlockInvariant],
+    references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    predicates: Option<&BlockPredicates<'_>>,
+    prepared_targets: &mut [Option<PreparedTargetPredicate>],
+) -> Checked<Proposition> {
+    arrival_goal_inner(
+        lowered,
+        id,
+        obligation,
+        edge,
+        tables,
+        storage,
+        invariants,
+        references,
+        predicates,
+        Some(prepared_targets),
+    )
+}
+
 pub(crate) fn arrival_goal<'a>(
     lowered: &TerminalMachine,
     id: MachineId,
@@ -2554,6 +2587,23 @@ pub(crate) fn arrival_goal<'a>(
     references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     predicates: Option<&BlockPredicates<'_>>,
 ) -> Checked<Proposition> {
+    arrival_goal_inner(
+        lowered, id, obligation, edge, tables, storage, invariants, references, predicates, None,
+    )
+}
+
+fn arrival_goal_inner<'a>(
+    lowered: &TerminalMachine,
+    id: MachineId,
+    obligation: ObligationId,
+    edge: EdgeId,
+    tables: &MachineTables,
+    storage: &crate::places::Storage<'a>,
+    invariants: &[ScalarBlockInvariant],
+    references: &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    predicates: Option<&BlockPredicates<'_>>,
+    prepared_targets: Option<&mut [Option<PreparedTargetPredicate>]>,
+) -> Checked<Proposition> {
     let concerns = Construct::Obligation(obligation);
     let (target, arguments, structural) = storage.arrival(edge, concerns)?;
     let row = match predicates {
@@ -2563,21 +2613,6 @@ pub(crate) fn arrival_goal<'a>(
     let Some(row) = row else {
         return Ok(Proposition::Truth);
     };
-    let predicate = tables
-        .knowledge
-        .get(row)
-        .and_then(|row| tables.propositions.get(row.proposition))
-        .ok_or_else(|| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                id,
-                concerns,
-                "a join predicate row has no proposition",
-            )
-        })?;
-    if matches!(predicate, Proposition::Truth) {
-        return Ok(Proposition::Truth);
-    }
     let join = block(lowered, target).ok_or_else(|| {
         refusal(
             RefusalReason::ForeignIdentity,
@@ -2586,6 +2621,89 @@ pub(crate) fn arrival_goal<'a>(
             "the arrival enters a block past the end",
         )
     })?;
+    let target_slot = usize::try_from(target.get() - 1).unwrap_or(usize::MAX);
+    let fact = tables
+        .knowledge
+        .get(row)
+        .map(|entry| entry.proposition)
+        .ok_or_else(|| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                id,
+                concerns,
+                "a join predicate row has no proposition",
+            )
+        })?;
+    let owned_target;
+    let prepared = if let Some(slots) = prepared_targets
+        && let Some(slot) = slots.get_mut(target_slot)
+    {
+        if slot.as_ref().is_none_or(|entry| entry.fact != fact) {
+            let predicate = tables.propositions.get(fact).ok_or_else(|| {
+                refusal(
+                    RefusalReason::ForeignIdentity,
+                    id,
+                    concerns,
+                    "a join predicate row has no proposition",
+                )
+            })?;
+            let mut has_structural_term = false;
+            let mut entry_reads = Vec::new();
+            if !matches!(predicate, Proposition::Truth) {
+                predicate.visit_scalar_terms(|term| {
+                    if matches!(term, ScalarTerm::StructuralRead { .. }) {
+                        has_structural_term = true;
+                    }
+                });
+                for read in storage.entry_reads(join)? {
+                    if predicate.any_value_id(|value| value == read.value) {
+                        entry_reads.push(read);
+                    }
+                }
+            }
+            *slot = Some(PreparedTargetPredicate {
+                fact,
+                predicate,
+                has_structural_term,
+                entry_reads,
+            });
+        }
+        slot.as_ref().expect("populated target predicate")
+    } else {
+        let predicate = tables.propositions.get(fact).ok_or_else(|| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                id,
+                concerns,
+                "a join predicate row has no proposition",
+            )
+        })?;
+        let mut has_structural_term = false;
+        let mut entry_reads = Vec::new();
+        if !matches!(predicate, Proposition::Truth) {
+            predicate.visit_scalar_terms(|term| {
+                if matches!(term, ScalarTerm::StructuralRead { .. }) {
+                    has_structural_term = true;
+                }
+            });
+            for read in storage.entry_reads(join)? {
+                if predicate.any_value_id(|value| value == read.value) {
+                    entry_reads.push(read);
+                }
+            }
+        }
+        owned_target = PreparedTargetPredicate {
+            fact,
+            predicate,
+            has_structural_term,
+            entry_reads,
+        };
+        &owned_target
+    };
+    let predicate = &prepared.predicate;
+    if matches!(predicate, Proposition::Truth) {
+        return Ok(Proposition::Truth);
+    }
     if join.parameters.len() != arguments.len() {
         return Err(refusal(
             RefusalReason::ForeignIdentity,
@@ -2626,12 +2744,23 @@ pub(crate) fn arrival_goal<'a>(
         .map(|parameter| parameter.id)
         .zip(arguments.iter().copied())
         .collect();
-    // Bind any top-of-join read named in the predicate to its edge value unless cleanup writes it.
-    let mut entry_reads = Vec::new();
-    for read in storage.entry_reads(join)? {
-        if predicate.any_value_id(|value| value == read.value) {
-            entry_reads.push(read);
-        }
+    let entry_reads = prepared.entry_reads.as_slice();
+    // Keep the original declared invariant as an arrival goal alongside substituted facts.
+    let original = match predicates {
+        Some(index) => index.authored(target),
+        None => invariants
+            .iter()
+            .find(|row| row.machine == id && row.header == target),
+    };
+    if original.is_none()
+        && erased_bindings.is_empty()
+        && entry_reads.is_empty()
+        && !prepared.has_structural_term
+        && join.structural_parameters.is_empty()
+        && structural.is_empty()
+    {
+        return rename(predicate.clone(), &renaming)
+            .map_err(|detail| refusal(RefusalReason::ForeignIdentity, id, concerns, detail));
     }
     let observable = !storage.edge_cleanup_writes(edge);
     let mut bindings = storage
@@ -2644,7 +2773,7 @@ pub(crate) fn arrival_goal<'a>(
             ProgramPoint::Edge(edge),
             concerns,
         )?
-        .reading(&entry_reads, observable);
+        .reading(entry_reads, observable);
     let explain = |error: crate::Unbound| {
         let mut refused = error.refusal(id, concerns);
         refused.detail = format!(
@@ -2656,20 +2785,13 @@ pub(crate) fn arrival_goal<'a>(
         refused
     };
     let stated = if erased_bindings.is_empty() {
-        crate::substitute_goal(&predicate, &mut bindings).map_err(explain)?
+        crate::substitute_goal(predicate, &mut bindings).map_err(explain)?
     } else {
         let mut with_erased = crate::discharge::ErasedTerms {
             terms: &erased_bindings,
             runtime: &mut bindings,
         };
-        crate::substitute_goal(&predicate, &mut with_erased).map_err(explain)?
-    };
-    // Keep the original declared invariant as an arrival goal alongside substituted facts.
-    let original = match predicates {
-        Some(index) => index.authored(target),
-        None => invariants
-            .iter()
-            .find(|row| row.machine == id && row.header == target),
+        crate::substitute_goal(predicate, &mut with_erased).map_err(explain)?
     };
     if let Some(original) = original {
         // Entry-to-head edges can forward an unchanged `requires` directly; changed inputs

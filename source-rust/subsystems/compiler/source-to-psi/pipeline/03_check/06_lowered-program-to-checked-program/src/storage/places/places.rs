@@ -68,7 +68,7 @@ use crate::graph::Graph;
 use crate::{CaseAnswer, StorageUse, refusal};
 
 #[path = "bindings/bindings.rs"]
-mod bindings;
+pub(crate) mod bindings;
 mod bitset;
 mod establishment;
 mod lifecycle;
