@@ -2554,3 +2554,114 @@ public machine test_returned_field_differences()
         @mutable workspace
     );
 }
+
+public machine test_returned_field_writes()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let refused: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; row.cursor = limit; row.used = match input.used < bytes.length { true -> { bytes[input.used] = 1u8; input.used + 1u64 }, false -> input.used }; row.status = code; row }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; row.status = code; row }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; match flag { true -> { row.cursor = 0; }, false -> { row.cursor = limit; } }; row.status = code; row }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; match flag { true -> { row.cursor = 0; }, false -> { row.cursor = code; } }; row.status = code; row }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; row.cursor = limit; row.cursor = code; row.status = code; row }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; row.cursor = limit; row = Row { cursor: code, used: 0, status: code }; row }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; let other: @mutable Row = @mutable row; other.cursor = code; row }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; row.used = match input.used < bytes.length { true -> { bytes[input.used] = 1u8; input.used + 1u64 }, false -> input.used }; row.used = limit; row }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; row.used = match input.used < limit { true -> input.used + 1u64, false -> input.used }; row }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine step(input: Row, limit: u64, code: u64, bytes: @mutable [u8], flag: bool8) -> Row requires input.cursor <= limit && input.used <= bytes.length ensures result.cursor <= limit && result.used <= bytes.length { mutable row: Row = input; row.cursor = limit; row.used = input.cursor; row }",
+        refused,
+        @mutable workspace
+    );
+}
+
+public machine test_argument_field_writes()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let refused: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine take(row: Row, n: u64, s: @[u8]) -> u8 requires row.cursor <= n && row.used <= s.length { 0u8 } machine use_row(a: Row, n: u64, m: u64, bytes: @[u8], other: @[u8], b: bool8) -> u8 requires a.used <= bytes.length && a.cursor <= n { mutable edited: Row = a; edited.cursor = n; edited.status = m; take(edited, n, bytes) }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine take(row: Row, n: u64, s: @[u8]) -> u8 requires row.cursor <= n && row.used <= s.length { 0u8 } machine use_row(a: Row, n: u64, m: u64, bytes: @[u8], other: @[u8], b: bool8) -> u8 requires a.used <= bytes.length && a.cursor <= n { mutable edited: Row = a; match b { true -> { edited.cursor = 0; }, false -> { edited.cursor = n; } }; take(edited, n, bytes) }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine take(row: Row, n: u64, s: @[u8]) -> u8 requires row.cursor <= n && row.used <= s.length { 0u8 } machine use_row(a: Row, n: u64, m: u64, bytes: @[u8], other: @[u8], b: bool8) -> u8 requires a.used <= bytes.length && a.cursor <= n { mutable edited: Row = a; match b { true -> { edited.cursor = 0; }, false -> { edited.cursor = m; } }; take(edited, n, bytes) }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine take(row: Row, n: u64, s: @[u8]) -> u8 requires row.cursor <= n && row.used <= s.length { 0u8 } machine use_row(a: Row, n: u64, m: u64, bytes: @[u8], other: @[u8], b: bool8) -> u8 requires a.used <= bytes.length && a.cursor <= n { mutable edited: Row = a; edited.cursor = n; edited.used = n; take(edited, n, bytes) }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine take(row: Row, n: u64, s: @[u8]) -> u8 requires row.cursor <= n && row.used <= s.length { 0u8 } machine use_row(a: Row, n: u64, m: u64, bytes: @[u8], other: @[u8], b: bool8) -> u8 requires a.used <= bytes.length && a.cursor <= n { mutable edited: Row = a; edited.cursor = n; take(edited, m, bytes) }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine take(row: Row, n: u64, s: @[u8]) -> u8 requires row.cursor <= n && row.used <= s.length { 0u8 } machine use_row(a: Row, n: u64, m: u64, bytes: @[u8], other: @[u8], b: bool8) -> u8 requires a.used <= bytes.length && a.cursor <= n { mutable edited: Row = a; edited.cursor = n; take(edited, n, other) }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { cursor: u64; used: u64; status: u64; } machine take(row: Row, n: u64, s: @[u8]) -> u8 requires row.cursor <= n && row.used <= s.length { 0u8 } machine use_row(a: Row, n: u64, m: u64, bytes: @[u8], other: @[u8], b: bool8) -> u8 requires a.used <= bytes.length && a.cursor <= n { mutable edited: Row = a; let alias: @mutable Row = @mutable edited; alias.cursor = m; take(edited, n, bytes) }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { used: u64; } machine make(n: u64) -> Row ensures result.used <= n { Row { used: n } } machine keep(a: Row) -> Row ensures result.used == a.used { a } machine step(n: u64, m: u64) -> Row ensures result.used <= n { let current: Row = make(n); keep(current) }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { used: u64; } machine make(n: u64) -> Row ensures result.used <= n { Row { used: n } } machine keep(a: Row) -> Row ensures result.used == a.used { a } machine step(n: u64, m: u64) -> Row ensures result.used <= n { let current: Row = make(m); keep(current) }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+}
