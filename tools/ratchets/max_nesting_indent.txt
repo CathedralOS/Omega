@@ -773,7 +773,6 @@
 64 source/subsystems/compiler/psi/artifact/wire/foundation_validation/declarations/native_layouts/native_layouts.omg
 52 source/subsystems/compiler/psi/artifact/wire/foundation_validation/foundation_validation.omg
 60 source/subsystems/compiler/psi/artifact/wire/foundation_validation/machines/machine_foundations/machine_foundations.omg
-160 source/subsystems/compiler/psi/artifact/wire/foundation_validation/machines/operation_validation/operation_validation.omg
 76 source/subsystems/compiler/psi/artifact/wire/foundation_validation/scalars/applications/scalar_applications.omg
 92 source/subsystems/compiler/psi/artifact/wire/foundation_validation/scalars/fields/scalar_fields.omg
 64 source/subsystems/compiler/psi/artifact/wire/foundation_validation/storage/element_views/element_views.omg
@@ -849,7 +848,6 @@
 80 source/subsystems/compiler/psi/semantics/invocations/boundary-invocations/boundary.omg
 64 source/subsystems/compiler/psi/semantics/invocations/boundary-results/boundary_results.omg
 72 source/subsystems/compiler/psi/semantics/invocations/call-projection/boundary_results.omg
-152 source/subsystems/compiler/psi/semantics/invocations/call-projection/call_projection.omg
 84 source/subsystems/compiler/psi/semantics/invocations/callable-envelopes/callable_envelopes.omg
 56 source/subsystems/compiler/psi/semantics/invocations/callable_values/core-and-validation/callable_values_core_and_validation.omg
 64 source/subsystems/compiler/psi/semantics/invocations/callable_values/sources/callable_values_sources.omg
