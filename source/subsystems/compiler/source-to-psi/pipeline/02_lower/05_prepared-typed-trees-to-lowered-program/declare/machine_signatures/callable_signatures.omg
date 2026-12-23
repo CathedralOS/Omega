@@ -306,15 +306,47 @@ machine lookup_remap(
     id: u64,
     idx: u64
 ) -> u64
-    requires idx <= remap.length
-    terminates by remap.length - idx {
-    match idx < remap.length {
-        false -> id,
+    requires idx <= remap.length {
+    match idx == 0u64 && remap.length > 0u64 {
         true ->
-            match remap[idx].from_id == id {
-                true -> remap[idx].to_id,
-                false -> lookup_remap(remap, id, idx + 1u64)
-            }
+            match id > 0u64 && id - 1u64 < remap.length && remap[id - 1u64].from_id == id {
+                true -> remap[id - 1u64].to_id,
+                false ->
+                    match id < remap.length && remap[id].from_id == id {
+                        true -> remap[id].to_id,
+                        false -> {
+                            let first_id: u64 = remap[0u64].from_id;
+                            match id >= first_id {
+                                true -> {
+                                    let delta: u64 = id - first_id;
+                                    match delta < remap.length && remap[delta].from_id == id {
+                                        true -> remap[delta].to_id,
+                                        false -> scan(remap, id, 0u64)
+                                    }
+                                },
+                                false -> scan(remap, id, 0u64)
+                            }
+                        }
+                    }
+            },
+        false -> scan(remap, id, idx)
+    }
+
+    machine scan(
+        rows: @[RemapEntry],
+        wanted: u64,
+        pos: u64
+    ) -> u64
+        requires pos <= rows.length
+        terminates by rows.length - pos {
+        match pos < rows.length {
+            false -> wanted,
+            true ->
+                match rows[pos].from_id == wanted {
+                    true -> rows[pos].to_id,
+                    false -> scan(rows, wanted, pos + 1u64)
+                }
+        }
     }
 }
 

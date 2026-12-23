@@ -323,14 +323,48 @@ machine find_boundary_step(
     idx: u64
 ) -> u64
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    match idx == boundaries.length {
-        true -> boundaries.length,
-        false ->
-            match boundaries[idx].boundary_id == boundary_id {
-                true -> idx,
-                false -> find_boundary_step(boundaries, boundary_id, idx + 1u64)
-            }
+    ensures result <= boundaries.length {
+    match idx == 0u64 && boundaries.length > 0u64 {
+        true ->
+            match boundary_id > 0u64 && boundary_id - 1u64 < boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id {
+                true -> boundary_id - 1u64,
+                false ->
+                    match boundary_id < boundaries.length && boundaries[boundary_id].boundary_id == boundary_id {
+                        true -> boundary_id,
+                        false -> {
+                            let first_id: u64 = boundaries[0u64].boundary_id;
+                            match boundary_id >= first_id {
+                                true -> {
+                                    let delta: u64 = boundary_id - first_id;
+                                    match delta < boundaries.length && boundaries[delta].boundary_id == boundary_id {
+                                        true -> delta,
+                                        false -> scan(boundaries, boundary_id, 0u64)
+                                    }
+                                },
+                                false -> scan(boundaries, boundary_id, 0u64)
+                            }
+                        }
+                    }
+            },
+        false -> scan(boundaries, boundary_id, idx)
+    }
+
+    machine scan(
+        rows: @[BoundaryDeclSpec],
+        wanted: u64,
+        pos: u64
+    ) -> u64
+        requires pos <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - pos {
+        match pos == rows.length {
+            true -> rows.length,
+            false ->
+                match rows[pos].boundary_id == wanted {
+                    true -> pos,
+                    false -> scan(rows, wanted, pos + 1u64)
+                }
+        }
     }
 }
 
