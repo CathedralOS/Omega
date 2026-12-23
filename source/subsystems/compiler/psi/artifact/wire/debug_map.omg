@@ -6,6 +6,7 @@ use {psi_declaration_encoding}/error.omg as err;
 use {psi_declaration_encoding}/wire.omg as records;
 use {wire}/codec_bytes.omg as cb;
 use loading_and_sections.omg as loading;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const DEBUG_MAP_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 68u8, 66u8, 71u8, 0u8, 0u8];
 public const DEBUG_MAP_HEADER_BYTES: u64 = 44u64;
@@ -364,14 +365,33 @@ machine copy_bytes_slice(
     src: @[u8],
     byte_index: u64
 )
-    requires dst_start <= dst.length && src.length <= dst.length - dst_start && byte_index <= src.length
+    requires dst_start <= dst.length && byte_index <= src.length && src.length <= dst.length - dst_start
     terminates by src.length - byte_index {
-    transition byte_index < src.length {
-        true -> {
-            dst[dst_start + byte_index] = src[byte_index];
-            copy_bytes_slice(dst, dst_start, src, byte_index + 1u64)
-        },
-        _ -> {}
+    let remaining: u64 = src.length - byte_index;
+    copy_words_loop(@mutable dst[dst_start + byte_index..dst_start + src.length], @src[byte_index..src.length], 0u64);
+
+    machine copy_words_loop(
+        destination: @mutable [u8],
+        source: @[u8],
+        offset: u64
+    )
+        requires destination.length == source.length && offset <= source.length
+        terminates by source.length - offset {
+        transition {
+            source.length - offset >= 8u64 -> {
+                |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                copy_words_loop(destination, source, offset + 8u64)
+            },
+            source.length - offset >= 4u64 -> {
+                |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+                copy_words_loop(destination, source, offset + 4u64)
+            },
+            offset < source.length -> {
+                destination[offset] = source[offset];
+                copy_words_loop(destination, source, offset + 1u64)
+            },
+            _ -> {}
+        }
     }
 }
 
@@ -380,25 +400,13 @@ machine read_fixed32(
     start: u64
 ) -> [u8; 32]
     requires start <= src.length && src.length - start >= 32u64 {
-    mutable out: [u8; 32] = |loading|::bytes32_zero();
-    copy_loop(@src[start..(start + 32u64)], @mutable out, 0u64);
+    let window: @[u8] = @src[start..start + 32u64];
+    mutable out: [u8; 32];
+    |byte_obs|::store_u64_le(@mutable out[..], 0u64, |byte_obs|::load_u64_le(window, 0u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 8u64, |byte_obs|::load_u64_le(window, 8u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 16u64, |byte_obs|::load_u64_le(window, 16u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 24u64, |byte_obs|::load_u64_le(window, 24u64));
     out
-
-    machine copy_loop(
-        slice: @[u8],
-        out: @mutable [u8; 32],
-        byte_index: u64
-    )
-        requires slice.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
-            true -> {
-                out[byte_index] = slice[byte_index];
-                copy_loop(slice, out, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
 }
 
 data PathCursor [copy] {
