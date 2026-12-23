@@ -804,7 +804,6 @@
 72 source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence/obligation_evidence.omg
 108 source/subsystems/compiler/psi/artifact/wire/verification/proofs/theorem_citations/theorem_citations.omg
 88 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
-72 source/subsystems/compiler/psi/execution-inputs/providers/bindings/component.omg
 76 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
 56 source/subsystems/compiler/psi/execution-inputs/providers/reach/call_paths.omg
 52 source/subsystems/compiler/psi/execution-inputs/providers/reach/dependency_reach.omg
