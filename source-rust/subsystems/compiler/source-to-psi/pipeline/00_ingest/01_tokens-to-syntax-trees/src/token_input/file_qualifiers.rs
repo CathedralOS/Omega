@@ -12,6 +12,7 @@ use syntax_trees::{ParsedRootItems, SyntaxTrees};
 #[derive(Default)]
 pub(crate) struct FileQualifiers<'source> {
     uses: RefCell<Vec<Occurrence<'source>>>, // Sorted by opening byte offset; parser lookahead can revisit a name, so its opening bar deduplicates occurrences.
+    has_uses: std::cell::Cell<bool>, // Fast non-borrowing guard skipping `RefCell` + `partition_point` on files without `|alias|::`.
     packed_instruction: std::cell::Cell<Option<source_text::SourceSpan>>, // First `asm` instruction needing core's packed-integer contracts, if any.
 }
 
@@ -73,6 +74,11 @@ impl<'source> FileQualifiers<'source> {
         self.packed_instruction.get()
     }
 
+    #[inline(always)]
+    pub(crate) fn has_uses(&self) -> bool {
+        self.has_uses.get()
+    }
+
     pub(crate) fn record(&self, offset: usize, alias: &'source str) {
         let mut uses = self.uses.borrow_mut();
         let usage = Occurrence {
@@ -84,13 +90,20 @@ impl<'source> FileQualifiers<'source> {
         };
         if uses.last().is_none_or(|last| last.offset < offset) {
             uses.push(usage);
+            self.has_uses.set(true);
         } else if let Err(slot) = uses.binary_search_by_key(&offset, |usage| usage.offset) {
-            uses.insert(slot, usage);
+            uses.push(usage);
+            uses[slot..].rotate_right(1);
+            self.has_uses.set(true);
         }
     }
 
     /// Declarations are closed inside-out. A lexical child's uses already have an owner.
+    #[inline]
     pub(crate) fn close_declaration(&self, span: Span, owner: Span, body: Option<Span>) {
+        if !self.has_uses.get() {
+            return;
+        }
         let mut uses = self.uses.borrow_mut();
         let first = uses.partition_point(|usage| usage.offset < span.start);
         for usage in &mut uses[first..] {
@@ -140,6 +153,9 @@ impl<'source> FileQualifiers<'source> {
         binders: arena::HandleSpan<TypeParameter>,
         bounds: &[GenericConformanceBound],
     ) {
+        if !self.has_uses.get() {
+            return;
+        }
         let mut uses = self.uses.borrow_mut();
         let first = uses.partition_point(|usage| usage.offset < body.start);
         let mut unresolved = uses[first..]
@@ -182,8 +198,9 @@ impl<'source> FileQualifiers<'source> {
 
     /// A static Build call can select a declaration by filename. Its ordinary
     /// value arguments and any other use of that file still belong to the host.
+    #[inline]
     pub(crate) fn mark_build_call(&self, trees: &SyntaxTrees, expression: ExpressionHandle) {
-        if self.uses.borrow().is_empty() {
+        if !self.has_uses.get() {
             return;
         }
         let ExpressionNode::Call(call) = trees.expressions.expression(expression) else {

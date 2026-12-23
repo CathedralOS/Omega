@@ -169,7 +169,8 @@ pub(crate) fn import_packed_contracts(
     } else {
         roots.import_range.end
     };
-    roots.items.insert(position, handle);
+    roots.items.push(handle);
+    roots.items[position..].rotate_right(1);
     if roots.import_range.is_empty() {
         roots.import_range = position..position + 1;
     } else {
@@ -253,7 +254,7 @@ pub(crate) fn mark_product_operand_imports(
 ) {
     use syntax_trees::item::Item;
 
-    if roots.import_range.is_empty() {
+    if roots.import_range.is_empty() || !qualifiers.has_uses() {
         return;
     }
     let occurrences = qualifiers.take_occurrences(trees, roots);

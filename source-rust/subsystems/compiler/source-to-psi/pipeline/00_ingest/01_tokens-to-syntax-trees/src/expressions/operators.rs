@@ -462,23 +462,28 @@ pub(crate) enum UnaryPrefix {
     Move,
 }
 
+const UNARY_PREFIX_PUNCT: [bool; 256] = {
+    let mut table = [false; 256];
+    table[CompactTokenKind::encode_punctuation(PunctuationKind::At) as usize] = true;
+    table[CompactTokenKind::encode_punctuation(PunctuationKind::Exclamation) as usize] = true;
+    table[CompactTokenKind::encode_punctuation(PunctuationKind::Tilde) as usize] = true;
+    table[CompactTokenKind::encode_punctuation(PunctuationKind::Dollar) as usize] = true;
+    table[CompactTokenKind::encode_punctuation(PunctuationKind::Minus) as usize] = true;
+    table
+};
+
 #[inline(always)]
 pub(crate) fn may_start_unary_prefix(code: CompactTokenKind, input: &Input<'_, '_>) -> bool {
-    const AT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::At);
-    const BANG: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Exclamation);
-    const TILDE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Tilde);
-    const DOLLAR: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dollar);
-    const MINUS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Minus);
-
-    if code.0 == CompactTokenKind::IDENTIFIER {
-        let bytes = input.first_spelling_bytes().unwrap_or_default();
-        matches!(
-            (bytes.len(), bytes.first().copied()),
-            (4, Some(b'm')) | (5 | 6, Some(b'b')) | (7 | 8, Some(b's'))
-        )
-    } else {
-        matches!(code.0, AT | BANG | TILDE | DOLLAR | MINUS)
+    if code.0 != CompactTokenKind::IDENTIFIER {
+        return UNARY_PREFIX_PUNCT[code.0 as usize];
     }
+    let Some(bytes) = input.first_spelling_bytes() else {
+        return false;
+    };
+    matches!(
+        bytes,
+        b"move" | b"block" | b"blocks" | b"suspend" | b"suspends"
+    )
 }
 
 #[cold]

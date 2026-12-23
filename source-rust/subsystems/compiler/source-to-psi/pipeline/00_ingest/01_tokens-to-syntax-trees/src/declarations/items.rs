@@ -27,28 +27,43 @@ pub(crate) enum ParsedDeclaration {
 }
 
 pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input<'_, '_>) -> bool {
-    match input.current_word_spelling() {
-        Some("public") => starts_following_item(syntax_trees, input.restarted_after_first()),
-        Some("machine" | "data" | "use" | "let" | "capability") => true,
-        Some("module" | "package" | "const" | "measure" | "trait") => {
-            input.restarted_after_first().at_name_like() || named_implementation_prefix(input)
-        }
-        Some("domain") => {
-            if named_implementation_prefix(input) {
-                return true;
+    use tokens::CompactTokenKind;
+    const PUBLIC: u8 = CompactTokenKind::encode_keyword(KeywordKind::Public);
+    const MACHINE: u8 = CompactTokenKind::encode_keyword(KeywordKind::Machine);
+    const DATA: u8 = CompactTokenKind::encode_keyword(KeywordKind::Data);
+    const USE: u8 = CompactTokenKind::encode_keyword(KeywordKind::Use);
+    const LET: u8 = CompactTokenKind::encode_keyword(KeywordKind::Let);
+    const CAPABILITY: u8 = CompactTokenKind::encode_keyword(KeywordKind::Capability);
+
+    let Some(code) = input.first_compact_kind() else {
+        return false;
+    };
+    match code.0 {
+        PUBLIC => starts_following_item(syntax_trees, input.restarted_after_first()),
+        MACHINE | DATA | USE | LET | CAPABILITY => true,
+        CompactTokenKind::IDENTIFIER => match input.first_spelling_bytes() {
+            Some(b"module" | b"package" | b"const" | b"measure" | b"trait") => {
+                input.restarted_after_first().at_name_like() || named_implementation_prefix(input)
             }
-            // `domain` is contextual and can name a variable in a proof fact, so
-            // we speculatively parse against a checkpoint and rewind the arenas.
-            let checkpoint = syntax_trees.append_checkpoint();
-            let complete_fact = parse_proof_fact_expression_handle(syntax_trees, input)
-                .is_ok_and(|(_, rest)| rest.at_punctuation(PunctuationKind::Semicolon));
-            let following_item = !complete_fact && parse_declared_item(syntax_trees, input).is_ok();
-            syntax_trees.rewind_appended(checkpoint);
-            following_item
-        }
-        Some("boundary") => named_implementation_prefix(input) || starts_boundary_item(input),
-        Some(_) => named_implementation_prefix(input),
-        None => false,
+            Some(b"domain") => {
+                if named_implementation_prefix(input) {
+                    return true;
+                }
+                // `domain` is contextual and can name a variable in a proof fact, so
+                // we speculatively parse against a checkpoint and rewind the arenas.
+                let checkpoint = syntax_trees.append_checkpoint();
+                let complete_fact = parse_proof_fact_expression_handle(syntax_trees, input)
+                    .is_ok_and(|(_, rest)| rest.at_punctuation(PunctuationKind::Semicolon));
+                let following_item =
+                    !complete_fact && parse_declared_item(syntax_trees, input).is_ok();
+                syntax_trees.rewind_appended(checkpoint);
+                following_item
+            }
+            Some(b"boundary") => named_implementation_prefix(input) || starts_boundary_item(input),
+            Some(_) => named_implementation_prefix(input),
+            None => false,
+        },
+        _ => false,
     }
 }
 
@@ -129,7 +144,7 @@ pub(crate) fn parse_item<'tokens, 'source>(
     if let Some(code) = input.first_compact_kind() {
         match code.0 {
             PUBLIC => {
-                let input = input.take_keyword(KeywordKind::Public, "public")?;
+                let input = input.after_raw_prefix(1);
                 if input.at_keyword(KeywordKind::Public) {
                     return Err(input.error_here("duplicate `public` visibility modifier"));
                 }
@@ -177,12 +192,12 @@ pub(crate) fn parse_item<'tokens, 'source>(
                 return Ok((declaration, rest));
             }
             LET => {
-                let input = input.take_keyword(KeywordKind::Let, "let")?;
+                let input = input.after_raw_prefix(1);
                 let (definition, rest) = parse_let_definition(syntax_trees, input, false)?;
                 return Ok((ParsedDeclaration::Mathematical(definition), rest));
             }
             DATA => {
-                let input = input.take_keyword(KeywordKind::Data, "data")?;
+                let input = input.after_raw_prefix(1);
                 return parse_data_family(syntax_trees, input);
             }
             CompactTokenKind::IDENTIFIER => {

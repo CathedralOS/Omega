@@ -210,6 +210,107 @@ fn filter_shadowed_bindings<T: Copy>(
     *visible = Cow::Borrowed(&fields[start..end]);
 }
 
+#[inline(always)]
+fn name_bloom_bits(bytes: &[u8]) -> u64 {
+    let len = bytes.len();
+    let first = bytes.first().copied().unwrap_or(0) as u64;
+    let last = bytes.last().copied().unwrap_or(0) as u64;
+    let mid = bytes.get(len >> 1).copied().unwrap_or(0) as u64;
+    let hash1 = first.wrapping_mul(0x9e37_79b1)
+        ^ (len as u64).wrapping_mul(0x517c_c1b7)
+        ^ last.wrapping_mul(0x27d4_eb2f);
+    let hash2 = mid.wrapping_mul(0x85eb_ca6b)
+        ^ (len as u64).wrapping_mul(0xc2b2_ae35)
+        ^ first.rotate_left(7);
+    (1u64 << (hash1 & 63)) | (1u64 << (hash2 & 63))
+}
+
+#[inline(always)]
+fn name_first8(bytes: &[u8]) -> u64 {
+    if bytes.len() >= 8 {
+        return u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]);
+    }
+    let mut word = [0u8; 8];
+    word[..bytes.len()].copy_from_slice(bytes);
+    u64::from_le_bytes(word)
+}
+
+#[derive(Clone, Copy)]
+struct BindingKey {
+    first8: u64,
+    len: u32,
+}
+
+const INLINE_BINDING_KEYS: usize = 16;
+
+struct BindingFilter {
+    bloom: u64,
+    keys: [BindingKey; INLINE_BINDING_KEYS],
+    inline_count: usize,
+}
+
+impl BindingFilter {
+    #[inline]
+    fn from_bindings(trees: &SyntaxTrees, fields: &[BoundField]) -> Self {
+        let mut bloom = 0u64;
+        let mut keys = [BindingKey { first8: 0, len: 0 }; INLINE_BINDING_KEYS];
+        let inline_count = if fields.len() <= INLINE_BINDING_KEYS {
+            fields.len()
+        } else {
+            0
+        };
+        for (index, field) in fields.iter().enumerate() {
+            let bytes = field.name(trees).as_bytes();
+            bloom |= name_bloom_bits(bytes);
+            if inline_count != 0 {
+                keys[index] = BindingKey {
+                    first8: name_first8(bytes),
+                    len: bytes.len() as u32,
+                };
+            }
+        }
+        Self {
+            bloom,
+            keys,
+            inline_count,
+        }
+    }
+
+    #[inline(always)]
+    fn matches_name(
+        &self,
+        trees: &SyntaxTrees,
+        fields: &[BoundField],
+        member_name: &str,
+    ) -> Option<BoundField> {
+        let bytes = member_name.as_bytes();
+        let bits = name_bloom_bits(bytes);
+        if (self.bloom & bits) != bits {
+            return None;
+        }
+        let len = bytes.len() as u32;
+        let first8 = name_first8(bytes);
+        if self.inline_count != 0 && fields.len() == self.inline_count {
+            for index in 0..fields.len() {
+                let key = self.keys[index];
+                if key.len == len
+                    && key.first8 == first8
+                    && (len <= 8 || fields[index].name(trees) == member_name)
+                {
+                    return Some(fields[index]);
+                }
+            }
+            return None;
+        }
+        fields
+            .iter()
+            .copied()
+            .find(|field| field.name(trees) == member_name)
+    }
+}
+
 /// Resolve an arm's payload aliases together. Each alias names its own
 /// completed subject, including when several components bind fields.
 pub(crate) fn rewrite_row_bindings(
@@ -217,13 +318,38 @@ pub(crate) fn rewrite_row_bindings(
     expression: ExpressionHandle,
     bindings: &[BoundField],
 ) -> ExpressionHandle {
-    rewrite_expression(syntax_trees, expression, bindings, &CaptureScope::Empty)
+    if bindings.is_empty() {
+        return expression;
+    }
+    let filter = BindingFilter::from_bindings(syntax_trees, bindings);
+    rewrite_expression_filtered(
+        syntax_trees,
+        expression,
+        bindings,
+        &filter,
+        &CaptureScope::Empty,
+    )
 }
 
+#[inline]
 fn rewrite_expression(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
     fields: &[BoundField],
+    captures: &CaptureScope<'_>,
+) -> ExpressionHandle {
+    if fields.is_empty() && captures.is_empty() {
+        return expression;
+    }
+    let filter = BindingFilter::from_bindings(syntax_trees, fields);
+    rewrite_expression_filtered(syntax_trees, expression, fields, &filter, captures)
+}
+
+fn rewrite_expression_filtered(
+    syntax_trees: &mut SyntaxTrees,
+    expression: ExpressionHandle,
+    fields: &[BoundField],
+    filter: &BindingFilter,
     captures: &CaptureScope<'_>,
 ) -> ExpressionHandle {
     if fields.is_empty() && captures.is_empty() {
@@ -285,7 +411,7 @@ fn rewrite_expression(
             if path_application.is_some() {
                 RewritePlan::Identity
             } else if let Some(matched) =
-                single_destructured_field_name(syntax_trees, *path, fields)
+                single_destructured_field_name(syntax_trees, *path, fields, filter)
             {
                 RewritePlan::Name(matched)
             } else {
@@ -329,7 +455,7 @@ fn rewrite_expression(
         RewritePlan::Match(dispatch) => {
             // Sibling subjects all resolve in the outer scope. Only the arms
             // see the completed mapping, including any nested matches.
-            let subjects = rewrite_match_subjects(syntax_trees, dispatch, fields, captures);
+            let subjects = rewrite_match_subjects(syntax_trees, dispatch, fields, filter, captures);
             let scope;
             let captures = if subjects == dispatch.subjects {
                 captures
@@ -365,13 +491,24 @@ fn rewrite_expression(
                         );
                     }
                 }
-                arm.guard = rewrite_optional_expression(
-                    syntax_trees,
-                    arm.guard,
-                    visible.as_ref(),
-                    captures,
-                );
-                arm.value = rewrite_expression(syntax_trees, arm.value, visible.as_ref(), captures);
+                arm.guard = if visible.len() == fields.len() && matches!(visible, Cow::Borrowed(_))
+                {
+                    rewrite_optional_expression_filtered(
+                        syntax_trees,
+                        arm.guard,
+                        fields,
+                        filter,
+                        captures,
+                    )
+                } else {
+                    rewrite_optional_expression(syntax_trees, arm.guard, visible.as_ref(), captures)
+                };
+                arm.value = if visible.len() == fields.len() && matches!(visible, Cow::Borrowed(_))
+                {
+                    rewrite_expression_filtered(syntax_trees, arm.value, fields, filter, captures)
+                } else {
+                    rewrite_expression(syntax_trees, arm.value, visible.as_ref(), captures)
+                };
                 if arm != original {
                     syntax_trees.expressions.rewrite_match_arm(
                         dispatch.arms,
@@ -388,7 +525,7 @@ fn rewrite_expression(
         }
         RewritePlan::Block(block) => {
             let Some(rewritten_block) =
-                rewrite_block_statements(syntax_trees, block, fields, captures)
+                rewrite_block_statements(syntax_trees, block, fields, filter, captures)
             else {
                 return expression;
             };
@@ -396,8 +533,15 @@ fn rewrite_expression(
         }
         RewritePlan::SavedSubject(saved) => ExpressionNode::SavedSubject(saved),
         RewritePlan::Atomic(atomic) => {
-            let value = rewrite_expression(syntax_trees, atomic.value, fields, captures);
-            let result = rewrite_optional_expression(syntax_trees, atomic.result, fields, captures);
+            let value =
+                rewrite_expression_filtered(syntax_trees, atomic.value, fields, filter, captures);
+            let result = rewrite_optional_expression_filtered(
+                syntax_trees,
+                atomic.result,
+                fields,
+                filter,
+                captures,
+            );
             if value == atomic.value && result == atomic.result {
                 return expression;
             }
@@ -409,15 +553,18 @@ fn rewrite_expression(
             })
         }
         RewritePlan::ArrayLiteral(values) => {
-            let rewritten_values = rewrite_expression_span(syntax_trees, values, fields, captures);
+            let rewritten_values =
+                rewrite_expression_span(syntax_trees, values, fields, filter, captures);
             if rewritten_values == values {
                 return expression;
             }
             ExpressionNode::ArrayLiteral(rewritten_values)
         }
         RewritePlan::Binary(binary) => {
-            let left = rewrite_expression(syntax_trees, binary.left, fields, captures);
-            let right = rewrite_expression(syntax_trees, binary.right, fields, captures);
+            let left =
+                rewrite_expression_filtered(syntax_trees, binary.left, fields, filter, captures);
+            let right =
+                rewrite_expression_filtered(syntax_trees, binary.right, fields, filter, captures);
             if left == binary.left && right == binary.right {
                 return expression;
             }
@@ -435,13 +582,26 @@ fn rewrite_expression(
             arguments,
             target_is_static,
         } => {
-            let new_callee = rewrite_optional_expression(syntax_trees, callee, fields, captures);
+            let new_callee = rewrite_optional_expression_filtered(
+                syntax_trees,
+                callee,
+                fields,
+                filter,
+                captures,
+            );
             let new_receiver = if !target_is_static {
-                rewrite_optional_expression(syntax_trees, receiver, fields, captures)
+                rewrite_optional_expression_filtered(
+                    syntax_trees,
+                    receiver,
+                    fields,
+                    filter,
+                    captures,
+                )
             } else {
                 receiver
             };
-            let new_arguments = rewrite_expression_span(syntax_trees, arguments, fields, captures);
+            let new_arguments =
+                rewrite_expression_span(syntax_trees, arguments, fields, filter, captures);
             if new_callee == callee && new_receiver == receiver && new_arguments == arguments {
                 return expression;
             }
@@ -456,7 +616,8 @@ fn rewrite_expression(
             ExpressionNode::Call(call)
         }
         RewritePlan::Cast(cast) => {
-            let value = rewrite_expression(syntax_trees, cast.value, fields, captures);
+            let value =
+                rewrite_expression_filtered(syntax_trees, cast.value, fields, filter, captures);
             if value == cast.value {
                 return expression;
             }
@@ -466,15 +627,28 @@ fn rewrite_expression(
             ExpressionNode::Cast(cast_handle)
         }
         RewritePlan::Indexed(indexed) => {
-            let collection = rewrite_expression(syntax_trees, indexed.collection, fields, captures);
-            let index = rewrite_expression(syntax_trees, indexed.index, fields, captures);
+            let collection = rewrite_expression_filtered(
+                syntax_trees,
+                indexed.collection,
+                fields,
+                filter,
+                captures,
+            );
+            let index =
+                rewrite_expression_filtered(syntax_trees, indexed.index, fields, filter, captures);
             if collection == indexed.collection && index == indexed.index {
                 return expression;
             }
             ExpressionNode::Indexed(TableIndexedExpression { collection, index })
         }
         RewritePlan::Membership(membership) => {
-            let value = rewrite_expression(syntax_trees, membership.value, fields, captures);
+            let value = rewrite_expression_filtered(
+                syntax_trees,
+                membership.value,
+                fields,
+                filter,
+                captures,
+            );
             if value == membership.value {
                 return expression;
             }
@@ -488,7 +662,8 @@ fn rewrite_expression(
             ExpressionNode::Membership(membership_handle)
         }
         RewritePlan::Member { receiver } => {
-            let new_receiver = rewrite_expression(syntax_trees, receiver, fields, captures);
+            let new_receiver =
+                rewrite_expression_filtered(syntax_trees, receiver, fields, filter, captures);
             if new_receiver == receiver {
                 return expression;
             }
@@ -503,7 +678,8 @@ fn rewrite_expression(
             ExpressionNode::Member(rewritten_handle)
         }
         RewritePlan::Borrow(inner) => {
-            let target = rewrite_expression(syntax_trees, inner.target, fields, captures);
+            let target =
+                rewrite_expression_filtered(syntax_trees, inner.target, fields, filter, captures);
             if target == inner.target {
                 return expression;
             }
@@ -514,8 +690,20 @@ fn rewrite_expression(
         }
         RewritePlan::Name(bound) => bound.read(syntax_trees),
         RewritePlan::Range(range) => {
-            let start = rewrite_optional_expression(syntax_trees, range.start, fields, captures);
-            let end = rewrite_optional_expression(syntax_trees, range.end, fields, captures);
+            let start = rewrite_optional_expression_filtered(
+                syntax_trees,
+                range.start,
+                fields,
+                filter,
+                captures,
+            );
+            let end = rewrite_optional_expression_filtered(
+                syntax_trees,
+                range.end,
+                fields,
+                filter,
+                captures,
+            );
             if start == range.start && end == range.end {
                 return expression;
             }
@@ -530,8 +718,13 @@ fn rewrite_expression(
             for offset in 0..fields_span.count() {
                 let original_value =
                     syntax_trees.expressions.struct_fields(fields_span)[offset as usize].value;
-                let rewritten_value =
-                    rewrite_expression(syntax_trees, original_value, fields, captures);
+                let rewritten_value = rewrite_expression_filtered(
+                    syntax_trees,
+                    original_value,
+                    fields,
+                    filter,
+                    captures,
+                );
                 if rewritten_value != original_value {
                     syntax_trees.expressions.rewrite_struct_field_value(
                         fields_span,
@@ -564,7 +757,8 @@ fn rewrite_expression(
             ExpressionNode::StructLiteral(rewritten_handle)
         }
         RewritePlan::Unary(unary) => {
-            let operand = rewrite_expression(syntax_trees, unary.operand, fields, captures);
+            let operand =
+                rewrite_expression_filtered(syntax_trees, unary.operand, fields, filter, captures);
             if operand == unary.operand {
                 return expression;
             }
@@ -587,13 +781,14 @@ fn rewrite_match_subjects(
     trees: &mut SyntaxTrees,
     dispatch: TableMatchExpression,
     fields: &[BoundField],
+    filter: &BindingFilter,
     captures: &CaptureScope<'_>,
 ) -> HandleSpan<Handle<MatchSubjectCapture>> {
     let mut subjects = dispatch.subjects;
     for offset in 0..dispatch.subjects.count() {
         let capture = trees.expressions.match_captures(dispatch)[offset as usize];
         let original = trees.expressions.match_subject(capture).subject;
-        let rewritten = rewrite_expression(trees, original, fields, captures);
+        let rewritten = rewrite_expression_filtered(trees, original, fields, filter, captures);
         if rewritten != original {
             let replacement = trees.expressions.insert_match_subject(rewritten);
             trees.expressions.rewrite_match_capture(
@@ -617,6 +812,7 @@ fn rewrite_block_statements(
     syntax_trees: &mut SyntaxTrees,
     block: TableBlockExpression,
     fields: &[BoundField],
+    filter: &BindingFilter,
     captures: &CaptureScope<'_>,
 ) -> Option<ExpressionNode> {
     use syntax_trees::statement::{StatementNode, TableAssignment};
@@ -655,12 +851,23 @@ fn rewrite_block_statements(
         match plan {
             StmtPlan::Skip => {}
             StmtPlan::LocalData { initial_value } => {
-                let new_initial = rewrite_optional_expression(
-                    syntax_trees,
-                    initial_value,
-                    visible.as_ref(),
-                    captures,
-                );
+                let new_initial =
+                    if visible.len() == fields.len() && matches!(visible, Cow::Borrowed(_)) {
+                        rewrite_optional_expression_filtered(
+                            syntax_trees,
+                            initial_value,
+                            fields,
+                            filter,
+                            captures,
+                        )
+                    } else {
+                        rewrite_optional_expression(
+                            syntax_trees,
+                            initial_value,
+                            visible.as_ref(),
+                            captures,
+                        )
+                    };
                 if new_initial != initial_value {
                     let StatementNode::LocalData(local_handle) =
                         syntax_trees.statements.statement(statement)
@@ -689,10 +896,30 @@ fn rewrite_block_statements(
                 }
             }
             StmtPlan::Assignment(assignment) => {
-                let target =
-                    rewrite_expression(syntax_trees, assignment.target, visible.as_ref(), captures);
-                let value =
-                    rewrite_expression(syntax_trees, assignment.value, visible.as_ref(), captures);
+                let target = if visible.len() == fields.len() && matches!(visible, Cow::Borrowed(_))
+                {
+                    rewrite_expression_filtered(
+                        syntax_trees,
+                        assignment.target,
+                        fields,
+                        filter,
+                        captures,
+                    )
+                } else {
+                    rewrite_expression(syntax_trees, assignment.target, visible.as_ref(), captures)
+                };
+                let value = if visible.len() == fields.len() && matches!(visible, Cow::Borrowed(_))
+                {
+                    rewrite_expression_filtered(
+                        syntax_trees,
+                        assignment.value,
+                        fields,
+                        filter,
+                        captures,
+                    )
+                } else {
+                    rewrite_expression(syntax_trees, assignment.value, visible.as_ref(), captures)
+                };
                 if target != assignment.target || value != assignment.value {
                     syntax_trees.statements.replace_statement(
                         statement,
@@ -701,8 +928,19 @@ fn rewrite_block_statements(
                 }
             }
             StmtPlan::Call(call_expression) => {
-                let new_expr =
-                    rewrite_expression(syntax_trees, call_expression, visible.as_ref(), captures);
+                let new_expr = if visible.len() == fields.len()
+                    && matches!(visible, Cow::Borrowed(_))
+                {
+                    rewrite_expression_filtered(
+                        syntax_trees,
+                        call_expression,
+                        fields,
+                        filter,
+                        captures,
+                    )
+                } else {
+                    rewrite_expression(syntax_trees, call_expression, visible.as_ref(), captures)
+                };
                 if new_expr != call_expression {
                     let StatementNode::Call(mut call) =
                         *syntax_trees.statements.statement(statement)
@@ -716,7 +954,12 @@ fn rewrite_block_statements(
                 }
             }
             StmtPlan::Expression(expr) => {
-                let new_expr = rewrite_expression(syntax_trees, expr, visible.as_ref(), captures);
+                let new_expr =
+                    if visible.len() == fields.len() && matches!(visible, Cow::Borrowed(_)) {
+                        rewrite_expression_filtered(syntax_trees, expr, fields, filter, captures)
+                    } else {
+                        rewrite_expression(syntax_trees, expr, visible.as_ref(), captures)
+                    };
                 if new_expr != expr {
                     syntax_trees
                         .statements
@@ -854,6 +1097,22 @@ fn rewrite_dispatch_statement(
     }
 }
 
+#[inline]
+fn rewrite_optional_expression_filtered(
+    syntax_trees: &mut SyntaxTrees,
+    expression: ExpressionHandle,
+    fields: &[BoundField],
+    filter: &BindingFilter,
+    captures: &CaptureScope<'_>,
+) -> ExpressionHandle {
+    if !expression.is_valid() {
+        expression
+    } else {
+        rewrite_expression_filtered(syntax_trees, expression, fields, filter, captures)
+    }
+}
+
+#[inline]
 fn rewrite_optional_expression(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
@@ -871,6 +1130,7 @@ fn rewrite_expression_span(
     syntax_trees: &mut SyntaxTrees,
     expressions: HandleSpan<ExpressionHandle>,
     fields: &[BoundField],
+    filter: &BindingFilter,
     captures: &CaptureScope<'_>,
 ) -> HandleSpan<ExpressionHandle> {
     if expressions.is_empty() || (fields.is_empty() && captures.is_empty()) {
@@ -879,7 +1139,7 @@ fn rewrite_expression_span(
     let mut rewritten = expressions;
     for offset in 0..expressions.count() {
         let original = syntax_trees.expressions.expression_handles(expressions)[offset as usize];
-        let next = rewrite_expression(syntax_trees, original, fields, captures);
+        let next = rewrite_expression_filtered(syntax_trees, original, fields, filter, captures);
         if next != original {
             syntax_trees.expressions.rewrite_expression_handle(
                 expressions,
@@ -892,10 +1152,12 @@ fn rewrite_expression_span(
     rewritten
 }
 
+#[inline]
 fn single_destructured_field_name(
     syntax_trees: &SyntaxTrees,
     path: HandleSpan<Identifier>,
     fields: &[BoundField],
+    filter: &BindingFilter,
 ) -> Option<BoundField> {
     if fields.is_empty() || path.len() != 1 {
         return None;
@@ -903,11 +1165,7 @@ fn single_destructured_field_name(
     let [member] = syntax_trees.expressions.identifier_path_members(path) else {
         return None;
     };
-    let member_name = member.as_str(syntax_trees);
-    fields
-        .iter()
-        .copied()
-        .find(|field| field.name(syntax_trees) == member_name)
+    filter.matches_name(syntax_trees, fields, member.as_str(syntax_trees))
 }
 
 #[cfg(test)]
