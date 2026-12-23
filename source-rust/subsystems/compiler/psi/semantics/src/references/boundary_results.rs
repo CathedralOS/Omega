@@ -296,7 +296,11 @@ fn provider_reference_outputs(rows: &DescriptorRowSource<'_, '_>) -> Result<(), 
             candidates.iter().map(|(body, _)| *body),
         )
         .map_err(|_| "checked provider output has no complete descriptor graph")?;
-    let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(types, &graph);
+    let mut analysis = if let Ok(analyses) = rows.analyses() {
+        analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph)
+    } else {
+        DescriptorAnalysis::with_borrowed_storage_slots_indexed(types, type_index, &graph)
+    };
     for (body, boundary) in candidates {
         let implementation = graph
             .machine(body)

@@ -1045,7 +1045,9 @@ impl<'a> DescriptorDataflow<'a> {
                         cleared.push((location.clone(), None));
                     }
                 }
-                if !saw_exact && !def_in_assigned && base.slots.get(definition) != Some(&None) {
+                // `descendants` yields `definition` whenever it is present in
+                // `base.slots.values`, so `!saw_exact` already rules out `Some(&None)`.
+                if !saw_exact && !def_in_assigned {
                     cleared.push((definition.clone(), None));
                 }
             }

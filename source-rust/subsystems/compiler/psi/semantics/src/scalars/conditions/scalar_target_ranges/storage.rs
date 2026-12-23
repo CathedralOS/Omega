@@ -300,11 +300,19 @@ impl<'rows> StorageQueries<'rows> {
         let mut analysis = self
             .analysis
             .get_or_init(|| {
-                RefCell::new(DescriptorAnalysis::with_borrowed_storage_slots_indexed(
-                    types,
-                    rows.type_index(),
-                    &storage.graph,
-                ))
+                let inner = if let Ok(analyses) = rows.analyses() {
+                    analyses.analysis(
+                        crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
+                        &storage.graph,
+                    )
+                } else {
+                    DescriptorAnalysis::with_borrowed_storage_slots_indexed(
+                        types,
+                        rows.type_index(),
+                        &storage.graph,
+                    )
+                };
+                RefCell::new(inner)
             })
             .borrow_mut();
         let mut pending = vec![(at, location.clone())];
