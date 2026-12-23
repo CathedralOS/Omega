@@ -2610,6 +2610,7 @@ dependencies = [
  "source-parser",
  "source-provenance",
  "source-symbol-table",
+ "source-syntax",
  "source-text",
  "symbol-resolved-trees",
  "symbol-resolved-trees-to-typed-trees",

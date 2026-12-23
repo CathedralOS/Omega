@@ -52,6 +52,7 @@ prepared-source = { path = "representations/prepared-source" }
 typed-trees = { path = "representations/typed-trees" }
 source-parser = { path = "pipeline/00_ingest/01_tokens-to-syntax-trees" }
 source-lexer = { path = "pipeline/00_ingest/00_source-files-to-tokens" }
+source-syntax = { path = "source-syntax" }
 application-identity = { path = "../psi/identities/applications" }
 layout-planning = { path = "../psi/semantics/default-integer-layouts" }
 numeric-literals = { path = "../foundation/numeric-literals" }

@@ -224,16 +224,9 @@ pub(super) fn pre_parse_product_closure(
             let scan_one =
                 |path: &PathBuf| -> Option<(Option<source_admission::LoadedSource>, Vec<PathBuf>)> {
                     let text = filesystem.read_to_string(path).ok()?;
-                    thread_local! {
-                        static SCAN_SCRATCH: std::cell::RefCell<source_syntax::tokens::TokenScratch> =
-                            std::cell::RefCell::new(source_syntax::tokens::TokenScratch::default());
-                    }
                     let mut next_paths = Vec::new();
                     let mut scanned = Vec::new();
-                    let scan_ok = SCAN_SCRATCH.with(|cell| {
-                        let mut scratch = cell.borrow_mut();
-                        source_syntax::scan_use_imports_reusing(&text, &mut scratch, &mut scanned)
-                    });
+                    let scan_ok = source_compiler::scan_use_imports(&text, &mut scanned);
                     if scan_ok {
                         let requester = packages.package_for_source(path);
                         let purpose = requester.map_or(DependencyPurpose::Product, |owner| {
