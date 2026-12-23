@@ -21,11 +21,20 @@ use syntax_trees::identifier::Identifier;
 
 /// The end of a call's argument list once its value arguments are
 /// parsed: the optional `;` evidence lane, then the closing `)`.
+#[inline]
 pub(crate) fn finish_argument_lanes<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, (HandleSpan<Identifier>, source_text::SourceSpan)> {
-    if !input.at_punctuation(PunctuationKind::Semicolon) {
+    const RIGHT_PAREN: u8 =
+        tokens::CompactTokenKind::encode_punctuation(PunctuationKind::RightParen);
+    const SEMICOLON: u8 = tokens::CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
+    let first_code = input.first_compact_kind().map(|kind| kind.0);
+    if first_code == Some(RIGHT_PAREN) {
+        let closing = input.current_source_span();
+        return Ok(((HandleSpan::empty(), closing), input.after_raw_prefix(1)));
+    }
+    if first_code != Some(SEMICOLON) {
         let rest = input.take_punctuation(PunctuationKind::RightParen, ")")?;
         return Ok(((HandleSpan::empty(), input.current_source_span()), rest));
     }
@@ -476,11 +485,9 @@ pub(crate) fn build_call_expression_handle(
         evidence_arguments,
         operational_acknowledgement: Default::default(),
     };
-    let expression = syntax_trees
+    Ok(syntax_trees
         .expressions
-        .insert(ExpressionNode::Call(Box::new(call)));
-    syntax_trees.expressions.set_source_span(expression, source);
-    Ok(expression)
+        .insert_spanned(ExpressionNode::Call(Box::new(call)), source))
 }
 
 /// The `::<...>` before a call's `(`. Its own `>` closes the list, and it is

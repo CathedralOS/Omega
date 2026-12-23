@@ -14,6 +14,7 @@ pub(crate) fn reject_retired_root_receiver(
     };
     if !call.target_is_static
         && call.receiver.is_valid()
+        && call.target.source_span().span.len() == 4
         && call.target.as_str(syntax_trees) == "bind"
         && matches!(
             syntax_trees.expressions.expression(call.receiver),

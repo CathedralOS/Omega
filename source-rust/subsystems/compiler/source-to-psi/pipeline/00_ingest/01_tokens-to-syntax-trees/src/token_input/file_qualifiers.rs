@@ -206,13 +206,13 @@ impl<'source> FileQualifiers<'source> {
         let ExpressionNode::Call(call) = trees.expressions.expression(expression) else {
             return;
         };
-        if let Some(locator) = call.target.locator(trees)
-            && locator.alias.is_some()
-            && matches!(locator.declaration, "parameter" | "field" | "case_of")
-            && call.target_is_static
+        if call.target_is_static
             && !call.receiver.is_valid()
             && call.machine_arguments.is_empty()
             && let [argument] = trees.expressions.expression_handles(call.arguments)
+            && let Some(locator) = call.target.locator(trees)
+            && locator.alias.is_some()
+            && matches!(locator.declaration, "parameter" | "field" | "case_of")
             && let ExpressionNode::Name {
                 members,
                 application,
