@@ -160,8 +160,25 @@ impl SourceHost<'_, '_> {
                 });
             };
             self.acquisitions.admit_successor()?;
-            let (libraries, inputs) =
-                self.successor_inputs(&receiving, stage.returned(), requests)?;
+            let speculative_config = if dependency.is_none() {
+                self.prepare_speculative_successor_pre_execute(&receiving, next_entry.as_str())
+            } else {
+                None
+            };
+            let (libraries, inputs) = if let Some(config) = speculative_config {
+                let speculative_thread =
+                    std::thread::spawn(move || run_speculative_local_pre_execute(config));
+                let successor_result =
+                    self.successor_inputs(&receiving, stage.returned(), requests);
+                // Always join speculative workers before returning so all sponsored
+                // staging work finishes before the session disposes its root.
+                let speculative_results = speculative_thread.join().unwrap_or_default();
+                let (libraries, inputs) = successor_result?;
+                self.commit_speculative_pre_executed(speculative_results);
+                (libraries, inputs)
+            } else {
+                self.successor_inputs(&receiving, stage.returned(), requests)?
+            };
             preparations.push((next_entry, inputs));
             let successor = stage.finish_successor(libraries)?;
             receiving.follow_successor(&successor)?;
@@ -895,26 +912,7 @@ impl SourceHost<'_, '_> {
                     }
                 }
             }
-            if self.pre_executed.len() > 1 {
-                self.pre_executed
-                    .sort_by(|left, right| left.0.cmp_source(&right.0));
-                let mut write_index = 0usize;
-                for read_index in 0..self.pre_executed.len() {
-                    if write_index > 0
-                        && self.pre_executed[write_index - 1]
-                            .0
-                            .same_source(&self.pre_executed[read_index].0)
-                    {
-                        self.pre_executed.swap(write_index - 1, read_index);
-                    } else {
-                        if write_index != read_index {
-                            self.pre_executed.swap(write_index, read_index);
-                        }
-                        write_index += 1;
-                    }
-                }
-                self.pre_executed.truncate(write_index);
-            }
+            sort_and_dedup_pre_executed(&mut self.pre_executed);
             return;
         }
 
@@ -1110,6 +1108,572 @@ impl package_compilation::build_execution::RestrictedBuildGrants for StagedGrant
     }
 }
 
+struct SpeculativeLocalEntry {
+    child: AcquiredBuildSource,
+    declared: crate::resolution::source::DeclaredBuildSource,
+    stage: project_build::ReturnedPlanningStage,
+    local_alias: (
+        std::path::PathBuf,
+        build_consent::source_acquisition::ExternalSourceContext,
+    ),
+}
+
+struct SpeculativeSuccessorConfig {
+    initial_targets: Vec<(
+        std::path::PathBuf,
+        build_consent::source_acquisition::ExternalSourceContext,
+        build_consent::source_acquisition::LocalSourceLimits,
+    )>,
+    seen_canonical: SeenPathSet,
+    seen_lexical: SeenPathSet,
+    max_packages: usize,
+    reserver: crate::review::build_session::SpeculativeOccurrenceReserver,
+    phase_grants: Option<crate::transaction::restricted_build::BuildPhaseGrants>,
+    root_programs_worker: Option<std::path::PathBuf>,
+    shared_project_core: package_compilation::source_assembly::ProjectCore,
+    base_preparation: Option<project_build::SourcePreparation>,
+    read_scope: Option<build_consent::source_acquisition::capture::reads::SourceReadScope>,
+    diagnostic_sink: super::DiagnosticSinkGrant,
+    profile: target::TargetProfile,
+    staged: bool,
+    timings_enabled: bool,
+    has_check_log: bool,
+}
+
+impl SourceHost<'_, '_> {
+    fn prepare_speculative_successor_pre_execute(
+        &mut self,
+        receiving: &AcquiredBuildSource,
+        next_entry: &str,
+    ) -> Option<SpeculativeSuccessorConfig> {
+        use crate::resolution::graph::reconcile::PackageSourceClosureLimits;
+        use crate::resolution::source::external_local_dependency_root;
+        use build_consent::source_acquisition::SourceLineage;
+
+        if worker_budget::current_workers() < 2
+            || self.acquisitions.is_locked()
+            || self.acquisitions.local_members.is_some()
+            || self.active_bundled_children.has_active_frame()
+            || !(self.staged || self.acquisitions.root_policies.is_empty())
+        {
+            return None;
+        }
+        let SourceLineage::ExternalLocal(lineage) = receiving.lineage() else {
+            return None;
+        };
+        let bytes = receiving
+            .source_capture()
+            .tree()
+            .file_bytes(Path::new(next_entry))
+            .ok()?;
+        let locations = extract_source_path_literals(bytes);
+        if locations.is_empty() {
+            return None;
+        }
+        self.project_core.ensure_core_captured().ok()?;
+        let reserver = self.session.spawn_speculative_reserver().ok()?;
+        let max_packages = PackageSourceClosureLimits::default().max_packages;
+        let mut seen_canonical = SeenPathSet::default();
+        let mut seen_lexical = SeenPathSet::default();
+        let record_existing = |source: &AcquiredBuildSource,
+                               canonical: &mut SeenPathSet,
+                               lexical: &mut SeenPathSet| {
+            if let SourceLineage::ExternalLocal(existing) = source.lineage() {
+                let path = existing.canonical_absolute_path().to_path_buf();
+                lexical.insert(normalize_lexical_path(&path));
+                canonical.insert(path);
+            }
+        };
+        record_existing(receiving, &mut seen_canonical, &mut seen_lexical);
+        for active in &self.active {
+            record_existing(active, &mut seen_canonical, &mut seen_lexical);
+        }
+        for settled in &self.settled {
+            record_existing(&settled.source, &mut seen_canonical, &mut seen_lexical);
+        }
+        for (source, _) in &self.observed {
+            record_existing(source, &mut seen_canonical, &mut seen_lexical);
+        }
+        for (source, stage) in &self.pre_executed {
+            if stage.is_some() {
+                record_existing(source, &mut seen_canonical, &mut seen_lexical);
+            }
+        }
+        let mut initial_targets = Vec::with_capacity(locations.len());
+        let limits = receiving.limits();
+        let source_context = lineage.source_context();
+        for location in locations {
+            if seen_lexical.len() >= max_packages {
+                break;
+            }
+            let Ok(candidate_root) =
+                external_local_dependency_root(lineage.canonical_absolute_path(), &location)
+            else {
+                continue;
+            };
+            let lexical_path = normalize_lexical_path(&candidate_root);
+            if !seen_lexical.insert(lexical_path) {
+                continue;
+            }
+            initial_targets.push((candidate_root, source_context.clone(), limits));
+        }
+        if initial_targets.is_empty() {
+            return None;
+        }
+        Some(SpeculativeSuccessorConfig {
+            initial_targets,
+            seen_canonical,
+            seen_lexical,
+            max_packages,
+            reserver,
+            phase_grants: self.acquisitions.phase_grants.clone(),
+            root_programs_worker: self.root_programs.worker.clone(),
+            shared_project_core: self.project_core.clone(),
+            base_preparation: self.preparation.fork_catalogue().ok(),
+            read_scope: build_consent::source_acquisition::capture::reads::current_scope(),
+            diagnostic_sink: self.diagnostic_sink,
+            profile: self.profile,
+            staged: self.staged,
+            timings_enabled: self.timings,
+            has_check_log: self.check_log.is_some(),
+        })
+    }
+
+    fn commit_speculative_pre_executed(&mut self, results: Vec<SpeculativeLocalEntry>) {
+        if results.is_empty() {
+            return;
+        }
+        for entry in results {
+            if self
+                .acquisitions
+                .retain_pre_captured(entry.child.clone())
+                .is_err()
+            {
+                continue;
+            }
+            if let build_consent::source_acquisition::SourceLineage::ExternalLocal(canonical) =
+                entry.child.lineage()
+            {
+                self.acquisitions.record_canonical_local_root(
+                    entry.local_alias.0,
+                    entry.local_alias.1,
+                    canonical.clone(),
+                );
+            }
+            let executed = ExecutedBuild {
+                receiving: entry.child.clone(),
+                stage: entry.stage,
+                requests: Default::default(),
+                preparations: Vec::new(),
+                pre_executed: true,
+            };
+            self.pre_executed.push((entry.child, Some(executed)));
+        }
+        sort_and_dedup_pre_executed(&mut self.pre_executed);
+    }
+}
+
+fn run_speculative_local_pre_execute(
+    config: SpeculativeSuccessorConfig,
+) -> Vec<SpeculativeLocalEntry> {
+    use crate::resolution::source::external_local_dependency_root;
+    use build_consent::source_acquisition::{
+        ExternalSourceContext, LocalSourceLimits, SourceLineage,
+    };
+    use package_compilation::build_declarations::{
+        BuildDependencySource, BuildRequest, DependencyPurpose,
+    };
+    use std::path::PathBuf;
+
+    struct SendSpecOnDrop {
+        sender: std::sync::mpsc::Sender<Option<SpeculativeLocalEntry>>,
+        event: Option<SpeculativeLocalEntry>,
+    }
+    impl Drop for SendSpecOnDrop {
+        fn drop(&mut self) {
+            let _ = self.sender.send(self.event.take());
+        }
+    }
+
+    struct SpecWorkerContext {
+        reserver: crate::review::build_session::SpeculativeOccurrenceReserver,
+        phase_grants: Option<crate::transaction::restricted_build::BuildPhaseGrants>,
+        root_programs_worker: Option<PathBuf>,
+        shared_project_core: package_compilation::source_assembly::ProjectCore,
+        base_preparation: Option<project_build::SourcePreparation>,
+        seen_canonical: std::sync::Mutex<SeenPathSet>,
+        read_scope: Option<build_consent::source_acquisition::capture::reads::SourceReadScope>,
+        diagnostic_sink: super::DiagnosticSinkGrant,
+        profile: target::TargetProfile,
+        staged: bool,
+        timings_enabled: bool,
+        has_check_log: bool,
+    }
+
+    let SpeculativeSuccessorConfig {
+        initial_targets,
+        seen_canonical,
+        mut seen_lexical,
+        max_packages,
+        reserver,
+        phase_grants,
+        root_programs_worker,
+        shared_project_core,
+        base_preparation,
+        read_scope,
+        diagnostic_sink,
+        profile,
+        staged,
+        timings_enabled,
+        has_check_log,
+    } = config;
+
+    let context = std::sync::Arc::new(SpecWorkerContext {
+        reserver,
+        phase_grants,
+        root_programs_worker,
+        shared_project_core,
+        base_preparation,
+        seen_canonical: std::sync::Mutex::new(seen_canonical),
+        read_scope,
+        diagnostic_sink,
+        profile,
+        staged,
+        timings_enabled,
+        has_check_log,
+    });
+    let (event_sender, event_receiver) =
+        std::sync::mpsc::channel::<Option<SpeculativeLocalEntry>>();
+    let mut in_flight = 0usize;
+    let spawn_batch = |batch: Vec<(PathBuf, ExternalSourceContext, LocalSourceLimits)>,
+                       in_flight: &mut usize| {
+        for (root_path, source_context, limits) in batch {
+            *in_flight += 1;
+            let sender = event_sender.clone();
+            let context = std::sync::Arc::clone(&context);
+            worker_budget::spawn(move || {
+                let mut guard = SendSpecOnDrop {
+                    sender,
+                    event: None,
+                };
+                let run = || {
+                    AcquiredBuildSource::capture_local(&root_path, limits, source_context.clone())
+                        .ok()
+                };
+                let Some(child) = (match context.read_scope.clone() {
+                    Some(scope) => scope.enter(run),
+                    None => run(),
+                }) else {
+                    return;
+                };
+                let SourceLineage::ExternalLocal(lineage) = child.lineage() else {
+                    return;
+                };
+                let canonical = lineage.canonical_absolute_path().to_path_buf();
+                if !context
+                    .seen_canonical
+                    .lock()
+                    .expect("speculative canonical set lock poisoned")
+                    .insert(canonical)
+                {
+                    return;
+                }
+                let Ok(reservation) = context.reserver.reserve() else {
+                    return;
+                };
+                let Ok(mut execution) =
+                    reservation.materialize_source_build_inputs(context.profile, None, true)
+                else {
+                    return;
+                };
+                match context.diagnostic_sink {
+                    super::DiagnosticSinkGrant::Default => {}
+                    super::DiagnosticSinkGrant::Bounded(limit) => {
+                        execution.diagnostic_output_bytes = Some(limit);
+                    }
+                    super::DiagnosticSinkGrant::Withheld => {
+                        execution.diagnostic_output_bytes = None;
+                    }
+                }
+                execution.network = Default::default();
+                execution.programs.allow = false;
+                execution.programs.worker = context.root_programs_worker.clone();
+                execution.programs.table = Default::default();
+                if context.staged {
+                    execution.restricted_grants = Some(Box::new(StagedGrants {
+                        network: execution.network,
+                        program_launch: execution.programs.allow,
+                    }));
+                } else {
+                    let Ok(subject) = crate::transaction::restricted_build::dependency_subject(
+                        &child,
+                        DependencyPurpose::Product,
+                    ) else {
+                        return;
+                    };
+                    if let Some(mut grants) = context
+                        .phase_grants
+                        .clone()
+                        .map(crate::review::OccurrenceBuildGrants::for_phase)
+                    {
+                        grants.subject = subject;
+                        execution.restricted_grants = Some(Box::new(grants));
+                    }
+                }
+                let entry = child.entry_path();
+                let source = child.source_capture();
+                let mut preparation = context
+                    .base_preparation
+                    .as_ref()
+                    .and_then(|base| base.fork_catalogue().ok())
+                    .unwrap_or_default();
+                preparation.frontends = Default::default();
+                let mut worker_core = context.shared_project_core.clone();
+                let Ok(stage) = project_build::prepare_in_project(
+                    PlanningRequest {
+                        root: &entry,
+                        sources: PlanningSources::CapturedWithLibraries {
+                            source,
+                            libraries: Vec::new(),
+                        },
+                        execution,
+                        artifact_only: false,
+                    },
+                    preparation,
+                    &mut worker_core,
+                    planning_timings(context.timings_enabled),
+                ) else {
+                    return;
+                };
+                let Ok(stage) =
+                    project_build::interpret(stage, &mut PreExecuteServices { acquired: &child })
+                else {
+                    return;
+                };
+                if stage.returned().successor_entry().is_some() {
+                    return;
+                }
+                if context.has_check_log && !stage.returned().captured_log().is_empty() {
+                    return;
+                }
+                let Ok(declared) = child.declare_build(stage.returned()) else {
+                    return;
+                };
+                if declared.require_dependency().is_err() {
+                    return;
+                }
+                let _ = declared.source_binding();
+                guard.event = Some(SpeculativeLocalEntry {
+                    child,
+                    declared,
+                    stage,
+                    local_alias: (root_path, source_context),
+                });
+            });
+        }
+    };
+
+    spawn_batch(initial_targets, &mut in_flight);
+    let mut completed = Vec::new();
+    while in_flight > 0 {
+        let Ok(event) = event_receiver.recv() else {
+            break;
+        };
+        in_flight -= 1;
+        let Some(entry) = event else {
+            continue;
+        };
+        if let SourceLineage::ExternalLocal(lineage) = entry.child.lineage() {
+            let mut next_ordinal = [0usize; 2];
+            let mut discovered = Vec::new();
+            for request in entry.stage.returned().source_requests() {
+                let BuildRequest::Dependency {
+                    purpose, source, ..
+                } = request
+                else {
+                    continue;
+                };
+                let ordinal = &mut next_ordinal[usize::from(purpose.canonical_tag())];
+                let request_ordinal = *ordinal;
+                *ordinal += 1;
+                if seen_lexical.len() >= max_packages {
+                    break;
+                }
+                if *purpose != DependencyPurpose::Product
+                    || entry
+                        .declared
+                        .has_non_empty_backing(*purpose, request_ordinal)
+                {
+                    continue;
+                }
+                if let BuildDependencySource::Path(location) = source {
+                    let Ok(candidate_root) =
+                        external_local_dependency_root(lineage.canonical_absolute_path(), location)
+                    else {
+                        continue;
+                    };
+                    let lexical_path = normalize_lexical_path(&candidate_root);
+                    if !seen_lexical.insert(lexical_path) {
+                        continue;
+                    }
+                    discovered.push((
+                        candidate_root,
+                        lineage.source_context().clone(),
+                        entry.child.limits(),
+                    ));
+                }
+            }
+            if !discovered.is_empty() {
+                spawn_batch(discovered, &mut in_flight);
+            }
+        }
+        completed.push(entry);
+    }
+    completed
+}
+
+fn sort_and_dedup_pre_executed(
+    pre_executed: &mut Vec<(AcquiredBuildSource, Option<ExecutedBuild>)>,
+) {
+    if pre_executed.len() <= 1 {
+        return;
+    }
+    pre_executed.sort_by(|left, right| left.0.cmp_source(&right.0));
+    let mut write_index = 0usize;
+    for read_index in 0..pre_executed.len() {
+        if write_index > 0
+            && pre_executed[write_index - 1]
+                .0
+                .same_source(&pre_executed[read_index].0)
+        {
+            pre_executed.swap(write_index - 1, read_index);
+        } else {
+            if write_index != read_index {
+                pre_executed.swap(write_index, read_index);
+            }
+            write_index += 1;
+        }
+    }
+    pre_executed.truncate(write_index);
+}
+
+/// Scans raw Omega source bytes for `Source::Path { location: "..." }` string
+/// literals while skipping comments and unrelated strings. Returned paths are
+/// strictly speculative seeds for parallel pre-execution; the authoritative
+/// Build execution still validates every real dependency request.
+fn extract_source_path_literals(bytes: &[u8]) -> Vec<String> {
+    fn skip_ws_and_comments(bytes: &[u8], mut cursor: usize) -> usize {
+        while cursor < bytes.len() {
+            match bytes[cursor] {
+                b' ' | b'\t' | b'\r' | b'\n' => cursor += 1,
+                b'/' if cursor + 1 < bytes.len() && bytes[cursor + 1] == b'/' => {
+                    cursor += 2;
+                    while cursor < bytes.len() && bytes[cursor] != b'\n' {
+                        cursor += 1;
+                    }
+                }
+                b'/' if cursor + 1 < bytes.len() && bytes[cursor + 1] == b'*' => {
+                    cursor += 2;
+                    let mut depth = 1usize;
+                    while cursor + 1 < bytes.len() && depth > 0 {
+                        if bytes[cursor] == b'/' && bytes[cursor + 1] == b'*' {
+                            depth += 1;
+                            cursor += 2;
+                        } else if bytes[cursor] == b'*' && bytes[cursor + 1] == b'/' {
+                            depth -= 1;
+                            cursor += 2;
+                        } else {
+                            cursor += 1;
+                        }
+                    }
+                    if depth > 0 {
+                        return bytes.len();
+                    }
+                }
+                _ => break,
+            }
+        }
+        cursor
+    }
+
+    fn consume_literal(bytes: &[u8], cursor: usize, expected: &[u8]) -> Option<usize> {
+        let next = skip_ws_and_comments(bytes, cursor);
+        if bytes[next..].starts_with(expected) {
+            Some(next + expected.len())
+        } else {
+            None
+        }
+    }
+
+    fn consume_ident(bytes: &[u8], cursor: usize, expected: &[u8]) -> Option<usize> {
+        let next = consume_literal(bytes, cursor, expected)?;
+        if next < bytes.len() && (bytes[next].is_ascii_alphanumeric() || bytes[next] == b'_') {
+            return None;
+        }
+        Some(next)
+    }
+
+    fn skip_string(bytes: &[u8], mut cursor: usize) -> usize {
+        // Assumes `bytes[cursor] == b'"'`.
+        cursor += 1;
+        while cursor < bytes.len() {
+            match bytes[cursor] {
+                b'\\' => cursor = cursor.saturating_add(2),
+                b'"' => return cursor + 1,
+                _ => cursor += 1,
+            }
+        }
+        bytes.len()
+    }
+
+    let mut locations = Vec::new();
+    let mut cursor = 0usize;
+    while cursor < bytes.len() {
+        cursor = skip_ws_and_comments(bytes, cursor);
+        if cursor >= bytes.len() {
+            break;
+        }
+        if bytes[cursor] == b'"' {
+            cursor = skip_string(bytes, cursor);
+            continue;
+        }
+        let is_ident_start = bytes[cursor].is_ascii_alphabetic() || bytes[cursor] == b'_';
+        if is_ident_start {
+            if let Some(after_source) = consume_ident(bytes, cursor, b"Source")
+                && let Some(after_colons) = consume_literal(bytes, after_source, b"::")
+                && let Some(after_path) = consume_ident(bytes, after_colons, b"Path")
+                && let Some(after_brace) = consume_literal(bytes, after_path, b"{")
+                && let Some(after_location) = consume_ident(bytes, after_brace, b"location")
+                && let Some(after_colon) = consume_literal(bytes, after_location, b":")
+            {
+                let str_start = skip_ws_and_comments(bytes, after_colon);
+                if str_start < bytes.len() && bytes[str_start] == b'"' {
+                    let str_end = skip_string(bytes, str_start);
+                    if str_end > str_start + 1 && bytes[str_end - 1] == b'"' {
+                        let inner = &bytes[str_start + 1..str_end - 1];
+                        if !inner.contains(&b'\\')
+                            && let Ok(text) = std::str::from_utf8(inner)
+                            && !text.is_empty()
+                        {
+                            locations.push(text.to_owned());
+                        }
+                        cursor = str_end;
+                        continue;
+                    }
+                }
+            }
+            while cursor < bytes.len()
+                && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_')
+            {
+                cursor += 1;
+            }
+            continue;
+        }
+        cursor += 1;
+    }
+    locations
+}
+
 fn normalize_lexical_path(path: &std::path::Path) -> std::path::PathBuf {
     use std::path::{Component, PathBuf};
 
@@ -1234,7 +1798,26 @@ impl SeenPathSet {
 
 #[cfg(test)]
 mod seen_path_set_tests {
-    use super::{SeenPathSet, normalize_lexical_path};
+    use super::{SeenPathSet, extract_source_path_literals, normalize_lexical_path};
+
+    #[test]
+    fn extract_source_path_literals_skips_comments_and_captures_paths() {
+        let sample = br#"
+            // Source::Path { location: "ignored/comment" }
+            /* Source::Path { location: "ignored/block" } */
+            let s = "Source::Path { location: \"ignored/string\" }";
+            let a = Source::Path { location: "../alpha" };
+            let b = Source :: Path {
+                /* nested /* comment */ */
+                location: "sub/beta",
+            };
+            let c = MySource::Path { location: "ignored/prefix" };
+        "#;
+        assert_eq!(
+            extract_source_path_literals(sample),
+            vec!["../alpha".to_owned(), "sub/beta".to_owned()]
+        );
+    }
     use std::path::{Path, PathBuf};
 
     #[test]
