@@ -696,8 +696,8 @@
 4 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/expressions/patterns/match_arms.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg
-2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/assembly/clobbers.omg
-2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/domain_projections.omg
+1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/assembly/clobbers.omg
+1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/domain_projections.omg
 11 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve_syntax.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/conformance_blocks/flat_symbol_map.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/conformance_retention.omg
