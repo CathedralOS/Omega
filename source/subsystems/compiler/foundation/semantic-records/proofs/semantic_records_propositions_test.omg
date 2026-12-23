@@ -74,12 +74,20 @@ data TestProofScratch {
     overflowed: bool8;
 }
 
+data TestExprScratch {
+    steps: [|expression_ops|::ExprPairStep; 64];
+    hash_stack: [u16; 64];
+    remap_nodes: [u16; 32];
+    mapped_flags: [bool8; 32];
+    overflowed: bool8;
+}
+
 data TestPropScratch {
     steps: [|value_operations|::PropWorkStep; 64];
     hash_stack: [u16; 64];
     comm_frames: [|value_operations|::CommutativeFrame; 16];
-    expr_scratch: |expression_ops|::ExprWorkScratch;
-    math_scratch: |expression_ops|::ExprWorkScratch;
+    expr_scratch: TestExprScratch;
+    math_scratch: TestExprScratch;
     overflowed: bool8;
 }
 
@@ -91,8 +99,8 @@ public data PropositionsTestBufs {
     maths_b: |scalar_terms|::MathArena;
     props_a: TestPropArena;
     props_b: TestPropArena;
-    expr_scratch: |expression_ops|::ExprWorkScratch;
-    math_scratch: |expression_ops|::ExprWorkScratch;
+    expr_scratch: TestExprScratch;
+    math_scratch: TestExprScratch;
     walk_scratch: TestWalkScratch;
     value_set: TestValueSet;
     remap_table: TestRemapTable;
@@ -205,6 +213,247 @@ machine reset_proof_arena(
     arena.argument_len = 0u64;
     arena.proj_field_len = 0u64;
     arena.byte_len = 0u64;
+}
+
+machine test_scalar_arity(
+    arena: @|scalar_terms|::FullScalarArena,
+    node_index: u64
+) -> u64
+    crashes? Trap {
+    let nlen: u64 = require_bound(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let plen: u64 = require_bound(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    |expression_ops|::scalar_term_arity_slice(@arena.nodes[0u64..nlen], @arena.projections[0u64..plen], node_index)
+}
+
+machine test_scalar_cmp(
+    left_arena: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_arena: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable TestExprScratch
+) -> u8
+    crashes? Trap {
+    let lnlen: u64 = require_bound(left_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let lproj: u64 = require_bound(left_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let lpath: u64 = require_bound(left_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let larg: u64 = require_bound(left_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let llimb: u64 = require_bound(left_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let rnlen: u64 = require_bound(right_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let rproj: u64 = require_bound(right_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let rpath: u64 = require_bound(right_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let rarg: u64 = require_bound(right_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let rlimb: u64 = require_bound(right_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |expression_ops|::scalar_term_cmp_into(
+        @left_arena.nodes[0u64..lnlen],
+        @left_arena.projections[0u64..lproj],
+        @left_arena.path_segments[0u64..lpath],
+        @left_arena.arguments[0u64..larg],
+        @left_arena.limbs[0u64..llimb],
+        left_root,
+        @right_arena.nodes[0u64..rnlen],
+        @right_arena.projections[0u64..rproj],
+        @right_arena.path_segments[0u64..rpath],
+        @right_arena.arguments[0u64..rarg],
+        @right_arena.limbs[0u64..rlimb],
+        right_root,
+        512u64,
+        @mutable scratch.steps[..],
+        @mutable scratch.overflowed
+    )
+}
+
+machine test_scalar_eq(
+    left_arena: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_arena: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    scratch: @mutable TestExprScratch
+) -> bool8
+    crashes? Trap {
+    test_scalar_cmp(left_arena, left_root, right_arena, right_root, scratch) == |expression_ops|::EXPR_CMP_EQ
+}
+
+machine test_scalar_hash(
+    arena: @|scalar_terms|::FullScalarArena,
+    root: u16,
+    scratch: @mutable TestExprScratch
+) -> u64
+    crashes? Trap {
+    let nlen: u64 = require_bound(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let proj: u64 = require_bound(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let path: u64 = require_bound(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let arg: u64 = require_bound(arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let limb: u64 = require_bound(arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |expression_ops|::scalar_term_hash_slice(
+        @arena.nodes[0u64..nlen],
+        @arena.projections[0u64..proj],
+        @arena.path_segments[0u64..path],
+        @arena.arguments[0u64..arg],
+        @arena.limbs[0u64..limb],
+        root,
+        512u64,
+        @mutable scratch.hash_stack[..],
+        @mutable scratch.overflowed
+    )
+}
+
+machine test_math_cmp(
+    left_math: @|scalar_terms|::MathArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_math: @|scalar_terms|::MathArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    math_scratch: @mutable TestExprScratch,
+    scalar_scratch: @mutable TestExprScratch
+) -> u8
+    crashes? Trap {
+    let lmlen: u64 = require_bound(left_math.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let lnlen: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let lproj: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let lpath: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let larg: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let llimb: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let rmlen: u64 = require_bound(right_math.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let rnlen: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let rproj: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let rpath: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let rarg: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let rlimb: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |expression_ops|::integer_math_cmp_into(
+        @left_math.nodes[0u64..lmlen],
+        @left_scalars.nodes[0u64..lnlen],
+        @left_scalars.projections[0u64..lproj],
+        @left_scalars.path_segments[0u64..lpath],
+        @left_scalars.arguments[0u64..larg],
+        @left_scalars.limbs[0u64..llimb],
+        left_root,
+        @right_math.nodes[0u64..rmlen],
+        @right_scalars.nodes[0u64..rnlen],
+        @right_scalars.projections[0u64..rproj],
+        @right_scalars.path_segments[0u64..rpath],
+        @right_scalars.arguments[0u64..rarg],
+        @right_scalars.limbs[0u64..rlimb],
+        right_root,
+        512u64,
+        @mutable math_scratch.steps[..],
+        @mutable scalar_scratch.steps[..],
+        @mutable math_scratch.overflowed
+    )
+}
+
+machine test_math_eq(
+    left_math: @|scalar_terms|::MathArena,
+    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_root: u16,
+    right_math: @|scalar_terms|::MathArena,
+    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_root: u16,
+    math_scratch: @mutable TestExprScratch,
+    scalar_scratch: @mutable TestExprScratch
+) -> bool8
+    crashes? Trap {
+    test_math_cmp(left_math, left_scalars, left_root, right_math, right_scalars, right_root, math_scratch, scalar_scratch) == |expression_ops|::EXPR_CMP_EQ
+}
+
+machine test_math_hash(
+    math_arena: @|scalar_terms|::MathArena,
+    scalar_arena: @|scalar_terms|::FullScalarArena,
+    root: u16,
+    math_scratch: @mutable TestExprScratch,
+    scalar_scratch: @mutable TestExprScratch
+) -> u64
+    crashes? Trap {
+    let mlen: u64 = require_bound(math_arena.node_len, |scalar_terms|::MAX_MATH_NODES);
+    let nlen: u64 = require_bound(scalar_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let proj: u64 = require_bound(scalar_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let path: u64 = require_bound(scalar_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let arg: u64 = require_bound(scalar_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let limb: u64 = require_bound(scalar_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |expression_ops|::integer_math_hash_slice(
+        @math_arena.nodes[0u64..mlen],
+        @scalar_arena.nodes[0u64..nlen],
+        @scalar_arena.projections[0u64..proj],
+        @scalar_arena.path_segments[0u64..path],
+        @scalar_arena.arguments[0u64..arg],
+        @scalar_arena.limbs[0u64..limb],
+        root,
+        512u64,
+        @mutable math_scratch.hash_stack[..],
+        @mutable scalar_scratch.hash_stack[..],
+        @mutable math_scratch.overflowed
+    )
+}
+
+machine test_clone_or_sub_scalar_arena(
+    source: @|scalar_terms|::FullScalarArena,
+    destination: @mutable |scalar_terms|::FullScalarArena,
+    scratch: @mutable TestExprScratch,
+    enable_substitute: bool8,
+    replace_value_id: u64,
+    replacement_dest_node: u16
+) -> u8
+    crashes? Trap {
+    let sn: u64 = require_bound(source.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let sp: u64 = require_bound(source.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let ss: u64 = require_bound(source.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = require_bound(source.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let sl: u64 = require_bound(source.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    |expression_ops|::clone_or_substitute_scalar_arena_into(
+        @source.nodes[0u64..sn],
+        @source.projections[0u64..sp],
+        @source.path_segments[0u64..ss],
+        @source.arguments[0u64..sa],
+        @source.limbs[0u64..sl],
+        @mutable destination.nodes[..],
+        @mutable destination.node_len,
+        @mutable destination.projections[..],
+        @mutable destination.projection_len,
+        @mutable destination.path_segments[..],
+        @mutable destination.path_segment_len,
+        @mutable destination.arguments[..],
+        @mutable destination.argument_len,
+        @mutable destination.limbs[..],
+        @mutable destination.limb_len,
+        @mutable scratch.remap_nodes[..],
+        @mutable scratch.mapped_flags[..],
+        enable_substitute,
+        replace_value_id,
+        replacement_dest_node
+    )
+}
+
+machine test_normalize_scalar_arena(
+    arena: @mutable |scalar_terms|::FullScalarArena,
+    eval_table: @mutable |scalar_terms|::FullScalarEvalTable,
+    scratch: @mutable TestExprScratch
+) -> u64
+    crashes? Trap {
+    let nlen: u64 = require_bound(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let plen: u64 = require_bound(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    mutable tmp_limbs: [u64; 128];
+    mutable tmp_scratch: [u64; 128];
+    |expression_ops|::normalize_scalar_arena_into(
+        @mutable arena.nodes[..],
+        nlen,
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @mutable arena.limbs[..],
+        @mutable arena.limb_len,
+        @mutable eval_table.integers[..],
+        @mutable eval_table.booleans[..],
+        @mutable eval_table.magnitudes[..],
+        @mutable eval_table.limbs[..],
+        @mutable eval_table.limb_len,
+        @mutable tmp_limbs[..],
+        @mutable tmp_scratch[..],
+        512u64,
+        @mutable scratch.steps[..],
+        @mutable scratch.overflowed
+    )
 }
 
 public machine test_scalar_terms_carriers_projections_and_folding(
@@ -451,10 +700,10 @@ public machine test_exact_wide_sums_and_differences_compose(
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, difference, one, true);
     let restored: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, unsigned, sum, difference);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, restored, positive, true);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 6u64);
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, sum, @buffers.scalars_a, larger, @mutable buffers.expr_scratch));
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, difference, @buffers.scalars_a, one, @mutable buffers.expr_scratch));
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 6u64);
+    require_true(test_scalar_eq(@buffers.scalars_a, sum, @buffers.scalars_a, larger, @mutable buffers.expr_scratch));
+    require_true(test_scalar_eq(@buffers.scalars_a, difference, @buffers.scalars_a, one, @mutable buffers.expr_scratch));
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
 }
 
 machine push_integer_binary(
@@ -593,10 +842,10 @@ public machine test_wide_integer_conversions_preserve_the_mathematical_value(
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, narrow, minimum, negative, true);
     let underflow: u16 = push_integer_unary(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EXACT_CAST, narrow, unsigned, minimum);
     check_unknown(buffers, unsigned, underflow);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 7u64);
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, restored, @buffers.scalars_a, source, @mutable buffers.expr_scratch));
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 7u64);
+    require_true(test_scalar_eq(@buffers.scalars_a, restored, @buffers.scalars_a, source, @mutable buffers.expr_scratch));
     let expected: u16 = push_limbs(@mutable buffers.scalars_a, narrow, true, @power[..]);
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, minimum, @buffers.scalars_a, expected, @mutable buffers.expr_scratch));
+    require_true(test_scalar_eq(@buffers.scalars_a, minimum, @buffers.scalars_a, expected, @mutable buffers.expr_scratch));
 }
 
 machine push_integer_unary(
@@ -660,8 +909,8 @@ public machine test_exact_wide_products_accumulate_cross_limb_carries(
     let word_square: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, word, word);
     let pair: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, 0xfffffffffffffffeu64, 1u64);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, word_square, pair, true);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 4u64);
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, product, @buffers.scalars_a, expected, @mutable buffers.expr_scratch));
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 4u64);
+    require_true(test_scalar_eq(@buffers.scalars_a, product, @buffers.scalars_a, expected, @mutable buffers.expr_scratch));
     check_unknown(buffers, carrier, overflow);
 }
 
@@ -750,9 +999,9 @@ public machine test_exact_wide_division_preserves_the_dividend_sign_on_remainder
     let product: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, carrier, quotient, positive);
     let restored: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, product, remainder);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, restored, dividend, true);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 11u64);
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, quotient, @buffers.scalars_a, expected, @mutable buffers.expr_scratch));
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, remainder, @buffers.scalars_a, residual, @mutable buffers.expr_scratch));
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 11u64);
+    require_true(test_scalar_eq(@buffers.scalars_a, quotient, @buffers.scalars_a, expected, @mutable buffers.expr_scratch));
+    require_true(test_scalar_eq(@buffers.scalars_a, remainder, @buffers.scalars_a, residual, @mutable buffers.expr_scratch));
 }
 
 public machine test_exact_wide_remainder_requires_a_defined_quotient(
@@ -829,10 +1078,10 @@ public machine test_wide_division_policies_distinguish_the_signed_endpoints(
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, clamped, maximum, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, wrapping_remainder, zero, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, saturating_remainder, zero, true);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 8u64);
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, wrapped, @buffers.scalars_a, minimum, @mutable buffers.expr_scratch));
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, clamped, @buffers.scalars_a, maximum, @mutable buffers.expr_scratch));
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, saturating_remainder, @buffers.scalars_a, zero, @mutable buffers.expr_scratch));
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 8u64);
+    require_true(test_scalar_eq(@buffers.scalars_a, wrapped, @buffers.scalars_a, minimum, @mutable buffers.expr_scratch));
+    require_true(test_scalar_eq(@buffers.scalars_a, clamped, @buffers.scalars_a, maximum, @mutable buffers.expr_scratch));
+    require_true(test_scalar_eq(@buffers.scalars_a, saturating_remainder, @buffers.scalars_a, zero, @mutable buffers.expr_scratch));
 }
 
 public machine test_wide_division_policies_keep_truncation_and_reject_zero(
@@ -1031,9 +1280,9 @@ public machine test_wide_bitwise_signed_words_extend_through_zero_limbs(
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, isolated, minimum, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, incremented, successor, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, restored, minimum, true);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 10u64);
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, isolated, @buffers.scalars_a, minimum, @mutable buffers.expr_scratch));
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, all_bits, @buffers.scalars_a, minus_one, @mutable buffers.expr_scratch));
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 10u64);
+    require_true(test_scalar_eq(@buffers.scalars_a, isolated, @buffers.scalars_a, minimum, @mutable buffers.expr_scratch));
+    require_true(test_scalar_eq(@buffers.scalars_a, all_bits, @buffers.scalars_a, minus_one, @mutable buffers.expr_scratch));
 }
 
 public machine test_wide_bitwise_unsigned_words_ignore_padding_and_require_operands(
@@ -1158,21 +1407,14 @@ public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, smaller, negative, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, unsigned, larger, greatest, true);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_OR_EQUAL, unsigned, positive, shorter, false);
-    require_true(|expression_ops|::scalar_term_cmp(@buffers.scalars_a, smaller, @buffers.scalars_a, negative, @mutable buffers.expr_scratch) == |expression_ops|::EXPR_CMP_LT);
-    let original: u64 = |expression_ops|::scalar_term_hash(@buffers.scalars_a, positive, @mutable buffers.expr_scratch);
-    require_true(original != |expression_ops|::scalar_term_hash(@buffers.scalars_a, greatest, @mutable buffers.expr_scratch));
+    require_true(test_scalar_cmp(@buffers.scalars_a, smaller, @buffers.scalars_a, negative, @mutable buffers.expr_scratch) == |expression_ops|::EXPR_CMP_LT);
+    let original: u64 = test_scalar_hash(@buffers.scalars_a, positive, @mutable buffers.expr_scratch);
+    require_true(original != test_scalar_hash(@buffers.scalars_a, greatest, @mutable buffers.expr_scratch));
     // Force every copied limb range to move.
     require_true(push_limbs(@mutable buffers.scalars_b, unsigned, false, @higher[..]) == 0u16);
-    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
-        @buffers.scalars_a,
-        @mutable buffers.scalars_b,
-        @mutable buffers.expr_scratch,
-        false,
-        0u64,
-        0u16
-    ) == |scalar_terms|::SCALAR_OK);
-    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, positive, @buffers.scalars_b, 1u16, @mutable buffers.expr_scratch));
-    require_true(original == |expression_ops|::scalar_term_hash(@buffers.scalars_b, 1u16, @mutable buffers.expr_scratch));
+    require_true(test_clone_or_sub_scalar_arena(@buffers.scalars_a, @mutable buffers.scalars_b, @mutable buffers.expr_scratch, false, 0u64, 0u16) == |scalar_terms|::SCALAR_OK);
+    require_true(test_scalar_eq(@buffers.scalars_a, positive, @buffers.scalars_b, 1u16, @mutable buffers.expr_scratch));
+    require_true(original == test_scalar_hash(@buffers.scalars_b, 1u16, @mutable buffers.expr_scratch));
 }
 
 public machine test_wide_scalar_limbs_enforce_canonical_ranges(
@@ -1198,14 +1440,7 @@ public machine test_wide_scalar_limbs_enforce_canonical_ranges(
     require_true(|scalar_terms|::validate_full_scalar_node(@buffers.scalars_a, 0u64) == invalid);
     |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(!buffers.eval_table.booleans[1u64].some);
-    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
-        @buffers.scalars_a,
-        @mutable buffers.scalars_b,
-        @mutable buffers.expr_scratch,
-        false,
-        0u64,
-        0u16
-    ) == invalid);
+    require_true(test_clone_or_sub_scalar_arena(@buffers.scalars_a, @mutable buffers.scalars_b, @mutable buffers.expr_scratch, false, 0u64, 0u16) == invalid);
     require_true(buffers.scalars_b.node_len == 0u64 && buffers.scalars_b.limb_len == 0u64);
 }
 
@@ -1231,7 +1466,7 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, difference, one, true);
     let sum: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, unsigned, adjacent, difference);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, sum, maximum, true);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 4u64);
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 4u64);
     let index: u64 = require_index(sum as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
     require_true(buffers.scalars_a.nodes[index].kind == |scalar_terms|::SCALAR_KIND_EXACT_ADD);
     require_true(buffers.scalars_a.limb_len == |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
@@ -1297,8 +1532,8 @@ public machine test_wide_integer_comparisons_keep_the_mathematical_order(
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, negative, first, true);
     let compact_as_signed: u16 = push_wide(@mutable buffers.scalars_a, signed, false, 0u64, 0xffffffffffffffffu64);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, compact_as_signed, compact.node_index, true);
-    require_true(|expression_ops|::scalar_term_cmp(@buffers.scalars_a, smaller, @buffers.scalars_a, negative, @mutable buffers.expr_scratch) == |expression_ops|::EXPR_CMP_LT);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 7u64);
+    require_true(test_scalar_cmp(@buffers.scalars_a, smaller, @buffers.scalars_a, negative, @mutable buffers.expr_scratch) == |expression_ops|::EXPR_CMP_LT);
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 7u64);
 }
 
 public machine test_wide_comparisons_check_the_signed_endpoint_and_operand_types(
@@ -1425,10 +1660,10 @@ public machine test_normalization_does_not_erase_a_malformed_float_projection(
     projection.left_node = source.node_index;
     buffers.scalars_a.nodes[1u64] = projection;
     buffers.scalars_a.node_len = 2u64;
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
     require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_ERR_MISMATCHED_SCALAR_TYPES);
     buffers.scalars_a.nodes[1u64].float_format = |scalars|::IEEE_FMT_BINARY64;
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 1u64);
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 1u64);
     require_true(buffers.scalars_a.nodes[1u64].kind == |scalar_terms|::SCALAR_KIND_INTEGER);
     require_true(buffers.scalars_a.nodes[1u64].integer_value.unsigned_val == 0x8000000000000000u64);
 }
@@ -1487,9 +1722,9 @@ machine check_float_bits_comparison(
     require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, buffers.scalars_a.node_len) == |scalar_terms|::SCALAR_OK);
     |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(buffers.eval_table.booleans[result].some && buffers.eval_table.booleans[result].value);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 2u64);
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 2u64);
     require_true(buffers.scalars_a.nodes[result].kind == |scalar_terms|::SCALAR_KIND_BOOLEAN && buffers.scalars_a.nodes[result].bool_value);
-    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
+    require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
 }
 
 public machine test_float_bits_fold_during_value_substitution(
@@ -1519,14 +1754,7 @@ machine check_projection(
     require_true(projection.status == |scalar_terms|::SCALAR_OK);
     let index: u64 = require_index(projection.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
     // The projection stays open when cloning the source.
-    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
-        @buffers.scalars_a,
-        @mutable buffers.scalars_b,
-        @mutable buffers.expr_scratch,
-        false,
-        1u64,
-        0u16
-    ) == |scalar_terms|::SCALAR_OK);
+    require_true(test_clone_or_sub_scalar_arena(@buffers.scalars_a, @mutable buffers.scalars_b, @mutable buffers.expr_scratch, false, 1u64, 0u16) == |scalar_terms|::SCALAR_OK);
     require_true(buffers.scalars_b.nodes[index].kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS);
     reset_scalar_arena(@mutable buffers.scalars_b);
     let other_format: u8 = match format == |scalars|::IEEE_FMT_BINARY32 {
@@ -1535,25 +1763,11 @@ machine check_projection(
     };
     let other: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(@mutable buffers.scalars_b, other_format, 0u64);
     require_true(other.status == |scalar_terms|::SCALAR_OK);
-    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
-        @buffers.scalars_a,
-        @mutable buffers.scalars_b,
-        @mutable buffers.expr_scratch,
-        true,
-        1u64,
-        other.node_index
-    ) == |scalar_terms|::SCALAR_ERR_MISMATCHED_SCALAR_TYPES);
+    require_true(test_clone_or_sub_scalar_arena(@buffers.scalars_a, @mutable buffers.scalars_b, @mutable buffers.expr_scratch, true, 1u64, other.node_index) == |scalar_terms|::SCALAR_ERR_MISMATCHED_SCALAR_TYPES);
     reset_scalar_arena(@mutable buffers.scalars_b);
     let literal: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(@mutable buffers.scalars_b, format, bits);
     require_true(literal.status == |scalar_terms|::SCALAR_OK);
-    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
-        @buffers.scalars_a,
-        @mutable buffers.scalars_b,
-        @mutable buffers.expr_scratch,
-        true,
-        1u64,
-        literal.node_index
-    ) == |scalar_terms|::SCALAR_OK);
+    require_true(test_clone_or_sub_scalar_arena(@buffers.scalars_a, @mutable buffers.scalars_b, @mutable buffers.expr_scratch, true, 1u64, literal.node_index) == |scalar_terms|::SCALAR_OK);
     let mapped: u64 = require_index(buffers.expr_scratch.remap_nodes[index] as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
     let result: |scalar_terms|::FullScalarNode = buffers.scalars_b.nodes[mapped];
     require_true(result.kind == |scalar_terms|::SCALAR_KIND_INTEGER);
@@ -1594,23 +1808,16 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
     require_true(v1.status == |scalar_terms|::SCALAR_OK && v2.status == |scalar_terms|::SCALAR_OK && c5.status == |scalar_terms|::SCALAR_OK);
 
     let chain_root: u16 = build_wrap_chain(@mutable bufs.scalars_a, u8_ty, v1.node_index, v2.node_index, 20u64);
-    require_true(|expression_ops|::scalar_term_arity(@bufs.scalars_a, chain_root as u64) == 2u64);
+    require_true(test_scalar_arity(@bufs.scalars_a, chain_root as u64) == 2u64);
 
     // Clone into scalars_b and confirm structural equality, Ord == EQ, and identical hashes.
-    let clone_status: u8 = |expression_ops|::clone_or_substitute_scalar_arena(
-        @bufs.scalars_a,
-        @mutable bufs.scalars_b,
-        @mutable bufs.expr_scratch,
-        false,
-        0u64,
-        0u16
-    );
+    let clone_status: u8 = test_clone_or_sub_scalar_arena(@bufs.scalars_a, @mutable bufs.scalars_b, @mutable bufs.expr_scratch, false, 0u64, 0u16);
     require_true(clone_status == |scalar_terms|::SCALAR_OK);
-    require_true(|expression_ops|::scalar_term_eq(@bufs.scalars_a, chain_root, @bufs.scalars_b, chain_root, @mutable bufs.expr_scratch));
-    let hash_a: u64 = |expression_ops|::scalar_term_hash(@bufs.scalars_a, chain_root, @mutable bufs.expr_scratch);
-    let hash_b: u64 = |expression_ops|::scalar_term_hash(@bufs.scalars_b, chain_root, @mutable bufs.expr_scratch);
+    require_true(test_scalar_eq(@bufs.scalars_a, chain_root, @bufs.scalars_b, chain_root, @mutable bufs.expr_scratch));
+    let hash_a: u64 = test_scalar_hash(@bufs.scalars_a, chain_root, @mutable bufs.expr_scratch);
+    let hash_b: u64 = test_scalar_hash(@bufs.scalars_b, chain_root, @mutable bufs.expr_scratch);
     require_true(hash_a == hash_b);
-    require_true(|expression_ops|::scalar_term_cmp(@bufs.scalars_a, v1.node_index, @bufs.scalars_a, v2.node_index, @mutable bufs.expr_scratch) == |expression_ops|::EXPR_CMP_LT);
+    require_true(test_scalar_cmp(@bufs.scalars_a, v1.node_index, @bufs.scalars_a, v2.node_index, @mutable bufs.expr_scratch) == |expression_ops|::EXPR_CMP_LT);
 
     // 3. Value substitution: replace ValueId(1) -> Integer(5) and ValueId(2) -> Integer(5), then normalize.
     reset_scalar_arena(@mutable bufs.scalars_b);
@@ -1625,18 +1832,11 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
         c5.node_index
     );
     require_true(add_v1_c5.status == |scalar_terms|::SCALAR_OK);
-    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
-        @bufs.scalars_a,
-        @mutable bufs.scalars_b,
-        @mutable bufs.expr_scratch,
-        true,
-        1u64,
-        repl_five.node_index
-    ) == |scalar_terms|::SCALAR_OK);
+    require_true(test_clone_or_sub_scalar_arena(@bufs.scalars_a, @mutable bufs.scalars_b, @mutable bufs.expr_scratch, true, 1u64, repl_five.node_index) == |scalar_terms|::SCALAR_OK);
 
     let add_idx: u64 = require_index(add_v1_c5.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
     let mapped_add_idx: u64 = require_index(bufs.expr_scratch.remap_nodes[add_idx] as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let folded: u64 = |expression_ops|::normalize_scalar_arena(@mutable bufs.scalars_b, @mutable bufs.eval_table, @mutable bufs.expr_scratch);
+    let folded: u64 = test_normalize_scalar_arena(@mutable bufs.scalars_b, @mutable bufs.eval_table, @mutable bufs.expr_scratch);
     require_true(folded >= 1u64);
     require_true(bufs.scalars_b.nodes[mapped_add_idx].kind == |scalar_terms|::SCALAR_KIND_INTEGER && bufs.scalars_b.nodes[mapped_add_idx].integer_value.unsigned_val == 10u64);
 
@@ -1656,7 +1856,7 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
         m1.node_index
     );
     require_true(m1.some && m2.some && m_add_12.some && m_add_21.some);
-    require_true(|expression_ops|::integer_math_cmp(
+    require_true(test_math_cmp(
         @bufs.maths_a,
         @bufs.scalars_a,
         m_add_12.node_index,
@@ -1666,20 +1866,8 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
         @mutable bufs.math_scratch,
         @mutable bufs.expr_scratch
     ) == |expression_ops|::EXPR_CMP_LT);
-    let mh1: u64 = |expression_ops|::integer_math_hash(
-        @bufs.maths_a,
-        @bufs.scalars_a,
-        m_add_12.node_index,
-        @mutable bufs.math_scratch,
-        @mutable bufs.expr_scratch
-    );
-    let mh2: u64 = |expression_ops|::integer_math_hash(
-        @bufs.maths_a,
-        @bufs.scalars_a,
-        m_add_21.node_index,
-        @mutable bufs.math_scratch,
-        @mutable bufs.expr_scratch
-    );
+    let mh1: u64 = test_math_hash(@bufs.maths_a, @bufs.scalars_a, m_add_12.node_index, @mutable bufs.math_scratch, @mutable bufs.expr_scratch);
+    let mh2: u64 = test_math_hash(@bufs.maths_a, @bufs.scalars_a, m_add_21.node_index, @mutable bufs.math_scratch, @mutable bufs.expr_scratch);
     require_true(mh1 != mh2);
 
     machine build_wrap_chain(
@@ -2950,9 +3138,9 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
 
     // 5. Fail-closed twins for term/math/proposition/proof comparisons and walks:
     //    Equal out-of-bounds indices must return EXPR_CMP_ERROR (eq == false), never EXPR_CMP_EQ.
-    require_true(|expression_ops|::scalar_term_cmp(@bufs.scalars_a, 99u16, @bufs.scalars_a, 99u16, @mutable bufs.expr_scratch) == |expression_ops|::EXPR_CMP_ERROR);
-    require_true(!|expression_ops|::scalar_term_eq(@bufs.scalars_a, 99u16, @bufs.scalars_a, 99u16, @mutable bufs.expr_scratch));
-    require_true(|expression_ops|::integer_math_cmp(
+    require_true(test_scalar_cmp(@bufs.scalars_a, 99u16, @bufs.scalars_a, 99u16, @mutable bufs.expr_scratch) == |expression_ops|::EXPR_CMP_ERROR);
+    require_true(!test_scalar_eq(@bufs.scalars_a, 99u16, @bufs.scalars_a, 99u16, @mutable bufs.expr_scratch));
+    require_true(test_math_cmp(
         @bufs.maths_a,
         @bufs.scalars_a,
         99u16,
@@ -2962,7 +3150,7 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
         @mutable bufs.math_scratch,
         @mutable bufs.expr_scratch
     ) == |expression_ops|::EXPR_CMP_ERROR);
-    require_true(!|expression_ops|::integer_math_eq(
+    require_true(!test_math_eq(
         @bufs.maths_a,
         @bufs.scalars_a,
         99u16,
@@ -3010,8 +3198,8 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     );
     require_true(cyc_leaf.status == |scalar_terms|::SCALAR_OK && cyc_node.status == |scalar_terms|::SCALAR_OK);
     bufs.scalars_b.nodes[1u64].left_node = 1u16;
-    require_true(|expression_ops|::scalar_term_cmp(@bufs.scalars_b, 1u16, @bufs.scalars_b, 1u16, @mutable bufs.expr_scratch) == |expression_ops|::EXPR_CMP_ERROR);
-    require_true(!|expression_ops|::scalar_term_eq(@bufs.scalars_b, 1u16, @bufs.scalars_b, 1u16, @mutable bufs.expr_scratch));
+    require_true(test_scalar_cmp(@bufs.scalars_b, 1u16, @bufs.scalars_b, 1u16, @mutable bufs.expr_scratch) == |expression_ops|::EXPR_CMP_ERROR);
+    require_true(!test_scalar_eq(@bufs.scalars_b, 1u16, @bufs.scalars_b, 1u16, @mutable bufs.expr_scratch));
 
     // Occurrence walk on cyclic scalar fails closed with WALK_STATUS_EXHAUSTED (overflows visited_scalars), never COMPLETE.
     let cyc_walk: |value_ids|::WalkResult = test_scalar_visit_terms(@bufs.props_a, @bufs.maths_a, @bufs.scalars_b, 1u16, @mutable bufs.walk_scratch);

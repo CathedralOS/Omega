@@ -18,9 +18,6 @@ public const EXPR_CMP_ERROR: u8 = 3u8;
 public const HASH_OFFSET_BASIS: u64 = 14695981039346656037u64;
 public const HASH_PRIME: u64 = 1099511628211u64;
 
-public const MAX_EXPR_WORK_STACK: u64 = 64u64;
-public const MAX_EXPR_WORK_STEPS: u64 = 512u64;
-
 // Worklist step tags for iterative `cmp` (`CmpStep::Term` vs `CmpStep::Order`).
 const CMP_STEP_TERM: u8 = 0u8;
 const CMP_STEP_ORDER: u8 = 1u8;
@@ -30,14 +27,6 @@ public data ExprPairStep [copy] {
     order: u8;
     left_index: u16;
     right_index: u16;
-}
-
-public data ExprWorkScratch {
-    steps: [ExprPairStep; 64];
-    hash_stack: [u16; 64];
-    remap_nodes: [u16; 32];
-    mapped_flags: [bool8; 32];
-    overflowed: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -163,16 +152,6 @@ public machine scalar_term_arity_slice(
                 }
         }
     }
-}
-
-// Returns direct child operand count of `node_index` in `arena`.
-public machine scalar_term_arity(
-    arena: @|scalar_terms|::FullScalarArena,
-    node_index: u64
-) -> u64 {
-    let nlen: u64 = clamp_u64(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let plen: u64 = clamp_u64(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    scalar_term_arity_slice(@arena.nodes[0u64..nlen], @arena.projections[0u64..plen], node_index)
 }
 
 public machine scalar_term_is_comparison(
@@ -478,19 +457,6 @@ public machine cmp_path_slice_ranges_slice(
     }
 }
 
-public machine cmp_path_slice_ranges(
-    left_arena: @|scalar_terms|::FullScalarArena,
-    left_start: u64,
-    left_len: u64,
-    right_arena: @|scalar_terms|::FullScalarArena,
-    right_start: u64,
-    right_len: u64
-) -> u8 {
-    let lplen: u64 = clamp_u64(left_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let rplen: u64 = clamp_u64(right_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    cmp_path_slice_ranges_slice(@left_arena.path_segments[0u64..lplen], left_start, left_len, @right_arena.path_segments[0u64..rplen], right_start, right_len)
-}
-
 public machine hash_path_slice_range_slice(
     state: u64,
     segments: @[|scalar_terms|::CanonicalPathSegment],
@@ -516,16 +482,6 @@ public machine hash_path_slice_range_slice(
             true -> scan(hash_canonical_segment(acc, segments[position]), segments, position + 1u64, end)
         }
     }
-}
-
-public machine hash_path_slice_range(
-    state: u64,
-    arena: @|scalar_terms|::FullScalarArena,
-    start: u64,
-    count: u64
-) -> u64 {
-    let plen: u64 = clamp_u64(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    hash_path_slice_range_slice(state, @arena.path_segments[0u64..plen], start, count)
 }
 
 // ---------------------------------------------------------------------------
@@ -1272,46 +1228,6 @@ public machine scalar_term_cmp_into(
     }
 }
 
-// Compares two scalar nodes in `left_arena` and `right_arena` using an explicit
-// worklist stack matching Rust's `Ord for ScalarTerm` (`expression_ops.rs`) 1:1.
-// Returns `EXPR_CMP_ERROR` if the worklist overflows, step budget exhausts, or
-// either index is out of bounds.
-public machine scalar_term_cmp(
-    left_arena: @|scalar_terms|::FullScalarArena,
-    left_root: u16,
-    right_arena: @|scalar_terms|::FullScalarArena,
-    right_root: u16,
-    scratch: @mutable ExprWorkScratch
-) -> u8 {
-    let lnlen: u64 = clamp_u64(left_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let lproj: u64 = clamp_u64(left_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let lpath: u64 = clamp_u64(left_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let larg: u64 = clamp_u64(left_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let llimb: u64 = clamp_u64(left_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    let rnlen: u64 = clamp_u64(right_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let rproj: u64 = clamp_u64(right_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let rpath: u64 = clamp_u64(right_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let rarg: u64 = clamp_u64(right_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let rlimb: u64 = clamp_u64(right_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    scalar_term_cmp_into(
-        @left_arena.nodes[0u64..lnlen],
-        @left_arena.projections[0u64..lproj],
-        @left_arena.path_segments[0u64..lpath],
-        @left_arena.arguments[0u64..larg],
-        @left_arena.limbs[0u64..llimb],
-        left_root,
-        @right_arena.nodes[0u64..rnlen],
-        @right_arena.projections[0u64..rproj],
-        @right_arena.path_segments[0u64..rpath],
-        @right_arena.arguments[0u64..rarg],
-        @right_arena.limbs[0u64..rlimb],
-        right_root,
-        MAX_EXPR_WORK_STEPS,
-        @mutable scratch.steps[..],
-        @mutable scratch.overflowed
-    )
-}
-
 public machine scalar_term_eq_into(
     left_nodes: @[|scalar_terms|::FullScalarNode],
     left_projections: @[|scalar_terms|::ScalarReadProjectionEntry],
@@ -1346,16 +1262,6 @@ public machine scalar_term_eq_into(
         steps,
         overflowed
     ) == EXPR_CMP_EQ
-}
-
-public machine scalar_term_eq(
-    left_arena: @|scalar_terms|::FullScalarArena,
-    left_root: u16,
-    right_arena: @|scalar_terms|::FullScalarArena,
-    right_root: u16,
-    scratch: @mutable ExprWorkScratch
-) -> bool8 {
-    scalar_term_cmp(left_arena, left_root, right_arena, right_root, scratch) == EXPR_CMP_EQ
 }
 
 // ---------------------------------------------------------------------------
@@ -1755,31 +1661,6 @@ public machine scalar_term_hash_into_slice(
     }
 }
 
-public machine scalar_term_hash_into(
-    seed: u64,
-    arena: @|scalar_terms|::FullScalarArena,
-    root: u16,
-    scratch: @mutable ExprWorkScratch
-) -> u64 {
-    let nlen: u64 = clamp_u64(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let proj: u64 = clamp_u64(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let path: u64 = clamp_u64(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let arg: u64 = clamp_u64(arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let limb: u64 = clamp_u64(arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    scalar_term_hash_into_slice(
-        seed,
-        @arena.nodes[0u64..nlen],
-        @arena.projections[0u64..proj],
-        @arena.path_segments[0u64..path],
-        @arena.arguments[0u64..arg],
-        @arena.limbs[0u64..limb],
-        root,
-        MAX_EXPR_WORK_STEPS,
-        @mutable scratch.hash_stack[..],
-        @mutable scratch.overflowed
-    )
-}
-
 public machine scalar_term_hash_slice(
     nodes: @[|scalar_terms|::FullScalarNode],
     projections: @[|scalar_terms|::ScalarReadProjectionEntry],
@@ -1792,14 +1673,6 @@ public machine scalar_term_hash_slice(
     overflowed: @mutable bool8
 ) -> u64 {
     scalar_term_hash_into_slice(HASH_OFFSET_BASIS, nodes, projections, path_segments, arguments, limbs, root, step_budget, hash_stack, overflowed)
-}
-
-public machine scalar_term_hash(
-    arena: @|scalar_terms|::FullScalarArena,
-    root: u16,
-    scratch: @mutable ExprWorkScratch
-) -> u64 {
-    scalar_term_hash_into(HASH_OFFSET_BASIS, arena, root, scratch)
 }
 
 // ---------------------------------------------------------------------------
@@ -2116,50 +1989,6 @@ public machine integer_math_cmp_into(
     }
 }
 
-public machine integer_math_cmp(
-    left_math: @|scalar_terms|::MathArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
-    left_root: u16,
-    right_math: @|scalar_terms|::MathArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
-    right_root: u16,
-    math_scratch: @mutable ExprWorkScratch,
-    scalar_scratch: @mutable ExprWorkScratch
-) -> u8 {
-    let lmlen: u64 = clamp_u64(left_math.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let lnlen: u64 = clamp_u64(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let lproj: u64 = clamp_u64(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let lpath: u64 = clamp_u64(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let larg: u64 = clamp_u64(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let llimb: u64 = clamp_u64(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    let rmlen: u64 = clamp_u64(right_math.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let rnlen: u64 = clamp_u64(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let rproj: u64 = clamp_u64(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let rpath: u64 = clamp_u64(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let rarg: u64 = clamp_u64(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let rlimb: u64 = clamp_u64(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    integer_math_cmp_into(
-        @left_math.nodes[0u64..lmlen],
-        @left_scalars.nodes[0u64..lnlen],
-        @left_scalars.projections[0u64..lproj],
-        @left_scalars.path_segments[0u64..lpath],
-        @left_scalars.arguments[0u64..larg],
-        @left_scalars.limbs[0u64..llimb],
-        left_root,
-        @right_math.nodes[0u64..rmlen],
-        @right_scalars.nodes[0u64..rnlen],
-        @right_scalars.projections[0u64..rproj],
-        @right_scalars.path_segments[0u64..rpath],
-        @right_scalars.arguments[0u64..rarg],
-        @right_scalars.limbs[0u64..rlimb],
-        right_root,
-        MAX_EXPR_WORK_STEPS,
-        @mutable math_scratch.steps[..],
-        @mutable scalar_scratch.steps[..],
-        @mutable math_scratch.overflowed
-    )
-}
-
 public machine integer_math_eq_into(
     left_math_nodes: @[|scalar_terms|::MathNode],
     left_scalar_nodes: @[|scalar_terms|::FullScalarNode],
@@ -2200,19 +2029,6 @@ public machine integer_math_eq_into(
         scalar_steps,
         overflowed
     ) == EXPR_CMP_EQ
-}
-
-public machine integer_math_eq(
-    left_math: @|scalar_terms|::MathArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
-    left_root: u16,
-    right_math: @|scalar_terms|::MathArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
-    right_root: u16,
-    math_scratch: @mutable ExprWorkScratch,
-    scalar_scratch: @mutable ExprWorkScratch
-) -> bool8 {
-    integer_math_cmp(left_math, left_scalars, left_root, right_math, right_scalars, right_root, math_scratch, scalar_scratch) == EXPR_CMP_EQ
 }
 
 public machine integer_math_hash_into_slice(
@@ -2427,36 +2243,6 @@ public machine integer_math_hash_into_slice(
     }
 }
 
-public machine integer_math_hash_into(
-    seed: u64,
-    math_arena: @|scalar_terms|::MathArena,
-    scalar_arena: @|scalar_terms|::FullScalarArena,
-    root: u16,
-    math_scratch: @mutable ExprWorkScratch,
-    scalar_scratch: @mutable ExprWorkScratch
-) -> u64 {
-    let mlen: u64 = clamp_u64(math_arena.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let nlen: u64 = clamp_u64(scalar_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let proj: u64 = clamp_u64(scalar_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let path: u64 = clamp_u64(scalar_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let arg: u64 = clamp_u64(scalar_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let limb: u64 = clamp_u64(scalar_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    integer_math_hash_into_slice(
-        seed,
-        @math_arena.nodes[0u64..mlen],
-        @scalar_arena.nodes[0u64..nlen],
-        @scalar_arena.projections[0u64..proj],
-        @scalar_arena.path_segments[0u64..path],
-        @scalar_arena.arguments[0u64..arg],
-        @scalar_arena.limbs[0u64..limb],
-        root,
-        MAX_EXPR_WORK_STEPS,
-        @mutable math_scratch.hash_stack[..],
-        @mutable scalar_scratch.hash_stack[..],
-        @mutable math_scratch.overflowed
-    )
-}
-
 public machine integer_math_hash_slice(
     math_nodes: @[|scalar_terms|::MathNode],
     scalar_nodes: @[|scalar_terms|::FullScalarNode],
@@ -2484,16 +2270,6 @@ public machine integer_math_hash_slice(
         scalar_hash_stack,
         overflowed
     )
-}
-
-public machine integer_math_hash(
-    math_arena: @|scalar_terms|::MathArena,
-    scalar_arena: @|scalar_terms|::FullScalarArena,
-    root: u16,
-    math_scratch: @mutable ExprWorkScratch,
-    scalar_scratch: @mutable ExprWorkScratch
-) -> u64 {
-    integer_math_hash_into(HASH_OFFSET_BASIS, math_arena, scalar_arena, root, math_scratch, scalar_scratch)
 }
 
 // ---------------------------------------------------------------------------
@@ -2967,43 +2743,6 @@ public machine clone_or_substitute_scalar_arena_into(
     }
 }
 
-public machine clone_or_substitute_scalar_arena(
-    source: @|scalar_terms|::FullScalarArena,
-    destination: @mutable |scalar_terms|::FullScalarArena,
-    scratch: @mutable ExprWorkScratch,
-    enable_substitute: bool8,
-    replace_value_id: u64,
-    replacement_dest_node: u16
-) -> u8 {
-    let sn: u64 = clamp_u64(source.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = clamp_u64(source.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let ss: u64 = clamp_u64(source.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa: u64 = clamp_u64(source.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sl: u64 = clamp_u64(source.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    clone_or_substitute_scalar_arena_into(
-        @source.nodes[0u64..sn],
-        @source.projections[0u64..sp],
-        @source.path_segments[0u64..ss],
-        @source.arguments[0u64..sa],
-        @source.limbs[0u64..sl],
-        @mutable destination.nodes[..],
-        @mutable destination.node_len,
-        @mutable destination.projections[..],
-        @mutable destination.projection_len,
-        @mutable destination.path_segments[..],
-        @mutable destination.path_segment_len,
-        @mutable destination.arguments[..],
-        @mutable destination.argument_len,
-        @mutable destination.limbs[..],
-        @mutable destination.limb_len,
-        @mutable scratch.remap_nodes[..],
-        @mutable scratch.mapped_flags[..],
-        enable_substitute,
-        replace_value_id,
-        replacement_dest_node
-    )
-}
-
 // Normalizes `nodes[0..node_len]` in place over caller-owned slices (folding
 // closed integer/boolean subterms, wide results, `IeeeFloatBits`, and
 // canonicalizing symmetric `BooleanEqual` operands so left <= right).
@@ -3271,39 +3010,4 @@ public machine normalize_scalar_arena_into(
             }
         }
     }
-}
-
-// Normalizes `source` in place (folding closed integer/boolean subterms into
-// literals, folding `IeeeFloatBits(IeeeFloatLiteral(c))` into unsigned integer
-// constants, and canonicalizing symmetric `BooleanEqual` operands so left <= right).
-public machine normalize_scalar_arena(
-    arena: @mutable |scalar_terms|::FullScalarArena,
-    eval_table: @mutable |scalar_terms|::FullScalarEvalTable,
-    scratch: @mutable ExprWorkScratch
-) -> u64 {
-    let nlen: u64 = clamp_u64(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let plen: u64 = clamp_u64(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let slen: u64 = clamp_u64(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let alen: u64 = clamp_u64(arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    mutable tmp_limbs: [u64; 128];
-    mutable tmp_scratch: [u64; 128];
-    normalize_scalar_arena_into(
-        @mutable arena.nodes[..],
-        nlen,
-        @arena.projections[0u64..plen],
-        @arena.path_segments[0u64..slen],
-        @arena.arguments[0u64..alen],
-        @mutable arena.limbs[..],
-        @mutable arena.limb_len,
-        @mutable eval_table.integers[..],
-        @mutable eval_table.booleans[..],
-        @mutable eval_table.magnitudes[..],
-        @mutable eval_table.limbs[..],
-        @mutable eval_table.limb_len,
-        @mutable tmp_limbs[..],
-        @mutable tmp_scratch[..],
-        MAX_EXPR_WORK_STEPS,
-        @mutable scratch.steps[..],
-        @mutable scratch.overflowed
-    )
 }
