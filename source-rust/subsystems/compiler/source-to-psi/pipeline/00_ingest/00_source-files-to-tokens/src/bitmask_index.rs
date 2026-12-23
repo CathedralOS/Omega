@@ -340,59 +340,13 @@ pub(crate) fn scan_unit_bitmask_into(
     }
 }
 
-/// Scans `source` into paired `starts_masks` and `non_trivia_masks` (`2 bits/byte`) and
-/// returns `(total_token_count, non_trivia_token_count)`.
-pub(crate) fn scan_unit_bitmask_and_non_trivia_into(
-    source: &str,
-    starts_masks: &mut Vec<u64>,
-    non_trivia_masks: &mut Vec<u64>,
-) -> Result<(usize, usize), LexError> {
-    starts_masks.clear();
-    non_trivia_masks.clear();
-    if source.is_empty() {
-        return Ok((0, 0));
-    }
-    let chunk_count = source.len().div_ceil(64);
-    starts_masks.reserve(chunk_count);
-    non_trivia_masks.reserve(chunk_count);
-
-    #[cfg(any(
-        all(target_arch = "aarch64", target_endian = "little"),
-        target_arch = "x86_64"
-    ))]
-    let fast_scan_result =
-        scan_bitmask_and_non_trivia_into_buf_fast(source, starts_masks, non_trivia_masks);
-    #[cfg(not(any(
-        all(target_arch = "aarch64", target_endian = "little"),
-        target_arch = "x86_64"
-    )))]
-    let fast_scan_result: Result<Option<(usize, usize)>, LexError> = compile_error!(
-        "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
-    );
-
-    let scan_result = match fast_scan_result {
-        Ok(None) => {
-            scan_split_radix_chunks_with_non_trivia(source, |chunk_index, mask, non_trivia| {
-                simd::write_reserved_mask_slot(starts_masks, chunk_index, mask);
-                simd::write_reserved_mask_slot(non_trivia_masks, chunk_index, non_trivia);
-            })
-        }
-        Ok(Some(counts)) => Ok(counts),
-        Err(error) => Err(error),
-    };
-
-    match scan_result {
-        Ok((token_count, non_trivia_count)) => {
-            simd::set_initialized_mask_count(starts_masks, chunk_count);
-            simd::set_initialized_mask_count(non_trivia_masks, chunk_count);
-            Ok((token_count, non_trivia_count))
-        }
-        Err(err) => {
-            starts_masks.clear();
-            non_trivia_masks.clear();
-            Err(err)
-        }
-    }
+#[derive(Clone, Copy)]
+pub(super) enum NonTriviaScan {
+    SplitRadix,
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    Neon,
+    #[cfg(target_arch = "x86_64")]
+    X86(simd::X86SimdTier),
 }
 
 /// Builds a 2-bit/byte [`NonTriviaBitmaskIndex`] for `source`, reusing `scratch`.
@@ -400,107 +354,78 @@ pub fn index_unit_non_trivia_bitmask_reusing<'source>(
     source: &'source str,
     scratch: &mut NonTriviaBitmaskScratch,
 ) -> Result<NonTriviaBitmaskIndex<'source>, LexError> {
-    let mut starts_masks = std::mem::take(&mut scratch.starts_masks);
-    let mut non_trivia_masks = std::mem::take(&mut scratch.non_trivia_masks);
-    match scan_unit_bitmask_and_non_trivia_into(source, &mut starts_masks, &mut non_trivia_masks) {
-        Ok((token_count, non_trivia_count)) => Ok(NonTriviaBitmaskIndex {
-            source,
-            starts_masks,
-            non_trivia_masks,
-            token_count,
-            non_trivia_count,
-        }),
-        Err(err) => {
-            scratch.starts_masks = starts_masks;
-            scratch.non_trivia_masks = non_trivia_masks;
-            Err(err)
-        }
-    }
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum NonTriviaTestTier {
-    Scalar,
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    Neon,
     #[cfg(target_arch = "x86_64")]
-    X86(simd::X86SimdTier),
+    let scan = if source.is_empty() {
+        NonTriviaScan::SplitRadix
+    } else {
+        NonTriviaScan::X86(simd::resolve_x86_simd_tier())
+    };
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    let scan = NonTriviaScan::Neon;
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        target_arch = "x86_64"
+    )))]
+    let scan = compile_error!(
+        "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+    );
+    index_unit_non_trivia_bitmask_with_scan(source, scan, scratch)
 }
 
-#[cfg(test)]
-pub(crate) fn index_unit_non_trivia_bitmask_with_tier_for_test<'source>(
+pub(super) fn index_unit_non_trivia_bitmask_with_scan<'source>(
     source: &'source str,
-    tier: NonTriviaTestTier,
+    scan: NonTriviaScan,
     scratch: &mut NonTriviaBitmaskScratch,
 ) -> Result<NonTriviaBitmaskIndex<'source>, LexError> {
-    let mut starts_masks = std::mem::take(&mut scratch.starts_masks);
-    let mut non_trivia_masks = std::mem::take(&mut scratch.non_trivia_masks);
+    // Keep both allocations in scratch until every slot has been written.
+    // A lexical error leaves two empty vectors ready for the next source.
+    let NonTriviaBitmaskScratch {
+        starts_masks,
+        non_trivia_masks,
+    } = scratch;
     starts_masks.clear();
     non_trivia_masks.clear();
-    if source.is_empty() {
-        return Ok(NonTriviaBitmaskIndex {
-            source,
-            starts_masks,
-            non_trivia_masks,
-            token_count: 0,
-            non_trivia_count: 0,
-        });
-    }
     let chunk_count = source.len().div_ceil(64);
     starts_masks.reserve(chunk_count);
     non_trivia_masks.reserve(chunk_count);
     // Poison spare slots so any missing `non_trivia_masks` write fails loudly in tests.
+    #[cfg(test)]
     for slot in 0..chunk_count {
-        simd::write_reserved_mask_slot(&mut starts_masks, slot, u64::MAX);
-        simd::write_reserved_mask_slot(&mut non_trivia_masks, slot, u64::MAX);
+        simd::write_reserved_mask_slot(starts_masks, slot, u64::MAX);
+        simd::write_reserved_mask_slot(non_trivia_masks, slot, u64::MAX);
     }
-    let fast_scan_result = match tier {
-        NonTriviaTestTier::Scalar => Ok(None),
+    let accelerated = match scan {
+        NonTriviaScan::SplitRadix => None,
         #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-        NonTriviaTestTier::Neon => scan_bitmask_and_non_trivia_into_buf_with_tier(
-            source,
-            &mut starts_masks,
-            &mut non_trivia_masks,
-        ),
+        NonTriviaScan::Neon => {
+            scan_bitmask_and_non_trivia_into_buf_with_tier(source, starts_masks, non_trivia_masks)?
+        }
         #[cfg(target_arch = "x86_64")]
-        NonTriviaTestTier::X86(x86_tier) => scan_bitmask_and_non_trivia_into_buf_with_tier(
+        NonTriviaScan::X86(tier) => scan_bitmask_and_non_trivia_into_buf_with_tier(
             source,
-            x86_tier,
-            &mut starts_masks,
-            &mut non_trivia_masks,
-        ),
+            tier,
+            starts_masks,
+            non_trivia_masks,
+        )?,
     };
-    let scan_result = match fast_scan_result {
-        Ok(None) => {
+    let (token_count, non_trivia_count) = match accelerated {
+        Some(counts) => counts,
+        None => {
             scan_split_radix_chunks_with_non_trivia(source, |chunk_index, mask, non_trivia| {
-                simd::write_reserved_mask_slot(&mut starts_masks, chunk_index, mask);
-                simd::write_reserved_mask_slot(&mut non_trivia_masks, chunk_index, non_trivia);
-            })
+                simd::write_reserved_mask_slot(starts_masks, chunk_index, mask);
+                simd::write_reserved_mask_slot(non_trivia_masks, chunk_index, non_trivia);
+            })?
         }
-        Ok(Some(counts)) => Ok(counts),
-        Err(error) => Err(error),
     };
-    match scan_result {
-        Ok((token_count, non_trivia_count)) => {
-            simd::set_initialized_mask_count(&mut starts_masks, chunk_count);
-            simd::set_initialized_mask_count(&mut non_trivia_masks, chunk_count);
-            Ok(NonTriviaBitmaskIndex {
-                source,
-                starts_masks,
-                non_trivia_masks,
-                token_count,
-                non_trivia_count,
-            })
-        }
-        Err(err) => {
-            starts_masks.clear();
-            non_trivia_masks.clear();
-            scratch.starts_masks = starts_masks;
-            scratch.non_trivia_masks = non_trivia_masks;
-            Err(err)
-        }
-    }
+    simd::set_initialized_mask_count(starts_masks, chunk_count);
+    simd::set_initialized_mask_count(non_trivia_masks, chunk_count);
+    Ok(NonTriviaBitmaskIndex {
+        source,
+        starts_masks: std::mem::take(starts_masks),
+        non_trivia_masks: std::mem::take(non_trivia_masks),
+        token_count,
+        non_trivia_count,
+    })
 }
 
 /// Builds a 1-bit/byte [`BitmaskTokenIndex`] for `source`, reusing `scratch`.
@@ -1041,31 +966,7 @@ fn fixup_colon_runs(mut col: u64, starts: &mut u64) {
     all(target_arch = "aarch64", target_endian = "little"),
     target_arch = "x86_64"
 ))]
-fn scan_bitmask_and_non_trivia_into_buf_fast(
-    source: &str,
-    starts_masks: &mut Vec<u64>,
-    non_trivia_masks: &mut Vec<u64>,
-) -> Result<Option<(usize, usize)>, LexError> {
-    #[cfg(target_arch = "x86_64")]
-    {
-        scan_bitmask_and_non_trivia_into_buf_with_tier(
-            source,
-            simd::resolve_x86_simd_tier(),
-            starts_masks,
-            non_trivia_masks,
-        )
-    }
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    {
-        scan_bitmask_and_non_trivia_into_buf_with_tier(source, starts_masks, non_trivia_masks)
-    }
-}
-
-#[cfg(any(
-    all(target_arch = "aarch64", target_endian = "little"),
-    target_arch = "x86_64"
-))]
-pub(crate) fn scan_bitmask_and_non_trivia_into_buf_with_tier(
+fn scan_bitmask_and_non_trivia_into_buf_with_tier(
     source: &str,
     #[cfg(target_arch = "x86_64")] x86_tier: simd::X86SimdTier,
     starts_masks: &mut Vec<u64>,
