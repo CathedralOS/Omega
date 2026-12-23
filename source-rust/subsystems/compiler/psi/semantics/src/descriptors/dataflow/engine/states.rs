@@ -648,8 +648,10 @@ impl<'a> DescriptorDataflow<'a> {
                 };
                 if let Some(origins) = originations {
                     let completed = Some((machine.id, (position.0, position.1.checked_add(1)?)));
-                    for (location, origin) in origins {
-                        let origin = if matches!(origin, DescriptorCallOrigin::Argument { source, projection } if *source == location.root && location.path.is_empty() && projection == &Projection::new(&[]))
+                    let empty_projection = Projection::new(&[]);
+                    if let [(location, origin)] = origins.as_slice() {
+                        let origin = if location.path.is_empty()
+                            && matches!(origin, DescriptorCallOrigin::Argument { source, projection } if *source == location.root && projection == &empty_projection)
                             && machine.place_types.get(&location.root).is_some_and(|ty| {
                                 !self.is_descriptor(*ty)
                                     || machine
@@ -668,6 +670,34 @@ impl<'a> DescriptorDataflow<'a> {
                             after
                                 .slots_mut()
                                 .insert(location.clone(), Some(OriginSet::singleton(origin)));
+                        }
+                    } else if !origins.is_empty() {
+                        let mut updates = Vec::with_capacity(origins.len());
+                        for (location, origin) in origins {
+                            let origin = if location.path.is_empty()
+                                && matches!(origin, DescriptorCallOrigin::Argument { source, projection } if *source == location.root && projection == &empty_projection)
+                                && machine.place_types.get(&location.root).is_some_and(|ty| {
+                                    !self.is_descriptor(*ty)
+                                        || machine
+                                            .sequence_construction_indexed(
+                                                &self.type_index,
+                                                location.root,
+                                                completed,
+                                            )
+                                            .is_some()
+                                }) {
+                                Origin::Storage(location.clone())
+                            } else {
+                                Origin::Backing(origin.clone())
+                            };
+                            if !after.slots.has_singleton(location, &origin) {
+                                updates
+                                    .push((location.clone(), Some(OriginSet::singleton(origin))));
+                            }
+                        }
+                        if !updates.is_empty() {
+                            sort_and_merge_assigned(&mut updates);
+                            after.slots_mut().insert_sorted_batch(updates);
                         }
                     }
                 }

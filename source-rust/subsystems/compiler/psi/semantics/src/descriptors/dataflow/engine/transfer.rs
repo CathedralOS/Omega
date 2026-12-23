@@ -1018,7 +1018,7 @@ impl<'a> DescriptorDataflow<'a> {
             case_storage,
         )?;
         let mut cleared: Vec<(DescriptorLocation, Value)> = Vec::new();
-        if !definitions.is_empty() {
+        if !definitions.is_empty() && !base.slots.values.is_empty() {
             let has_assigned = !assigned.is_empty();
             for definition in definitions.as_ref() {
                 let mut cursor = if has_assigned {
@@ -1050,7 +1050,9 @@ impl<'a> DescriptorDataflow<'a> {
                 }
             }
         }
-        retain_changed_assignments(&base.slots, &mut assigned);
+        if !assigned.is_empty() {
+            retain_changed_assignments(&base.slots, &mut assigned);
+        }
         let updates = if cleared.is_empty() {
             assigned
         } else {
@@ -1499,248 +1501,339 @@ impl<'a> DescriptorDataflow<'a> {
                     .slots()
                     .ok_or("the callee has no account of its returned references")?
             };
-            let within_region_projection = is_within_region.then(|| {
-                let mut region = Projection::new(&[]);
-                region.forget_address();
-                region.into_within_region_enclosing_storage()
-            });
-            let mut substituted_results: Vec<(SubstitutionKey<'_>, Value)> = Vec::new();
-            let use_direct_vec = replacements.is_empty();
-            let mut slot_updates: Vec<(DescriptorLocation, Value)> = if use_direct_vec {
-                Vec::with_capacity(slots.len())
+            let has_contents = !summary.result.contents().is_empty();
+            let has_unknown =
+                summary.result.is_unobserved() || !summary.result.unknown().is_empty();
+            if slots.is_empty() && !has_contents && !has_unknown {
+                if replacements.is_empty() {
+                    direct_result_updates = Some(Vec::new());
+                }
             } else {
-                Vec::new()
-            };
-            let mut visit_path = Vec::new();
-            for slot in slots {
-                visit_path.clear();
-                slot.visit(
-                    result_type,
-                    &mut visit_path,
-                    &mut |path, containing_type, slot| {
-                        let mut destination = result.clone();
-                        destination.path.extend_from_slice(path);
-                        self.type_index
-                            .descriptor_path(containing_type, &slot.path)
-                            .ok_or(())?;
-                        let mut origins = OriginSet::new();
-                        let mut known = true;
-                        for origin in &slot.origins {
-                            if matches!(origin, DescriptorStoredOrigin::Carried { .. }) {
-                                origins.insert(Origin::Storage(destination.clone()));
-                                continue;
+                let within_region_projection = (is_within_region && !slots.is_empty()).then(|| {
+                    let mut region = Projection::new(&[]);
+                    region.forget_address();
+                    region.into_within_region_enclosing_storage()
+                });
+                let mut substituted_results: Vec<(SubstitutionKey<'_>, Value)> = Vec::new();
+                let use_direct_vec = replacements.is_empty();
+                let mut slot_updates: Vec<(DescriptorLocation, Value)> = if use_direct_vec {
+                    Vec::with_capacity(slots.len())
+                } else {
+                    Vec::new()
+                };
+                let mut visit_path = Vec::new();
+                for slot in slots {
+                    visit_path.clear();
+                    slot.visit(
+                        result_type,
+                        &mut visit_path,
+                        &mut |path, containing_type, slot| {
+                            let mut destination = result.clone();
+                            if !path.is_empty() {
+                                destination.path.extend_from_slice(path);
                             }
-                            let substituted = if let Some(region) = &within_region_projection
-                                && !matches!(origin, DescriptorStoredOrigin::NativeAddress { .. })
-                            {
-                                if reuse_origins
-                                    && let Some(key) = SubstitutionKey::from_origin(origin)
-                                {
-                                    match substituted_results
-                                        .binary_search_by(|(existing, _)| existing.cmp(&key))
+                            if slot.path.is_empty() {
+                                self.type_index.find(containing_type).ok_or(())?;
+                            } else {
+                                self.type_index
+                                    .descriptor_path(containing_type, &slot.path)
+                                    .ok_or(())?;
+                            }
+                            let incoming = match slot.origins.as_slice() {
+                                [] => Some(OriginSet::new()),
+                                [origin] => {
+                                    if matches!(origin, DescriptorStoredOrigin::Carried { .. }) {
+                                        Some(OriginSet::singleton(Origin::Storage(
+                                            destination.clone(),
+                                        )))
+                                    } else if let Some(region) = &within_region_projection
+                                        && !matches!(
+                                            origin,
+                                            DescriptorStoredOrigin::NativeAddress { .. }
+                                        )
                                     {
-                                        Ok(index) => substituted_results[index].1.clone(),
-                                        Err(index) => {
-                                            let base = substitute_origin(
+                                        if reuse_origins
+                                            && let Some(key) = SubstitutionKey::from_origin(origin)
+                                        {
+                                            match substituted_results.binary_search_by(
+                                                |(existing, _)| existing.cmp(&key),
+                                            ) {
+                                                Ok(index) => substituted_results[index].1.clone(),
+                                                Err(index) => {
+                                                    let base = substitute_origin(
+                                                        self,
+                                                        machine,
+                                                        before,
+                                                        call,
+                                                        origin,
+                                                        reads,
+                                                        true,
+                                                        &mut substituted_origins,
+                                                    );
+                                                    let projected =
+                                                        self.project(machine, base, Some(region));
+                                                    substituted_results
+                                                        .insert(index, (key, projected.clone()));
+                                                    projected
+                                                }
+                                            }
+                                        } else {
+                                            self.substitute_result_with_depth(
+                                                machine, before, call, origin, reads,
+                                            )
+                                        }
+                                    } else {
+                                        substitute_origin(
+                                            self,
+                                            machine,
+                                            before,
+                                            call,
+                                            origin,
+                                            reads,
+                                            reuse_origins,
+                                            &mut substituted_origins,
+                                        )
+                                    }
+                                }
+                                many => {
+                                    let mut origins = OriginSet::new();
+                                    let mut known = true;
+                                    for origin in many {
+                                        if matches!(origin, DescriptorStoredOrigin::Carried { .. })
+                                        {
+                                            origins.insert(Origin::Storage(destination.clone()));
+                                            continue;
+                                        }
+                                        let substituted = if let Some(region) =
+                                            &within_region_projection
+                                            && !matches!(
+                                                origin,
+                                                DescriptorStoredOrigin::NativeAddress { .. }
+                                            ) {
+                                            if reuse_origins
+                                                && let Some(key) =
+                                                    SubstitutionKey::from_origin(origin)
+                                            {
+                                                match substituted_results.binary_search_by(
+                                                    |(existing, _)| existing.cmp(&key),
+                                                ) {
+                                                    Ok(index) => {
+                                                        substituted_results[index].1.clone()
+                                                    }
+                                                    Err(index) => {
+                                                        let base = substitute_origin(
+                                                            self,
+                                                            machine,
+                                                            before,
+                                                            call,
+                                                            origin,
+                                                            reads,
+                                                            true,
+                                                            &mut substituted_origins,
+                                                        );
+                                                        let projected = self.project(
+                                                            machine,
+                                                            base,
+                                                            Some(region),
+                                                        );
+                                                        substituted_results.insert(
+                                                            index,
+                                                            (key, projected.clone()),
+                                                        );
+                                                        projected
+                                                    }
+                                                }
+                                            } else {
+                                                self.substitute_result_with_depth(
+                                                    machine, before, call, origin, reads,
+                                                )
+                                            }
+                                        } else {
+                                            substitute_origin(
                                                 self,
                                                 machine,
                                                 before,
                                                 call,
                                                 origin,
                                                 reads,
-                                                true,
+                                                reuse_origins,
                                                 &mut substituted_origins,
-                                            );
-                                            let projected =
-                                                self.project(machine, base, Some(region));
-                                            substituted_results
-                                                .insert(index, (key, projected.clone()));
-                                            projected
+                                            )
+                                        };
+                                        match substituted {
+                                            Some(substituted) => origins.extend(substituted),
+                                            None => {
+                                                known = false;
+                                                break;
+                                            }
                                         }
                                     }
-                                } else {
-                                    self.substitute_result_with_depth(
-                                        machine, before, call, origin, reads,
-                                    )
+                                    known.then_some(origins)
                                 }
+                            };
+                            if use_direct_vec {
+                                slot_updates.push((destination, incoming));
                             } else {
-                                substitute_origin(
-                                    self,
+                                merge_replacement(
+                                    &mut replacements,
+                                    DescriptorPayloadTarget::current(destination),
+                                    incoming,
+                                );
+                            }
+                            Ok::<(), ()>(())
+                        },
+                    )
+                    .map_err(
+                        |()| "a returned reference does not match the result's declared type",
+                    )?;
+                }
+                if use_direct_vec {
+                    state::sort_and_merge_assigned(&mut slot_updates);
+                }
+                let mut direct_overwrites: Vec<(DescriptorLocation, Value)> = Vec::new();
+                for packet in summary.result.contents() {
+                    let mut destination = result.clone();
+                    destination.path.extend_from_slice(&packet.path);
+                    let expected = self
+                        .unknown_contents_type(machine, &destination)
+                        .ok_or("borrowed contents do not match the result's declared type")?;
+                    let mut origins = OriginSet::new();
+                    for origin in &packet.origins {
+                        if let DescriptorStoredOrigin::ProducedContents(produced) = origin {
+                            if produced.structural_type != expected {
+                                return Err("returned contents changed their generic value type");
+                            }
+                            let dependencies = self
+                                .substitute_lifetime_dependencies(
                                     machine,
                                     before,
                                     call,
-                                    origin,
+                                    &produced.lifetime_dependencies,
                                     reads,
-                                    reuse_origins,
-                                    &mut substituted_origins,
                                 )
-                            };
-                            match substituted {
-                                Some(substituted) => origins.extend(substituted),
-                                None => {
-                                    known = false;
-                                    break;
-                                }
-                            }
-                        }
-                        let incoming = known.then_some(origins);
-                        if use_direct_vec {
-                            slot_updates.push((destination, incoming));
-                        } else {
-                            merge_replacement(
-                                &mut replacements,
-                                DescriptorPayloadTarget::current(destination),
-                                incoming,
-                            );
-                        }
-                        Ok::<(), ()>(())
-                    },
-                )
-                .map_err(|()| "a returned reference does not match the result's declared type")?;
-            }
-            if use_direct_vec {
-                state::sort_and_merge_assigned(&mut slot_updates);
-            }
-            let mut direct_overwrites: Vec<(DescriptorLocation, Value)> = Vec::new();
-            for packet in summary.result.contents() {
-                let mut destination = result.clone();
-                destination.path.extend_from_slice(&packet.path);
-                let expected = self
-                    .unknown_contents_type(machine, &destination)
-                    .ok_or("borrowed contents do not match the result's declared type")?;
-                let mut origins = OriginSet::new();
-                for origin in &packet.origins {
-                    if let DescriptorStoredOrigin::ProducedContents(produced) = origin {
-                        if produced.structural_type != expected {
-                            return Err("returned contents changed their generic value type");
-                        }
-                        let dependencies = self
-                            .substitute_lifetime_dependencies(
-                                machine,
-                                before,
-                                call,
-                                &produced.lifetime_dependencies,
-                                reads,
-                            )
-                            .ok_or("returned contents do not retain their input loans")?;
-                        let activation_backing = match &produced.activation_backing {
-                            Some(backing) => {
-                                let mut sources = Vec::new();
-                                for source in &backing.sources {
-                                    sources.extend(
-                                        self.substitute_with_depth(
-                                            machine, before, call, source, reads,
-                                        )
-                                        .ok_or("activation lost its private backing")?,
-                                    );
-                                }
-                                if sources.len() > 1
-                                    && sources.windows(2).any(|pair| pair[0] >= pair[1])
-                                {
-                                    sources.sort();
-                                    sources.dedup();
-                                }
-                                let mut worker_result = super::super::WorkerResultTable::default();
-                                let mut bound = Vec::new();
-                                for (path, inputs) in backing.worker_result.iter() {
-                                    bound.clear();
-                                    for input in inputs {
-                                        bound.extend(
+                                .ok_or("returned contents do not retain their input loans")?;
+                            let activation_backing = match &produced.activation_backing {
+                                Some(backing) => {
+                                    let mut sources = Vec::new();
+                                    for source in &backing.sources {
+                                        sources.extend(
                                             self.substitute_with_depth(
-                                                machine, before, call, input, reads,
+                                                machine, before, call, source, reads,
                                             )
-                                            .ok_or(
-                                                "activation lost a worker result's input loan",
-                                            )?,
+                                            .ok_or("activation lost its private backing")?,
                                         );
                                     }
-                                    if bound.len() > 1
-                                        && bound.windows(2).any(|pair| pair[0] >= pair[1])
+                                    if sources.len() > 1
+                                        && sources.windows(2).any(|pair| pair[0] >= pair[1])
                                     {
-                                        bound.sort();
-                                        bound.dedup();
+                                        sources.sort();
+                                        sources.dedup();
                                     }
-                                    worker_result.push(path, bound.drain(..));
+                                    let mut worker_result =
+                                        super::super::WorkerResultTable::default();
+                                    let mut bound = Vec::new();
+                                    for (path, inputs) in backing.worker_result.iter() {
+                                        bound.clear();
+                                        for input in inputs {
+                                            bound.extend(
+                                                self.substitute_with_depth(
+                                                    machine, before, call, input, reads,
+                                                )
+                                                .ok_or(
+                                                    "activation lost a worker result's input loan",
+                                                )?,
+                                            );
+                                        }
+                                        if bound.len() > 1
+                                            && bound.windows(2).any(|pair| pair[0] >= pair[1])
+                                        {
+                                            bound.sort();
+                                            bound.dedup();
+                                        }
+                                        worker_result.push(path, bound.drain(..));
+                                    }
+                                    Some(ActivationBacking {
+                                        preparation: backing.preparation,
+                                        sources,
+                                        worker_result,
+                                    })
                                 }
-                                Some(ActivationBacking {
-                                    preparation: backing.preparation,
-                                    sources,
-                                    worker_result,
-                                })
-                            }
-                            None => None,
-                        };
-                        origins.insert(Origin::ProducedContents(
-                            produced.with_mapped_sources(dependencies, activation_backing),
-                        ));
-                        continue;
+                                None => None,
+                            };
+                            origins.insert(Origin::ProducedContents(
+                                produced.with_mapped_sources(dependencies, activation_backing),
+                            ));
+                            continue;
+                        }
+                        origins.extend(
+                            self.substitute_result_with_depth(machine, before, call, origin, reads)
+                                .ok_or("returned borrowed contents have no source in this call")?,
+                        );
                     }
-                    origins.extend(
-                        self.substitute_result_with_depth(machine, before, call, origin, reads)
-                            .ok_or("returned borrowed contents have no source in this call")?,
-                    );
-                }
-                let value = if origins.is_empty() {
-                    if !summary.result_cases.excludes_payload(
-                        &*self.type_index,
-                        result_type,
-                        &packet.path,
-                    ) {
-                        return Err("a reachable result contains borrowed storage with no source");
-                    }
-                    // Absence supplies no contents or access. The result's
-                    // case facts below keep this payload unreachable.
-                    None
-                } else {
-                    Some(origins)
-                };
-                if use_direct_vec {
-                    direct_overwrites.push((destination, value));
-                } else {
-                    super::super::contents_queries::insert_replacement(
-                        &mut replacements,
-                        DescriptorPayloadTarget::current(destination),
-                        value,
-                    );
-                }
-            }
-            let unknown: std::borrow::Cow<'_, [Vec<DescriptorPathSegment>]> =
-                if summary.result.is_unobserved() {
-                    std::borrow::Cow::Owned(
-                        self.slot_kind
-                            .owned_slots_indexed(&self.type_index, result.root, result_type)
-                            .ok_or("the call result's borrowed fields cannot be identified")?
-                            .into_iter()
-                            .map(|slot| slot.path)
-                            .collect::<Vec<_>>(),
-                    )
-                } else {
-                    std::borrow::Cow::Borrowed(summary.result.unknown())
-                };
-            for path in unknown.as_ref() {
-                let mut destination = result.clone();
-                destination.path.extend_from_slice(path);
-                if use_direct_vec {
-                    direct_overwrites.push((destination, None));
-                } else {
-                    super::super::contents_queries::insert_replacement(
-                        &mut replacements,
-                        DescriptorPayloadTarget::current(destination),
-                        None,
-                    );
-                }
-            }
-            if use_direct_vec {
-                if !direct_overwrites.is_empty() {
-                    // Unknown contents follow explicit writes and take precedence.
-                    sort_and_dedup_last_wins(&mut direct_overwrites);
-                    slot_updates = if slot_updates.is_empty() {
-                        direct_overwrites
+                    let value = if origins.is_empty() {
+                        if !summary.result_cases.excludes_payload(
+                            &*self.type_index,
+                            result_type,
+                            &packet.path,
+                        ) {
+                            return Err(
+                                "a reachable result contains borrowed storage with no source",
+                            );
+                        }
+                        // Absence supplies no contents or access. The result's
+                        // case facts below keep this payload unreachable.
+                        None
                     } else {
-                        merge_sorted_owned(slot_updates, direct_overwrites.into_iter())
+                        Some(origins)
                     };
+                    if use_direct_vec {
+                        direct_overwrites.push((destination, value));
+                    } else {
+                        super::super::contents_queries::insert_replacement(
+                            &mut replacements,
+                            DescriptorPayloadTarget::current(destination),
+                            value,
+                        );
+                    }
                 }
-                direct_result_updates = Some(slot_updates);
+                let unknown: std::borrow::Cow<'_, [Vec<DescriptorPathSegment>]> =
+                    if summary.result.is_unobserved() {
+                        std::borrow::Cow::Owned(
+                            self.slot_kind
+                                .owned_slots_indexed(&self.type_index, result.root, result_type)
+                                .ok_or("the call result's borrowed fields cannot be identified")?
+                                .into_iter()
+                                .map(|slot| slot.path)
+                                .collect::<Vec<_>>(),
+                        )
+                    } else {
+                        std::borrow::Cow::Borrowed(summary.result.unknown())
+                    };
+                for path in unknown.as_ref() {
+                    let mut destination = result.clone();
+                    destination.path.extend_from_slice(path);
+                    if use_direct_vec {
+                        direct_overwrites.push((destination, None));
+                    } else {
+                        super::super::contents_queries::insert_replacement(
+                            &mut replacements,
+                            DescriptorPayloadTarget::current(destination),
+                            None,
+                        );
+                    }
+                }
+                if use_direct_vec {
+                    if !direct_overwrites.is_empty() {
+                        // Unknown contents follow explicit writes and take precedence.
+                        sort_and_dedup_last_wins(&mut direct_overwrites);
+                        slot_updates = if slot_updates.is_empty() {
+                            direct_overwrites
+                        } else {
+                            merge_sorted_owned(slot_updates, direct_overwrites.into_iter())
+                        };
+                    }
+                    direct_result_updates = Some(slot_updates);
+                }
             }
         }
         if let Some(storage_updates) = direct_result_updates {
