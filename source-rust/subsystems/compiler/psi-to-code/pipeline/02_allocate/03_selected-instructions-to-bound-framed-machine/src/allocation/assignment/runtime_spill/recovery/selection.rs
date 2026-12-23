@@ -1473,6 +1473,96 @@ pub(super) fn admissible_split_indexed(
     Ok(None)
 }
 
+pub(super) enum RematChoice {
+    Queued((usize, VirtualRegisterId)),
+    Applied(
+        (usize, VirtualRegisterId),
+        ValidatedRuntimeRematerialization,
+    ),
+}
+
+pub(super) fn admissible_rematerialization_batched(
+    domain: Option<&FailedDomain<'_>>,
+    scope: RewriteScope,
+    roster: &mut FunctionRoster,
+    selected: &impl ValidatedSelectedAnalysis,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+    dominance: &mut Option<BlockDominance>,
+    pending_remats: &mut crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch,
+    allow_queue: bool,
+) -> Result<Option<RematChoice>, RuntimeSpillAllocationError> {
+    let candidates = ranked_rematerializations(domain, scope, roster, selected, environment);
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let cand_len = candidates.len();
+    let admit_context = if cand_len >= 2 {
+        let function_index = candidates[0].1.0;
+        let plan = selected.selected_plan();
+        plan.functions.get(function_index).and_then(|function| {
+            crate::allocation::rewrites::runtime_rematerialization::admission::BatchAdmitContext::build(
+                plan, function, budget,
+            )
+        })
+    } else {
+        None
+    };
+    for (_, (function, register)) in candidates {
+        let step_dom = step_dominance(dominance, selected, function)?;
+        let can_queue = allow_queue
+            && (pending_remats.is_empty() || pending_remats.function() == Some(function));
+        if can_queue {
+            match crate::allocation::rewrites::runtime_rematerialization::admission::admit_with_context(
+                selected,
+                function,
+                register,
+                environment,
+                budget,
+                step_dom,
+                pending_remats.added_uses(),
+                admit_context.as_ref(),
+            ) {
+                Ok(admitted) if admitted.can_batch_zero_input() => {
+                    pending_remats.push(function, admitted.into_owned_template());
+                    return Ok(Some(RematChoice::Queued((function, register))));
+                }
+                Ok(_) => {
+                    if let Ok(remat) = crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_selected_runtime_value_with_context(
+                        selected,
+                        function,
+                        register,
+                        environment,
+                        budget,
+                        step_dom,
+                        admit_context.as_ref(),
+                    ) {
+                        return Ok(Some(RematChoice::Applied((function, register), remat)));
+                    }
+                    roster.mark_remat_inadmissible(register);
+                }
+                Err(_) => {
+                    roster.mark_remat_inadmissible(register);
+                }
+            }
+        } else {
+            match crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_selected_runtime_value_with_context(
+                selected,
+                function,
+                register,
+                environment,
+                budget,
+                step_dom,
+                admit_context.as_ref(),
+            ) {
+                Ok(remat) => return Ok(Some(RematChoice::Applied((function, register), remat))),
+                Err(_) => roster.mark_remat_inadmissible(register),
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn admissible_rematerialization_indexed(
     domain: Option<&FailedDomain<'_>>,
     scope: RewriteScope,
@@ -1488,22 +1578,24 @@ pub(super) fn admissible_rematerialization_indexed(
     )>,
     RuntimeSpillAllocationError,
 > {
-    for (_, (function, register)) in
-        ranked_rematerializations(domain, scope, roster, selected, environment)
-    {
-        match rematerialize_selected_runtime_value(
-            selected,
-            function,
-            register,
-            environment,
-            budget,
-            step_dominance(dominance, selected, function)?,
-        ) {
-            Ok(remat) => return Ok(Some(((function, register), remat))),
-            Err(_) => roster.mark_remat_inadmissible(register),
-        }
+    let mut unused =
+        crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch::default(
+        );
+    match admissible_rematerialization_batched(
+        domain,
+        scope,
+        roster,
+        selected,
+        environment,
+        budget,
+        dominance,
+        &mut unused,
+        false,
+    )? {
+        Some(RematChoice::Applied(candidate, remat)) => Ok(Some((candidate, remat))),
+        Some(RematChoice::Queued(_)) => unreachable!("allow_queue is false"),
+        None => Ok(None),
     }
-    Ok(None)
 }
 
 pub(super) fn may_split(

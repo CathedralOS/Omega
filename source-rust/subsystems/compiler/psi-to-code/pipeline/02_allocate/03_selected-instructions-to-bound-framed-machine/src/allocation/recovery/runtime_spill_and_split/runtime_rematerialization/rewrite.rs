@@ -26,7 +26,231 @@ pub fn rematerialize_selected_runtime_value(
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
 ) -> Result<ValidatedRuntimeRematerialization, RuntimeRematerializationError> {
-    let admitted = admission::admit(
+    rematerialize_selected_runtime_value_with_context(
+        source,
+        function_index,
+        register,
+        environment,
+        budget,
+        dominance,
+        None,
+    )
+}
+
+#[derive(Default)]
+pub(crate) struct PendingRematBatch {
+    function: Option<usize>,
+    templates: Vec<admission::OwnedRematTemplate>,
+    added_uses: usize,
+}
+
+impl PendingRematBatch {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.templates.is_empty()
+    }
+
+    pub(crate) fn function(&self) -> Option<usize> {
+        self.function
+    }
+
+    pub(crate) fn added_uses(&self) -> usize {
+        self.added_uses
+    }
+
+    pub(crate) fn push(&mut self, function: usize, template: admission::OwnedRematTemplate) {
+        debug_assert!(self.function.is_none() || self.function == Some(function));
+        self.function = Some(function);
+        self.added_uses = self.added_uses.saturating_add(template.uses);
+        self.templates.push(template);
+    }
+
+    pub(crate) fn flush_into_plan(
+        &mut self,
+        mut plan: selected_instructions::SelectedInstructionPlan,
+    ) -> Result<selected_instructions::SelectedInstructionPlan, RuntimeRematerializationError> {
+        let Some(function_index) = self.function.take() else {
+            return Ok(plan);
+        };
+        if self.templates.is_empty() {
+            return Ok(plan);
+        }
+        let templates = std::mem::take(&mut self.templates);
+        self.added_uses = 0;
+        let first_instruction = plan
+            .functions
+            .get(function_index)
+            .and_then(crate::allocation::rewrites::runtime_spill::next_instruction_id)
+            .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
+        let first_register = plan
+            .functions
+            .get(function_index)
+            .and_then(crate::allocation::rewrites::runtime_spill::next_register_id)
+            .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
+        plan.functions.function_parts_mut(
+            function_index,
+            |_local_storage_slots,
+             virtual_registers,
+             _boundary_settlements,
+             blocks|
+             -> Result<(), RuntimeRematerializationError> {
+                let mut next_instruction = first_instruction;
+                let mut next_register = first_register;
+                for template in &templates {
+                    apply_owned_remat_template(
+                        template,
+                        virtual_registers,
+                        blocks,
+                        &mut next_instruction,
+                        &mut next_register,
+                    )?;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(plan)
+    }
+}
+
+fn apply_owned_remat_template(
+    template: &admission::OwnedRematTemplate,
+    virtual_registers: &mut Vec<selected_instructions::VirtualRegister>,
+    blocks: &mut selected_instructions::SelectedBlocks,
+    next_instruction: &mut u32,
+    next_register: &mut u32,
+) -> Result<(), RuntimeRematerializationError> {
+    let register = template.register;
+    let mut fixed_view_reuses: Vec<(RegisterViewId, VirtualRegisterId)> = Vec::new();
+    for &block_index in &template.use_blocks {
+        let (block_id, orig_instructions, mut terminator) = blocks.take_block_contents(block_index);
+        debug_assert_eq!(block_id, blocks[block_index].id);
+        let mut instructions = Vec::with_capacity(orig_instructions.len() + 8);
+        for mut rewritten in orig_instructions {
+            fixed_view_reuses.clear();
+            for operand in &mut rewritten.operands {
+                if operand.virtual_register != register
+                    || operand.access != RegisterOperandAccess::Use
+                {
+                    continue;
+                }
+                if let Some(view) = operand.fixed_view
+                    && let Some(&(_, existing)) =
+                        fixed_view_reuses.iter().find(|&&(v, _)| v == view)
+                {
+                    operand.virtual_register = existing;
+                    continue;
+                }
+                let materialization = template.materialize(next_instruction, next_register)?;
+                let regenerated = materialization.register.id;
+                virtual_registers.push(materialization.register);
+                instructions.push(materialization.instruction);
+                if let Some(view) = operand.fixed_view {
+                    fixed_view_reuses.push((view, regenerated));
+                }
+                operand.virtual_register = regenerated;
+            }
+            instructions.push(rewritten);
+        }
+        let mut end_of_block_shared: Option<VirtualRegisterId> = None;
+        let mut end_of_block_remat =
+            |instructions: &mut Vec<SelectedInstruction>,
+             virtual_registers: &mut Vec<selected_instructions::VirtualRegister>,
+             next_instruction: &mut u32,
+             next_register: &mut u32|
+             -> Result<VirtualRegisterId, RuntimeRematerializationError> {
+                if let Some(existing) = end_of_block_shared {
+                    return Ok(existing);
+                }
+                let materialization = template.materialize(next_instruction, next_register)?;
+                let regenerated = materialization.register.id;
+                virtual_registers.push(materialization.register);
+                instructions.push(materialization.instruction);
+                end_of_block_shared = Some(regenerated);
+                Ok(regenerated)
+            };
+        {
+            fixed_view_reuses.clear();
+            for operand in &mut control_mut(&mut terminator).operands {
+                if operand.virtual_register != register
+                    || operand.access != RegisterOperandAccess::Use
+                {
+                    continue;
+                }
+                if let Some(view) = operand.fixed_view {
+                    if let Some(&(_, existing)) =
+                        fixed_view_reuses.iter().find(|&&(v, _)| v == view)
+                    {
+                        operand.virtual_register = existing;
+                        continue;
+                    }
+                    let materialization = template.materialize(next_instruction, next_register)?;
+                    let regenerated = materialization.register.id;
+                    virtual_registers.push(materialization.register);
+                    instructions.push(materialization.instruction);
+                    fixed_view_reuses.push((view, regenerated));
+                    operand.virtual_register = regenerated;
+                } else {
+                    operand.virtual_register = end_of_block_remat(
+                        &mut instructions,
+                        virtual_registers,
+                        next_instruction,
+                        next_register,
+                    )?;
+                }
+            }
+        }
+        for successor in control_successors_mut(&mut terminator)
+            .into_iter()
+            .flatten()
+        {
+            for binding in &mut successor.bindings {
+                let SelectedValueTransport::Registers { argument, .. } = &mut binding.transport
+                else {
+                    continue;
+                };
+                if *argument != register {
+                    continue;
+                }
+                *argument = end_of_block_remat(
+                    &mut instructions,
+                    virtual_registers,
+                    next_instruction,
+                    next_register,
+                )?;
+            }
+            if let Some(case) = &mut successor.structural_case {
+                for payload in &mut case.payloads {
+                    let SelectedCasePayloadTransport::Registers { argument, .. } =
+                        &mut payload.transport
+                    else {
+                        continue;
+                    };
+                    if *argument != register {
+                        continue;
+                    }
+                    *argument = end_of_block_remat(
+                        &mut instructions,
+                        virtual_registers,
+                        next_instruction,
+                        next_register,
+                    )?;
+                }
+            }
+        }
+        blocks.replace_block_contents(block_index, instructions, terminator);
+    }
+    Ok(())
+}
+
+pub(crate) fn rematerialize_selected_runtime_value_with_context(
+    source: &impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    register: VirtualRegisterId,
+    environment: &ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+    dominance: &BlockDominance,
+    admit_context: Option<&admission::BatchAdmitContext>,
+) -> Result<ValidatedRuntimeRematerialization, RuntimeRematerializationError> {
+    let admitted = admission::admit_with_context(
         source,
         function_index,
         register,
@@ -34,6 +258,7 @@ pub fn rematerialize_selected_runtime_value(
         budget,
         dominance,
         0,
+        admit_context,
     )?;
     let mut transformed = source.selected_plan().clone();
     transformed.functions.function_parts_mut(

@@ -30,10 +30,11 @@ pub(crate) struct BatchAdmitContext {
     inst_offsets: Vec<u32>, // CSR offsets into `inst_accesses`, indexed by `SelectedInstructionId.0`.
     inst_accesses: Vec<u32>, // Indices into `function.memory_accesses` grouped by instruction.
     op_writes: Vec<(OperationId, PlaceId, u32)>, // Sorted `(operation, place, access_idx)` for O(log M) `WritePlace` lookup.
-    base_scan: usize, // Precomputed `rewrite_scan` step cost shared across the batch.
-    budget_limit: u64, // Validation-step ceiling from `required_rewrite_budget`.
-    first_instruction: u32, // First fresh `SelectedInstructionId` available for the batch.
-    first_register: u32, // First fresh `VirtualRegisterId` available for the batch.
+    written_places: Vec<PlaceId>, // Sorted dedup list of places with any write memory access role.
+    base_scan: usize,             // Precomputed `rewrite_scan` step cost shared across the batch.
+    budget_limit: u64,            // Validation-step ceiling from `required_rewrite_budget`.
+    first_instruction: u32,       // First fresh `SelectedInstructionId` available for the batch.
+    first_register: u32,          // First fresh `VirtualRegisterId` available for the batch.
 }
 
 impl BatchAdmitContext {
@@ -54,6 +55,7 @@ impl BatchAdmitContext {
                 inst_offsets: Vec::new(),
                 inst_accesses: Vec::new(),
                 op_writes: Vec::new(),
+                written_places: Vec::new(),
                 base_scan,
                 budget_limit,
                 first_instruction,
@@ -62,16 +64,24 @@ impl BatchAdmitContext {
         }
         let mut max_inst = 0usize;
         let mut write_count = 0usize;
+        let mut written_places = Vec::new();
         for access in &function.memory_accesses {
             let slot = access.instruction.0 as usize;
             if slot + 1 > max_inst {
                 max_inst = slot + 1;
             }
-            if access.role == SelectedMemoryAccessRole::WritePlace
-                && matches!(access.origin, SelectedMemoryAccessOrigin::Operation(_))
-            {
-                write_count += 1;
+            if is_write_memory_access_role(access.role) {
+                written_places.push(access.place);
+                if access.role == SelectedMemoryAccessRole::WritePlace
+                    && matches!(access.origin, SelectedMemoryAccessOrigin::Operation(_))
+                {
+                    write_count += 1;
+                }
             }
+        }
+        if written_places.len() > 1 {
+            written_places.sort_unstable();
+            written_places.dedup();
         }
         let mut inst_offsets = vec![0u32; max_inst + 1];
         let mut op_writes = Vec::with_capacity(write_count);
@@ -103,11 +113,17 @@ impl BatchAdmitContext {
             inst_offsets,
             inst_accesses,
             op_writes,
+            written_places,
             base_scan,
             budget_limit,
             first_instruction,
             first_register,
         })
+    }
+
+    #[inline]
+    fn is_place_written(&self, place: PlaceId) -> bool {
+        self.written_places.binary_search(&place).is_ok()
     }
 
     fn accesses_for_instruction(&self, inst: SelectedInstructionId) -> &[u32] {
@@ -173,7 +189,7 @@ struct BatchAdmitTarget<'a> {
     uses: Option<&'a mut [BlockUsePositions]>,
 }
 
-pub(crate) fn admit<'source>(
+pub(crate) fn admit_with_context<'source>(
     source: &'source impl ValidatedSelectedAnalysis,
     function_index: usize,
     register: VirtualRegisterId,
@@ -181,6 +197,7 @@ pub(crate) fn admit<'source>(
     budget: OptimizationWorkBudget,
     dominance: &BlockDominance,
     pending_constants: usize,
+    context: Option<&BatchAdmitContext>,
 ) -> Result<Admission<'source>, RuntimeRematerializationError> {
     admit_inner(
         source,
@@ -190,10 +207,31 @@ pub(crate) fn admit<'source>(
         budget,
         dominance,
         BatchAdmitTarget {
-            context: None,
+            context,
             uses: None,
             pending_constants,
         },
+    )
+}
+
+pub(crate) fn admit<'source>(
+    source: &'source impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    register: VirtualRegisterId,
+    environment: &'source ValidatedTargetRegisterEnvironment,
+    budget: OptimizationWorkBudget,
+    dominance: &BlockDominance,
+    pending_constants: usize,
+) -> Result<Admission<'source>, RuntimeRematerializationError> {
+    admit_with_context(
+        source,
+        function_index,
+        register,
+        environment,
+        budget,
+        dominance,
+        pending_constants,
+        None,
     )
 }
 
@@ -745,6 +783,17 @@ fn admit_inner<'source>(
             && physical
                 .view_named("condition_flags")
                 .is_some_and(|flags| row.clobbers.iter().all(|unit| flags.units.contains(unit))));
+    // Non-constant rematerialization retains `defined_instruction` and clones
+    // `defined_instruction.provenance` onto each regenerated copy when
+    // `initializer.is_none()`; refuse before scanning all blocks if that would
+    // duplicate `WorkSettlement` entries or obligations.
+    if !is_pure_constant
+        && initializer.is_none()
+        && (!defined_instruction.provenance.work.is_empty()
+            || defined_instruction.provenance.has_any_obligations())
+    {
+        return Err(RuntimeRematerializationError::UnsupportedValue);
+    }
     let track_positions = clobbers_live_units;
     let mut use_positions: Vec<BlockUsePositions> = Vec::new();
     if track_positions {
@@ -973,17 +1022,6 @@ fn admit_inner<'source>(
     if !defined || uses == 0 {
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
-    // Non-constant rematerialization retains `defined_instruction` and clones
-    // `defined_instruction.provenance` onto each regenerated copy when
-    // `initializer.is_none()`; refuse if that would duplicate `WorkSettlement`
-    // entries or obligations across the original definition and any regenerated copy.
-    if !is_pure_constant
-        && initializer.is_none()
-        && (!defined_instruction.provenance.work.is_empty()
-            || defined_instruction.provenance.has_any_obligations())
-    {
-        return Err(RuntimeRematerializationError::UnsupportedValue);
-    }
     if is_offset
         && let Some(base) = source_register
         && !base_live_through_offset_uses(function, block_index, base, register)
@@ -1120,6 +1158,106 @@ fn admit_inner<'source>(
         row,
         clobbers_live_units,
     })
+}
+
+pub(crate) struct OwnedRematTemplate {
+    pub(crate) register: VirtualRegisterId,
+    pub(crate) use_blocks: Vec<usize>,
+    pub(crate) uses: usize,
+    pub(crate) victim: VirtualRegister,
+    pub(crate) lineage: Lineage,
+    pub(crate) kind: SelectedInstructionKind,
+    pub(crate) provenance: SelectedInstructionProvenance,
+    pub(crate) row_key: register_model::RegisterConstraintKey,
+    pub(crate) row_operand: register_model::RegisterOperandConstraint,
+    pub(crate) row_implicit_uses: Vec<register_model::RegisterUnitId>,
+    pub(crate) row_implicit_defs: Vec<register_model::RegisterUnitId>,
+    pub(crate) row_clobbers: Vec<register_model::RegisterUnitId>,
+}
+
+impl OwnedRematTemplate {
+    pub(crate) fn materialize(
+        &self,
+        next_instruction: &mut u32,
+        next_register: &mut u32,
+    ) -> Result<Materialization, RuntimeRematerializationError> {
+        let instruction = SelectedInstructionId(fresh(next_instruction)?);
+        let register = VirtualRegisterId(fresh(next_register)?);
+        let operands = vec![selected_operand(&self.row_operand, register)];
+        Ok(Materialization {
+            register: VirtualRegister {
+                id: register,
+                scalar_type: self.victim.scalar_type,
+                class: self.victim.class,
+                origin: match self.lineage {
+                    Lineage::Value(source_value) => VirtualRegisterOrigin::InstructionResult {
+                        instruction,
+                        source_value,
+                    },
+                    Lineage::AbiTransport { place, byte_offset } => {
+                        VirtualRegisterOrigin::AbiTransport {
+                            instruction,
+                            place,
+                            byte_offset,
+                        }
+                    }
+                    Lineage::Scratch => VirtualRegisterOrigin::InstructionScratch {
+                        instruction,
+                        operand: self.row_operand.operand,
+                    },
+                },
+                definition_site: self.victim.definition_site,
+                entry_fixed_view: None,
+            },
+            instruction: SelectedInstruction {
+                id: instruction,
+                kind: self.kind,
+                constraint: self.row_key,
+                operands,
+                implicit_uses: self.row_implicit_uses.clone(),
+                implicit_defs: self.row_implicit_defs.clone(),
+                clobbers: self.row_clobbers.clone(),
+                provenance: self.provenance.clone(),
+            },
+        })
+    }
+}
+
+impl Admission<'_> {
+    pub(crate) fn can_batch_zero_input(&self) -> bool {
+        if self.source_register.is_some() || self.initializer.is_some() || self.clobbers_live_units
+        {
+            return false;
+        }
+        let settlements = &self.function.boundary_settlements;
+        if settlements.is_empty() {
+            return true;
+        }
+        !self.use_blocks.iter().any(|&block_index| {
+            let block_id = self.function.blocks[block_index].id;
+            settlements
+                .iter()
+                .any(|settlement| settlement.block == block_id)
+        })
+    }
+
+    pub(crate) fn into_owned_template(self) -> OwnedRematTemplate {
+        debug_assert!(self.source_register.is_none());
+        OwnedRematTemplate {
+            register: self.victim.id,
+            use_blocks: self.use_blocks,
+            uses: self.uses,
+            victim: self.victim.clone(),
+            lineage: self.lineage,
+            kind: self.kind,
+            provenance: self.provenance,
+            row_key: self.row.key,
+            row_operand: self.row.operands[0],
+            row_implicit_uses: self.row.implicit_uses.clone(),
+            row_implicit_defs: self.row.implicit_defs.clone(),
+            row_clobbers: self.row.clobbers.clone(),
+        }
+    }
 }
 
 pub(crate) fn fresh(next: &mut u32) -> Result<u32, RuntimeRematerializationError> {
@@ -1340,14 +1478,26 @@ fn is_provably_readonly_single_def_base(
     if base_vreg.entry_fixed_view.is_some() {
         return false;
     }
+    // Only a `SharedBorrow` structural parameter can root a provably read-only base.
+    // Check before scanning memory accesses or computing `single_def_info`.
+    if !function.structural.as_ref().is_some_and(|s| {
+        s.parameters
+            .iter()
+            .any(|p| p.semantic.access == terminal_psi::StructuralAccess::SharedBorrow)
+    }) {
+        return false;
+    }
 
     // Check every `memory_accesses` entry on `definition` is a `ReadPlace` of an
     // unwritten place.
     let place_is_written = |place: PlaceId| -> bool {
-        function
-            .memory_accesses
-            .iter()
-            .any(|a| a.place == place && is_write_memory_access_role(a.role))
+        match batch_ctx {
+            Some(ctx) => ctx.is_place_written(place),
+            None => function
+                .memory_accesses
+                .iter()
+                .any(|a| a.place == place && is_write_memory_access_role(a.role)),
+        }
     };
     if let Some(ctx) = batch_ctx {
         for &access_idx in ctx.accesses_for_instruction(definition) {
