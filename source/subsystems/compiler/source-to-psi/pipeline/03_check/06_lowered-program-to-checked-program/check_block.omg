@@ -140,16 +140,11 @@ machine check_block(
                             facts,
                             (machine_idx as u64) - 1,
                             blk
-                        ) || !|result_checks|::proves_ensures_comparisons(program, facts, machine_idx) || !|result_checks|::proves_ensures_field_bounds(
+                        ) || !|result_checks|::proves_ensures_comparisons(program, facts, machine_idx) || !|result_checks|::proves_ensures_guards(
                             program,
                             facts,
-                            machine_idx,
-                            block_id,
-                            block_local_slot,
-                            blk,
-                            workspace,
-                            verdict
-                        )) {
+                            machine_idx
+                        ) || !|result_checks|::proves_ensures_field_bounds(program, facts, machine_idx, block_id, block_local_slot, blk, workspace, verdict)) {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_POSTCONDITION, machine_idx, block_id, 0, 0),
                         false -> {}
                     };
