@@ -5,8 +5,6 @@
 
 use validation/baseline_validation.omg as bv;
 
-public const MAX_BOUNDARY_SHAPES: u64 = 256u64;
-
 // Representation target profiles (`PackageReviewRepresentationTargetProfile`).
 public const REPR_PROFILE_CROSS_PLATFORM_CLI: u8 = 0u8;
 public const REPR_PROFILE_LOCAL_UNCHECKED: u8 = 1u8;
@@ -163,13 +161,6 @@ public data ReprDemandSummary [copy] {
     calling_opaque_use_count: u64;
     opaque_id: u64;
     meaning_hash: u64;
-}
-
-public data ShapeGraphWorkspace {
-    colors: [u8; 256];
-    occupied: [ByteSpan; 256];
-    stack_node: [u16; 256];
-    stack_child: [u16; 256];
 }
 
 public machine is_power_of_two_u64(
@@ -723,34 +714,6 @@ public machine validate_shape_graph_into(
     }
 }
 
-// Mirrors `calling/application/validation/shapes.rs::validate` with zero-allocation
-// stack scratch `[u8; 256]` colors and `[ByteSpan; 256]` record-field intervals.
-public machine validate_shape_graph(
-    shapes: @[BoundaryShape],
-    fields: @[BoundaryShapeField],
-    param_roots: @[u16],
-    has_result: bool8,
-    result_root: u16,
-    ws: @mutable ShapeGraphWorkspace
-) -> u8
-    reaches none {
-    match shapes.length > MAX_BOUNDARY_SHAPES || fields.length > MAX_BOUNDARY_SHAPES {
-        true -> CALL_ERR_SHAPE_CAPACITY,
-        false ->
-            validate_shape_graph_into(
-                shapes,
-                fields,
-                param_roots,
-                has_result,
-                result_root,
-                @mutable ws.colors[..],
-                @mutable ws.occupied[..],
-                @mutable ws.stack_node[..],
-                @mutable ws.stack_child[..]
-            )
-    }
-}
-
 // Mirrors opaque occurrence shape-path walk in `shapes.rs:179-199`.
 public machine verify_opaque_shape_path(
     shapes: @[BoundaryShape],
@@ -930,36 +893,6 @@ public machine validate_calling_native_formal_correspondence_into(
                     false -> check_counts(n, has_dispatch_only, dispatch_only_formal, counts, idx + 1u64)
                 }
             }
-        }
-    }
-}
-
-// Mirrors `calling/application/validation.rs:174-245` using a single-pass stack
-// `[u16; 256]` formal count table (`O(S + N)` instead of `O(S * N)`).
-public machine validate_calling_native_formal_correspondence(
-    target: RepresentationTarget,
-    shapes: @[BoundaryShape],
-    semantic_formals: @[SemanticFormalSummary],
-    native_params: @[NativeParamSummary],
-    callback_binder_count: u64,
-    has_dispatch_only: bool8,
-    dispatch_only_formal: u32
-) -> u8
-    reaches none {
-    match semantic_formals.length > MAX_BOUNDARY_SHAPES || native_params.length > MAX_BOUNDARY_SHAPES {
-        true -> CALL_ERR_SHAPE_CAPACITY,
-        false -> {
-            mutable counts: [u16; 256];
-            validate_calling_native_formal_correspondence_into(
-                target,
-                shapes,
-                semantic_formals,
-                native_params,
-                callback_binder_count,
-                has_dispatch_only,
-                dispatch_only_formal,
-                @mutable counts[..]
-            )
         }
     }
 }
