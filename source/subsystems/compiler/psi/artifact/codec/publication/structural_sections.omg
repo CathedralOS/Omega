@@ -431,27 +431,27 @@ machine write_native_layouts(
         }
     }
 
+    // Every declared field has a layout identity, including erased
+    // fields. The layout encoder decides which fields need storage.
     machine collect_record_fields(
         input: @|canon|::CanonicalPublishInput,
         scratch: @|canon|::CanonicalPublishScratch,
         first: u64,
         count: u64,
         offset: u64,
-        written: u64,
         out: @mutable [|layout|::NativeNominalField]
-    ) -> u64
-        requires offset <= count, written <= offset, count <= out.length, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
-        ensures result <= count
+    )
+        requires offset <= count, count <= out.length, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
         terminates by count - offset {
         transition offset == count {
-            true -> written,
+            true -> {},
             _ -> {
                 let idx: u64 = first + offset;
-                out[written] = |layout|::NativeNominalField {
+                out[offset] = |layout|::NativeNominalField {
                     field_id: input.structural_fields[idx].id,
                     declaration_identity: scratch.structural_field_id_idx[idx]
                 };
-                collect_record_fields(input, scratch, first, count, offset + 1u64, written + 1u64, out)
+                collect_record_fields(input, scratch, first, count, offset + 1u64, out)
             }
         }
     }
@@ -477,21 +477,13 @@ machine write_native_layouts(
                             false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             _ -> {
                                 mutable nominal_fields: [|layout|::NativeNominalField; |canon|::CANONICAL_MAX_RECORD_FIELDS];
-                                let relevant_count: u64 = collect_record_fields(
-                                    input,
-                                    scratch,
-                                    spec.first_field,
-                                    spec.field_count,
-                                    0u64,
-                                    0u64,
-                                    @mutable nominal_fields[..]
-                                );
+                                collect_record_fields(input, scratch, spec.first_field, spec.field_count, 0u64, @mutable nominal_fields[..]);
                                 let st: u8 = |layout|::encode_natural_native_layout_record(
                                     writer,
                                     semantic_out,
                                     spec.id,
                                     scratch.structural_type_id_idx[type_index],
-                                    @nominal_fields[0u64..relevant_count]
+                                    @nominal_fields[0u64..spec.field_count]
                                 );
                                 match st == |decl_err|::CODEC_OK {
                                     true -> walk_records(input, scratch, semantic_out, writer, type_index + 1u64),
