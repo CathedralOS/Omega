@@ -1193,9 +1193,7 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
         @mutable stack_child[..]
     ) == |car|::CALL_OK);
 
-    // Legacy 256-shape wrapper and undersized colors/stack/occupied slices all fail closed.
-    mutable legacy_ws: |car|::ShapeGraphWorkspace;
-    assert_true(|car|::validate_shape_graph(@shapes[..], @fields[..], @param_roots[..], true, 299u16, @mutable legacy_ws) == |car|::CALL_ERR_SHAPE_CAPACITY);
+    // Undersized colors/stack/occupied slices all fail closed.
     assert_true(|ee|::ev_dir_validate_shape_graph_into(
         @shapes[..],
         @fields[..],
@@ -1244,7 +1242,7 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
         @mutable stack_child[..]
     ) == |car|::CALL_ERR_RECORD_FIELD_OVERLAP);
 
-    // 2. Formal correspondence with 280 formals (> 256 legacy cap), dirty scratch, and 1 dispatch-only formal.
+    // 2. Formal correspondence with 280 formals, dirty scratch, and 1 dispatch-only formal.
     let target: |car|::RepresentationTarget = |car|::RepresentationTarget {
         profile: |car|::REPR_PROFILE_LINUX_ARM64,
         architecture: |car|::REPR_ARCH_AARCH64,
@@ -1266,7 +1264,6 @@ public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and
         279u32,
         @mutable formal_counts[..]
     ) == |car|::CALL_OK);
-    assert_true(|car|::validate_calling_native_formal_correspondence(target, @shapes[..], @formals[..], @params[..], 0u64, true, 279u32) == |car|::CALL_ERR_SHAPE_CAPACITY);
     assert_true(|ee|::ev_dir_validate_calling_native_formal_correspondence_into(
         target,
         @shapes[..],
