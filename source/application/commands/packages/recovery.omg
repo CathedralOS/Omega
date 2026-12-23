@@ -1127,13 +1127,17 @@ machine execute_fresh_transaction(
                     let req_count: u64 = map_requested_profiles_loop(requested_profiles, 0u64, @mutable req_ids[..]);
                     let host_profile: u8 = |hosted|::HostTarget::profile();
                     let host_target_id: u64 = |pm_driver|::parse_target_profile_id(|profile|::profile_identity(host_profile));
+                    mutable accepted_ids: [u64; 32];
+                    mutable sorted_req: [u64; 32];
                     mutable target_ids: [u64; 32];
-                    let targets_out: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets(
+                    let targets_out: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets_with_scratch(
                         @req_ids[0u64..req_count],
                         has_lock,
                         @work.lock[0u64..lock_len],
                         host_target_id > 0u64,
                         host_target_id,
+                        @mutable accepted_ids[..],
+                        @mutable sorted_req[..],
                         @mutable target_ids[..]
                     );
                     transition !targets_out.ok || targets_out.count == 0u64 || targets_out.count > 8u64 {
