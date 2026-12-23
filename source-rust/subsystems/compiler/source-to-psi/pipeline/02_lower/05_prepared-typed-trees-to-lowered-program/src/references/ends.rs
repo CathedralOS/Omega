@@ -93,6 +93,8 @@ fn plan_machine_reference_ends(
 pub(crate) enum ReferenceEndScope<'a> {
     /// Scan every machine in the module (used on the initial pass).
     All,
+    /// Scan only the listed machines (used when closed prelude machines are already finished).
+    Only(&'a [MachineId]),
     /// Re-scan only machines affected by local roster edits (`local_only`) or
     /// summary-affecting edits (`summary_changed`) and their transitive callers.
     Affected {
@@ -131,6 +133,7 @@ pub(crate) fn install(
         let walks = ModuleWalks::from_reusable(module, nominal_calls, carried, dirty);
         let only_machines = match scope {
             ReferenceEndScope::All => None,
+            ReferenceEndScope::Only(machines) => Some(machines.to_vec()),
             ReferenceEndScope::Affected {
                 local_only,
                 summary_changed,
@@ -144,6 +147,11 @@ pub(crate) fn install(
             .iter()
             .enumerate()
             .filter_map(|(index, machine)| {
+                if let Some(ref allowed) = only_machines
+                    && !allowed.contains(&machine.id)
+                {
+                    return None;
+                }
                 candidates
                     .get(machine.id)
                     .is_none_or(|c| !c.is_empty())

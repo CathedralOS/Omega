@@ -3,7 +3,7 @@ use super::*;
 use syntax_trees::item::{DataDefinition, DataMember};
 use typed_trees::side_table::TypeKind;
 
-pub(super) fn check(
+pub(in super::super) fn check(
     context: &SideTableContext<'_>,
     machine: MachineId,
     owner: u32,

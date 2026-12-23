@@ -25,6 +25,7 @@ use crate::{SourceOrigin, Unserved, refuse};
 /// contract and commit it into interface identity. The checker derives each
 /// call's writes from these frames and the call's own operands; it never reads
 /// lowering's write log.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn publish_write_frames(
     module: &mut terminal_psi::TerminalModule,
     tables: &terminal_check_tables::CheckTables,
@@ -32,6 +33,8 @@ pub(crate) fn publish_write_frames(
     generic_callable_declarations: &mut [terminal_check_tables::contracts::GenericCallableDeclaration],
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty: &[usize],
+    finished_slots: &[bool],
+    spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     use terminal_semantics::borrowed_storage::{
         DirectWriteFrameRequest, direct_write_frame_dependencies, inferred_published_write_frames,
@@ -109,7 +112,10 @@ pub(crate) fn publish_write_frames(
         }
     }
     // Frame inference verifies dense, unique machine slots before returning.
-    for machine in &mut module.machines {
+    for (slot, machine) in module.machines.iter_mut().enumerate() {
+        if finished_slots.get(slot).copied().unwrap_or(false) {
+            continue;
+        }
         machine.contract.published_writes = frames
             .get_mut(machine.id)
             .ok_or_else(|| Refusal {
@@ -124,35 +130,38 @@ pub(crate) fn publish_write_frames(
     // Commit each checked body's published write frame into its public contract
     // commitment so widening the write frame changes interface identity even
     // when the authored header is unchanged.
-    let commit = |machine: &terminal_psi::TerminalMachine| -> Checked<Option<[u8; 32]>> {
-        if machine.blocks.is_empty() {
-            return Ok(None);
-        }
-        let Some(declaration) = &machine.declaration else {
-            return Ok(None);
+    let commit =
+        |(slot, machine): (usize, &terminal_psi::TerminalMachine)| -> Checked<Option<[u8; 32]>> {
+            if finished_slots.get(slot).copied().unwrap_or(false) || machine.blocks.is_empty() {
+                return Ok(None);
+            }
+            let Some(declaration) = &machine.declaration else {
+                return Ok(None);
+            };
+            let portable = portable_write_frame(module, &machine.contract).map_err(|detail| {
+                Refusal::at(
+                    RefusalReason::ForeignIdentity,
+                    terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
+                    detail,
+                )
+            })?;
+            let committed = terminal_psi::commit_published_write_frame(
+                declaration.contract,
+                portable.as_deref(),
+            );
+            Ok(Some(committed))
         };
-        let portable = portable_write_frame(module, &machine.contract).map_err(|detail| {
-            Refusal::at(
-                RefusalReason::ForeignIdentity,
-                terminal_check_tables::RefusalSite::Machine(machine.id, Construct::Machine),
-                detail,
-            )
-        })?;
-        let committed =
-            terminal_psi::commit_published_write_frame(declaration.contract, portable.as_deref());
-        Ok(Some(committed))
-    };
     // Hash independent contracts in parallel, then report the first failure in
     // machine order before editing any declaration or closed call.
     let commitments: Vec<_> = if module.machines.len() >= 32 && worker_budget::current_workers() > 1
     {
         use worker_budget::prelude::*;
-        module.machines.par_iter().map(commit).collect()
+        module.machines.par_iter().enumerate().map(commit).collect()
     } else {
-        module.machines.iter().map(commit).collect()
+        module.machines.iter().enumerate().map(commit).collect()
     };
     let commitments = commitments.into_iter().collect::<Checked<Vec<_>>>()?;
-    let mut contract_updates = Vec::new();
+    let mut contract_updates = spliced_contract_updates.to_vec();
     for (machine, committed) in module.machines.iter_mut().zip(commitments) {
         if let (Some(declaration), Some(committed)) = (&mut machine.declaration, committed)
             && committed != declaration.contract

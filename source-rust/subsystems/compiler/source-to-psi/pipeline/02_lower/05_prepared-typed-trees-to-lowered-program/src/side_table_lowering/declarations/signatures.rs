@@ -1099,7 +1099,7 @@ pub(super) fn type_ref_mentions_self_data(
     }
 }
 
-pub(super) fn data_references_any_symbol(
+pub(in super::super) fn data_references_any_symbol(
     context: &SideTableContext<'_>,
     definition: &syntax_trees::item::DataDefinition,
     symbols: &[u32],

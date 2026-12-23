@@ -91,6 +91,7 @@ fn graph_unavailable(module: &TerminalModule, error: DescriptorGraphError) -> Re
 pub(crate) fn publish(
     elaboration: &mut crate::Elaboration,
     selections: &[crate::Selected],
+    finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let published = (|| {
@@ -101,6 +102,7 @@ pub(crate) fn publish(
             &elaboration.static_schemas,
             &elaboration.tables,
             &elaboration.sources,
+            finished_slots,
         )?;
         let module = &elaboration.module;
         // Result publication can change contracts. From here to storage planning only
@@ -117,12 +119,14 @@ pub(crate) fn publish(
             &analyses,
             &mut elaboration.tables,
             &mut elaboration.sources,
+            finished_slots,
             parallel,
         )?;
         let mut successor_loans = publish_successor_loans(
             module,
             &mut elaboration.tables,
             &mut elaboration.sources,
+            finished_slots,
             parallel,
         )?;
         // Some library callers supply sparse or reordered catalogs. Keep the
@@ -142,6 +146,7 @@ pub(crate) fn publish(
             &successor_loans,
             &upgraded_views,
             &elaboration.static_schemas,
+            finished_slots,
             parallel,
         )?;
         Ok(Some(analyses.into_reusable()))
@@ -236,6 +241,7 @@ fn publish_retained_call_loans(
     analyses: &ModuleAnalyses<'_>,
     tables: &mut terminal_check_tables::CheckTables,
     sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+    finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<Vec<UpgradedViewLoan>> {
     use terminal_check_tables::ProgramPoint;
@@ -308,7 +314,10 @@ fn publish_retained_call_loans(
         })
     };
     let mut callers = arena::IdSet::<MachineId>::default();
-    for machine in &module.machines {
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if finished_slots.get(slot).copied().unwrap_or(false) {
+            continue;
+        }
         if machine
             .blocks
             .iter()
@@ -595,6 +604,7 @@ fn publish_successor_loans(
     module: &TerminalModule,
     check_tables: &mut terminal_check_tables::CheckTables,
     all_sources: &mut arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
+    finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<Vec<SuccessorLoan>> {
     use terminal_check_tables::ProgramPoint;
@@ -614,7 +624,10 @@ fn publish_successor_loans(
     let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
         &module.types.structural_types,
     );
-    let scan_machine = |machine: &terminal_psi::TerminalMachine| -> Checked<(MachineId, Vec<PendingSuccessorLoan>)> {
+    let scan_machine = |(slot, machine): (usize, &terminal_psi::TerminalMachine)| -> Checked<(MachineId, Vec<PendingSuccessorLoan>)> {
+        if finished_slots.get(slot).copied().unwrap_or(false) {
+            return Ok((machine.id, Vec::new()));
+        }
         if tables_ref.get(machine.id).is_none() {
             return Err(identity(
                 machine.id,
@@ -704,9 +717,19 @@ fn publish_successor_loans(
     let scanned: Vec<Checked<(MachineId, Vec<PendingSuccessorLoan>)>> =
         if parallel && module.machines.len() >= 32 {
             use worker_budget::prelude::*;
-            module.machines.par_iter().map(scan_machine).collect()
+            module
+                .machines
+                .par_iter()
+                .enumerate()
+                .map(scan_machine)
+                .collect()
         } else {
-            module.machines.iter().map(scan_machine).collect()
+            module
+                .machines
+                .iter()
+                .enumerate()
+                .map(scan_machine)
+                .collect()
         };
     let mut published = Vec::new();
     for item in scanned {
@@ -818,14 +841,16 @@ fn publish_results(
     schemas: &[terminal_check_tables::contracts::StaticSchemaQuestion],
     tables: &terminal_check_tables::CheckTables,
     sources: &arena::IdTable<MachineId, crate::MachineSources>,
+    finished_slots: &[bool],
 ) -> Checked<Option<(terminal_semantics::ReusableModuleAnalyses, Vec<usize>)>> {
     let selected: Vec<_> = module
         .machines
         .iter()
-        .filter_map(|machine| {
+        .enumerate()
+        .filter_map(|(slot, machine)| {
             // A bodiless requirement's header is its declared relation
             // (`publish_requirements`); there are no returns to reconstruct.
-            if machine.blocks.is_empty() {
+            if machine.blocks.is_empty() || finished_slots.get(slot).copied().unwrap_or(false) {
                 return None;
             }
             machine
@@ -1155,6 +1180,7 @@ fn publish_parents(
     successor_loans: &[SuccessorLoan],
     upgraded_views: &[UpgradedViewLoan],
     schemas: &[terminal_check_tables::contracts::StaticSchemaQuestion],
+    finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<()> {
     use terminal_check_tables::ProgramPoint;
@@ -1166,6 +1192,9 @@ fn publish_parents(
     let module = analyses.module();
     let types = analyses.type_index();
     let prepare = |slot: usize| -> Checked<Option<_>> {
+        if finished_slots.get(slot).copied().unwrap_or(false) {
+            return Ok(None);
+        }
         let machine = &module.machines[slot];
         let tables = check_tables.machines.get(machine.id).ok_or_else(|| {
             identity(
@@ -2144,7 +2173,7 @@ mod tests {
             .push(super::super::empty_machine(machine_id));
         let mut tables = terminal_check_tables::CheckTables::default();
         let mut sources = arena::IdTable::default();
-        let err = match publish_successor_loans(&module, &mut tables, &mut sources, false) {
+        let err = match publish_successor_loans(&module, &mut tables, &mut sources, &[], false) {
             Ok(_) => panic!("missing machine tables must be refused"),
             Err(err) => err,
         };

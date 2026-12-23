@@ -18,9 +18,11 @@
 // already been read from side tables, and stops once the unsealed `Elaboration`
 // has complete storage plans and obligations. It never runs Stage 06 verification.
 
+pub(crate) mod prelude_storage;
 mod program;
 pub(crate) mod storage;
 
 pub(crate) use program::{
-    finish_side_table_storage, lower_side_table_program, lower_side_table_program_with_options,
+    finish_side_table_storage, finish_side_table_storage_with_prelude, lower_side_table_program,
+    lower_side_table_program_with_options,
 };

@@ -1119,13 +1119,50 @@ pub(crate) fn finish_side_table_storage(
     diagnostic: MachineId,
     program: &mut Elaboration,
 ) -> Checked<()> {
+    finish_side_table_storage_with_prelude(diagnostic, program, None, None)
+}
+
+pub(crate) fn finish_side_table_storage_with_prelude(
+    diagnostic: MachineId,
+    program: &mut Elaboration,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
+) -> Checked<()> {
+    let prelude_session = prelude_ledger.and_then(|ledger| {
+        super::prelude_storage::FinishedPreludeSession::prepare(program, sources, ledger)
+    });
+    let empty_finished: &[bool] = &[];
+    let empty_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)] = &[];
+    let empty_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])] = &[];
+    let (finished_slots, spliced_origins, spliced_updates) = match prelude_session.as_ref() {
+        Some(session) => (
+            session.finished_slots.as_slice(),
+            session.spliced_data_requires_origins.as_slice(),
+            session.spliced_contract_updates.as_slice(),
+        ),
+        None => (empty_finished, empty_origins, empty_updates),
+    };
     let parallel = worker_budget::current_workers() > 1 && program.module.machines.len() >= 32;
-    let carried = references::results::publish(program, &[], parallel)?;
-    finish_storage(diagnostic, program, &mut Vec::new(), carried, parallel)?;
+    let carried = references::results::publish(program, &[], finished_slots, parallel)?;
+    finish_storage(
+        diagnostic,
+        program,
+        &mut Vec::new(),
+        carried,
+        finished_slots,
+        spliced_origins,
+        spliced_updates,
+        parallel,
+    )?;
     // Use the same local alternatives as the checker. Receivers recompute
     // these demands against the final published provider candidates.
-    program
-        .with_provisional_provider_candidates(|program| publish_frame_demands(diagnostic, program))
+    program.with_provisional_provider_candidates(|program| {
+        publish_frame_demands(diagnostic, program)
+    })?;
+    if let (Some(session), Some(ledger)) = (prelude_session, prelude_ledger) {
+        session.finish_and_record(program, ledger);
+    }
+    Ok(())
 }
 
 fn publish_frame_demands(diagnostic: MachineId, program: &mut Elaboration) -> Checked<()> {

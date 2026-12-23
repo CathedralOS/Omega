@@ -186,7 +186,14 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
             carried = next_carried;
             (advance, &[])
         } else {
-            ((0..count).map(|_| None).collect(), dirty)
+            (
+                module
+                    .machines
+                    .iter()
+                    .map(|machine| settled(machine.id))
+                    .collect(),
+                dirty,
+            )
         };
     plan_then_apply_from_advance_outcomes(
         MachineOrderPass {
@@ -397,17 +404,18 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
                 // A plan finds its own machine by identity too, so that
                 // identity counts among what it read.
                 let unchanged = |id: &MachineId| !changed.contains(*id);
-                let next = match advance[ordinal].take() {
-                    Some(advance)
-                        if !any_changed
-                            || unchanged(&machine.id)
-                                && reads(&advance)
-                                    .is_some_and(|read| read.iter().all(unchanged)) =>
-                    {
-                        advance
-                    }
-                    _ => plan(&walks, machine),
-                };
+                let advance_usable = advance[ordinal].as_ref().is_some_and(|item| {
+                    !any_changed
+                        || unchanged(&machine.id)
+                            && reads(item).is_some_and(|read| read.iter().all(unchanged))
+                });
+                if advance_usable {
+                    // Yield back to the outer loop so already-settled advance
+                    // entries apply in place without cloning `TerminalMachine`.
+                    break None;
+                }
+                let _ = advance[ordinal].take();
+                let next = plan(&walks, machine);
                 let mut applied = machine.clone();
                 let outcome = apply(&mut applied, &module.types.structural_types, next)?;
                 let slot = ordinal;

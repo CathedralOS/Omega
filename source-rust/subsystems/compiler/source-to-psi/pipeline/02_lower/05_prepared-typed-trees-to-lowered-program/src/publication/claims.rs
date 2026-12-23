@@ -336,6 +336,7 @@ fn machine_needs_claim_walk(
     false
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn publish(
     diagnostic: MachineId,
     origins: ClaimOrigins<'_>,
@@ -343,6 +344,7 @@ pub(crate) fn publish(
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
     dirty: &[usize],
+    finished_slots: &[bool],
     parallel: bool,
 ) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let type_flags = type_needs_claims(&module.types.structural_types);
@@ -359,7 +361,9 @@ pub(crate) fn publish(
             module
                 .machines
                 .iter_mut()
-                .map(|machine| (machine.id, &mut machine.contract)),
+                .enumerate()
+                .filter(|(slot, _)| !finished_slots.get(*slot).copied().unwrap_or(false))
+                .map(|(_, machine)| (machine.id, &mut machine.contract)),
         )
         .enumerate();
     let publish_header = |(slot, (machine, contract)): (
@@ -458,7 +462,9 @@ pub(crate) fn publish(
     let active: Vec<_> = needs_walk
         .iter()
         .enumerate()
-        .filter_map(|(slot, &needed)| needed.then_some(slot))
+        .filter_map(|(slot, &needed)| {
+            (needed && !finished_slots.get(slot).copied().unwrap_or(false)).then_some(slot)
+        })
         .collect();
     let mut carried_out = carried;
     if !active.is_empty() {
@@ -700,6 +706,7 @@ mod tests {
                 module,
                 &[],
                 None,
+                &[],
                 &[],
                 parallel,
             )
