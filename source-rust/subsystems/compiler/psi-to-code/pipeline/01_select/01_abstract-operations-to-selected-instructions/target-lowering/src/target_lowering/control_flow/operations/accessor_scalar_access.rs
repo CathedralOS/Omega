@@ -15,9 +15,9 @@ use target_operations::{
 };
 use terminal_psi::{AccessorValue, StructuralAccess, TerminalAccessorKind};
 
-pub(crate) fn lower(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
@@ -151,7 +151,7 @@ pub(crate) fn lower(
                     displaced.as_ref().map(|home| home.place()),
                 )?;
             }
-            let shape = super::aggregate_results::value_home_layout(ty, types)?.shape();
+            let shape = super::aggregate_results::lookup_home_layout(ty, types)?.shape();
             (
                 AccessorTransfer::Structural {
                     replacement,
@@ -179,7 +179,7 @@ pub(crate) fn lower(
 fn transfer_descriptor_origins(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
-    live: &mut super::LiveDefinitions,
+    live: &mut super::LiveDefinitions<'_>,
     backing: &target_operations::ReferenceRoot,
     demand: &terminal_psi::AccessorScalarBoundaryDemand,
     ty: semantic_vocabulary::StructuralTypeId,

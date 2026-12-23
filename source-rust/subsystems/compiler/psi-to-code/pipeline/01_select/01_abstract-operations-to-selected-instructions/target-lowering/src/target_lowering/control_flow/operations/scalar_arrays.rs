@@ -1,5 +1,5 @@
 // Lowers `EstablishScalarArray` after verifying that the declared storage
-// layout and every element's scalar type match `LiveDefinitions`.
+// layout and every element's scalar type match `LiveDefinitions<'_>`.
 
 use super::RowSite;
 use super::aggregate_results::established_home;
@@ -7,9 +7,9 @@ use crate::target_lowering::LoweringError;
 use abstract_operations::AbstractOperation;
 use target_operations::TargetUnitOperation;
 
-pub(crate) fn establish(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn establish<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::EstablishScalarArray {

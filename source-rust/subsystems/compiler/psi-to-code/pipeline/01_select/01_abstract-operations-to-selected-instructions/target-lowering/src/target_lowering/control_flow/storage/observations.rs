@@ -21,9 +21,9 @@ use target_operations::{
     TargetUnitOperation, TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
 };
 
-pub(crate) fn lower(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, structural_types, live, operations, provenance) = site.parts();
@@ -506,7 +506,7 @@ pub(crate) fn lower(
 /// On-demand view of live scalar definitions for one operation, avoiding
 /// cloning every live integer and boolean into a fresh dense map on each op.
 pub(crate) struct ScalarValues<'a> {
-    live: &'a LiveDefinitions,
+    live: &'a LiveDefinitions<'a>,
     parameters: &'a [ScalarAbiValue],
     types: &'a StructuralTypeLookup<'a>,
     inserted: Option<(ValueId, KnownScalar)>, // Fast single-entry slot for the common one-result-per-op case.
@@ -531,7 +531,7 @@ impl std::fmt::Debug for ScalarValues<'_> {
 
 impl<'a> ScalarValues<'a> {
     pub(crate) fn new(
-        live: &'a LiveDefinitions,
+        live: &'a LiveDefinitions<'a>,
         parameters: &'a [ScalarAbiValue],
         types: &'a StructuralTypeLookup<'a>,
     ) -> Self {
@@ -706,7 +706,7 @@ fn remove_sorted_overflow(
 }
 
 pub(crate) fn scalar_values<'a>(
-    live: &'a LiveDefinitions,
+    live: &'a LiveDefinitions<'a>,
     parameters: &'a [ScalarAbiValue],
     types: &'a StructuralTypeLookup<'a>,
 ) -> Result<ScalarValues<'a>, LoweringError> {
@@ -716,7 +716,7 @@ pub(crate) fn scalar_values<'a>(
 pub(crate) fn bounded_owner_storage(
     function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     source: PlaceId,
 ) -> bool {
     let bounded_owner = |structural_type| {
@@ -737,7 +737,7 @@ fn byte_sequence_operand_gate(
     function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     operand: &terminal_psi::control_flow::ByteSequenceOperand,
 ) -> Result<(), LoweringError> {
     match operand {
@@ -797,13 +797,13 @@ fn removed_scalar_expression(
         .into_expression(result_value)
 }
 
-fn record_view_result(
-    live: &mut LiveDefinitions,
+fn record_view_result<'a>(
+    live: &mut LiveDefinitions<'a>,
     machine: semantic_vocabulary::MachineId,
     structural_types: &StructuralTypeLookup<'_>,
     provenance: &mut TerminalPsiProvenance,
     psi_operation: semantic_vocabulary::OperationId,
-    result: &terminal_psi::StructuralOperationResult,
+    result: &'a terminal_psi::StructuralOperationResult,
 ) -> Result<(), LoweringError> {
     if live
         .views

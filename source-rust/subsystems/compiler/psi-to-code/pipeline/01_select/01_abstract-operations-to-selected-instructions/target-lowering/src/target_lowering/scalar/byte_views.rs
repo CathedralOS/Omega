@@ -714,7 +714,7 @@ fn completed_descriptor_operation<'function>(
     function: &'function optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, std::sync::Arc<target_operations::TargetStructuralHomeRequirement>>,
+    homes: &DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'_>>,
 ) -> Option<(
     &'function AbstractOperation,
     OperationId,
@@ -750,7 +750,7 @@ pub(crate) fn completed_descriptor<'function>(
     function: &'function optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, std::sync::Arc<target_operations::TargetStructuralHomeRequirement>>,
+    homes: &DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'_>>,
 ) -> Option<(
     OperationId,
     &'function terminal_psi::StructuralOperationResult,
@@ -763,7 +763,7 @@ pub(crate) fn descriptor_result<'function>(
     function: &'function optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, std::sync::Arc<target_operations::TargetStructuralHomeRequirement>>,
+    homes: &DenseIdMap<PlaceId, crate::target_lowering::control_flow::LiveStructuralHome<'_>>,
 ) -> Option<(
     OperationId,
     &'function terminal_psi::StructuralOperationResult,

@@ -43,7 +43,7 @@ pub(crate) fn borrowed_source_catalog(
 
 pub(crate) fn capture(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     bindings: &[abstract_operations::AbstractStructuralBinding],
     parameters: &[terminal_psi::StructuralParameterDeclaration],
@@ -172,7 +172,7 @@ pub(crate) fn merge(left: &mut BorrowedSources, right: &BorrowedSources) {
 
 pub(crate) fn storage_sources(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     source: &BorrowedSource,
 ) -> Result<Vec<StructuralArgument>, LoweringError> {

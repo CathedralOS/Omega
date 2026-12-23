@@ -225,8 +225,8 @@ impl Drop for CheckedProgram {
         let tables = std::mem::take(&mut self.elaboration.tables.machines).into_values();
         // Run the parallel drops sequentially to avoid nested rayon contention
         // and mimalloc cross-thread free thrashing.
-        machines.into_par_iter().for_each(drop);
-        tables.into_par_iter().for_each(drop);
+        machines.into_par_iter().with_max_len(16).for_each(drop);
+        tables.into_par_iter().with_max_len(16).for_each(drop);
     }
 }
 

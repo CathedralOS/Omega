@@ -25,7 +25,7 @@ pub(crate) fn lower_field_store(
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     structural_homes: &DenseIdMap<
         PlaceId,
-        std::sync::Arc<target_operations::TargetStructuralHomeRequirement>,
+        crate::target_lowering::control_flow::LiveStructuralHome<'_>,
     >,
     reference_destination: Option<
         crate::target_lowering::control_flow::references::ReferentProjection,

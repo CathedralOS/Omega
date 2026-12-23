@@ -22,9 +22,9 @@ use terminal_psi::{
     StructuralTypeShape,
 };
 
-pub(crate) fn lower(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     declaration: &BoundaryMachineDeclaration,
     settlement: &BoundarySettlementBinding,
     resident_op: CoreResidentOperation,
@@ -464,9 +464,9 @@ pub(crate) fn lower(
     }
 }
 
-pub(crate) fn lower_pinned_field_mut(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower_pinned_field_mut<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     settlement: &BoundarySettlementBinding,
     owner: StructuralTypeId,
     field: StructuralFieldId,
@@ -538,7 +538,7 @@ pub(crate) fn lower_pinned_field_mut(
 
 fn validate_address_operand(
     address_value: ValueId,
-    site: &RowSite<'_>,
+    site: &RowSite<'_, '_>,
     invalid: impl FnOnce(&'static str) -> LoweringError,
 ) -> Result<(), LoweringError> {
     let scalar =
@@ -553,7 +553,7 @@ fn validate_address_operand(
 
 fn validate_u64_operand(
     count_value: ValueId,
-    site: &RowSite<'_>,
+    site: &RowSite<'_, '_>,
     invalid: impl Fn(&'static str) -> LoweringError,
 ) -> Result<(), LoweringError> {
     let scalar =
@@ -570,7 +570,7 @@ fn validate_u64_operand(
 
 pub(super) fn resolve_argument_geometry(
     argument: &StructuralArgument,
-    site: &RowSite<'_>,
+    site: &RowSite<'_, '_>,
     invalid: impl Fn(&'static str) -> LoweringError,
 ) -> Result<(Vec<u32>, u32, u32), LoweringError> {
     let root_type = site
@@ -605,7 +605,7 @@ pub(super) fn resolve_argument_geometry(
 
 fn pinned_mut_addr_geometry(
     pinned_arg: &StructuralArgument,
-    site: &RowSite<'_>,
+    site: &RowSite<'_, '_>,
     invalid: impl Fn(&'static str) -> LoweringError,
 ) -> Result<(Vec<u32>, u32), LoweringError> {
     let root_type = site
@@ -647,7 +647,7 @@ fn pinned_mut_addr_geometry(
 
 fn first_runtime_field_geometry(
     record_type: StructuralTypeId,
-    site: &RowSite<'_>,
+    site: &RowSite<'_, '_>,
     invalid: impl Fn(&'static str) -> LoweringError,
 ) -> Result<(u32, u32), LoweringError> {
     let declaration = site
@@ -672,7 +672,7 @@ fn first_runtime_field_geometry(
 fn record_field_geometry(
     record_type: StructuralTypeId,
     field_id: StructuralFieldId,
-    site: &RowSite<'_>,
+    site: &RowSite<'_, '_>,
     invalid: impl Fn(&'static str) -> LoweringError,
 ) -> Result<(u32, u32), LoweringError> {
     let declaration = site
@@ -715,7 +715,7 @@ pub(super) fn register_native_reference_result(
     psi_operation: semantic_vocabulary::OperationId,
     result: &terminal_psi::StructuralOperationResult,
     expected_access: StructuralAccess,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
     invalid: impl FnOnce(&'static str) -> LoweringError,
 ) -> Result<Option<u64>, LoweringError> {
     let Some(StructuralTypeShape::Reference { access, referent }) = site

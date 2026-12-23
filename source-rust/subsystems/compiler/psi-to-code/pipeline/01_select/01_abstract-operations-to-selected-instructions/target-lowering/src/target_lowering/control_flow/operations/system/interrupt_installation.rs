@@ -15,7 +15,7 @@ use target_operations::{
 
 pub(crate) fn lower(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
     scope: &provider_admission::AdmittedInstalledInterruptScope,
     calls: [TargetInstallationCall; 2],
     declaration: &terminal_psi::BoundaryMachineDeclaration,

@@ -20,8 +20,8 @@ pub(crate) struct ScalarSources<'a> {
     pub scalar_block_parameters: &'a DenseIdMap<ValueId, target_operations::TargetScalarBlockValue>, // Dominating block params.
 }
 
-impl<'a> From<&'a LiveDefinitions> for ScalarSources<'a> {
-    fn from(live: &'a LiveDefinitions) -> Self {
+impl<'a> From<&'a LiveDefinitions<'_>> for ScalarSources<'a> {
+    fn from(live: &'a LiveDefinitions<'_>) -> Self {
         Self {
             integers: &live.integers,
             scalar_homes: &live.scalar_homes,
@@ -35,7 +35,7 @@ impl<'a> From<&'a LiveDefinitions> for ScalarSources<'a> {
 pub(crate) fn source(
     value: ValueId,
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
 ) -> Result<TargetUnitScalarArgumentSource, LoweringError> {
     resolved_source(value, function, &ScalarSources::from(live))
 }
@@ -115,7 +115,7 @@ pub(crate) fn runtime_indices(
 pub(crate) fn projection_indices(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     argument: &terminal_psi::StructuralArgument,
 ) -> Result<Vec<TargetStructuralRuntimeIndex>, LoweringError> {
     if !argument
@@ -168,7 +168,7 @@ pub(crate) fn projection_indices(
 pub(crate) fn argument_indices<const COUNT: usize>(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     arguments: [&terminal_psi::StructuralArgument; COUNT],
 ) -> Result<[Vec<TargetStructuralRuntimeIndex>; COUNT], LoweringError> {
     let mut indices = std::array::from_fn(|_| Vec::new());

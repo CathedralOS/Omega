@@ -13,9 +13,9 @@ use semantic_vocabulary::{
 use target_operations::TargetUnitOperation;
 use terminal_psi::{StructuralOperationResult, StructuralPathSegment, StructuralTypeShape};
 
-pub(crate) fn transport(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn transport<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types) = (site.function, site.types);
     let owned_path;
@@ -157,14 +157,14 @@ pub(crate) fn transport(
     Ok(())
 }
 
-pub(crate) fn copy_extent(
+pub(crate) fn copy_extent<'a>(
     psi_operation: OperationId,
-    result: &StructuralOperationResult,
+    result: &'a StructuralOperationResult,
     source: PlaceId,
     path: &abstract_operations::StructuralCopyPath,
     root_type: StructuralTypeId,
     package_storage_type: Option<StructuralTypeId>,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let (endpoint, shape, byte_offset, indices) = match path {
@@ -214,8 +214,8 @@ pub(crate) fn copy_extent(
                 function.operations().find_map(|operation| {
                     let declaration = operation.structural_storage()?;
                     (declaration.place == source).then(|| {
-                        terminal_semantics::descriptor_results::descriptor_value_access(
-                            types.catalog().iter(),
+                        terminal_semantics::descriptor_results::descriptor_value_access_in(
+                            types.declarations(),
                             declaration.structural_type,
                             declaration.multiplicity,
                         )
@@ -234,7 +234,7 @@ pub(crate) fn copy_extent(
         && !byte_carrier
         && !quotient
         && !terminal_semantics::shared_descriptor_copy_matches(
-            types.catalog().iter(),
+            types.declarations(),
             endpoint,
             occurrence_access,
             result.structural_type,

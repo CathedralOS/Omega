@@ -12,9 +12,9 @@ use target_operations::{
 };
 use terminal_psi::{StructuralAccess, StructuralTypeShape};
 
-pub(crate) fn lower(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
     settlement: &BoundarySettlementBinding,
 ) -> Result<(), LoweringError> {

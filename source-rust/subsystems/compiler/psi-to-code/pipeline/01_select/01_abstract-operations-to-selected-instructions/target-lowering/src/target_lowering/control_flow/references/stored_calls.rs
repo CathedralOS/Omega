@@ -16,7 +16,7 @@ pub(crate) fn stage(
     operation: semantic_vocabulary::OperationId,
     callee: Option<&AbstractFunction>,
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     arguments: &[StructuralArgument],
 ) -> Result<Staged, LoweringError> {
     let invalid = |reason| LoweringError::StoredReferenceCall {
@@ -257,7 +257,7 @@ pub(crate) fn stage(
     Ok(staged)
 }
 
-pub(crate) fn commit(live: &mut LiveDefinitions, staged: Staged) {
+pub(crate) fn commit(live: &mut LiveDefinitions<'_>, staged: Staged) {
     for (destination, replacement) in staged.replacements {
         if let Some(leaf) = replacement {
             live.references.insert(destination, leaf);

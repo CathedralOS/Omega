@@ -16,9 +16,9 @@ use target_operations::{
 };
 use terminal_psi::{StructuralAccess, TerminalAccessLifecycleExecution};
 
-pub(crate) fn lower(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     boundaries: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
 ) -> Result<(), LoweringError> {

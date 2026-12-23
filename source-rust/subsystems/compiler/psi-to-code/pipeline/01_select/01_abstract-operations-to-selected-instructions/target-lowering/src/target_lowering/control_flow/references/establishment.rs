@@ -1,13 +1,13 @@
 // Lowers trusted (`BorrowAt`, `UpgradeMutability`), ordinary
 // (`EstablishReference`), fixed-array-view (`ElementViewFixedArray`), and
 // access-view (`EstablishAccessReference`) descriptor establishment into
-// `LiveDefinitions` and `TargetUnitOperation`s.
+// `LiveDefinitions<'_>` and `TargetUnitOperation`s.
 
 use super::*;
 
 fn formation_indices(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
 ) -> Result<Vec<target_operations::TargetStructuralRuntimeIndex>, LoweringError> {
@@ -29,9 +29,9 @@ fn formation_indices(
 
 /// Create the descriptor in the same home used by checked RAM borrows. A raw
 /// address supplies an external origin. An upgrade inherits the source loan.
-pub(crate) fn establish_trusted(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn establish_trusted<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let invalid = || LoweringError::unsupported_control_flow(function.machine);
@@ -223,16 +223,22 @@ pub(crate) fn establish_trusted(
         }
         _ => return Err(invalid()),
     };
-    live.structural_homes
-        .insert(result.place, std::sync::Arc::new(result_home));
+    live.structural_homes.insert(
+        result.place,
+        super::super::LiveStructuralHome::operation(
+            psi_operation,
+            result,
+            result_home.layout.shape(),
+        ),
+    );
     operations.push(targeted);
     provenance.operations.push(psi_operation);
     Ok(())
 }
 
-pub(crate) fn establish(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn establish<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::EstablishReference {
@@ -319,8 +325,14 @@ pub(crate) fn establish(
         },
     );
     let result_home = super::super::aggregate_results::home(*psi_operation, result, types)?;
-    live.structural_homes
-        .insert(result.place, std::sync::Arc::new(result_home.clone()));
+    live.structural_homes.insert(
+        result.place,
+        super::super::LiveStructuralHome::operation(
+            *psi_operation,
+            result,
+            result_home.layout.shape(),
+        ),
+    );
     operations.push(TargetUnitOperation::EstablishReference {
         psi_operation: *psi_operation,
         result_home,
@@ -335,9 +347,9 @@ pub(crate) fn establish(
 /// `view as @[T; N]` forms a shared or mutable reference whose native value
 /// addresses the view's payload, so a write through it lands in that payload.
 /// The reference borrows the view, so the view stays the root of its custody.
-pub(crate) fn establish_fixed_array_view(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn establish_fixed_array_view<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let AbstractOperation::ElementViewFixedArray {
@@ -394,8 +406,14 @@ pub(crate) fn establish_fixed_array_view(
         },
     );
     let result_home = super::super::aggregate_results::home(*psi_operation, result, types)?;
-    live.structural_homes
-        .insert(result.place, std::sync::Arc::new(result_home.clone()));
+    live.structural_homes.insert(
+        result.place,
+        super::super::LiveStructuralHome::operation(
+            *psi_operation,
+            result,
+            result_home.layout.shape(),
+        ),
+    );
     operations.push(TargetUnitOperation::ElementViewFixedArray {
         psi_operation: *psi_operation,
         result_home,
@@ -409,9 +427,9 @@ pub(crate) fn establish_fixed_array_view(
     Ok(())
 }
 
-pub(crate) fn establish_access(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn establish_access<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     let invalid = || LoweringError::unsupported_control_flow(function.machine);
@@ -491,8 +509,14 @@ pub(crate) fn establish_access(
             placed: Some(TargetAccessInterpretation::Captured(correspondence.clone())),
         },
     );
-    live.structural_homes
-        .insert(result.place, std::sync::Arc::new(result_home.clone()));
+    live.structural_homes.insert(
+        result.place,
+        super::super::LiveStructuralHome::operation(
+            *psi_operation,
+            result,
+            result_home.layout.shape(),
+        ),
+    );
     operations.push(TargetUnitOperation::EstablishAccessReference {
         psi_operation: *psi_operation,
         result_home,
@@ -507,7 +531,7 @@ pub(crate) fn establish_access(
 pub(crate) fn retain_access_result(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
     result: &StructuralOperationResult,
     source: &StructuralArgument,
     path: Vec<StructuralPathSegment>,

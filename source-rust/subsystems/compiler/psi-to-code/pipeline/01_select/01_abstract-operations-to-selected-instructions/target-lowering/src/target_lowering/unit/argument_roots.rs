@@ -6,9 +6,7 @@ use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use calling_conventions::ValueShape;
 use semantic_vocabulary::PlaceId;
 use structural_storage_queries::address_joins::is_address_join;
-use target_operations::{
-    TargetStructuralArgumentSource, TargetStructuralHomeOrigin, TargetStructuralParameter,
-};
+use target_operations::{TargetStructuralArgumentSource, TargetStructuralParameter};
 use terminal_psi::StructuralParameterDeclaration;
 
 pub(crate) struct StructuralArgumentRoot {
@@ -46,23 +44,40 @@ pub(crate) fn resolve<'parameter>(
     }
     if let Some(home) = live.structural_homes.get(&place) {
         let declaration = match &home.origin {
-            TargetStructuralHomeOrigin::OperationResult { result, .. } => {
-                StructuralParameterDeclaration {
-                    place: result.place,
-                    position: 0,
-                    structural_type: result.structural_type,
-                    access: terminal_psi::StructuralAccess::Owned,
-                    multiplicity: result.multiplicity,
-                    qualifications: result.qualifications.clone(),
-                    projected_qualifications: result.projected_qualifications.clone(),
-                    additional_input_qualifications: result.additional_input_qualifications.clone(),
-                }
-            }
-            TargetStructuralHomeOrigin::BlockParameter { declaration, .. } => declaration.clone(),
+            crate::target_lowering::control_flow::LiveStructuralHomeOrigin::OperationResult {
+                result,
+                ..
+            } => StructuralParameterDeclaration {
+                place: result.place,
+                position: 0,
+                structural_type: result.structural_type,
+                access: terminal_psi::StructuralAccess::Owned,
+                multiplicity: result.multiplicity,
+                qualifications: result.qualifications.clone(),
+                projected_qualifications: result.projected_qualifications.clone(),
+                additional_input_qualifications: result.additional_input_qualifications.clone(),
+            },
+            crate::target_lowering::control_flow::LiveStructuralHomeOrigin::OwnedOperationResult {
+                result,
+                ..
+            } => StructuralParameterDeclaration {
+                place: result.place,
+                position: 0,
+                structural_type: result.structural_type,
+                access: terminal_psi::StructuralAccess::Owned,
+                multiplicity: result.multiplicity,
+                qualifications: result.qualifications.clone(),
+                projected_qualifications: result.projected_qualifications.clone(),
+                additional_input_qualifications: result.additional_input_qualifications.clone(),
+            },
+            crate::target_lowering::control_flow::LiveStructuralHomeOrigin::BlockParameter {
+                declaration,
+                ..
+            } => (*declaration).clone(),
         };
         return Ok(StructuralArgumentRoot {
             declaration,
-            backing_shape: home.layout.shape(),
+            backing_shape: home.shape,
             source: home.argument_source(),
         });
     }

@@ -45,7 +45,7 @@ pub(crate) fn lower_no_normal(
     types: &StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     operations: &[TargetUnitOperation],
     provenance: &mut target_operations::TerminalPsiProvenance,
 ) -> Result<target_operations::TargetControlTerminator, LoweringError> {
@@ -151,9 +151,65 @@ struct Invocation<'a> {
     result: &'a AbstractStructuralCallResult,
 }
 
-pub(crate) fn lower_call(
+pub(crate) fn lower_call<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
+    target: NativeTarget,
+    functions: &DenseIdMap<MachineId, &AbstractFunction>,
+    callables: &terminal_psi::TerminalCallableCatalog,
+    scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
+    prepared: &PreparedFunctionSignature,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
+) -> Result<(), LoweringError> {
+    let borrowed = if let AbstractOperation::CallStructural {
+        result: AbstractStructuralCallResult::Structural { result, .. },
+        ..
+    } = operation
+    {
+        Some(result)
+    } else {
+        None
+    };
+    lower_call_inner(
+        operation,
+        borrowed,
+        site,
+        target,
+        functions,
+        callables,
+        scalar_abis,
+        prepared,
+        parameters_by_place,
+    )
+}
+
+pub(crate) fn lower_call_owned<'a>(
     operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, 'a>,
+    target: NativeTarget,
+    functions: &DenseIdMap<MachineId, &AbstractFunction>,
+    callables: &terminal_psi::TerminalCallableCatalog,
+    scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
+    prepared: &PreparedFunctionSignature,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
+) -> Result<(), LoweringError> {
+    lower_call_inner(
+        operation,
+        None,
+        site,
+        target,
+        functions,
+        callables,
+        scalar_abis,
+        prepared,
+        parameters_by_place,
+    )
+}
+
+fn lower_call_inner<'a>(
+    operation: &AbstractOperation,
+    borrowed_result: Option<&'a terminal_psi::StructuralOperationResult>,
+    site: &mut RowSite<'_, 'a>,
     target: NativeTarget,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
     callables: &terminal_psi::TerminalCallableCatalog,
@@ -281,14 +337,17 @@ pub(crate) fn lower_call(
     };
     let (signature, structural_home) = match contract {
         CallContract::PublishedScalar => (
-            published_scalar_contract(
-                &call,
-                callee_function.ok_or(LoweringError::unsupported_control_flow(function.machine))?,
-                target,
-                types,
-                scalar_abis,
-            )?
-            .into(),
+            std::rc::Rc::new(
+                published_scalar_contract(
+                    &call,
+                    callee_function
+                        .ok_or(LoweringError::unsupported_control_flow(function.machine))?,
+                    target,
+                    types,
+                    scalar_abis,
+                )?
+                .into(),
+            ),
             None,
         ),
         CallContract::Ordinary => ordinary_contract(
@@ -390,6 +449,7 @@ pub(crate) fn lower_call(
     let result = land_result(
         contract,
         &call,
+        borrowed_result,
         declaration,
         structural_home,
         &moved,
@@ -414,7 +474,7 @@ pub(crate) fn lower_call(
                 target_operations::NativeCallTarget::Callable { callee, contract }
             }
         },
-        call_plan: signature.call_plan.into_call_plan(),
+        call_plan: signature.call_plan.clone().into_call_plan(),
         result,
         scalar_arguments,
         arguments,
@@ -427,16 +487,17 @@ pub(crate) fn lower_call(
     Ok(())
 }
 
-fn land_result(
+fn land_result<'a>(
     contract: CallContract,
     call: &Invocation<'_>,
+    borrowed_result: Option<&'a terminal_psi::StructuralOperationResult>,
     declaration: AbstractCallSignature<'_>,
     structural_home: Option<TargetStructuralHomeRequirement>,
     moved: &super::references::ReferenceStorageMap,
     function: &optimization_unit::PsiOptimizationFunction,
     inlined_origins: &abstract_operations::InlinedProvenanceOrigins,
     types: &StructuralTypeLookup<'_>,
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'a>,
 ) -> Result<TargetCallResult, LoweringError> {
     Ok(match call.result {
         AbstractStructuralCallResult::Unit => TargetCallResult::Unit,
@@ -479,7 +540,21 @@ fn land_result(
             };
             if live
                 .structural_homes
-                .insert(result.place, std::sync::Arc::new(result_home.clone()))
+                .insert(
+                    result.place,
+                    match borrowed_result {
+                        Some(borrowed) => super::LiveStructuralHome::operation(
+                            call.psi_operation,
+                            borrowed,
+                            result_home.layout.shape(),
+                        ),
+                        None => super::LiveStructuralHome::operation_owned(
+                            call.psi_operation,
+                            std::sync::Arc::new(result.clone()),
+                            result_home.layout.shape(),
+                        ),
+                    },
+                )
                 .is_some()
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
@@ -639,7 +714,7 @@ fn ordinary_contract(
     types: &StructuralTypeLookup<'_>,
 ) -> Result<
     (
-        super::call_signature::PreparedCallSignature,
+        std::rc::Rc<super::call_signature::PreparedCallSignature>,
         Option<TargetStructuralHomeRequirement>,
     ),
     LoweringError,
@@ -680,8 +755,30 @@ fn ordinary_contract(
             Some(structural_result_home(call, declaration, function, types)?)
         }
     };
-    let signature =
-        super::call_signature::prepare(function.machine, declaration, abi, target, types)?;
+    let signature = match declaration {
+        AbstractCallSignature::Machine(callee) => {
+            if let Some(prepared) = types.machine_signature(callee.machine) {
+                prepared
+            } else {
+                let prepared = std::rc::Rc::new(super::call_signature::prepare(
+                    function.machine,
+                    declaration,
+                    abi,
+                    target,
+                    types,
+                )?);
+                types.record_machine_signature(callee.machine, std::rc::Rc::clone(&prepared));
+                prepared
+            }
+        }
+        AbstractCallSignature::Callable(_) => std::rc::Rc::new(super::call_signature::prepare(
+            function.machine,
+            declaration,
+            abi,
+            target,
+            types,
+        )?),
+    };
     Ok((signature, home))
 }
 
@@ -782,7 +879,7 @@ fn scalar_argument(
     value: ValueId,
     parameter: &super::call_signature::PreparedScalarCallFormal,
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
 ) -> Result<TargetUnitScalarCallArgument, LoweringError> {
     let source = super::scalar_sources::source(value, function, live)?;
     if source.scalar_type() != parameter.scalar_type {
@@ -808,7 +905,7 @@ pub(crate) fn structural_argument(
     types: &StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     operations: &[TargetUnitOperation],
 ) -> Result<TargetStructuralArgument, LoweringError> {
     let declaration = &StructuralParameterDeclaration {
@@ -1022,7 +1119,7 @@ pub(crate) fn lower_cleanup_calls(
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
     types: &StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     operations: &mut Vec<TargetUnitOperation>,
 ) -> Result<(), LoweringError> {
     for (edge, actions) in terminator.cleanup_rosters() {

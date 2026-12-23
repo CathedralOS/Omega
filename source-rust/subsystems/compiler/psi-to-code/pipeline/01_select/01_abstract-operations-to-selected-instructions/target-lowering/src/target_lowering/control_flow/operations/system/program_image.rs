@@ -18,7 +18,7 @@ pub(crate) fn lower(
     profile: Option<target::TargetProfile>,
     declarations: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
-    site: &mut RowSite<'_>,
+    site: &mut RowSite<'_, '_>,
 ) -> Result<(), LoweringError> {
     let (_, _, live, operations, provenance) = site.parts();
     let AbstractOperation::BoundaryCall {

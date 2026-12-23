@@ -10,10 +10,10 @@ use semantic_vocabulary::OperationId;
 use target_operations::TargetUnitOperation;
 use terminal_psi::{AtomicAccessEvent, StructuralAccess};
 
-pub(crate) fn lower(
+pub(crate) fn lower<'a>(
     operation: OperationId,
-    event: &AbstractAtomicEvent,
-    site: &mut RowSite<'_>,
+    event: &'a AbstractAtomicEvent,
+    site: &mut RowSite<'_, 'a>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
@@ -195,7 +195,15 @@ pub(crate) fn lower(
         };
         if live
             .structural_homes
-            .insert(outcome.place, std::sync::Arc::new(home.clone()))
+            .insert(
+                outcome.place,
+                super::LiveStructuralHome::operation_custom(
+                    operation,
+                    outcome,
+                    std::sync::Arc::new(home.layout.clone()),
+                    home.layout.shape(),
+                ),
+            )
             .is_some()
         {
             return Err(LoweringError::unsupported_control_flow(function.machine));

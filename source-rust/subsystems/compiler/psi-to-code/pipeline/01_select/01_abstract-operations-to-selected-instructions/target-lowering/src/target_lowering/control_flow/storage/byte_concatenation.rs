@@ -13,9 +13,9 @@ use target_operations::TargetUnitOperation;
 use terminal_psi::control_flow::ByteSequenceOperand;
 use terminal_psi::{StructuralAccess, StructuralMultiplicity};
 
-pub(crate) fn lower(
-    operation: &AbstractOperation,
-    site: &mut RowSite<'_>,
+pub(crate) fn lower<'a>(
+    operation: &'a AbstractOperation,
+    site: &mut RowSite<'_, 'a>,
     prepared: &PreparedFunctionSignature,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();

@@ -5,7 +5,7 @@
 // `AbstractOperation` in a basic block: it first rewrites boundary calls that
 // have an installed provider selection into ordinary calls, then routes each
 // operation to its scalar, structural, call, reference, or builtin lowering
-// owner while updating block-local `LiveDefinitions` and recording Psi
+// owner while updating block-local `LiveDefinitions<'_>` and recording Psi
 // provenance. `scalar_sources` resolves live scalar operands and runtime
 // projection indices; `scalar_arrays`, `accessor_scalar_access`, and
 // `ieee_float_arithmetic` lower their respective array and builtin forms.

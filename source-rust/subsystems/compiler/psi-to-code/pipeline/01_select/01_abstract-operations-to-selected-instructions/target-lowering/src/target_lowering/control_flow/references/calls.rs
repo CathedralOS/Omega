@@ -10,10 +10,13 @@ pub(crate) fn access_call_custody(
     invocation: semantic_vocabulary::InvocationSite,
     arguments: &[StructuralArgument],
     types: &StructuralTypeLookup<'_>,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
 ) -> Result<Vec<target_operations::TargetAccessCallBinding>, LoweringError> {
     use crate::target_lowering::model::AccessCallCustodyError;
     let catalog = types.catalog();
+    if catalog.access_view_inputs().is_empty() {
+        return Ok(Vec::new());
+    }
     let mut bindings = Vec::new();
     for (runtime_position, parameter) in callee.structural_parameters.iter().enumerate() {
         if !catalog.access_view_inputs().iter().any(|input| {
@@ -102,7 +105,7 @@ pub(crate) fn access_call_custody(
 
 fn incoming_access_view_field(
     caller: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     argument: &StructuralArgument,
     parameter: &terminal_psi::StructuralParameterDeclaration,
@@ -143,7 +146,7 @@ fn incoming_access_view_field(
 
 pub(crate) fn normalized_source(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
 ) -> Result<ReferenceRoot, LoweringError> {
@@ -188,7 +191,7 @@ pub(crate) fn normalized_source(
 
 fn normalized_direct_source(
     function: &optimization_unit::PsiOptimizationFunction,
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
 ) -> Result<ReferenceRoot, LoweringError> {
@@ -255,7 +258,7 @@ fn normalized_direct_source(
 use terminal_psi::structural_access_covers as access_covers;
 
 pub(crate) fn moved_argument_leaves(
-    live: &LiveDefinitions,
+    live: &LiveDefinitions<'_>,
     arguments: &[StructuralArgument],
 ) -> ReferenceStorageMap {
     let mut moved = ReferenceStorageMap::new();
@@ -277,7 +280,7 @@ pub(crate) fn moved_argument_leaves(
     moved
 }
 
-pub(crate) fn commit_argument_moves(live: &mut LiveDefinitions, moved: &ReferenceStorageMap) {
+pub(crate) fn commit_argument_moves(live: &mut LiveDefinitions<'_>, moved: &ReferenceStorageMap) {
     for key in moved.keys() {
         live.references.remove(key);
     }
@@ -287,7 +290,7 @@ pub(crate) fn boundary_result_references(
     function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     result: &StructuralOperationResult,
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
 ) -> Result<(), LoweringError> {
     if !contains_reference(types, result.structural_type) {
         return Ok(());
@@ -329,7 +332,7 @@ pub(crate) fn call_results(
     types: &StructuralTypeLookup<'_>,
     result: &StructuralOperationResult,
     structural_arguments: &[StructuralArgument],
-    live: &mut LiveDefinitions,
+    live: &mut LiveDefinitions<'_>,
     moved: &ReferenceStorageMap,
 ) -> Result<Vec<target_operations::TargetReferenceResult>, LoweringError> {
     if !contains_reference(types, result.structural_type) {
@@ -372,10 +375,10 @@ pub(crate) fn call_results(
         machine: function.machine,
         reason,
     })?;
-    if live
+    if !live
         .references
-        .keys()
-        .any(|(carrier, _)| *carrier == result.place)
+        .entries_for_first_key(&result.place)
+        .is_empty()
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
