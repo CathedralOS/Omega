@@ -1,0 +1,447 @@
+// Local VECTOR256 rewrites. Only incoming parameters start ahead of
+// memory. Ordinary stores remain in the stream for dead-store elimination.
+use vectors/vec256-promotion/vec256_promotion.omg as vp;
+use vectors/vec256-promotion/liveness.omg as wide;
+use vectors/vec256-promotion/splat_and_block_params.omg as params;
+use chunk_liveness.omg as flow;
+
+public data ChunkState [copy] {
+    vector: u32;
+    pending: bool8;
+    lanes: [u32; 4];
+}
+
+public data Register [copy] {
+    defined: bool8;
+    multiple: bool8;
+    vector: u32;
+    offset: u32;
+    bytes: u32;
+}
+
+public data Flush [copy] {
+    before: u64;
+    chunk: u64;
+    vector: u32;
+}
+
+public data Outcome [copy] {
+    // NO_VREG keeps the original instruction. A forwarded load becomes
+    // a copy of this vector. Flushes are ordered by instruction then chunk.
+    copy_from: u32;
+}
+
+public data Summary [copy] {
+    valid: bool8;
+    forwarded: u64;
+    flushes: u64;
+}
+
+machine value(
+    vector: u32
+) -> ChunkState {
+    ChunkState {
+        vector: vector,
+        pending: false,
+        lanes: [vector, vector, vector, vector]
+    }
+}
+
+machine defines(
+    kind: u8
+) -> bool8 {
+    kind == |vp|::OP_LOCAL_ADDR || kind == |vp|::OP_COPY || kind == |vp|::OP_ADDR_OFFSET || kind == |vp|::OP_PACKED_COPY128 || |vp|::is_load(kind)
+}
+
+machine reset_registers(
+    registers: @mutable [Register],
+    fresh: bool8,
+    i: u64
+)
+    requires i <=
+    registers.length
+    terminates by
+    registers.length - i {
+    transition i < registers.length {
+        false -> {},
+        true -> {
+            registers[i] = Register {
+                defined: !fresh && registers[i].defined,
+                multiple: !fresh && registers[i].multiple,
+                vector: |vp|::NO_VREG,
+                ..
+            };
+            reset_registers(registers, fresh, i + 1)
+        }
+    }
+}
+
+machine identify(
+    instructions: @[|vp|::InstOp],
+    registers: @mutable [Register],
+    i: u64
+) -> bool8
+    requires i <= instructions.length
+    terminates by instructions.length - i {
+    transition i < instructions.length {
+        false -> true,
+        true -> {
+            let op: |vp|::InstOp = instructions[i];
+            let dst: u64 = op.dst as u64;
+            transition {
+                |vp|::is_store(op.kind) && ((op.src1 as u64) >= registers.length || op.src1 == |vp|::NO_VREG) -> false,
+                !|vp|::valid_width(op) -> false,
+                !defines(op.kind) -> identify(instructions, registers, i + 1),
+                dst >= registers.length || op.dst == |vp|::NO_VREG -> false,
+                _ -> {
+                    registers[dst].multiple = registers[dst].defined;
+                    registers[dst].defined = true;
+                    identify(instructions, registers, i + 1)
+                }
+            }
+        }
+    }
+}
+
+machine reset_chunks(
+    states: @mutable [ChunkState],
+    i: u64
+)
+    requires i <= states.length
+    terminates by states.length - i {
+    transition i < states.length {
+        false -> {},
+        true -> {
+            states[i] = value(|vp|::NO_VREG);
+            reset_chunks(states, i + 1)
+        }
+    }
+}
+
+// The plan names parameter positions. Resolve these through this block's
+// actual parameter registers before considering any memory access.
+machine seed(
+    block_id: u32,
+    plan: @[|params|::PlannedWideParameter],
+    arguments: @[u32],
+    states: @mutable [ChunkState],
+    registers: @mutable [Register],
+    i: u64
+) -> bool8
+    requires i <= plan.length
+    terminates by plan.length - i {
+    transition {
+        i == plan.length -> true,
+        plan[i].block_index != block_id -> seed(block_id, plan, arguments, states, registers, i + 1),
+        _ -> {
+            let c: u64 = plan[i].chunk_index as u64;
+            let p: u64 = plan[i].parameter_index as u64;
+            transition {
+                c >= states.length || p >= arguments.length || states[c].pending -> false,
+                _ -> {
+                    let v: u64 = arguments[p] as u64;
+                    transition {
+                        v >= registers.length || arguments[p] == |vp|::NO_VREG || registers[v].defined -> false,
+                        _ -> {
+                            registers[v].defined = true;
+                            states[c] = value(arguments[p]);
+                            states[c].pending = true;
+                            seed(block_id, plan, arguments, states, registers, i + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine flush(
+    summary: @mutable Summary,
+    flushes: @mutable [Flush],
+    states: @mutable [ChunkState],
+    index: u64,
+    before: u64
+) -> bool8 {
+    let n: u64 = summary.flushes;
+    transition {
+        index >= states.length -> false,
+        !states[index].pending -> true,
+        n >= flushes.length || states[index].vector == |vp|::NO_VREG -> false,
+        _ -> {
+            flushes[n] = Flush { before: before, chunk: index, vector: states[index].vector };
+            states[index].pending = false;
+            summary.flushes = n + 1;
+            true
+        }
+    }
+}
+
+machine part_write(
+    state: @mutable ChunkState,
+    source: Register,
+    offset: u32,
+    size: u32
+) {
+    transition source.vector != |vp|::NO_VREG && source.offset == offset && source.bytes == size && (size == 8 || size == 16) && offset % 8 == 0
+            && offset <= 32 - size {
+        false -> {
+            $state = value(|vp|::NO_VREG);
+        },
+        true -> {
+            let v: u32 = source.vector;
+            let lane: u32 = offset / 8;
+            match lane < 4 {
+                true -> {
+                    state.lanes[lane] = v;
+                },
+                false -> {}
+            };
+            match size == 16 && lane < 3 {
+                true -> {
+                    state.lanes[lane + 1] = v;
+                },
+                false -> {}
+            };
+            state.vector = match
+            state.lanes[0] == v && state.lanes[1] == v && state.lanes[2] == v && state.lanes[3] == v {
+                true -> v, false -> |vp|::NO_VREG
+            }
+            ;
+        }
+    }
+}
+
+machine transfer(
+    op: |vp|::InstOp,
+    chunk: |vp|::ChunkDesc,
+    index: u64,
+    states: @mutable [ChunkState],
+    registers: @mutable [Register],
+    outcome: @mutable Outcome,
+    flushes: @mutable [Flush],
+    summary: @mutable Summary,
+    before: u64
+) -> bool8
+    requires index < states.length {
+    let vector: u32 = states[index].vector;
+    let src: u64 = op.src1 as u64;
+    let dst: u64 = op.dst as u64;
+    let whole: bool8 = op.offset == chunk.chunk_offset && op.access_bytes == 32;
+    transition {
+        op.kind == |vp|::OP_PACKED_STORE256 && whole && src < registers.length -> {
+            states[index] = value(
+                match registers[src].multiple {
+                    false -> op.src1,
+                    true -> |vp|::NO_VREG
+                }
+            );
+            true
+        },
+        op.kind == |vp|::OP_PACKED_LOAD256 && whole && dst < registers.length && !registers[dst].multiple -> {
+            match vector == |vp|::NO_VREG {
+                true -> {
+                    states[index] = value(op.dst);
+                },
+                false -> {
+                    outcome.copy_from = vector;
+                    summary.forwarded = summary.forwarded +% 1;
+                }
+            };
+            true
+        },
+        !flush(summary, flushes, states, index, before) -> false,
+        _ -> {
+            let offset: u32 = op.offset -% chunk.chunk_offset;
+            let part: bool8 = op.offset >= chunk.chunk_offset && op.access_bytes <= 32 && offset <= 32 -% op.access_bytes && offset % 8 == 0;
+            transition {
+                |vp|::is_store(op.kind) && part && src < registers.length && !registers[src].multiple -> {
+                    part_write(@mutable states[index], registers[src], offset, op.access_bytes);
+                    true
+                },
+                |vp|::is_store(op.kind) || op.kind == |vp|::OP_SCALAR_CLOBBER -> {
+                    states[index] = value(|vp|::NO_VREG);
+                    true
+                },
+                part && dst < registers.length && !registers[dst].multiple && vector != |vp|::NO_VREG -> {
+                    registers[dst].vector = vector;
+                    registers[dst].offset = offset;
+                    registers[dst].bytes = op.access_bytes;
+                    true
+                },
+                _ -> |vp|::is_load(op.kind)
+            }
+        }
+    }
+}
+
+machine access_chunks(
+    op: |vp|::InstOp,
+    chunks: @[|vp|::ChunkDesc],
+    states: @mutable [ChunkState],
+    registers: @mutable [Register],
+    outcome: @mutable Outcome,
+    flushes: @mutable [Flush],
+    summary: @mutable Summary,
+    before: u64,
+    i: u64
+) -> bool8
+    requires i <= chunks.length && states.length == chunks.length
+    terminates by chunks.length - i {
+    transition {
+        i == chunks.length || chunks[i].slot_id != op.slot_id -> true,
+        (chunks[i].chunk_offset as u64) >= (op.offset as u64) + (op.access_bytes as u64) -> true,
+        _ -> {
+            let overlap: u32 = |vp|::overlap_mask_32(chunks[i].chunk_offset, op.offset, op.access_bytes);
+            match overlap != 0 && !transfer(op, chunks[i], i, states, registers, outcome, flushes, summary, before) {
+                true -> false,
+                false -> access_chunks(op, chunks, states, registers, outcome, flushes, summary, before, i + 1)
+            }
+        }
+    }
+}
+
+machine barrier(
+    states: @mutable [ChunkState],
+    flushes: @mutable [Flush],
+    summary: @mutable Summary,
+    before: u64,
+    i: u64
+) -> bool8
+    requires i <= states.length
+    terminates by states.length - i {
+    transition {
+        i == states.length -> true,
+        !flush(summary, flushes, states, i, before) -> false,
+        _ -> {
+            states[i] = value(|vp|::NO_VREG);
+            barrier(states, flushes, summary, before, i + 1)
+        }
+    }
+}
+
+machine apply_op(
+    op: |vp|::InstOp,
+    chunks: @[|vp|::ChunkDesc],
+    states: @mutable [ChunkState],
+    registers: @mutable [Register],
+    outcomes: @mutable [Outcome],
+    flushes: @mutable [Flush],
+    summary: @mutable Summary,
+    i: u64
+) -> bool8
+    requires i <
+    outcomes.length && states.length == chunks.length {
+    let src: u64 = op.src0 as u64;
+    let dst: u64 = op.dst as u64;
+    outcomes[i] = Outcome { copy_from: |vp|::NO_VREG };
+    transition {
+        |vp|::is_load(op.kind) || |vp|::is_store(op.kind) || op.kind == |vp|::OP_SCALAR_CLOBBER -> {
+            let first: u64 = |wide|::lower_bound(chunks, op.slot_id, 0, chunks.length);
+            access_chunks(op, chunks, states, registers, @mutable outcomes[i], flushes, summary, i, first)
+        },
+        op.kind == |vp|::OP_COPY || op.kind == |vp|::OP_PACKED_COPY128 -> {
+            let size: u32 = match op.kind == |vp|::OP_COPY {
+                true -> 8,
+                false -> 16
+            };
+            transition {
+                src >= registers.length || dst >= registers.length -> false,
+                registers[src].multiple || registers[dst].multiple || registers[src].bytes != size -> true,
+                _ -> {
+                    registers[dst] = registers[src];
+                    true
+                }
+            }
+        },
+        op.kind == |vp|::OP_LOCAL_ADDR || op.kind == |vp|::OP_ADDR_OFFSET -> true,
+        _ -> {
+            reset_registers(registers, false, 0);
+            barrier(states, flushes, summary, i, 0)
+        }
+    }
+}
+
+machine rewrite(
+    instructions: @[|vp|::InstOp],
+    chunks: @[|vp|::ChunkDesc],
+    states: @mutable [ChunkState],
+    registers: @mutable [Register],
+    outcomes: @mutable [Outcome],
+    flushes: @mutable [Flush],
+    summary: @mutable Summary,
+    i: u64
+) -> bool8
+    requires i <= instructions.length && instructions.length <=
+    outcomes.length && states.length == chunks.length
+    terminates by instructions.length - i {
+    transition i < instructions.length {
+        false -> true,
+        true -> {
+            let op: |vp|::InstOp = instructions[i];
+            let ok: bool8 = apply_op(op, chunks, states, registers, outcomes, flushes, summary, i);
+            match ok {
+                false -> false,
+                true -> rewrite(instructions, chunks, states, registers, outcomes, flushes, summary, i + 1)
+            }
+        }
+    }
+}
+
+machine finish(
+    block_id: u32,
+    chunks: @[|vp|::ChunkDesc],
+    plan: @[|params|::PlannedWideParameter],
+    successors: @[u32],
+    inherits: @[u32],
+    words: @[|flow|::ChunkWord],
+    states: @mutable [ChunkState],
+    flushes: @mutable [Flush],
+    summary: @mutable Summary,
+    before: u64,
+    i: u64
+) -> bool8
+    requires i <= chunks.length && states.length == chunks.length && chunks.length <= 4294967295
+    terminates by chunks.length - i {
+    transition {
+        i == chunks.length -> true,
+        states[i].pending && |params|::chunk_needs_exit_flush(i as u32, block_id, successors, inherits, chunks, words, plan) && !flush(summary, flushes, states, i, before) ->
+            false,
+        _ -> finish(block_id, chunks, plan, successors, inherits, words, states, flushes, summary, before, i + 1)
+    }
+}
+
+// Consume one solved block. The caller commits the outcomes and the ordered
+// flush stream only when valid, including when no loads were forwarded.
+public machine promote_block(
+    instructions: @[|vp|::InstOp],
+    chunks: @[|vp|::ChunkDesc],
+    block_id: u32,
+    plan: @[|params|::PlannedWideParameter],
+    arguments: @[u32],
+    successors: @[u32],
+    inherits: @[u32],
+    words: @[|flow|::ChunkWord],
+    states: @mutable [ChunkState],
+    registers: @mutable [Register],
+    outcomes: @mutable [Outcome],
+    flushes: @mutable [Flush]
+) -> Summary {
+    let invalid: Summary = Summary { valid: false, .. };
+    transition {
+        states.length != chunks.length || chunks.length > 4294967295 || outcomes.length < instructions.length -> invalid,
+        (block_id as u64) >= inherits.length || !|wide|::ordered(chunks, 0) -> invalid,
+        !|wide|::valid_shape(inherits.length, |wide|::word_stride(chunks.length), words.length) -> invalid,
+        _ -> {
+            reset_registers(registers, true, 0);
+            reset_chunks(states, 0);
+            mutable summary: Summary = Summary { valid: true, .. };
+            transition {
+                !identify(instructions, registers, 0) -> invalid,
+                !seed(block_id, plan, arguments, states, registers, 0) -> invalid,
+                !rewrite(instructions, chunks, states, registers, outcomes, flushes, @mutable summary, 0) -> invalid,
+                !finish(block_id, chunks, plan, successors, inherits, words, states, flushes, @mutable summary, instructions.length, 0) -> invalid,
+                _ -> summary
+            }
+        }
+    }
+}
