@@ -407,6 +407,8 @@ data Limit [copy] {
     upper: u32;
     length: bool8;
     offset: u32;
+    has_min_upper: bool8;
+    min_upper: i128;
 }
 
 machine inherited(
@@ -447,17 +449,29 @@ machine measured(
     high: u32
 ) -> bool8 {
     let row: |ir|::LoweredInst = instruction(program, high);
-    let length: |ir|::LoweredInst = match limit.offset == 0 {
-        true -> row,
-        false -> instruction(program, row.arg_a)
+    let len_id: u32 = match limit.offset == 0 {
+        true -> high,
+        false -> row.arg_a
     };
+    let length: |ir|::LoweredInst = instruction(program, len_id);
+    let len_slot: u64 = len_id as u64;
+    let same_len_local: bool8 = limit.upper != 0u32 && length.op == |ir|::OP_COLLECTION_LENGTH && length.type_id == |types|::TYPE_U64 && |bounds|::stable_local(
+        program,
+        length.arg_a
+    ) == limit.upper;
+    let bounded_by_min: bool8 = limit.has_min_upper && len_slot > 0u64 && len_slot <= verdict.ranges.length && verdict.ranges[len_slot - 1u64].known
+        && verdict.ranges[len_slot - 1u64].minimum >= 0i128 && verdict.ranges[len_slot - 1u64].maximum <= limit.min_upper;
     let id: u64 = high as u64;
     match limit.length {
-        false -> row.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, high) == limit.upper,
+        false -> limit.upper != 0u32 && row.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, high) == limit.upper,
         true ->
-            length.op == |ir|::OP_COLLECTION_LENGTH && length.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, length.arg_a) == limit.upper
-                && (limit.offset == 0 || (id > 0 && id <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1] && row.op == |ir|::OP_SUB
-                && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0 || row.imm_u64 == 3) && reads_field(program, row.arg_b, limit.record, limit.offset)))
+            (same_len_local || bounded_by_min) && (limit.offset == 0 || (id > 0 && id <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1]
+                && row.op == |ir|::OP_SUB && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0 || row.imm_u64 == 3) && reads_field(
+                program,
+                row.arg_b,
+                limit.record,
+                limit.offset
+            )))
     }
 }
 
@@ -476,7 +490,8 @@ public machine input_bound(
         value: field,
         upper: goal.value_param,
         length: goal.value_param_is_length,
-        offset: 0
+        offset: 0,
+        ..
     };
     goal.owner < program.machines.length && goal.owner < 4294967295u64 && u64_field(program, facts, record, field) && (inherited(
         program,
@@ -610,6 +625,7 @@ public machine proves(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    collection_lengths: @[|checks|::Interval],
     caller: u32,
     record_arg: u32,
     field: u32,
@@ -625,6 +641,12 @@ public machine proves(
         true -> |bounds|::stable_collection_local(program, facts, upper_arg),
         false -> |bounds|::stable_local(program, upper_arg)
     };
+    let upper_slot: u64 = upper_arg as u64;
+    let upper_len_iv: |checks|::Interval = match length && upper_slot > 0u64 && upper_slot <= collection_lengths.length {
+        true -> collection_lengths[upper_slot - 1u64],
+        false -> |checks|::Interval { .. }
+    };
+    let has_min_upper: bool8 = upper_len_iv.known && upper_len_iv.minimum >= 0i128 && upper_len_iv.maximum >= upper_len_iv.minimum;
     let ty: u32 = instruction(program, upper_arg).type_id;
     let access: u32 = |types|::type_data_b(@facts.pool, ty);
     let valid: bool8 = match length {
@@ -638,15 +660,57 @@ public machine proves(
         value: field,
         upper: upper,
         length: length,
-        offset: offset
+        offset: offset,
+        has_min_upper: has_min_upper,
+        min_upper: upper_len_iv.minimum
     };
     transition {
-        caller == 0 || caller > program.machine_count || upper == 0 || field == 0 || field == offset || !valid -> false,
-        owner == 0 -> offset == 0 && returned(program, facts, record_arg, limit),
+        caller == 0 || caller > program.machine_count || (upper == 0 && !has_min_upper) || field == 0 || field == offset || !valid -> false,
+        owner == 0 -> upper != 0 && offset == 0 && returned(program, facts, record_arg, limit),
         !u64_field(program, facts, owner, field) || (offset != 0 && !u64_field(program, facts, owner, offset)) -> false,
         _ ->
-            scan(program, verdict, limit, branches, positive, negative, 0) || inherited(program, caller, limit, program.guard_count) || (offset == 0
-                && returned(program, facts, record_arg, limit))
+            scan(program, verdict, limit, branches, positive, negative, 0) || (upper != 0 && inherited(program, caller, limit, program.guard_count))
+                || (upper != 0 && offset == 0 && returned(program, facts, record_arg, limit))
+    }
+
+    machine matches_atom(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        limit: Limit,
+        op: u8,
+        left_val: u32,
+        right_val: u32,
+        yes: bool8,
+        no: bool8
+    ) -> bool8 {
+        let edge: Comparison = comparison(|bounds|::Branch { op: op, left_value: left_val, right_value: right_val,.. }, yes, no);
+        reads_field(program, edge.low, limit.record, limit.value) && measured(program, verdict, limit, edge.high)
+    }
+
+    machine matches_conjunct(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        limit: Limit,
+        op: u8,
+        left_val: u32,
+        right_val: u32,
+        yes: bool8,
+        no: bool8,
+        depth: u64
+    ) -> bool8
+        terminates by depth {
+        transition {
+            matches_atom(program, verdict, limit, op, left_val, right_val, yes, no) -> true,
+            !yes || no || op != |ir|::OP_LOG_AND || depth == 0u64 -> false,
+            _ -> {
+                let first: |ir|::LoweredInst = instruction(program, left_val);
+                let second: |ir|::LoweredInst = instruction(program, right_val);
+                transition matches_atom(program, verdict, limit, second.op, second.arg_a, second.arg_b, true, false) {
+                    true -> true,
+                    false -> matches_conjunct(program, verdict, limit, first.op, first.arg_a, first.arg_b, true, false, depth - 1u64)
+                }
+            }
+        }
     }
 
     machine scan(
@@ -663,8 +727,10 @@ public machine proves(
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> false,
             true -> {
-                let edge: Comparison = comparison(branches[slot], |bounds|::has_block(positive, slot), |bounds|::has_block(negative, slot));
-                transition reads_field(program, edge.low, limit.record, limit.value) && measured(program, verdict, limit, edge.high) {
+                let branch: |bounds|::Branch = branches[slot];
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                transition matches_conjunct(program, verdict, limit, branch.op, branch.left_value, branch.right_value, yes, no, 8u64) {
                     true -> true,
                     false -> scan(program, verdict, limit, branches, positive, negative, slot + 1)
                 }
