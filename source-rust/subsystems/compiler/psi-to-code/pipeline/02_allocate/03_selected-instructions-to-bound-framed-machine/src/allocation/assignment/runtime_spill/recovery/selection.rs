@@ -1581,7 +1581,7 @@ pub(super) fn admissible_rematerialization_indexed(
     let mut unused =
         crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch::default(
         );
-    match admissible_rematerialization_batched(
+    let Some(choice) = admissible_rematerialization_batched(
         domain,
         scope,
         roster,
@@ -1591,10 +1591,13 @@ pub(super) fn admissible_rematerialization_indexed(
         dominance,
         &mut unused,
         false,
-    )? {
-        Some(RematChoice::Applied(candidate, remat)) => Ok(Some((candidate, remat))),
-        Some(RematChoice::Queued(_)) => unreachable!("allow_queue is false"),
-        None => Ok(None),
+    )?
+    else {
+        return Ok(None);
+    };
+    match choice {
+        RematChoice::Applied(candidate, remat) => Ok(Some((candidate, remat))),
+        RematChoice::Queued(_) => unreachable!("allow_queue is false"),
     }
 }
 
