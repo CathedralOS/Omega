@@ -189,6 +189,164 @@ impl BvaTable {
     }
 }
 
+/// Commute a conditional branch terminator after swapping `CompareI64(const_lhs, rhs)`
+/// into `CompareI64Zero(rhs)` / `CompareI64Immediate(rhs, const_lhs)`.
+/// Only symmetric equality branches and unsigned ordering branches (which have exact
+/// mirror variants in `SelectedTerminator`) are commuted; signed ordering branches and
+/// case-dispatch continuations fail closed.
+fn commute_branch_for_swapped_compare(
+    terminator: &mut selected_instructions::SelectedTerminator,
+    compare_flag_defs: &[register_model::RegisterUnitId],
+) -> bool {
+    use selected_instructions::{
+        SelectedInstructionKind as Op, SelectedSuccessorRole, SelectedTerminator as Term,
+    };
+    let check_branch = |inst: &SelectedInstruction,
+                        expected_kind: Op,
+                        first: &selected_instructions::SelectedSuccessor,
+                        second: &selected_instructions::SelectedSuccessor|
+     -> bool {
+        inst.kind == expected_kind
+            && inst.operands.is_empty()
+            && inst
+                .implicit_uses
+                .iter()
+                .any(|unit| compare_flag_defs.contains(unit))
+            && first.role != SelectedSuccessorRole::CaseDispatchContinuation
+            && second.role != SelectedSuccessorRole::CaseDispatchContinuation
+    };
+    match terminator {
+        Term::ConditionalBranch {
+            instruction,
+            when_nonzero,
+            when_zero,
+        } => check_branch(
+            instruction,
+            Op::ConditionalBranchNonZero,
+            when_nonzero,
+            when_zero,
+        ),
+        Term::ConditionalBranchZero {
+            instruction,
+            when_zero,
+            when_nonzero,
+        } => check_branch(
+            instruction,
+            Op::ConditionalBranchZero,
+            when_zero,
+            when_nonzero,
+        ),
+        Term::ConditionalBranchU64LessThan {
+            instruction,
+            when_less,
+            when_not_less,
+        } => {
+            if !check_branch(
+                instruction,
+                Op::ConditionalBranchU64LessThan,
+                when_less,
+                when_not_less,
+            ) {
+                return false;
+            }
+            let mut branch = instruction.clone();
+            branch.kind = Op::ConditionalBranchU64GreaterThan;
+            let when_greater = when_less.clone();
+            let when_less_or_equal = when_not_less.clone();
+            *terminator = Term::ConditionalBranchU64GreaterThan {
+                instruction: branch,
+                when_greater,
+                when_less_or_equal,
+            };
+            true
+        }
+        Term::ConditionalBranchU64GreaterOrEqual {
+            instruction,
+            when_not_less,
+            when_less,
+        } => {
+            if !check_branch(
+                instruction,
+                Op::ConditionalBranchU64GreaterOrEqual,
+                when_not_less,
+                when_less,
+            ) {
+                return false;
+            }
+            let mut branch = instruction.clone();
+            branch.kind = Op::ConditionalBranchU64LessOrEqual;
+            let when_less_or_equal = when_not_less.clone();
+            let when_greater = when_less.clone();
+            *terminator = Term::ConditionalBranchU64LessOrEqual {
+                instruction: branch,
+                when_less_or_equal,
+                when_greater,
+            };
+            true
+        }
+        Term::ConditionalBranchU64LessOrEqual {
+            instruction,
+            when_less_or_equal,
+            when_greater,
+        } => {
+            if !check_branch(
+                instruction,
+                Op::ConditionalBranchU64LessOrEqual,
+                when_less_or_equal,
+                when_greater,
+            ) {
+                return false;
+            }
+            let mut branch = instruction.clone();
+            branch.kind = Op::ConditionalBranchU64GreaterOrEqual;
+            let when_not_less = when_less_or_equal.clone();
+            let when_less = when_greater.clone();
+            *terminator = Term::ConditionalBranchU64GreaterOrEqual {
+                instruction: branch,
+                when_not_less,
+                when_less,
+            };
+            true
+        }
+        Term::ConditionalBranchU64GreaterThan {
+            instruction,
+            when_greater,
+            when_less_or_equal,
+        } => {
+            if !check_branch(
+                instruction,
+                Op::ConditionalBranchU64GreaterThan,
+                when_greater,
+                when_less_or_equal,
+            ) {
+                return false;
+            }
+            let mut branch = instruction.clone();
+            branch.kind = Op::ConditionalBranchU64LessThan;
+            let when_less = when_greater.clone();
+            let when_not_less = when_less_or_equal.clone();
+            *terminator = Term::ConditionalBranchU64LessThan {
+                instruction: branch,
+                when_less,
+                when_not_less,
+            };
+            true
+        }
+        Term::ConditionalBranchI64LessThan { .. }
+        | Term::ConditionalBranchI64GreaterOrEqual { .. }
+        | Term::Jump { .. }
+        | Term::TailCall { .. }
+        | Term::Return { .. }
+        | Term::Crash { .. }
+        | Term::PrivilegeExit { .. }
+        | Term::HostedExitProcess { .. }
+        | Term::InvokeNoNormal { .. }
+        | Term::EliminateEmpty { .. }
+        | Term::OperationInvokeNoNormal { .. }
+        | Term::OperationTrap { .. } => false,
+    }
+}
+
 /// Intra-block scalar constant and u12 immediate folding for three-address targets (AArch64):
 /// - `MultiplyI64` / `WrappingAddI64` / `WrappingSubtractI64` / `ByteViewAddress` on two constants -> `MaterializeI64`
 /// - Fold arithmetic and comparisons when the target admits the immediate.
@@ -350,7 +508,23 @@ pub(super) fn fold_scalar_immediates(
         masked_mod64.clear();
         linear_offset.clear();
         indexed_bva.clear();
+        let mut pending_commuted_compare: Option<(
+            usize,
+            VirtualRegisterId,
+            VirtualRegisterId,
+            SelectedInstructionKind,
+            RegisterConstraintKey,
+            &RegisterInstructionConstraint,
+        )> = None;
         for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
+            if pending_commuted_compare.is_some()
+                && (inst.kind.effect().touches_flags
+                    || !inst.implicit_uses.is_empty()
+                    || !inst.implicit_defs.is_empty()
+                    || !inst.clobbers.is_empty())
+            {
+                pending_commuted_compare = None;
+            }
             let get_const = |v: VirtualRegisterId, consts: &VregStampMap<u64>| {
                 consts.get(&v).or_else(|| global_consts.get(&v)).copied()
             };
@@ -2263,6 +2437,54 @@ pub(super) fn fold_scalar_immediates(
                                 );
                                 continue;
                             }
+                        } else if lhs != rhs
+                            && let Some(c) = get_const(lhs, &consts)
+                        {
+                            if c == 0
+                                && let Some(row) = cmp0_row
+                                && can_rewrite(row, 1, inst)
+                            {
+                                pending_commuted_compare = Some((
+                                    i_idx,
+                                    lhs,
+                                    rhs,
+                                    SelectedInstructionKind::CompareI64Zero,
+                                    keys.compare_i64_zero,
+                                    row,
+                                ));
+                            } else if environment.admits_scalar_unsigned_immediate(c)
+                                && let Some(row) = cmp_imm_row
+                                && can_rewrite(row, 1, inst)
+                            {
+                                pending_commuted_compare = Some((
+                                    i_idx,
+                                    lhs,
+                                    rhs,
+                                    SelectedInstructionKind::CompareI64Immediate {
+                                        immediate: IntegerValue::Unsigned(u128::from(c)),
+                                    },
+                                    keys.compare_i64_immediate,
+                                    row,
+                                ));
+                            } else if is_x86_64
+                                && let Ok(signed_imm) = i32::try_from(c as i64)
+                                && let Some(row) = cmp_imm_row
+                                && can_rewrite(row, 1, inst)
+                            {
+                                let immediate = if signed_imm >= 0 {
+                                    IntegerValue::Unsigned(u128::from(signed_imm as u64))
+                                } else {
+                                    IntegerValue::Signed(i128::from(signed_imm))
+                                };
+                                pending_commuted_compare = Some((
+                                    i_idx,
+                                    lhs,
+                                    rhs,
+                                    SelectedInstructionKind::CompareI64Immediate { immediate },
+                                    keys.compare_i64_immediate,
+                                    row,
+                                ));
+                            }
                         }
                     }
                     _ => {}
@@ -2309,6 +2531,24 @@ pub(super) fn fold_scalar_immediates(
                     linear_offset.remove(&op.virtual_register);
                 }
             }
+        }
+        if let Some((cmp_idx, lhs_const, rhs, new_kind, new_key, new_row)) =
+            pending_commuted_compare
+            && commute_branch_for_swapped_compare(
+                &mut block.terminator,
+                &block.instructions[cmp_idx].implicit_defs,
+            )
+        {
+            let cmp_inst = &mut block.instructions[cmp_idx];
+            if const_defs.contains_key(&lhs_const) {
+                folded_into.insert_first(lhs_const, (b_idx, cmp_idx));
+            }
+            cmp_inst.kind = new_kind;
+            cmp_inst.constraint = new_key;
+            cmp_inst.operands = make_operands(new_row, &[rhs]);
+            cmp_inst.implicit_uses.clone_from(&new_row.implicit_uses);
+            cmp_inst.implicit_defs.clone_from(&new_row.implicit_defs);
+            cmp_inst.clobbers.clone_from(&new_row.clobbers);
         }
     }
 
@@ -2846,6 +3086,329 @@ mod tests {
                 trapping,
                 "{target:?}: trapping integer op must fail closed"
             );
+        }
+    }
+
+    #[test]
+    fn fold_scalar_immediates_commutes_lhs_constant_compare_for_unsigned_and_eq_branches() {
+        use selected_instructions::{
+            SelectedInstructionKind as Op, SelectedSuccessor, SelectedSuccessorRole,
+            SelectedTerminator as Term, verify_selected_function_invariants,
+        };
+        for target in [NativeTarget::linux_arm64(), NativeTarget::linux_x64()] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            let mat_row = env.constraint(keys.materialize_i64).unwrap();
+            let cmp_row = env.constraint(keys.compare_i64).unwrap();
+            let cmp0_row = env.constraint(keys.compare_i64_zero).unwrap();
+            let br_row = env.constraint(keys.conditional_branch).unwrap();
+            let ret_row = env.constraint(keys.return_unit).unwrap();
+            let gpr_class = mat_row.operands[0].class;
+            let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+            let mk_succ =
+                |block_idx: u32, edge_id: u64, role: SelectedSuccessorRole| SelectedSuccessor {
+                    role,
+                    psi_edge: Some(EdgeId::new(edge_id).unwrap()),
+                    block: SelectedBlockId(block_idx),
+                    source_target: BlockId::new(u64::from(block_idx) + 1).unwrap(),
+                    bindings: Vec::new(),
+                    structural_bindings: Vec::new(),
+                    structural_case: None,
+                    work: Vec::new(),
+                };
+            let mk_branch_inst = |id: u32, kind: Op| SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: keys.conditional_branch,
+                operands: Vec::new(),
+                implicit_uses: br_row.implicit_uses.clone(),
+                implicit_defs: br_row.implicit_defs.clone(),
+                clobbers: br_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            };
+            let mk_ret_block = |block_idx: u32, inst_id: u32, edge_id: u64| SelectedBlock {
+                id: SelectedBlockId(block_idx),
+                origin: SelectedBlockOrigin::Source(
+                    BlockId::new(u64::from(block_idx) + 1).unwrap(),
+                ),
+                instructions: Vec::new(),
+                terminator: Term::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(inst_id),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: Vec::new(),
+                        implicit_uses: ret_row.implicit_uses.clone(),
+                        implicit_defs: ret_row.implicit_defs.clone(),
+                        clobbers: ret_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(edge_id).unwrap(),
+                },
+            };
+
+            let run_case = |const_val: u64,
+                            extra_after_cmp: Option<SelectedInstruction>,
+                            terminator: Term| {
+                let mut instructions = vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: Op::MaterializeI64 {
+                            value: IntegerValue::Unsigned(u128::from(const_val)),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: super::cleanup::make_operands(mat_row, &[VirtualRegisterId(1)]),
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: Op::CompareI64,
+                        constraint: keys.compare_i64,
+                        operands: super::cleanup::make_operands(
+                            cmp_row,
+                            &[VirtualRegisterId(1), VirtualRegisterId(0)],
+                        ),
+                        implicit_uses: cmp_row.implicit_uses.clone(),
+                        implicit_defs: cmp_row.implicit_defs.clone(),
+                        clobbers: cmp_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ];
+                if let Some(extra) = extra_after_cmp {
+                    instructions.push(extra);
+                }
+                let mut function = SelectedFunction {
+                    contracts: Arc::new(SelectedFunctionContracts {
+                        structural_block_parameters: Vec::new(),
+                        machine: MachineId::new(1).unwrap(),
+                        attachment: None,
+                        provenance: TerminalPsiProvenance::default(),
+                        structural: None,
+                        local_storage_slots: Vec::new(),
+                        outgoing_arguments: Vec::new(),
+                        calls: Vec::new(),
+                        normalized_foreign_calls: Vec::new(),
+                        memory_accesses: Vec::new(),
+                        boundary_settlements: Vec::new(),
+                        virtual_registers: vec![
+                            VirtualRegister {
+                                id: VirtualRegisterId(0),
+                                class: gpr_class,
+                                scalar_type: u64_ty,
+                                origin: VirtualRegisterOrigin::EntryParameter {
+                                    source_value: ValueId::new(1).unwrap(),
+                                    parameter_index: 0,
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            },
+                            VirtualRegister {
+                                id: VirtualRegisterId(1),
+                                class: gpr_class,
+                                scalar_type: u64_ty,
+                                origin: VirtualRegisterOrigin::InstructionScratch {
+                                    instruction: SelectedInstructionId(0),
+                                    operand: 0,
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            },
+                        ],
+                    }),
+                    entry_block: SelectedBlockId(0),
+                    blocks: SelectedBlocks::from(vec![
+                        SelectedBlock {
+                            id: SelectedBlockId(0),
+                            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                            instructions,
+                            terminator,
+                        },
+                        mk_ret_block(1, 20, 10),
+                        mk_ret_block(2, 21, 11),
+                    ]),
+                };
+                fold_scalar_immediates(&mut function, &env, &keys, |_| false);
+                verify_selected_function_invariants(&function).unwrap();
+                (
+                    function.blocks[0].instructions[1].clone(),
+                    function.blocks[0].terminator.clone(),
+                )
+            };
+
+            let s1 = mk_succ(1, 2, SelectedSuccessorRole::Semantic);
+            let s2 = mk_succ(2, 3, SelectedSuccessorRole::Semantic);
+
+            // Positive 1: 0x32000 < rhs (shifted 12-bit imm on AArch64) -> cmp rhs, #0x32000; b.hi
+            let (cmp, term) = run_case(
+                0x32000,
+                None,
+                Term::ConditionalBranchU64LessThan {
+                    instruction: mk_branch_inst(2, Op::ConditionalBranchU64LessThan),
+                    when_less: s1.clone(),
+                    when_not_less: s2.clone(),
+                },
+            );
+            assert_eq!(
+                cmp.kind,
+                Op::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(0x32000)
+                }
+            );
+            assert_eq!(cmp.operands[0].virtual_register, VirtualRegisterId(0));
+            assert!(matches!(
+                term,
+                Term::ConditionalBranchU64GreaterThan {
+                    ref when_greater,
+                    ref when_less_or_equal,
+                    ..
+                } if when_greater.block == SelectedBlockId(1)
+                    && when_less_or_equal.block == SelectedBlockId(2)
+            ));
+
+            // Positive 2: 0 >= rhs -> cmp rhs, #0; b.ls
+            let (cmp, term) = run_case(
+                0,
+                None,
+                Term::ConditionalBranchU64GreaterOrEqual {
+                    instruction: mk_branch_inst(2, Op::ConditionalBranchU64GreaterOrEqual),
+                    when_not_less: s1.clone(),
+                    when_less: s2.clone(),
+                },
+            );
+            assert_eq!(cmp.kind, Op::CompareI64Zero);
+            assert!(matches!(
+                term,
+                Term::ConditionalBranchU64LessOrEqual {
+                    ref when_less_or_equal,
+                    ref when_greater,
+                    ..
+                } if when_less_or_equal.block == SelectedBlockId(1)
+                    && when_greater.block == SelectedBlockId(2)
+            ));
+
+            // Positive 3: 7 <= rhs -> cmp rhs, #7; b.hs
+            let (cmp, term) = run_case(
+                7,
+                None,
+                Term::ConditionalBranchU64LessOrEqual {
+                    instruction: mk_branch_inst(2, Op::ConditionalBranchU64LessOrEqual),
+                    when_less_or_equal: s1.clone(),
+                    when_greater: s2.clone(),
+                },
+            );
+            assert_eq!(
+                cmp.kind,
+                Op::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(7)
+                }
+            );
+            assert!(matches!(
+                term,
+                Term::ConditionalBranchU64GreaterOrEqual {
+                    ref when_not_less,
+                    ref when_less,
+                    ..
+                } if when_not_less.block == SelectedBlockId(1)
+                    && when_less.block == SelectedBlockId(2)
+            ));
+
+            // Positive 4: 7 > rhs -> cmp rhs, #7; b.lo
+            let (cmp, term) = run_case(
+                7,
+                None,
+                Term::ConditionalBranchU64GreaterThan {
+                    instruction: mk_branch_inst(2, Op::ConditionalBranchU64GreaterThan),
+                    when_greater: s1.clone(),
+                    when_less_or_equal: s2.clone(),
+                },
+            );
+            assert_eq!(
+                cmp.kind,
+                Op::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(7)
+                }
+            );
+            assert!(matches!(
+                term,
+                Term::ConditionalBranchU64LessThan {
+                    ref when_less,
+                    ref when_not_less,
+                    ..
+                } if when_less.block == SelectedBlockId(1)
+                    && when_not_less.block == SelectedBlockId(2)
+            ));
+
+            // Positive 5: equality branch is symmetric.
+            let (cmp, term) = run_case(
+                7,
+                None,
+                Term::ConditionalBranchZero {
+                    instruction: mk_branch_inst(2, Op::ConditionalBranchZero),
+                    when_zero: s1.clone(),
+                    when_nonzero: s2.clone(),
+                },
+            );
+            assert_eq!(
+                cmp.kind,
+                Op::CompareI64Immediate {
+                    immediate: IntegerValue::Unsigned(7)
+                }
+            );
+            assert!(matches!(term, Term::ConditionalBranchZero { .. }));
+
+            // Negative 1: signed ordering branch must fail closed.
+            let (cmp, term) = run_case(
+                7,
+                None,
+                Term::ConditionalBranchI64LessThan {
+                    instruction: mk_branch_inst(2, Op::ConditionalBranchI64LessThan),
+                    when_less: s1.clone(),
+                    when_not_less: s2.clone(),
+                },
+            );
+            assert_eq!(cmp.kind, Op::CompareI64);
+            assert!(matches!(term, Term::ConditionalBranchI64LessThan { .. }));
+
+            // Negative 2: intervening flag-touching instruction must fail closed.
+            let clobber = SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: Op::CompareI64Zero,
+                constraint: keys.compare_i64_zero,
+                operands: super::cleanup::make_operands(cmp0_row, &[VirtualRegisterId(0)]),
+                implicit_uses: cmp0_row.implicit_uses.clone(),
+                implicit_defs: cmp0_row.implicit_defs.clone(),
+                clobbers: cmp0_row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            };
+            let (cmp, term) = run_case(
+                7,
+                Some(clobber),
+                Term::ConditionalBranchU64LessThan {
+                    instruction: mk_branch_inst(2, Op::ConditionalBranchU64LessThan),
+                    when_less: s1.clone(),
+                    when_not_less: s2.clone(),
+                },
+            );
+            assert_eq!(cmp.kind, Op::CompareI64);
+            assert!(matches!(term, Term::ConditionalBranchU64LessThan { .. }));
+
+            // Negative 3: CaseDispatchContinuation successor must fail closed.
+            let s_case = mk_succ(2, 3, SelectedSuccessorRole::CaseDispatchContinuation);
+            let (cmp, term) = run_case(
+                7,
+                None,
+                Term::ConditionalBranchU64LessThan {
+                    instruction: mk_branch_inst(2, Op::ConditionalBranchU64LessThan),
+                    when_less: s1.clone(),
+                    when_not_less: s_case,
+                },
+            );
+            assert_eq!(cmp.kind, Op::CompareI64);
+            assert!(matches!(term, Term::ConditionalBranchU64LessThan { .. }));
         }
     }
 }
