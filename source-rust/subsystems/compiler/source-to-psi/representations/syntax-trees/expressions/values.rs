@@ -10,10 +10,55 @@ use source_text::SourceSpan;
 pub type ExpressionHandle = Handle<ExpressionNode>;
 pub type ExpressionFrontier = PagedArenaFrontier<ExpressionNode>;
 
+/// Compact 16-byte storage for expression source spans inside `ExpressionTable`.
+/// Keeps full 64-bit `SourceId` intact while storing Stage 00's `u32` byte offsets
+/// (24B -> 16B, 4 spans per 64B cache line), preserving the exact `SourceSpan` API
+/// and failing closed on offset overflow.
+#[derive(
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    syntax_trees_derive::PlainSyntaxEquivalent,
+    syntax_trees_derive::SyntaxRelocate,
+    record_storage::Record,
+)]
+struct CompactSourceSpan {
+    source_id: source_text::SourceId,
+    start: u32,
+    end: u32,
+}
+
+impl std::fmt::Debug for CompactSourceSpan {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.to_source_span(), formatter)
+    }
+}
+
+impl CompactSourceSpan {
+    #[inline(always)]
+    fn from_source_span(span: SourceSpan) -> Self {
+        Self {
+            source_id: span.source_id,
+            start: u32::try_from(span.span.start).expect("expression span start fits in u32"),
+            end: u32::try_from(span.span.end).expect("expression span end fits in u32"),
+        }
+    }
+
+    #[inline(always)]
+    const fn to_source_span(self) -> SourceSpan {
+        SourceSpan::new(
+            self.source_id,
+            source_text::Span::new(self.start as usize, self.end as usize),
+        )
+    }
+}
+
 paged_roster! {
     pub struct ExpressionTable => pub(crate) ExpressionTableAppendCheckpoint {
         arena expressions: ExpressionNode,
-        arena source_spans: SourceSpan,
+        arena source_spans: CompactSourceSpan,
         arena expression_handles: ExpressionHandle,
         arena identifier_path_members: Identifier,
         arena struct_fields: TableStructLiteralField,
@@ -315,24 +360,39 @@ impl ExpressionTable {
 
     #[inline]
     pub fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
+        self.insert_spanned(expression, SourceSpan::default())
+    }
+
+    #[inline]
+    pub fn insert_spanned(
+        &mut self,
+        expression: ExpressionNode,
+        source_span: SourceSpan,
+    ) -> ExpressionHandle {
         let handle = self.expressions.insert(expression);
         // `source_spans` runs in lockstep with `expressions` so `source_span_handle`
         // can reuse the exact `(arena_index, generation)` coordinates without a map.
-        let source_span = self.source_spans.append(SourceSpan::default());
-        debug_assert_eq!(source_span.arena_index(), handle.arena_index());
-        debug_assert_eq!(source_span.generation(), handle.generation());
+        let span_handle = self
+            .source_spans
+            .append(CompactSourceSpan::from_source_span(source_span));
+        debug_assert_eq!(span_handle.arena_index(), handle.arena_index());
+        debug_assert_eq!(span_handle.generation(), handle.generation());
         handle
     }
 
     #[inline]
     pub fn source_span(&self, handle: ExpressionHandle) -> SourceSpan {
-        *self.source_spans.get(source_span_handle(handle))
+        self.source_spans
+            .get(source_span_handle(handle))
+            .to_source_span()
     }
 
     #[inline]
     pub fn set_source_span(&mut self, handle: ExpressionHandle, source_span: SourceSpan) {
-        self.source_spans
-            .set_if_changed(source_span_handle(handle), source_span);
+        self.source_spans.set_if_changed(
+            source_span_handle(handle),
+            CompactSourceSpan::from_source_span(source_span),
+        );
     }
 
     #[inline]
@@ -590,8 +650,8 @@ fn rewrite_slot<T: Clone + Default>(
     rewritten.handle_at(offset)
 }
 
-#[inline]
-fn source_span_handle(handle: ExpressionHandle) -> Handle<SourceSpan> {
+#[inline(always)]
+fn source_span_handle(handle: ExpressionHandle) -> Handle<CompactSourceSpan> {
     Handle::from_parts(handle.arena_index(), handle.generation())
 }
 

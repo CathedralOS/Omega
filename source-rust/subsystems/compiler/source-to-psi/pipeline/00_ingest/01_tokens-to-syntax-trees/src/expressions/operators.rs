@@ -14,88 +14,382 @@ use tokens::{CompactTokenKind, PunctuationKind};
 
 use language_core::ReferenceAccess;
 
-// Logical and arithmetic chains each compare their own precedence values.
-// Equality is the first logical tier that cannot be chained.
-pub(crate) const EQUALITY_PRECEDENCE: u8 = 2;
-const ORDERING_PRECEDENCE: u8 = 3;
+// Unified Pratt precedence ladder (higher binds tighter):
+//   0: ||
+//   1: &&
+//   2: == !=          (non-chaining comparison)
+//   3: < <= > >=      (non-chaining comparison)
+//   4: in             (domain membership over arithmetic operands)
+//   5: |
+//   6: ^
+//   7: &
+//   8: << >>          (with optional policy suffix; `>>` disallowed in static args)
+//   9: + -            (with optional policy suffix)
+//  10: * / %          (with optional policy suffix)
+pub(crate) const PREC_OR: u8 = 0;
+pub(crate) const PREC_AND: u8 = 1;
+pub(crate) const PREC_EQUALITY: u8 = 2;
+pub(crate) const PREC_ORDERING: u8 = 3;
+pub(crate) const PREC_ARITH_MIN: u8 = 5;
+pub(crate) const PREC_BITWISE_OR: u8 = 5;
+pub(crate) const PREC_BITWISE_XOR: u8 = 6;
+pub(crate) const PREC_BITWISE_AND: u8 = 7;
+pub(crate) const PREC_SHIFT: u8 = 8;
+pub(crate) const PREC_ADDITIVE: u8 = 9;
+pub(crate) const PREC_MULTIPLICATIVE: u8 = 10;
 
-// Both shift directions and all policy suffixes use the same tier.
-pub(crate) const SHIFT_PRECEDENCE: u8 = 3;
+// Legacy arithmetic constants for `lookup_arithmetic_operator` (used by `postfix.rs`).
+const SHIFT_PRECEDENCE: u8 = 3;
 const ADDITIVE_PRECEDENCE: u8 = 4;
 const MULTIPLICATIVE_PRECEDENCE: u8 = 5;
 
-/// O(1) lookup for logical chain operators over membership operands, returning
-/// `(operator, precedence)` (higher binds tighter).
-#[inline]
-pub(crate) const fn lookup_logical_operator(
-    punctuation: PunctuationKind,
-) -> Option<(BinaryOperator, u8)> {
-    Some(match punctuation {
-        PunctuationKind::PipePipe => (BinaryOperator::Or, 0),
-        PunctuationKind::AndAnd => (BinaryOperator::And, 1),
-        PunctuationKind::EqualEqual => (BinaryOperator::Equal, EQUALITY_PRECEDENCE),
-        PunctuationKind::ExclamationEqual => (BinaryOperator::NotEqual, EQUALITY_PRECEDENCE),
-        PunctuationKind::LessEqual => (BinaryOperator::LessOrEqual, ORDERING_PRECEDENCE),
-        PunctuationKind::GreaterEqual => (BinaryOperator::GreaterOrEqual, ORDERING_PRECEDENCE),
-        PunctuationKind::Less => (BinaryOperator::Less, ORDERING_PRECEDENCE),
-        PunctuationKind::Greater => (BinaryOperator::Greater, ORDERING_PRECEDENCE),
-        PunctuationKind::PlusWrapping
-        | PunctuationKind::PlusSaturating
-        | PunctuationKind::PlusTrapping
-        | PunctuationKind::PlusEqual
-        | PunctuationKind::Plus
-        | PunctuationKind::MinusWrapping
-        | PunctuationKind::MinusSaturating
-        | PunctuationKind::MinusTrapping
-        | PunctuationKind::Arrow
-        | PunctuationKind::MinusEqual
-        | PunctuationKind::Minus
-        | PunctuationKind::AsteriskWrapping
-        | PunctuationKind::AsteriskSaturating
-        | PunctuationKind::AsteriskTrapping
-        | PunctuationKind::AsteriskEqual
-        | PunctuationKind::Asterisk
-        | PunctuationKind::SlashWrapping
-        | PunctuationKind::SlashSaturating
-        | PunctuationKind::SlashTrapping
-        | PunctuationKind::SlashEqual
-        | PunctuationKind::Slash
-        | PunctuationKind::PercentWrapping
-        | PunctuationKind::PercentSaturating
-        | PunctuationKind::PercentTrapping
-        | PunctuationKind::PercentEqual
-        | PunctuationKind::Percent
-        | PunctuationKind::LessLessWrapping
-        | PunctuationKind::LessLessSaturating
-        | PunctuationKind::LessLessTrapping
-        | PunctuationKind::LessLess
-        | PunctuationKind::ColonColon
-        | PunctuationKind::Colon
-        | PunctuationKind::DotDotEqual
-        | PunctuationKind::DotDot
-        | PunctuationKind::Dot
-        | PunctuationKind::Equal
-        | PunctuationKind::Exclamation
-        | PunctuationKind::Backslash
-        | PunctuationKind::Dollar
-        | PunctuationKind::At
-        | PunctuationKind::Ampersand
-        | PunctuationKind::Pipe
-        | PunctuationKind::Apostrophe
-        | PunctuationKind::Caret
-        | PunctuationKind::Comma
-        | PunctuationKind::Hash
-        | PunctuationKind::LeftBrace
-        | PunctuationKind::LeftBracket
-        | PunctuationKind::LeftParen
-        | PunctuationKind::RightBrace
-        | PunctuationKind::RightBracket
-        | PunctuationKind::RightParen
-        | PunctuationKind::Semicolon
-        | PunctuationKind::Question
-        | PunctuationKind::Tilde => return None,
-    })
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum InfixTag {
+    None = 0,
+    Regular = 1,
+    Greater = 2,
+    Identifier = 3,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct InfixEntry {
+    pub(crate) tag: InfixTag,
+    pub(crate) precedence: u8,
+    pub(crate) operator: BinaryOperator,
+    pub(crate) policy: ArithmeticDomain,
+}
+
+const NONE_INFIX: InfixEntry = InfixEntry {
+    tag: InfixTag::None,
+    precedence: 0,
+    operator: BinaryOperator::Add,
+    policy: ArithmeticDomain::Exact,
+};
+
+const fn build_infix_table() -> [InfixEntry; 256] {
+    use ArithmeticDomain::{Exact, Saturating, Trapping, Wrapping};
+    use BinaryOperator::{
+        Add, And, BitwiseAnd, BitwiseOr, BitwiseXor, Divide, Equal, Greater, GreaterOrEqual, Less,
+        LessOrEqual, Modulo, Multiply, NotEqual, Or, ShiftLeft, Subtract,
+    };
+
+    let mut table = [NONE_INFIX; 256];
+    const fn set_punct(
+        table: &mut [InfixEntry; 256],
+        punct: PunctuationKind,
+        tag: InfixTag,
+        precedence: u8,
+        operator: BinaryOperator,
+        policy: ArithmeticDomain,
+    ) {
+        table[CompactTokenKind::encode_punctuation(punct) as usize] = InfixEntry {
+            tag,
+            precedence,
+            operator,
+            policy,
+        };
+    }
+
+    set_punct(
+        &mut table,
+        PunctuationKind::PipePipe,
+        InfixTag::Regular,
+        PREC_OR,
+        Or,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::AndAnd,
+        InfixTag::Regular,
+        PREC_AND,
+        And,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::EqualEqual,
+        InfixTag::Regular,
+        PREC_EQUALITY,
+        Equal,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::ExclamationEqual,
+        InfixTag::Regular,
+        PREC_EQUALITY,
+        NotEqual,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::LessEqual,
+        InfixTag::Regular,
+        PREC_ORDERING,
+        LessOrEqual,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::GreaterEqual,
+        InfixTag::Regular,
+        PREC_ORDERING,
+        GreaterOrEqual,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::Less,
+        InfixTag::Regular,
+        PREC_ORDERING,
+        Less,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::Greater,
+        InfixTag::Greater,
+        PREC_ORDERING,
+        Greater,
+        Exact,
+    );
+
+    table[CompactTokenKind::IDENTIFIER as usize] = InfixEntry {
+        tag: InfixTag::Identifier,
+        precedence: 4,
+        operator: Or,
+        policy: Exact,
+    };
+
+    set_punct(
+        &mut table,
+        PunctuationKind::Pipe,
+        InfixTag::Regular,
+        PREC_BITWISE_OR,
+        BitwiseOr,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::Caret,
+        InfixTag::Regular,
+        PREC_BITWISE_XOR,
+        BitwiseXor,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::Ampersand,
+        InfixTag::Regular,
+        PREC_BITWISE_AND,
+        BitwiseAnd,
+        Exact,
+    );
+
+    set_punct(
+        &mut table,
+        PunctuationKind::LessLess,
+        InfixTag::Regular,
+        PREC_SHIFT,
+        ShiftLeft,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::LessLessWrapping,
+        InfixTag::Regular,
+        PREC_SHIFT,
+        ShiftLeft,
+        Wrapping,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::LessLessSaturating,
+        InfixTag::Regular,
+        PREC_SHIFT,
+        ShiftLeft,
+        Saturating,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::LessLessTrapping,
+        InfixTag::Regular,
+        PREC_SHIFT,
+        ShiftLeft,
+        Trapping,
+    );
+
+    set_punct(
+        &mut table,
+        PunctuationKind::Plus,
+        InfixTag::Regular,
+        PREC_ADDITIVE,
+        Add,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::PlusWrapping,
+        InfixTag::Regular,
+        PREC_ADDITIVE,
+        Add,
+        Wrapping,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::PlusSaturating,
+        InfixTag::Regular,
+        PREC_ADDITIVE,
+        Add,
+        Saturating,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::PlusTrapping,
+        InfixTag::Regular,
+        PREC_ADDITIVE,
+        Add,
+        Trapping,
+    );
+
+    set_punct(
+        &mut table,
+        PunctuationKind::Minus,
+        InfixTag::Regular,
+        PREC_ADDITIVE,
+        Subtract,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::MinusWrapping,
+        InfixTag::Regular,
+        PREC_ADDITIVE,
+        Subtract,
+        Wrapping,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::MinusSaturating,
+        InfixTag::Regular,
+        PREC_ADDITIVE,
+        Subtract,
+        Saturating,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::MinusTrapping,
+        InfixTag::Regular,
+        PREC_ADDITIVE,
+        Subtract,
+        Trapping,
+    );
+
+    set_punct(
+        &mut table,
+        PunctuationKind::Asterisk,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Multiply,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::AsteriskWrapping,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Multiply,
+        Wrapping,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::AsteriskSaturating,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Multiply,
+        Saturating,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::AsteriskTrapping,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Multiply,
+        Trapping,
+    );
+
+    set_punct(
+        &mut table,
+        PunctuationKind::Slash,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Divide,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::SlashWrapping,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Divide,
+        Wrapping,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::SlashSaturating,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Divide,
+        Saturating,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::SlashTrapping,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Divide,
+        Trapping,
+    );
+
+    set_punct(
+        &mut table,
+        PunctuationKind::Percent,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Modulo,
+        Exact,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::PercentWrapping,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Modulo,
+        Wrapping,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::PercentSaturating,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Modulo,
+        Saturating,
+    );
+    set_punct(
+        &mut table,
+        PunctuationKind::PercentTrapping,
+        InfixTag::Regular,
+        PREC_MULTIPLICATIVE,
+        Modulo,
+        Trapping,
+    );
+
+    table
+}
+
+pub(crate) const INFIX_TABLE: [InfixEntry; 256] = build_infix_table();
 
 /// O(1) lookup for arithmetic chain operators over unary operands, returning
 /// `(operator, precedence, policy)` in a single dispatch.
@@ -214,36 +508,75 @@ pub(crate) fn insert_binary_expression(
     right: ExpressionHandle,
     span: source_text::SourceSpan,
 ) -> ExpressionHandle {
-    let expression =
-        syntax_trees
-            .expressions
-            .insert(ExpressionNode::Binary(TableBinaryExpression {
-                policy,
-                negation: false,
-                left,
-                operator,
-                right,
-            }));
-    syntax_trees.expressions.set_source_span(expression, span);
-    expression
+    syntax_trees.expressions.insert_spanned(
+        ExpressionNode::Binary(TableBinaryExpression {
+            policy,
+            negation: false,
+            left,
+            operator,
+            right,
+        }),
+        span,
+    )
 }
 
-pub(crate) enum UnaryPrefix<'tokens, 'source> {
+pub(crate) enum UnaryPrefix {
     Borrow(ReferenceAccess, source_text::SourceSpan),
     Operator(UnaryOperator, source_text::SourceSpan),
     Negate(source_text::SourceSpan),
     Acknowledge {
-        input: Input<'tokens, 'source>,
+        error_span: source_text::SourceSpan,
+        at_eof: bool,
         suspend: language_core::OperationalModality,
         block: language_core::OperationalModality,
     },
     Move,
 }
 
+#[inline(always)]
+pub(crate) fn may_start_unary_prefix(code: CompactTokenKind, input: &Input<'_, '_>) -> bool {
+    const AT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::At);
+    const BANG: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Exclamation);
+    const TILDE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Tilde);
+    const DOLLAR: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dollar);
+    const MINUS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Minus);
+
+    if code.0 == CompactTokenKind::IDENTIFIER {
+        let bytes = input.first_spelling_bytes().unwrap_or_default();
+        matches!(
+            (bytes.len(), bytes.first().copied()),
+            (4, Some(b'm')) | (5 | 6, Some(b'b')) | (7 | 8, Some(b's'))
+        )
+    } else {
+        matches!(code.0, AT | BANG | TILDE | DOLLAR | MINUS)
+    }
+}
+
+#[cold]
+#[inline(never)]
 pub(crate) fn take_unary_prefix<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     context: ExpressionContext,
-) -> Result<Option<(UnaryPrefix<'tokens, 'source>, Input<'tokens, 'source>)>, crate::ParseError> {
+) -> Result<Option<(UnaryPrefix, Input<'tokens, 'source>)>, crate::ParseError> {
+    use tokens::CompactTokenKind;
+    const AT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::At);
+    const BANG: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Exclamation);
+    const TILDE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Tilde);
+    const DOLLAR: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dollar);
+    const MINUS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Minus);
+
+    let Some(code) = input.first_compact_kind() else {
+        return Ok(None);
+    };
+    if code.0 == CompactTokenKind::IDENTIFIER {
+        let bytes = input.first_spelling_bytes().unwrap_or_default();
+        match (bytes.len(), bytes.first().copied()) {
+            (4, Some(b'm')) | (5 | 6, Some(b'b')) | (7 | 8, Some(b's')) => {}
+            _ => return Ok(None),
+        }
+    } else if !matches!(code.0, AT | BANG | TILDE | DOLLAR | MINUS) {
+        return Ok(None);
+    }
     let Some(token) = input.first_token() else {
         return Ok(None);
     };
@@ -412,7 +745,7 @@ fn starts_non_clause_call_target(rest: Input<'_, '_>) -> bool {
 fn take_acknowledgement<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     keyword: &str,
-) -> Result<Option<(UnaryPrefix<'tokens, 'source>, Input<'tokens, 'source>)>, crate::ParseError> {
+) -> Result<Option<(UnaryPrefix, Input<'tokens, 'source>)>, crate::ParseError> {
     use crate::contracts::effects::operational_modality;
     use language_core::OperationalModality::Never;
 
@@ -444,9 +777,14 @@ fn take_acknowledgement<'tokens, 'source>(
         ("blocks", _) => (Never, first),
         _ => unreachable!("only call acknowledgement keywords reach this parser"),
     };
+    let error_span = target
+        .first_source_span()
+        .unwrap_or_else(|| target.end_of_source_span());
+    let at_eof = target.is_empty();
     Ok(Some((
         UnaryPrefix::Acknowledge {
-            input: target,
+            error_span,
+            at_eof,
             suspend,
             block,
         },
@@ -457,31 +795,26 @@ fn take_acknowledgement<'tokens, 'source>(
 pub(crate) fn apply_unary_prefix(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
-    prefix: UnaryPrefix<'_, '_>,
+    prefix: UnaryPrefix,
 ) -> Result<ExpressionHandle, crate::ParseError> {
     match prefix {
         UnaryPrefix::Borrow(access, span) => {
-            let borrow = syntax_trees.expressions.insert(ExpressionNode::Borrow(
-                syntax_trees::expression::TableBorrowExpression {
+            // A loan diagnosis can point at the operator that forms it.
+            Ok(syntax_trees.expressions.insert_spanned(
+                ExpressionNode::Borrow(syntax_trees::expression::TableBorrowExpression {
                     target: expression,
                     access,
-                },
-            ));
-            // A loan diagnosis can point at the operator that forms it.
-            syntax_trees.expressions.set_source_span(borrow, span);
-            Ok(borrow)
+                }),
+                span,
+            ))
         }
-        UnaryPrefix::Operator(operator, span) => {
-            let expression =
-                syntax_trees
-                    .expressions
-                    .insert(ExpressionNode::Unary(TableUnaryExpression {
-                        operator,
-                        operand: expression,
-                    }));
-            syntax_trees.expressions.set_source_span(expression, span);
-            Ok(expression)
-        }
+        UnaryPrefix::Operator(operator, span) => Ok(syntax_trees.expressions.insert_spanned(
+            ExpressionNode::Unary(TableUnaryExpression {
+                operator,
+                operand: expression,
+            }),
+            span,
+        )),
         UnaryPrefix::Negate(span) => {
             // Literals absorb the sign directly so `-128i8` stays a single literal;
             // general expressions desugar to `0 - expr` with `negation: true` so
@@ -525,12 +858,11 @@ pub(crate) fn apply_unary_prefix(
                     })
                 }
             };
-            let expression = syntax_trees.expressions.insert(negated);
-            syntax_trees.expressions.set_source_span(expression, span);
-            Ok(expression)
+            Ok(syntax_trees.expressions.insert_spanned(negated, span))
         }
         UnaryPrefix::Acknowledge {
-            input,
+            error_span,
+            at_eof,
             suspend,
             block,
         } => {
@@ -542,84 +874,25 @@ pub(crate) fn apply_unary_prefix(
                     ..Default::default()
                 },
             ) {
-                return Err(input.error_here(if suspend.is_possible() {
-                    "`suspends`/`suspends?` is a call acknowledgement and must appear immediately before a call"
+                let kind = if at_eof {
+                    crate::ParseRefusalKind::UnexpectedEnd
                 } else {
-                    "`blocks`/`blocks?` is a call acknowledgement and must appear immediately before a call"
-                }));
+                    crate::ParseRefusalKind::InvalidSyntax
+                };
+                return Err(crate::ParseError::with_kind(
+                    kind,
+                    if suspend.is_possible() {
+                        "`suspends`/`suspends?` is a call acknowledgement and must appear immediately before a call"
+                    } else {
+                        "`blocks`/`blocks?` is a call acknowledgement and must appear immediately before a call"
+                    },
+                    error_span,
+                ));
             }
             Ok(expression)
         }
         // `move` is accepted syntactically before names and dereferences and
         // leaves the underlying expression unchanged for ownership checking.
         UnaryPrefix::Move => Ok(expression),
-    }
-}
-
-pub(crate) fn punctuation_label(punctuation: PunctuationKind) -> &'static str {
-    match punctuation {
-        PunctuationKind::PipePipe => "||",
-        PunctuationKind::AndAnd => "&&",
-        PunctuationKind::EqualEqual => "==",
-        PunctuationKind::ExclamationEqual => "!=",
-        PunctuationKind::LessEqual => "<=",
-        PunctuationKind::GreaterEqual => ">=",
-        PunctuationKind::Less => "<",
-        PunctuationKind::Greater => ">",
-        PunctuationKind::LessLess => "<<",
-        PunctuationKind::Plus => "+",
-        PunctuationKind::Minus => "-",
-        PunctuationKind::Asterisk => "*",
-        PunctuationKind::Slash => "/",
-        PunctuationKind::Percent => "%",
-        PunctuationKind::PlusWrapping => "+%",
-        PunctuationKind::PlusSaturating => "+|",
-        PunctuationKind::PlusTrapping => "+!",
-        PunctuationKind::MinusWrapping => "-%",
-        PunctuationKind::MinusSaturating => "-|",
-        PunctuationKind::MinusTrapping => "-!",
-        PunctuationKind::AsteriskWrapping => "*%",
-        PunctuationKind::AsteriskSaturating => "*|",
-        PunctuationKind::AsteriskTrapping => "*!",
-        PunctuationKind::SlashWrapping => "/%",
-        PunctuationKind::SlashSaturating => "/|",
-        PunctuationKind::SlashTrapping => "/!",
-        PunctuationKind::PercentWrapping => "%%",
-        PunctuationKind::PercentSaturating => "%|",
-        PunctuationKind::PercentTrapping => "%!",
-        PunctuationKind::LessLessWrapping => "<<%",
-        PunctuationKind::LessLessSaturating => "<<|",
-        PunctuationKind::LessLessTrapping => "<<!",
-        PunctuationKind::PlusEqual
-        | PunctuationKind::Arrow
-        | PunctuationKind::MinusEqual
-        | PunctuationKind::AsteriskEqual
-        | PunctuationKind::SlashEqual
-        | PunctuationKind::PercentEqual
-        | PunctuationKind::ColonColon
-        | PunctuationKind::Colon
-        | PunctuationKind::DotDotEqual
-        | PunctuationKind::DotDot
-        | PunctuationKind::Dot
-        | PunctuationKind::Equal
-        | PunctuationKind::Exclamation
-        | PunctuationKind::Backslash
-        | PunctuationKind::Dollar
-        | PunctuationKind::At
-        | PunctuationKind::Ampersand
-        | PunctuationKind::Pipe
-        | PunctuationKind::Apostrophe
-        | PunctuationKind::Caret
-        | PunctuationKind::Comma
-        | PunctuationKind::Hash
-        | PunctuationKind::LeftBrace
-        | PunctuationKind::LeftBracket
-        | PunctuationKind::LeftParen
-        | PunctuationKind::RightBrace
-        | PunctuationKind::RightBracket
-        | PunctuationKind::RightParen
-        | PunctuationKind::Semicolon
-        | PunctuationKind::Question
-        | PunctuationKind::Tilde => "?",
     }
 }

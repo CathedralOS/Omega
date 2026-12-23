@@ -49,7 +49,7 @@ pub(crate) struct Input<'tokens, 'source> {
     start: u32, // Always points at a non-trivia token, or equals `end` when empty.
     end: u32, // Exclusive upper bound in `stream`; tightened by `slice_before` to bound sub-parses without reallocating.
     stream: &'tokens TokenStream<'source>,
-    pub(crate) file: Option<&'tokens crate::FileContext<'tokens, 'source>>, // Present for full-file parses so `|alias|::` qualifiers are recorded; `None` in standalone sub-parses.
+    pub(crate) file: Option<&'tokens crate::FileContext<'tokens>>, // Present for full-file parses so `|alias|::` qualifiers are recorded; `None` in standalone sub-parses.
     source_owner: Handle<syntax_trees::RetainedSource>, // Retained `Arc<str>` handle so parsed identifiers and floats outlive `TokenStream`.
     depth: u16,      // Current nesting depth; capped at `MAX_NESTING_DEPTH` by `deepen`.
     call_depth: u16, // Current Rust call-stack recursion depth; capped at `MAX_CALL_DEPTH` by `deepen_call`.
@@ -123,6 +123,25 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     pub(crate) fn compact_kinds(&self) -> &[u8] {
         &self.stream.kinds_raw()[self.start as usize..self.end as usize]
+    }
+
+    #[inline(always)]
+    pub(crate) fn first_compact_kind(&self) -> Option<CompactTokenKind> {
+        (self.start < self.end).then(|| self.stream.compact_kind(self.start as usize))
+    }
+
+    #[inline(always)]
+    pub(crate) fn first_spelling_str(&self) -> &'tokens str {
+        debug_assert!(self.start < self.end);
+        self.stream.spelling(self.start as usize)
+    }
+
+    #[inline(always)]
+    pub(crate) fn first_spelling_bytes(&self) -> Option<&'tokens [u8]> {
+        if self.start >= self.end {
+            return None;
+        }
+        Some(self.stream.spelling(self.start as usize).as_bytes())
     }
 
     #[inline(always)]
@@ -204,9 +223,26 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         &self.stream.source_text()[span.start..span.end]
     }
 
+    #[inline(always)]
     pub(crate) fn after_raw_prefix(self, count: usize) -> Self {
-        assert!(count <= self.len());
+        debug_assert!(count <= self.len());
         self.advanced_range(self.start + count as u32, self.end)
+    }
+
+    #[inline(always)]
+    pub(crate) fn with_start_and_state(
+        self,
+        start: u32,
+        depth: u16,
+        constant_position: bool,
+    ) -> Self {
+        debug_assert!(start <= self.end);
+        Self {
+            start,
+            depth,
+            constant_position,
+            ..self
+        }
     }
 
     fn raw_span_before(self, end: u32) -> Span {
@@ -259,44 +295,64 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Some(token_index)
     }
 
+    #[inline(always)]
     pub(crate) fn depth(&self) -> u16 {
         self.depth
     }
 
+    #[cold]
+    #[inline(never)]
+    fn nesting_depth_error(&self) -> ParseError {
+        self.error_here(format!(
+            "expression or type nesting is too deep (exceeds the maximum of {MAX_NESTING_DEPTH} levels)"
+        ))
+    }
+
+    #[inline(always)]
     pub(crate) fn deepen(self) -> Result<Self, ParseError> {
         if self.depth >= MAX_NESTING_DEPTH {
-            return Err(self.error_here(format!(
-                "expression or type nesting is too deep (exceeds the maximum of {MAX_NESTING_DEPTH} levels)"
-            )));
+            return Err(self.nesting_depth_error());
         }
         Ok(self.with_depth(self.depth + 1))
     }
 
+    #[inline(always)]
     pub(crate) fn with_depth(self, depth: u16) -> Self {
         Self { depth, ..self }
     }
 
+    #[inline(always)]
     pub(crate) fn call_depth(&self) -> u16 {
         self.call_depth
     }
 
+    #[cold]
+    #[inline(never)]
+    fn call_depth_error(&self) -> ParseError {
+        self.error_here(format!(
+            "syntax nesting is too deep (exceeds the maximum of {MAX_CALL_DEPTH} call-stack levels)"
+        ))
+    }
+
+    #[inline(always)]
     pub(crate) fn deepen_call(self) -> Result<Self, ParseError> {
         if self.call_depth >= MAX_CALL_DEPTH {
-            return Err(self.error_here(format!(
-                "syntax nesting is too deep (exceeds the maximum of {MAX_CALL_DEPTH} call-stack levels)"
-            )));
+            return Err(self.call_depth_error());
         }
         Ok(self.with_call_depth(self.call_depth + 1))
     }
 
+    #[inline(always)]
     pub(crate) fn with_call_depth(self, call_depth: u16) -> Self {
         Self { call_depth, ..self }
     }
 
+    #[inline(always)]
     pub(crate) fn constant_position(&self) -> bool {
         self.constant_position
     }
 
+    #[inline(always)]
     pub(crate) fn with_constant_position(self, constant_position: bool) -> Self {
         Self {
             constant_position,
@@ -309,6 +365,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         SourceSpan::new(self.source_id, token.span)
     }
 
+    #[inline(always)]
     pub(crate) fn current_source_span(&self) -> SourceSpan {
         self.first_source_span()
             .expect("a current source span requires one semantic token")
@@ -342,8 +399,14 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     /// Absolute position in this token stream, including trivia.
+    #[inline(always)]
     pub(crate) fn token_position(&self) -> u32 {
         self.start
+    }
+
+    #[inline(always)]
+    pub(crate) fn token_source_span(&self, token_index: u32) -> SourceSpan {
+        SourceSpan::new(self.source_id, self.stream.span(token_index as usize))
     }
 
     pub(crate) fn source_span_from_token(self, start: u32) -> SourceSpan {
@@ -461,6 +524,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
+    #[inline(always)]
     pub(crate) fn take_comma(self) -> Result<Option<Self>, ParseError> {
         if self.at_punctuation(PunctuationKind::Comma) {
             self.take_punctuation(PunctuationKind::Comma, ",").map(Some)
@@ -562,16 +626,19 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
+    #[inline]
     pub(crate) fn take_integer_literal(self) -> Result<(IntegerLiteral, Self), ParseError> {
         self.take_parsed_integer("integer literal")
     }
 
+    #[inline]
     fn take_parsed_integer(self, expected: &str) -> Result<(IntegerLiteral, Self), ParseError> {
         let literal = self.current_integer(expected)?;
         Ok((literal, self.advanced_range(self.start + 1, self.end)))
     }
 
     /// Decode without advancing when the caller already located the next token.
+    #[inline]
     pub(crate) fn current_integer(self, expected: &str) -> Result<IntegerLiteral, ParseError> {
         if self.start >= self.end {
             return Err(diagnostics::unexpected_eof(self, "token"));
@@ -756,7 +823,35 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     /// A field qualifier has one head. Only a member access can leave
     /// `::<...>` for a following call. Commit a file use after the field
     /// name succeeds, since malformed qualifiers can be speculative.
+    #[inline]
     pub(crate) fn take_field_name(
+        self,
+        site: FieldSite,
+    ) -> Result<(Option<Identifier>, Identifier, Self), ParseError> {
+        const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+        // Fast path for plain unqualified field/member names (`foo.bar`, `Foo { x: 1 }`).
+        if self.start < self.end
+            && self
+                .stream
+                .compact_kind(self.start as usize)
+                .is_identifier_for_parser()
+        {
+            let span = SourceSpan::new(self.source_id, self.stream.span(self.start as usize));
+            let after_head = self.advanced_range(self.start + 1, self.end);
+            if after_head.first_compact_kind().map(|kind| kind.0) != Some(COLON_COLON) {
+                return Ok((
+                    None,
+                    Identifier::source_backed(self.source_owner, span),
+                    after_head,
+                ));
+            }
+        }
+        self.take_field_name_slow(site)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn take_field_name_slow(
         self,
         site: FieldSite,
     ) -> Result<(Option<Identifier>, Identifier, Self), ParseError> {
@@ -839,7 +934,26 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     /// Return the alias and declaration cursors for a file selector.
+    #[inline]
     fn file_qualified_declaration(self) -> Result<(Self, Self), ParseError> {
+        const PIPE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Pipe);
+        const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+        // Fast path for contiguous `|alias|::` with no internal trivia (~99.9% of uses).
+        let kinds = self.stream.kinds_raw();
+        let start = self.start as usize;
+        if start + 4 <= self.end as usize
+            && kinds[start] == PIPE
+            && CompactTokenKind(kinds[start + 1]).is_identifier_for_parser()
+            && kinds[start + 2] == PIPE
+            && kinds[start + 3] == COLON_COLON
+        {
+            let alias = Self {
+                start: self.start + 1,
+                ..self
+            };
+            let declaration = self.advanced_range(self.start + 4, self.end);
+            return Ok((alias, declaration));
+        }
         let alias = self.take_punctuation(PunctuationKind::Pipe, "|")?;
         let (_, rest) = alias.take_identifier()?;
         let rest = rest.take_punctuation(PunctuationKind::Pipe, "|")?;
@@ -847,6 +961,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     /// Keep the alias borrowed until the caller has accepted the complete path.
+    #[inline(always)]
     pub(crate) fn take_optional_file_qualifier(
         self,
     ) -> ParseResult<'tokens, 'source, Option<&'tokens str>> {
@@ -907,7 +1022,16 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     #[inline(always)]
     pub(crate) fn at_contextual(&self, name: &str) -> bool {
-        self.current_word_spelling() == Some(name)
+        if self.start >= self.end {
+            return false;
+        }
+        let idx = self.start as usize;
+        let starts = self.stream.starts();
+        if (starts[idx + 1] - starts[idx]) as usize != name.len() {
+            return false;
+        }
+        self.stream.compact_kind(idx).is_identifier_or_keyword()
+            && self.stream.spelling(idx) == name
     }
 
     pub(crate) fn at_contract_continuation_keyword(&self) -> bool {
@@ -974,6 +1098,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         )
     }
 
+    #[inline(always)]
     pub(crate) fn take_binding_mutability(self) -> Result<(bool, Self), ParseError> {
         if self.at_contextual("mutable")
             && self.peek_semantic_index(1).is_some_and(|next_index| {
@@ -988,11 +1113,26 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
+    #[inline(always)]
     pub(crate) fn take_reference_access(self) -> (ReferenceAccess, Self) {
-        let access = match self.current_word_spelling() {
-            Some("mutable") => ReferenceAccess::Mutable,
-            Some("write") => ReferenceAccess::WriteOnly,
-            _ => return (ReferenceAccess::Shared, self),
+        if self.start >= self.end {
+            return (ReferenceAccess::Shared, self);
+        }
+        let idx = self.start as usize;
+        let starts = self.stream.starts();
+        let len = starts[idx + 1] - starts[idx];
+        let access = if len == 7
+            && self.stream.compact_kind(idx).0 == CompactTokenKind::IDENTIFIER
+            && self.stream.spelling(idx) == "mutable"
+        {
+            ReferenceAccess::Mutable
+        } else if len == 5
+            && self.stream.compact_kind(idx).0 == CompactTokenKind::IDENTIFIER
+            && self.stream.spelling(idx) == "write"
+        {
+            ReferenceAccess::WriteOnly
+        } else {
+            return (ReferenceAccess::Shared, self);
         };
         (access, self.advanced_range(self.start + 1, self.end))
     }

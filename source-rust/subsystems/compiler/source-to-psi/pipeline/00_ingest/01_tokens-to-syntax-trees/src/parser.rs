@@ -50,12 +50,12 @@ pub use parallel_ingest::{
 // stack while its caller holds the active one, except for pending machines
 // where each nested body owns a suffix of the same stack.
 #[derive(Default)]
-pub(crate) struct FileContext<'tokens, 'source> {
+pub(crate) struct FileContext<'tokens> {
     qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>, // Tracks file-qualified paths, packed instructions, and build/root operands for import finalization.
-    expression: std::cell::Cell<expressions::parse::Machine<'tokens, 'source>>, // Swapped out during active expression parses; debug-asserted empty on return.
+    expression: std::cell::Cell<Option<Box<expressions::parse::Machine>>>, // 8-byte pointer swap during active expression parses; debug-asserted empty on return.
     transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>, // Scratch buffer for multi-subject transition headers.
     pending_machines: std::cell::RefCell<Vec<Machine>>, // Shared across nested machine bodies by suffix; callers must drain only their own slice.
-    types: std::cell::Cell<types::references::TypeParser<'tokens, 'source>>, // Swapped out during active type-reference parses.
+    types: std::cell::Cell<Option<Box<types::references::TypeParser>>>, // 8-byte pointer swap during active type-reference parses.
 }
 
 /// Parses one 5-byte/token SoA [`TokenStream`] into `syntax_trees`.
@@ -95,10 +95,20 @@ where
     let mut roots = ParsedRootItems::for_source_bytes(shared_source.len());
     let source_owner = syntax_trees.text.retain(Arc::clone(&shared_source));
     let mut packed_instruction = None;
+    let mut expression_machine = Some(Box::new(expressions::parse::Machine::default()));
+    let mut transition_subjects = Vec::new();
+    let mut pending_machines = Vec::new();
+    let mut type_parser = Some(Box::new(types::references::TypeParser::default()));
 
     while let Some(chunk) = next_chunk(scratch).map_err(ParallelIngestError::Producer)? {
         let parse_result = {
-            let file = FileContext::default();
+            let file = FileContext {
+                qualifiers: Default::default(),
+                expression: std::cell::Cell::new(expression_machine.take()),
+                transition_subjects: std::cell::Cell::new(std::mem::take(&mut transition_subjects)),
+                pending_machines: std::cell::RefCell::new(std::mem::take(&mut pending_machines)),
+                types: std::cell::Cell::new(type_parser.take()),
+            };
             let mut input = Input::with_source_owner(source_id, &chunk, source_owner);
             input.file = Some(&file);
             let result = parse_chunk_items(syntax_trees, input, &file, &mut roots);
@@ -112,6 +122,10 @@ where
                     &file.qualifiers,
                 );
             }
+            expression_machine = file.expression.take();
+            transition_subjects = file.transition_subjects.take();
+            pending_machines = file.pending_machines.take();
+            type_parser = file.types.take();
             result
         };
         chunk.recycle(scratch);
@@ -144,7 +158,7 @@ fn parse_stream_items(
 fn parse_chunk_items<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
-    file: &'tokens FileContext<'tokens, 'source>,
+    file: &'tokens FileContext<'tokens>,
     roots: &mut ParsedRootItems,
 ) -> Result<(), ParseError> {
     let qualifiers = &file.qualifiers;
@@ -179,7 +193,7 @@ fn parse_chunk_items<'tokens, 'source>(
 fn finalize_file_imports(
     syntax_trees: &mut SyntaxTrees,
     roots: &mut ParsedRootItems,
-    file: &FileContext<'_, '_>,
+    file: &FileContext<'_>,
     source_text: &str,
 ) -> Result<(), ParseError> {
     let qualifiers = &file.qualifiers;
@@ -195,7 +209,7 @@ fn finalize_file_imports(
 fn parse_input_items<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-    file: &'tokens FileContext<'tokens, 'source>,
+    file: &'tokens FileContext<'tokens>,
     source_text: &str,
 ) -> Result<ParsedRootItems, ParseError> {
     let mut roots = ParsedRootItems::for_source_bytes(source_text.len());
