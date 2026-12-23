@@ -7,6 +7,7 @@ use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {syntax_trees_text}/names/machine_declarations.omg as syntax;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
@@ -336,6 +337,69 @@ machine parse_parameter(
 ) -> Slot
     crashes? Trap {
     let slot: u64 = (parameters.used as u64) + (runtime as u64);
+    let first_code: u8 = |input|::cursor_code(stream, cursor);
+    let after_first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let colon_code: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
+    // Fast path for ordinary `name: Type` parameters (no `const`, `mutable`, `@`, or `[erased]`).
+    transition slot < parameters.items.length && first_code == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, after_first) == colon_code {
+        true -> {
+            let name_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let name_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                source_id: cursor.source_id as u64,
+                span: |spans|::SyntaxSpan { start: name_span.start as u64, end: name_span.end as u64 }
+            };
+            let type_start: |input|::ParserCursor = |input|::cursor_advance(stream, after_first);
+            transition |refs|::parse_type_reference_handle_with_stack(
+                    source,
+                    stream,
+                    type_start,
+                    generation,
+                    |refs|::TypePosition::BindingAnnotation,
+                    table,
+                    stack
+                ) {
+                |refs|::TypeResult::Refused { error, site } -> Slot::Stop {
+                        result: Parameters::Refused { error: Error::Type { issue: error }, site: site }
+                    },
+                |refs|::TypeResult::Incomplete -> Slot::Stop { result: Parameters::Incomplete },
+                |refs|::TypeResult::Parsed { handle, rest as after } -> {
+                    let index: u64 = handle.arena_index as u64;
+                    transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
+                        false -> Slot::Stop { result: Parameters::Incomplete },
+                        true -> {
+                            let borrowed_mutable: bool8 = match table.type_references.nodes[index - 1] {
+                                |types|::TypeReferenceNode::Reference { access as mode,.. } -> |semantics|::ref_access_is_exclusive(mode),
+                                _ -> false
+                            };
+                            parameters.items[slot] = |syntax|::StateParameterNode {
+                                name: |ids|::ident_source_backed(generation, name_loc),
+                                is_const: false,
+                                is_mutable: borrowed_mutable,
+                                is_erased: false,
+                                type_reference: handle,
+                                ..
+                            };
+                            Slot::Taken { rest: after }
+                        }
+                    }
+                }
+            }
+        },
+        false -> parse_parameter_slow(source, stream, cursor, generation, parameters, slot, table, stack)
+    }
+}
+
+machine parse_parameter_slow(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    parameters: @mutable |syntax|::ParameterPage,
+    slot: u64,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack
+) -> Slot
+    crashes? Trap {
     let is_const: bool8 = |input|::at_contextual(source, stream, cursor, "const");
     let original: |input|::ParserCursor = match is_const {
         true -> |input|::cursor_advance(stream, cursor),

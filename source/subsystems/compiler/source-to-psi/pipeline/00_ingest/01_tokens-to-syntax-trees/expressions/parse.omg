@@ -16,6 +16,7 @@ use primary/calls.omg;
 use primary/static_calls.omg as generic;
 use primary/primary.omg as lookahead;
 use {compiler_foundation}/numerics/arithmetic.omg as domain;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {source_parser_token_input}/token_input.omg as input;
 use operators/postfix.omg;
 use primary/paths.omg;
@@ -157,19 +158,31 @@ machine delimiter(
     code: u8
 ) -> bool8 {
     // A single colon terminates a complete expression before a label or fact separator.
-    let compound: |operators|::Infix = |operators|::compound_operator(code);
-    compound.precedence > 0 || cursor.pos >= cursor.end || code == |input|::PUNCT_RIGHT_BRACKET || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_RIGHT_PAREN
-        || code == |input|::PUNCT_SEMICOLON || code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON
-        || range_separator(code)
+    cursor.pos >= cursor.end || |operators|::is_expression_delimiter(code)
 }
 
 public data IndexSite [copy] {
     collection: |rel|::PageHandle;
-    operator_span: |rel|::SyntaxSourceSpan;
+    source_id: u32;
+    span_start: u32;
+    span_end: u32;
+}
+
+public data CallFrame [copy] {
+    purpose: ArgumentsPurpose;
+    items: |generic|::StaticCallArguments;
+    value_base: u64;
+}
+
+public data PrefixFrame [copy] {
+    prefix: |unary|::Prefix;
+    location: |rel|::SyntaxSourceSpan;
 }
 
 // Each nested list saves its base in pending. Completed expression nodes
 // belong to the syntax tree, only unfinished operands live on this stack.
+// Large cold frame payloads live in depth-indexed side arrays so `Frame`
+// stays 32 bytes instead of 264 bytes.
 public data ExpressionStack {
     static_lists: |generic|::Pending;
     base: u64;
@@ -180,6 +193,11 @@ public data ExpressionStack {
     // parenthesis. Member nodes carry only the member spelling.
     starts: [u64; 129];
     frames: [Frame; 128];
+    match_frames: [|arms|::Frame; 128];
+    field_value_frames: [|named_fields|::TestField; 128];
+    call_frames: [CallFrame; 128];
+    struct_frames: [|constructors|::StructLiteralFrame; 128];
+    prefix_frames: [PrefixFrame; 128];
     // A nested list shares this stack with unfinished outer lists.
     pending: [|rel|::PageHandle; |values|::EXPRESSION_HANDLE_CAPACITY];
     lists: ExpressionLists;
@@ -190,16 +208,16 @@ public data ArgumentsPurpose [copy] {
 }
 
 public data Frame [copy] {
-    case Match(state: |arms|::Frame);
-    case FieldValue(state: |arms|::Frame, field: |named_fields|::TestField);
-    case Arguments(purpose: ArgumentsPurpose, items: |generic|::StaticCallArguments, value_base: u64);
-    case StructLiteral(literal_frame: |constructors|::StructLiteralFrame);
+    case Match;
+    case FieldValue;
+    case Arguments;
+    case StructLiteral;
     case Group;
-    case Prefix(prefix: |unary|::Prefix, location: |rel|::SyntaxSourceSpan);
+    case Prefix;
     case ArrayLiteral(byte_start: u64, value_base: u64);
     case IndexStart(site: IndexSite);
     case IndexEnd(site: IndexSite, start: |rel|::PageHandle, end_inclusive: bool8);
-    case Binary(left: |rel|::PageHandle, infix: |operators|::Infix, span: |rel|::SyntaxSourceSpan);
+    case Binary(left: |rel|::PageHandle, infix: |operators|::Infix, source_id: u32, span_start: u32, span_end: u32);
 }
 
 // An invoked call already has a callee. An uninvoked application can
@@ -273,6 +291,1372 @@ machine prefixes_complete(
     depth == stack.base || (depth > stack.base && depth <= stack.frames.length && !(stack.frames[depth - 1] in Frame::Prefix))
 }
 
+public machine run_until_handoff(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable ExpressionStack,
+    step: Step,
+    remaining: u64
+) -> Step
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> Step::Stop { result: ExpressionResult::Incomplete },
+        false -> {
+            transition step {
+                Step::Operand { cursor, depth } -> run_operand_inline(source, stream, generation, table, types, stack, cursor, depth, remaining - 1u64),
+                Step::Value { result as value_result, depth } -> {
+                    transition value_result {
+                        ExpressionResult::Parsed { handle, rest } ->
+                            run_value_inline(source, stream, generation, table, types, stack, handle, rest, depth, remaining - 1u64),
+                        _ -> Step::Stop { result: value_result }
+                    }
+                },
+                Step::Membership { action as membership_action } -> {
+                    transition membership_action {
+                        |membership|::Action::Path { test } ->
+                            run_until_handoff(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                Step::Membership { action: |membership|::read_path(source, stream, table, test) },
+                                remaining - 1u64
+                            ),
+                        |membership|::Action::Arguments { .. } -> step,
+                        |membership|::Action::Publish { test, rest } -> {
+                            transition test.form in |membership|::Form::Conjunct {
+                                true -> step,
+                                false -> {
+                                    stack.base = test.base;
+                                    run_until_handoff(
+                                        source,
+                                        stream,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        Step::Membership { action: |membership|::publish(stream, table, test, rest) },
+                                        remaining - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        |membership|::Action::Complete { value, rest, depth } -> {
+                            transition (stack.goal in Goal::ProofFact) && depth == 0u64 {
+                                true -> step,
+                                false -> {
+                                    let next: |operators|::Operator = |operators|::next_operator(stream, rest);
+                                    transition |operators|::is_arithmetic(next.infix) {
+                                        true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                        false ->
+                                            run_until_handoff(
+                                                source,
+                                                stream,
+                                                generation,
+                                                table,
+                                                types,
+                                                stack,
+                                                chain_operand(source, stream, generation, table, stack, depth, value, rest),
+                                                remaining - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        |membership|::Action::Full -> Step::Stop { result: ExpressionResult::Incomplete },
+                        |membership|::Action::Expected { code, site } -> Step::Stop {
+                                result: ExpressionResult::Expected { code: code, site: site }
+                            }
+                    }
+                },
+                _ -> step
+            }
+        }
+    }
+}
+
+public machine run_operand_inline(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable ExpressionStack,
+    cursor: |input|::ParserCursor,
+    depth: u64,
+    remaining: u64
+) -> Step
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> Step::Stop { result: ExpressionResult::Incomplete },
+        false -> {
+            match depth < stack.starts.length {
+                true -> {
+                    stack.starts[depth] = |tokens|::stream_span(stream, cursor.pos).start as u64;
+                },
+                false -> {}
+            };
+            transition |unary|::may_start_unary_prefix(source, stream, cursor) {
+                true -> {
+                    transition |unary|::take_unary_prefix(
+                            source,
+                            stream,
+                            cursor,
+                            (stack.goal in Goal::ProofFact) || equality_operand(stream, stack, depth, cursor)
+                        ) {
+                        |unary|::Take::Taken { prefix, location, rest } -> {
+                            transition depth < stack.frames.length {
+                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                true -> {
+                                    stack.prefix_frames[depth] = PrefixFrame { prefix: prefix, location: location };
+                                    stack.frames[depth] = Frame::Prefix;
+                                    run_operand_inline(source, stream, generation, table, types, stack, rest, depth + 1u64, remaining - 1u64)
+                                }
+                            }
+                        },
+                        |unary|::Take::Refused { issue, site } -> refuse(ExpressionError::Unary { issue: issue }, site),
+                        |unary|::Take::Absent ->
+                            run_until_handoff(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                begin_primary(source, stream, cursor, generation, table, stack, depth),
+                                remaining - 1u64
+                            )
+                    }
+                },
+                false -> {
+                    let code: u8 = |input|::cursor_code(stream, cursor);
+                    transition {
+                        // Fast path: bare identifier without `::`, `{`, `<`, `in`, or `utf16 "..."`.
+                        code == |tokens|::KIND_IDENTIFIER -> {
+                            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                            let next_code: u8 = |input|::cursor_code(stream, after);
+                            transition {
+                                next_code != |input|::PUNCT_COLON_COLON && next_code != |tokens|::KIND_STRING_LITERAL && next_code != |input|::PUNCT_LEFT_BRACE && next_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS && next_code != |tokens|::KIND_IDENTIFIER -> {
+                                    let path_slot: u32 = table.path_count;
+                                    let expr_slot: u64 = table.count;
+                                    transition path_slot < 4294967295u32 && (path_slot as u64) < table.path_members.length && expr_slot < table.nodes.length
+                                            && expr_slot < table.spans.length {
+                                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                        true -> {
+                                            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                                            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                                source_id: cursor.source_id as u64,
+                                                span: |rel|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                                            };
+                                            let member: |identifiers|::Identifier = |identifiers|::ident_source_backed(generation, location);
+                                            table.path_members[path_slot as u64] = member;
+                                            table.path_count = path_slot + 1u32;
+                                            let members: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+                                                start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                                count: 1u32
+                                            };
+                                            table.nodes[expr_slot] = |values|::ExpressionNode::Name { name: member, members: members, .. };
+                                            table.spans[expr_slot] = location;
+                                            table.count = expr_slot + 1u64;
+                                            let handle: |rel|::PageHandle = |rel|::PageHandle {
+                                                arena_index: (expr_slot + 1u64) as u32,
+                                                generation: generation
+                                            };
+                                            run_value_inline(source, stream, generation, table, types, stack, handle, after, depth, remaining - 1u64)
+                                        }
+                                    }
+                                },
+                                // Fast path: plain struct literal `StructName { ... }` when constructors are allowed.
+                                next_code == |input|::PUNCT_LEFT_BRACE && allows_constructor(stack, depth) -> {
+                                    let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                        source_id: cursor.source_id as u64,
+                                        span: |rel|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                                    };
+                                    let name_id: |identifiers|::Identifier = |identifiers|::ident_source_backed(generation, location);
+                                    run_until_handoff(
+                                        source,
+                                        stream,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        begin_constructor(source, stream, after, generation, table, stack, depth, name_id, |rel|::PageHandle { .. }),
+                                        remaining - 1u64
+                                    )
+                                },
+                                // Fast path: `Foo::Bar` qualified path (not `::<` or `zero_value::<`).
+                                next_code == |input|::PUNCT_COLON_COLON && |input|::cursor_code(stream, |input|::cursor_advance(stream, after)) != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS -> {
+                                    let saved_paths: u32 = table.path_count;
+                                    let saved_quals: u64 = table.qualifier_count;
+                                    let saved_text: u64 = table.path_text.owned_len;
+                                    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::FullName) {
+                                        |paths|::PathResult::Parsed { name, members, rest } -> {
+                                            let tail_code: u8 = |input|::cursor_code(stream, rest);
+                                            transition {
+                                                // Applied-requirement calls like `Owner::Item::<T>::run()` need `begin_primary`.
+                                                tail_code == |input|::PUNCT_COLON_COLON -> {
+                                                    table.path_count = saved_paths;
+                                                    table.qualifier_count = saved_quals;
+                                                    table.path_text.owned_len = saved_text;
+                                                    run_until_handoff(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        begin_primary(source, stream, cursor, generation, table, stack, depth),
+                                                        remaining - 1u64
+                                                    )
+                                                },
+                                                tail_code != |input|::PUNCT_LEFT_BRACE && tail_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS && tail_code != |tokens|::KIND_IDENTIFIER -> {
+                                                    let handle: |rel|::PageHandle = |values|::insert(
+                                                        table,
+                                                        generation,
+                                                        name.source_span,
+                                                        |values|::ExpressionNode::Name { name: name, members: members, .. }
+                                                    );
+                                                    transition handle.arena_index == 0u32 {
+                                                        true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                        false ->
+                                                            run_value_inline(
+                                                                source,
+                                                                stream,
+                                                                generation,
+                                                                table,
+                                                                types,
+                                                                stack,
+                                                                handle,
+                                                                rest,
+                                                                depth,
+                                                                remaining - 1u64
+                                                            )
+                                                    }
+                                                },
+                                                _ ->
+                                                    run_until_handoff(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        match starts_constructor(tail_code, stack, depth) {
+                                                            true ->
+                                                                begin_constructor(
+                                                                    source,
+                                                                    stream,
+                                                                    rest,
+                                                                    generation,
+                                                                    table,
+                                                                    stack,
+                                                                    depth,
+                                                                    name,
+                                                                    |rel|::PageHandle { .. }
+                                                                ),
+                                                            false ->
+                                                                primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, name, members)
+                                                        },
+                                                        remaining - 1u64
+                                                    )
+                                            }
+                                        },
+                                        |paths|::PathResult::Full -> Step::Stop { result: ExpressionResult::Incomplete },
+                                        |paths|::PathResult::Expected { expected, site } ->
+                                            Step::Stop {
+                                                result: ExpressionResult::Expected { code: expected, site: site }
+                                            }
+                                    }
+                                },
+                                _ ->
+                                    run_until_handoff(
+                                        source,
+                                        stream,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        begin_primary(source, stream, cursor, generation, table, stack, depth),
+                                        remaining - 1u64
+                                    )
+                            }
+                        },
+                        // Fast path: file-qualified path `|alias|::item` without `<` / `{` / `in` / `::<`.
+                        code == |input|::PUNCT_PIPE -> {
+                            let saved_paths: u32 = table.path_count;
+                            let saved_quals: u64 = table.qualifier_count;
+                            let saved_text: u64 = table.path_text.owned_len;
+                            transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::FullName) {
+                                |paths|::PathResult::Parsed { name, members, rest } -> {
+                                    let tail_code: u8 = |input|::cursor_code(stream, rest);
+                                    transition {
+                                        tail_code == |input|::PUNCT_COLON_COLON -> {
+                                            table.path_count = saved_paths;
+                                            table.qualifier_count = saved_quals;
+                                            table.path_text.owned_len = saved_text;
+                                            run_until_handoff(
+                                                source,
+                                                stream,
+                                                generation,
+                                                table,
+                                                types,
+                                                stack,
+                                                begin_primary(source, stream, cursor, generation, table, stack, depth),
+                                                remaining - 1u64
+                                            )
+                                        },
+                                        tail_code != |input|::PUNCT_LEFT_BRACE && tail_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS && tail_code != |tokens|::KIND_IDENTIFIER -> {
+                                            let handle: |rel|::PageHandle = |values|::insert(
+                                                table,
+                                                generation,
+                                                name.source_span,
+                                                |values|::ExpressionNode::Name { name: name, members: members, .. }
+                                            );
+                                            transition handle.arena_index == 0u32 {
+                                                true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                false ->
+                                                    run_value_inline(source, stream, generation, table, types, stack, handle, rest, depth, remaining - 1u64)
+                                            }
+                                        },
+                                        _ ->
+                                            run_until_handoff(
+                                                source,
+                                                stream,
+                                                generation,
+                                                table,
+                                                types,
+                                                stack,
+                                                match starts_constructor(tail_code, stack, depth) {
+                                                    true ->
+                                                        begin_constructor(source, stream, rest, generation, table, stack, depth, name, |rel|::PageHandle { .. }),
+                                                    false -> primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, name, members)
+                                                },
+                                                remaining - 1u64
+                                            )
+                                    }
+                                },
+                                |paths|::PathResult::Full -> Step::Stop { result: ExpressionResult::Incomplete },
+                                |paths|::PathResult::Expected { expected, site } ->
+                                    Step::Stop {
+                                        result: ExpressionResult::Expected { code: expected, site: site }
+                                    }
+                            }
+                        },
+                        // Fast path: integer literal.
+                        code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE -> {
+                            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+                            transition |literals|::parse_integer_literal(source, token_span, |tokens|::decode_integer_literal_kind(code), after) {
+                                |literals|::IntegerResult::Invalid -> refuse(ExpressionError::InvalidInteger, cursor),
+                                |literals|::IntegerResult::UnknownSuffix -> refuse(ExpressionError::UnknownIntegerSuffix, cursor),
+                                |literals|::IntegerResult::Taken { value, digits, rest } -> {
+                                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                        source_id: cursor.source_id as u64,
+                                        span: |rel|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                                    };
+                                    let handle: |rel|::PageHandle = |values|::insert(
+                                        table,
+                                        generation,
+                                        location,
+                                        |values|::ExpressionNode::Integer {
+                                            value: value,
+                                            digits: digits,
+                                            spelling_end: token_span.end as u64
+                                        }
+                                    );
+                                    transition handle.arena_index == 0u32 {
+                                        true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                        false -> run_value_inline(source, stream, generation, table, types, stack, handle, rest, depth, remaining - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                        // Fast path: boolean literal (`true` / `false`).
+                        |tokens|::compact_is_boolean_literal(code) -> {
+                            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                            let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                source_id: cursor.source_id as u64,
+                                span: |rel|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                            };
+                            let handle: |rel|::PageHandle = |values|::insert(
+                                table,
+                                generation,
+                                location,
+                                |values|::ExpressionNode::Boolean { value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE }
+                            );
+                            transition handle.arena_index == 0u32 {
+                                true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                false ->
+                                    run_value_inline(
+                                        source,
+                                        stream,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        handle,
+                                        |input|::cursor_advance(stream, cursor),
+                                        depth,
+                                        remaining - 1u64
+                                    )
+                            }
+                        },
+                        // Fast path: parenthesized group `(expr)`.
+                        code == |input|::PUNCT_LEFT_PAREN -> {
+                            transition depth < stack.frames.length {
+                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                true -> {
+                                    stack.frames[depth] = Frame::Group;
+                                    run_operand_inline(
+                                        source,
+                                        stream,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        |input|::cursor_advance(stream, cursor),
+                                        depth + 1u64,
+                                        remaining - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        // Fast path: string literal.
+                        code == |tokens|::KIND_STRING_LITERAL -> {
+                            transition |input|::take_string_bytes(stream, cursor) {
+                                |input|::StringResult::Refused { .. } -> Step::Stop { result: ExpressionResult::Incomplete },
+                                |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
+                                    let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                        source_id: cursor.source_id as u64,
+                                        span: |rel|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                                    };
+                                    let handle: |rel|::PageHandle = |values|::insert(
+                                        table,
+                                        generation,
+                                        location,
+                                        |values|::ExpressionNode::String { byte_start: byte_start, byte_end: byte_end }
+                                    );
+                                    transition handle.arena_index == 0u32 {
+                                        true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                        false -> run_value_inline(source, stream, generation, table, types, stack, handle, rest, depth, remaining - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                        // Fast path: `match` expression head without `classify_primary_head`.
+                        code == |tokens|::KEYWORD_BASE + |keywords|::KW_MATCH ->
+                            run_until_handoff(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                begin_match(source, stream, generation, table, stack, depth, cursor),
+                                remaining - 1u64
+                            ),
+                        // Fast path: `[...]` array literal / fixed-array type head without `classify_primary_head`.
+                        code == |input|::PUNCT_LEFT_BRACKET ->
+                            run_until_handoff(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                begin_array(stream, generation, table, stack, depth, cursor),
+                                remaining - 1u64
+                            ),
+                        _ ->
+                            run_until_handoff(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                begin_primary(source, stream, cursor, generation, table, stack, depth),
+                                remaining - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_value_inline(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable ExpressionStack,
+    handle: |rel|::PageHandle,
+    rest: |input|::ParserCursor,
+    depth: u64,
+    remaining: u64
+) -> Step
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> Step::Stop { result: ExpressionResult::Incomplete },
+        false -> {
+            let code: u8 = |input|::cursor_code(stream, rest);
+            let has_arguments: bool8 = code == |input|::PUNCT_COLON_COLON && |generic|::at_expression_arguments(stream, rest);
+            let pattern: bool8 = code == |input|::PUNCT_LEFT_BRACE && at_pattern_head(stream, table, handle, stack, depth);
+            match stack.matches.bound > 0u64 && !pattern && !has_arguments && code != |input|::PUNCT_LEFT_PAREN && !(stack.goal in Goal::ConstInteger) {
+                true -> {
+                    let grouped: bool8 = code == |input|::PUNCT_RIGHT_PAREN && depth > stack.base && depth <= stack.frames.length && (stack.frames[depth - 1u64] in Frame::Group);
+                    match !grouped {
+                        true -> {
+                            |arms|::rewrite_name(source, @stack.matches, table, handle);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            transition {
+                // Fast path: `.member` suffix chain stays directly in `run_value_inline`.
+                code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT -> {
+                    transition member(source, stream, table, handle, rest) {
+                        ExpressionResult::Parsed { handle as next_handle, rest as next_rest } ->
+                            run_value_inline(source, stream, generation, table, types, stack, next_handle, next_rest, depth, remaining - 1u64),
+                        other -> Step::Stop { result: other }
+                    }
+                },
+                code == |input|::PUNCT_LEFT_PAREN -> {
+                    let arg_base: u64 = stack.lists.pending_count;
+                    let first_arg: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    let first_code: u8 = |input|::cursor_code(stream, first_arg);
+                    transition {
+                        first_code != |input|::PUNCT_RIGHT_PAREN && first_code != |input|::PUNCT_SEMICOLON -> {
+                            transition depth < stack.frames.length {
+                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                true -> {
+                                    stack.call_frames[depth] = CallFrame {
+                                        purpose: ArgumentsPurpose::Call { callee: handle },
+                                        items: |generic|::StaticCallArguments { .. },
+                                        value_base: arg_base
+                                    };
+                                    stack.frames[depth] = Frame::Arguments;
+                                    run_operand_inline(source, stream, generation, table, types, stack, first_arg, depth + 1u64, remaining - 1u64)
+                                }
+                            }
+                        },
+                        first_code == |input|::PUNCT_RIGHT_PAREN && depth < stack.starts.length -> {
+                            let call_location: |rel|::SyntaxSourceSpan = list_span(stream, stack.starts[depth], first_arg);
+                            let built: |rel|::PageHandle = |calls|::build_call_expression_handle(
+                                source,
+                                table,
+                                handle,
+                                |generic|::StaticCallArguments { .. },
+                                |rel|::PageHandleSpan { .. },
+                                |rel|::PageHandleSpan { .. },
+                                call_location
+                            );
+                            transition {
+                                built.arena_index == 0u32 && |calls|::is_applied_name(table, handle) ->
+                                    refuse(ExpressionError::NonCallableDescription { span: call_location.span }, first_arg),
+                                built.arena_index == 0u32 -> Step::Stop { result: ExpressionResult::Incomplete },
+                                _ -> {
+                                    match stack.matches.bound > 0u64 && !(stack.goal in Goal::ConstInteger) {
+                                        true -> {
+                                            |arms|::rewrite_name(source, @stack.matches, table, handle);
+                                        },
+                                        false -> {}
+                                    };
+                                    run_value_inline(
+                                        source,
+                                        stream,
+                                        generation,
+                                        table,
+                                        types,
+                                        stack,
+                                        built,
+                                        |input|::cursor_advance(stream, first_arg),
+                                        depth,
+                                        remaining - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        _ ->
+                            run_until_handoff(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                finish_arguments(
+                                    source,
+                                    stream,
+                                    table,
+                                    stack,
+                                    depth,
+                                    ArgumentsPurpose::Call { callee: handle },
+                                    |generic|::StaticCallArguments { .. },
+                                    arg_base,
+                                    first_arg
+                                ),
+                                remaining - 1u64
+                            )
+                    }
+                },
+                code == |input|::PUNCT_LEFT_BRACKET -> {
+                    let after_open: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition !range_separator(|input|::cursor_code(stream, after_open)) {
+                        true -> {
+                            transition depth < stack.frames.length {
+                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                true -> {
+                                    let open_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, rest.pos);
+                                    let index_site: IndexSite = IndexSite {
+                                        collection: handle,
+                                        source_id: rest.source_id,
+                                        span_start: open_span.start,
+                                        span_end: open_span.end
+                                    };
+                                    stack.frames[depth] = Frame::IndexStart { site: index_site };
+                                    run_operand_inline(source, stream, generation, table, types, stack, after_open, depth + 1u64, remaining - 1u64)
+                                }
+                            }
+                        },
+                        false ->
+                            run_until_handoff(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                begin_index(stream, table, stack, depth, handle, rest),
+                                remaining - 1u64
+                            )
+                    }
+                },
+                // Inline fast path for plain scalar/named value casts (`expr as u64`, `expr as u32`, etc.).
+                code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS && prefixes_complete(stack, depth) -> {
+                    let target_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition |input|::cursor_code(stream, target_cursor) == |tokens|::KIND_IDENTIFIER {
+                        false -> Step::Cast { value: handle, cursor: rest, depth: depth },
+                        true -> {
+                            let target_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, target_cursor.pos);
+                            let t_start: u64 = target_span.start as u64;
+                            let t_end: u64 = target_span.end as u64;
+                            let is_retired: bool8 = match t_end > t_start && t_end <= source.length {
+                                false -> true,
+                                true -> {
+                                    let t_len: u64 = t_end - t_start;
+                                    (t_len == 4u64 && source[t_start] == 98u8 && |keywords|::lexeme_equals(@source[t_start..t_end], "bool")) || (t_len == 3u64
+                                        && source[t_start] == 100u8 && |keywords|::lexeme_equals(@source[t_start..t_end], "dyn"))
+                                }
+                            };
+                            let after_type: |input|::ParserCursor = |input|::cursor_advance(stream, target_cursor);
+                            let after_code: u8 = |input|::cursor_code(stream, after_type);
+                            let simple_after: bool8 = !is_retired && after_type.pos > 0u64 && after_code != |input|::PUNCT_COLON_COLON && after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS
+                                && after_code != |input|::PUNCT_LEFT_BRACKET && after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS
+                                && after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS && after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL
+                                && (after_code != |tokens|::KIND_IDENTIFIER || !|input|::at_contextual(source, stream, after_type, "in"));
+                            transition simple_after {
+                                false -> Step::Cast { value: handle, cursor: rest, depth: depth },
+                                true -> {
+                                    let name_slot: u64 = types.used;
+                                    let type_slot: u64 = types.count;
+                                    let expr_slot: u64 = table.count;
+                                    transition name_slot < types.names.length && name_slot < 4294967295u64 && type_slot < types.nodes.length && type_slot < 4294967295u64
+                                            && expr_slot < table.nodes.length && expr_slot < table.spans.length {
+                                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                        true -> {
+                                            let type_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                                source_id: target_cursor.source_id as u64,
+                                                span: |rel|::SyntaxSpan { start: t_start, end: t_end }
+                                            };
+                                            types.names[name_slot] = |identifiers|::ident_source_backed(handle.generation, type_loc);
+                                            types.used = name_slot + 1u64;
+                                            let type_path: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+                                                start: |rel|::PageHandle {
+                                                    arena_index: (name_slot + 1u64) as u32,
+                                                    generation: handle.generation
+                                                },
+                                                count: 1u32
+                                            };
+                                            types.nodes[type_slot] = |types|::TypeReferenceNode::Named {
+                                                name: |types|::StaticName {
+                                                    qualifier: |identifiers|::ident_missing(),
+                                                    qualifier_offset: 0u64,
+                                                    path: type_path
+                                                }
+                                            };
+                                            types.count = type_slot + 1u64;
+                                            let target_type: |rel|::PageHandle = |rel|::PageHandle {
+                                                arena_index: (type_slot + 1u64) as u32,
+                                                generation: handle.generation
+                                            };
+                                            let as_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, rest.pos);
+                                            let cast_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                                source_id: rest.source_id as u64,
+                                                span: |rel|::SyntaxSpan { start: as_span.start as u64, end: as_span.end as u64 }
+                                            };
+                                            let label_end: u32 = (|tokens|::stream_span(stream, after_type.pos - 1u64)).end;
+                                            let cast_expr: |values|::TableCastExpression = |values|::TableCastExpression {
+                                                value: handle,
+                                                target_type: target_type,
+                                                domain: |domain|::ARITH_EXACT,
+                                                form: |semantics|::cast_form_value(),
+                                                target_label: |values|::CastTargetLabel { start: target_span.start, end: label_end },
+                                                ..
+                                            };
+                                            table.nodes[expr_slot] = |values|::ExpressionNode::Cast { expression: cast_expr };
+                                            table.spans[expr_slot] = cast_loc;
+                                            table.count = expr_slot + 1u64;
+                                            let cast_handle: |rel|::PageHandle = |rel|::PageHandle {
+                                                arena_index: (expr_slot + 1u64) as u32,
+                                                generation: handle.generation
+                                            };
+                                            run_value_inline(source, stream, generation, table, types, stack, cast_handle, after_type, depth, remaining - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                pattern && depth == stack.base -> Step::Stop {
+                        result: ExpressionResult::Parsed { handle: handle, rest: rest }
+                    },
+                pattern ->
+                    run_until_handoff(
+                        source,
+                        stream,
+                        generation,
+                        table,
+                        types,
+                        stack,
+                        begin_named_pattern(source, stream, rest, table, types, stack, depth, handle),
+                        remaining - 1u64
+                    ),
+                has_arguments -> {
+                    let parsed: |generic|::Result = |generic|::try_parse_static_machine_arguments(
+                        source,
+                        stream,
+                        rest,
+                        generation,
+                        @mutable stack.static_lists,
+                        table,
+                        handle
+                    );
+                    run_until_handoff(
+                        source,
+                        stream,
+                        generation,
+                        table,
+                        types,
+                        stack,
+                        finish_static_arguments(
+                            source,
+                            stream,
+                            generation,
+                            table,
+                            types,
+                            stack,
+                            depth,
+                            StaticHead::Published { purpose: ArgumentsPurpose::Call { callee: handle } },
+                            rest,
+                            parsed
+                        ),
+                        remaining - 1u64
+                    )
+                },
+                // Inline unified Pratt reduction/shift and frame completion without `Step` copies.
+                _ -> {
+                    let next_prec: u8 = |operators|::INFIX_PRECEDENCE_BY_CODE[code as u64];
+                    let greater_code: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
+                    transition {
+                        // Hot exit: at base depth with an expression delimiter and no infix operator.
+                        depth == stack.base && next_prec == 0u8 && delimiter(rest, code) ->
+                            Step::Stop {
+                                result: ExpressionResult::Parsed { handle: handle, rest: rest }
+                            },
+                        // Hot shift at base depth for non-`>` infix operators (`>` can start `>>`/`>>!`/`>>%`/`>>|`).
+                        depth == stack.base && next_prec > 0u8 && code != greater_code && !(stack.goal in Goal::ConstInteger) -> {
+                            let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
+                            transition next_infix.policy != |domain|::ARITH_EXACT && rest.constant_position {
+                                true -> {
+                                    let op_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, rest.pos);
+                                    refuse(
+                                        ExpressionError::ConstantPolicy {
+                                            span: |rel|::SyntaxSpan { start: op_span.start as u64, end: op_span.end as u64 },
+                                            spelling_end: op_span.end as u64
+                                        },
+                                        rest
+                                    )
+                                },
+                                false -> {
+                                    transition depth < stack.frames.length {
+                                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                        true -> {
+                                            let op_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, rest.pos);
+                                            stack.frames[depth] = Frame::Binary {
+                                                left: handle,
+                                                infix: next_infix,
+                                                source_id: rest.source_id,
+                                                span_start: op_span.start,
+                                                span_end: op_span.end
+                                            };
+                                            run_operand_inline(
+                                                source,
+                                                stream,
+                                                generation,
+                                                table,
+                                                types,
+                                                stack,
+                                                |input|::cursor_advance(stream, rest),
+                                                depth + 1u64,
+                                                remaining - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        depth > stack.base && depth <= stack.frames.length -> {
+                            let top_frame: Frame = stack.frames[depth - 1u64];
+                            // Unified infix shift for all non-Binary, non-Prefix enclosing frames
+                            // (Group, Arguments, StructLiteral, IndexStart, Match, ArrayLiteral, etc.).
+                            transition next_prec > 0u8 && code != greater_code && !(top_frame in Frame::Binary) && !(top_frame in Frame::Prefix)
+                                    && !(stack.goal in Goal::ConstInteger) {
+                                true -> {
+                                    let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
+                                    transition next_infix.policy != |domain|::ARITH_EXACT && rest.constant_position {
+                                        true -> {
+                                            let op_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, rest.pos);
+                                            refuse(
+                                                ExpressionError::ConstantPolicy {
+                                                    span: |rel|::SyntaxSpan { start: op_span.start as u64, end: op_span.end as u64 },
+                                                    spelling_end: op_span.end as u64
+                                                },
+                                                rest
+                                            )
+                                        },
+                                        false -> {
+                                            transition depth < stack.frames.length {
+                                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                true -> {
+                                                    let op_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, rest.pos);
+                                                    stack.frames[depth] = Frame::Binary {
+                                                        left: handle,
+                                                        infix: next_infix,
+                                                        source_id: rest.source_id,
+                                                        span_start: op_span.start,
+                                                        span_end: op_span.end
+                                                    };
+                                                    run_operand_inline(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        |input|::cursor_advance(stream, rest),
+                                                        depth + 1u64,
+                                                        remaining - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition top_frame {
+                                        Frame::Prefix -> {
+                                            let saved_prefix: PrefixFrame = stack.prefix_frames[depth - 1u64];
+                                            transition |unary|::apply_unary_prefix(source, table, saved_prefix.prefix, saved_prefix.location, handle) {
+                                                |unary|::Applied::Refused { issue, site } -> refuse(ExpressionError::Unary { issue: issue }, site),
+                                                |unary|::Applied::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                |unary|::Applied::Value { handle as applied_handle } ->
+                                                    run_value_inline(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        applied_handle,
+                                                        rest,
+                                                        depth - 1u64,
+                                                        remaining - 1u64
+                                                    )
+                                            }
+                                        },
+                                        Frame::Binary { left, infix, source_id, span_start, span_end } -> {
+                                            transition {
+                                                next_prec == 0u8 && (code != |tokens|::KIND_IDENTIFIER || |operators|::is_arithmetic(infix) || !|input|::at_contextual(source, stream, rest, "in")) -> {
+                                                    let op_location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                                        source_id: source_id as u64,
+                                                        span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+                                                    };
+                                                    let combined: |rel|::PageHandle = |values|::insert(
+                                                        table,
+                                                        generation,
+                                                        op_location,
+                                                        |operators|::binary_node(left, infix, handle)
+                                                    );
+                                                    transition combined.arena_index == 0u32 {
+                                                        true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                        false ->
+                                                            run_value_inline(
+                                                                source,
+                                                                stream,
+                                                                generation,
+                                                                table,
+                                                                types,
+                                                                stack,
+                                                                combined,
+                                                                rest,
+                                                                depth - 1u64,
+                                                                remaining - 1u64
+                                                            )
+                                                    }
+                                                },
+                                                next_prec > 0u8 && code != greater_code && !(stack.goal in Goal::ConstInteger) -> {
+                                                    let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
+                                                    transition {
+                                                        |operators|::is_comparison(infix) && |operators|::is_comparison(next_infix) -> {
+                                                            let is_generic_call: bool8 = (infix.operator in |values|::BinaryOperator::Less) && (next_infix.operator in |values|::BinaryOperator::Greater)
+                                                                && |input|::cursor_code(stream, |input|::cursor_advance(stream, rest)) == |input|::PUNCT_LEFT_PAREN;
+                                                            transition is_generic_call {
+                                                                true -> refuse(ExpressionError::GenericCall, rest),
+                                                                false -> refuse(ExpressionError::ChainedComparison, rest)
+                                                            }
+                                                        },
+                                                        infix.precedence >= next_infix.precedence -> {
+                                                            let op_location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                                                source_id: source_id as u64,
+                                                                span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+                                                            };
+                                                            let combined: |rel|::PageHandle = |values|::insert(
+                                                                table,
+                                                                generation,
+                                                                op_location,
+                                                                |operators|::binary_node(left, infix, handle)
+                                                            );
+                                                            transition combined.arena_index == 0u32 {
+                                                                true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                                false ->
+                                                                    run_value_inline(
+                                                                        source,
+                                                                        stream,
+                                                                        generation,
+                                                                        table,
+                                                                        types,
+                                                                        stack,
+                                                                        combined,
+                                                                        rest,
+                                                                        depth - 1u64,
+                                                                        remaining - 1u64
+                                                                    )
+                                                            }
+                                                        },
+                                                        next_infix.policy != |domain|::ARITH_EXACT && rest.constant_position -> {
+                                                            let op_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, rest.pos);
+                                                            refuse(
+                                                                ExpressionError::ConstantPolicy {
+                                                                    span: |rel|::SyntaxSpan { start: op_span.start as u64, end: op_span.end as u64 },
+                                                                    spelling_end: op_span.end as u64
+                                                                },
+                                                                rest
+                                                            )
+                                                        },
+                                                        depth < stack.frames.length -> {
+                                                            let op_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, rest.pos);
+                                                            stack.frames[depth] = Frame::Binary {
+                                                                left: handle,
+                                                                infix: next_infix,
+                                                                source_id: rest.source_id,
+                                                                span_start: op_span.start,
+                                                                span_end: op_span.end
+                                                            };
+                                                            run_operand_inline(
+                                                                source,
+                                                                stream,
+                                                                generation,
+                                                                table,
+                                                                types,
+                                                                stack,
+                                                                |input|::cursor_advance(stream, rest),
+                                                                depth + 1u64,
+                                                                remaining - 1u64
+                                                            )
+                                                        },
+                                                        _ -> Step::Stop { result: ExpressionResult::Incomplete }
+                                                    }
+                                                },
+                                                _ ->
+                                                    run_until_handoff(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        chain_operand(source, stream, generation, table, stack, depth, handle, rest),
+                                                        remaining - 1u64
+                                                    )
+                                            }
+                                        },
+                                        Frame::Group -> {
+                                            transition code == |input|::PUNCT_RIGHT_PAREN {
+                                                true ->
+                                                    run_value_inline(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        handle,
+                                                        |input|::cursor_advance(stream, rest),
+                                                        depth - 1u64,
+                                                        remaining - 1u64
+                                                    ),
+                                                false ->
+                                                    run_until_handoff(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        chain_operand(source, stream, generation, table, stack, depth, handle, rest),
+                                                        remaining - 1u64
+                                                    )
+                                            }
+                                        },
+                                        Frame::Arguments -> {
+                                            transition {
+                                                code == |input|::PUNCT_COMMA -> {
+                                                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                                                    transition push_value(@mutable stack.lists, @mutable stack.pending[..], handle) {
+                                                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                        true -> {
+                                                            transition |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_PAREN {
+                                                                true ->
+                                                                    run_operand_inline(
+                                                                        source,
+                                                                        stream,
+                                                                        generation,
+                                                                        table,
+                                                                        types,
+                                                                        stack,
+                                                                        after,
+                                                                        depth,
+                                                                        remaining - 1u64
+                                                                    ),
+                                                                false -> {
+                                                                    let call_frame: CallFrame = stack.call_frames[depth - 1u64];
+                                                                    run_until_handoff(
+                                                                        source,
+                                                                        stream,
+                                                                        generation,
+                                                                        table,
+                                                                        types,
+                                                                        stack,
+                                                                        finish_arguments(
+                                                                            source,
+                                                                            stream,
+                                                                            table,
+                                                                            stack,
+                                                                            depth - 1u64,
+                                                                            call_frame.purpose,
+                                                                            call_frame.items,
+                                                                            call_frame.value_base,
+                                                                            after
+                                                                        ),
+                                                                        remaining - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                code == |input|::PUNCT_RIGHT_PAREN -> {
+                                                    transition push_value(@mutable stack.lists, @mutable stack.pending[..], handle) {
+                                                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                        true -> {
+                                                            let call_frame: CallFrame = stack.call_frames[depth - 1u64];
+                                                            let parent_depth: u64 = depth - 1u64;
+                                                            transition call_frame.purpose {
+                                                                ArgumentsPurpose::Call { callee } -> {
+                                                                    transition publish_values(callee.generation, table, stack, call_frame.value_base) {
+                                                                        Published::Full -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                                        Published::List { handles } -> {
+                                                                            let call_loc: |rel|::SyntaxSourceSpan = list_span(
+                                                                                stream,
+                                                                                stack.starts[parent_depth],
+                                                                                rest
+                                                                            );
+                                                                            let built: |rel|::PageHandle = |calls|::build_call_expression_handle(
+                                                                                source,
+                                                                                table,
+                                                                                callee,
+                                                                                call_frame.items,
+                                                                                handles,
+                                                                                |rel|::PageHandleSpan { .. },
+                                                                                call_loc
+                                                                            );
+                                                                            transition {
+                                                                                built.arena_index == 0u32 && |calls|::is_applied_name(table, callee) ->
+                                                                                    refuse(
+                                                                                        ExpressionError::NonCallableDescription { span: call_loc.span },
+                                                                                        rest
+                                                                                    ),
+                                                                                built.arena_index == 0u32 -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                                                _ -> {
+                                                                                    match stack.matches.bound > 0u64 && !(stack.goal in Goal::ConstInteger) {
+                                                                                        true -> {
+                                                                                            |arms|::rewrite_name(source, @stack.matches, table, callee);
+                                                                                        },
+                                                                                        false -> {}
+                                                                                    };
+                                                                                    run_value_inline(
+                                                                                        source,
+                                                                                        stream,
+                                                                                        generation,
+                                                                                        table,
+                                                                                        types,
+                                                                                        stack,
+                                                                                        built,
+                                                                                        |input|::cursor_advance(stream, rest),
+                                                                                        parent_depth,
+                                                                                        remaining - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                _ ->
+                                                                    run_until_handoff(
+                                                                        source,
+                                                                        stream,
+                                                                        generation,
+                                                                        table,
+                                                                        types,
+                                                                        stack,
+                                                                        finish_arguments(
+                                                                            source,
+                                                                            stream,
+                                                                            table,
+                                                                            stack,
+                                                                            parent_depth,
+                                                                            call_frame.purpose,
+                                                                            call_frame.items,
+                                                                            call_frame.value_base,
+                                                                            rest
+                                                                        ),
+                                                                        remaining - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ ->
+                                                    run_until_handoff(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        chain_operand(source, stream, generation, table, stack, depth, handle, rest),
+                                                        remaining - 1u64
+                                                    )
+                                            }
+                                        },
+                                        Frame::StructLiteral -> {
+                                            transition {
+                                                code == |input|::PUNCT_COMMA -> {
+                                                    let literal_frame: |constructors|::StructLiteralFrame = stack.struct_frames[depth - 1u64];
+                                                    transition |constructors|::finish_field(literal_frame, table, handle) {
+                                                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                        true -> {
+                                                            let next_field: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                                                            let next_field_code: u8 = |input|::cursor_code(stream, next_field);
+                                                            let after_name: |input|::ParserCursor = match next_field_code == |tokens|::KIND_IDENTIFIER {
+                                                                true -> |input|::cursor_advance(stream, next_field),
+                                                                false -> next_field
+                                                            };
+                                                            transition next_field_code == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, after_name) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON {
+                                                                true -> {
+                                                                    let f_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, next_field.pos);
+                                                                    let f_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                                                        source_id: next_field.source_id as u64,
+                                                                        span: |rel|::SyntaxSpan { start: f_span.start as u64, end: f_span.end as u64 }
+                                                                    };
+                                                                    transition |constructors|::begin_field(
+                                                                            literal_frame,
+                                                                            table,
+                                                                            |identifiers|::ident_missing(),
+                                                                            |identifiers|::ident_source_backed(generation, f_loc)
+                                                                        ) {
+                                                                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                                        true ->
+                                                                            run_operand_inline(
+                                                                                source,
+                                                                                stream,
+                                                                                generation,
+                                                                                table,
+                                                                                types,
+                                                                                stack,
+                                                                                |input|::cursor_advance(stream, after_name),
+                                                                                depth,
+                                                                                remaining - 1u64
+                                                                            )
+                                                                    }
+                                                                },
+                                                                false ->
+                                                                    run_until_handoff(
+                                                                        source,
+                                                                        stream,
+                                                                        generation,
+                                                                        table,
+                                                                        types,
+                                                                        stack,
+                                                                        constructor_fields(
+                                                                            source,
+                                                                            stream,
+                                                                            next_field,
+                                                                            generation,
+                                                                            table,
+                                                                            stack,
+                                                                            depth - 1u64,
+                                                                            literal_frame
+                                                                        ),
+                                                                        remaining - 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                code == |input|::PUNCT_RIGHT_BRACE -> {
+                                                    let literal_frame: |constructors|::StructLiteralFrame = stack.struct_frames[depth - 1u64];
+                                                    transition |constructors|::finish_field(literal_frame, table, handle) {
+                                                        false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                        true ->
+                                                            run_until_handoff(
+                                                                source,
+                                                                stream,
+                                                                generation,
+                                                                table,
+                                                                types,
+                                                                stack,
+                                                                constructor_fields(source, stream, rest, generation, table, stack, depth - 1u64, literal_frame),
+                                                                remaining - 1u64
+                                                            )
+                                                    }
+                                                },
+                                                _ ->
+                                                    run_until_handoff(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        chain_operand(source, stream, generation, table, stack, depth, handle, rest),
+                                                        remaining - 1u64
+                                                    )
+                                            }
+                                        },
+                                        Frame::IndexStart { site } -> {
+                                            transition code == |input|::PUNCT_RIGHT_BRACKET {
+                                                true -> {
+                                                    let indexed: |values|::TableIndexedExpression = |values|::TableIndexedExpression {
+                                                        collection: site.collection,
+                                                        index: handle
+                                                    };
+                                                    let site_span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                                        source_id: site.source_id as u64,
+                                                        span: |rel|::SyntaxSpan { start: site.span_start as u64, end: site.span_end as u64 }
+                                                    };
+                                                    let idx_handle: |rel|::PageHandle = |values|::insert(
+                                                        table,
+                                                        site.collection.generation,
+                                                        site_span,
+                                                        |values|::ExpressionNode::Indexed { expression: indexed }
+                                                    );
+                                                    transition idx_handle.arena_index == 0u32 {
+                                                        true -> Step::Stop { result: ExpressionResult::Incomplete },
+                                                        false ->
+                                                            run_value_inline(
+                                                                source,
+                                                                stream,
+                                                                generation,
+                                                                table,
+                                                                types,
+                                                                stack,
+                                                                idx_handle,
+                                                                |input|::cursor_advance(stream, rest),
+                                                                depth - 1u64,
+                                                                remaining - 1u64
+                                                            )
+                                                    }
+                                                },
+                                                false ->
+                                                    run_until_handoff(
+                                                        source,
+                                                        stream,
+                                                        generation,
+                                                        table,
+                                                        types,
+                                                        stack,
+                                                        chain_operand(source, stream, generation, table, stack, depth, handle, rest),
+                                                        remaining - 1u64
+                                                    )
+                                            }
+                                        },
+                                        _ ->
+                                            run_until_handoff(
+                                                source,
+                                                stream,
+                                                generation,
+                                                table,
+                                                types,
+                                                stack,
+                                                chain_operand(source, stream, generation, table, stack, depth, handle, rest),
+                                                remaining - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        _ ->
+                            run_until_handoff(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                chain_operand(source, stream, generation, table, stack, depth, handle, rest),
+                                remaining - 1u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine advance(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -322,7 +1706,7 @@ public machine advance(
             };
             // Contextual modifiers must be considered before ordinary names.
             transition |unary|::take_unary_prefix(source, stream, cursor, (stack.goal in Goal::ProofFact) || equality_operand(stream, stack, depth, cursor)) {
-                |unary|::Take::Taken { prefix, location, rest } -> descend(stack, depth, Frame::Prefix { prefix: prefix, location: location }, rest),
+                |unary|::Take::Taken { prefix, location, rest } -> descend_prefix(stack, depth, prefix, location, rest),
                 |unary|::Take::Refused { issue, site } -> refuse(ExpressionError::Unary { issue: issue }, site),
                 |unary|::Take::Absent -> begin_primary(source, stream, cursor, generation, table, stack, depth)
             }
@@ -465,6 +1849,91 @@ machine descend(
     }
 }
 
+machine descend_prefix(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    prefix: |unary|::Prefix,
+    location: |rel|::SyntaxSourceSpan,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.prefix_frames[depth] = PrefixFrame { prefix: prefix, location: location };
+            stack.frames[depth] = Frame::Prefix;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+machine descend_match(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    state: |arms|::Frame,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.match_frames[depth] = state;
+            stack.frames[depth] = Frame::Match;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+machine descend_field_value(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    state: |arms|::Frame,
+    field: |named_fields|::TestField,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.match_frames[depth] = state;
+            stack.field_value_frames[depth] = field;
+            stack.frames[depth] = Frame::FieldValue;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+machine descend_arguments(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    purpose: ArgumentsPurpose,
+    items: |generic|::StaticCallArguments,
+    value_base: u64,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.call_frames[depth] = CallFrame { purpose: purpose, items: items, value_base: value_base };
+            stack.frames[depth] = Frame::Arguments;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
+machine descend_struct_literal(
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    literal_frame: |constructors|::StructLiteralFrame,
+    cursor: |input|::ParserCursor
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            stack.struct_frames[depth] = literal_frame;
+            stack.frames[depth] = Frame::StructLiteral;
+            Step::Operand { cursor: cursor, depth: depth + 1 }
+        }
+    }
+}
+
 machine member(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -557,8 +2026,9 @@ machine chain_operand(
                 true -> push_operator(stack, depth, right, rest, next),
                 false -> {
                     transition frame {
-                        Frame::Prefix { prefix, location } -> {
-                            transition |unary|::apply_unary_prefix(source, table, prefix, location, right) {
+                        Frame::Prefix -> {
+                            let saved_prefix: PrefixFrame = stack.prefix_frames[depth - 1];
+                            transition |unary|::apply_unary_prefix(source, table, saved_prefix.prefix, saved_prefix.location, right) {
                                 |unary|::Applied::Refused { issue, site } -> refuse(ExpressionError::Unary { issue: issue }, site),
                                 |unary|::Applied::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
                                 |unary|::Applied::Value { handle } ->
@@ -568,7 +2038,9 @@ machine chain_operand(
                                     }
                             }
                         },
-                        Frame::FieldValue { state, field } -> {
+                        Frame::FieldValue -> {
+                            let state: |arms|::Frame = stack.match_frames[depth - 1];
+                            let field: |named_fields|::TestField = stack.field_value_frames[depth - 1];
                             transition {
                                 |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, field.site.pos)), "case") ->
                                     refuse(ExpressionError::RetiredCaseSelector, field.site),
@@ -577,8 +2049,9 @@ machine chain_operand(
                                 _ -> named_pattern(source, stream, rest, table, stack, depth - 1, state, field.first, true)
                             }
                         },
-                        Frame::Match { state } -> match_value(source, stream, generation, table, stack, depth - 1, state, right, rest),
-                        Frame::Arguments { purpose, items, value_base } -> {
+                        Frame::Match -> match_value(source, stream, generation, table, stack, depth - 1, stack.match_frames[depth - 1], right, rest),
+                        Frame::Arguments -> {
+                            let call_frame: CallFrame = stack.call_frames[depth - 1];
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
                                 !push_value(@mutable stack.lists, @mutable stack.pending[..], right) -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -586,12 +2059,24 @@ machine chain_operand(
                                     let after: |input|::ParserCursor = after_comma(stream, rest);
                                     transition code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_PAREN {
                                         true -> Step::Operand { cursor: after, depth: depth },
-                                        false -> finish_arguments(source, stream, table, stack, depth - 1, purpose, items, value_base, after)
+                                        false ->
+                                            finish_arguments(
+                                                source,
+                                                stream,
+                                                table,
+                                                stack,
+                                                depth - 1,
+                                                call_frame.purpose,
+                                                call_frame.items,
+                                                call_frame.value_base,
+                                                after
+                                            )
                                     }
                                 }
                             }
                         },
-                        Frame::StructLiteral { literal_frame } -> {
+                        Frame::StructLiteral -> {
+                            let literal_frame: |constructors|::StructLiteralFrame = stack.struct_frames[depth - 1];
                             transition {
                                 code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
                                 !|constructors|::finish_field(literal_frame, table, right) -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -630,7 +2115,7 @@ machine chain_operand(
                                 _ -> Step::Stop { result: ExpressionResult::Incomplete }
                             }
                         },
-                        Frame::Binary { left, infix, span } -> {
+                        Frame::Binary { left, infix, source_id, span_start, span_end } -> {
                             transition {
                                 |operators|::is_comparison(infix) && |operators|::is_comparison(next.infix) -> {
                                     let call: bool8 = (infix.operator in |values|::BinaryOperator::Less) && (next.infix.operator in |values|::BinaryOperator::Greater)
@@ -642,8 +2127,12 @@ machine chain_operand(
                                 },
                                 infix.precedence >= next.infix.precedence -> {
                                     let node: |values|::ExpressionNode = |operators|::binary_node(left, infix, right);
+                                    let op_span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                        source_id: source_id as u64,
+                                        span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+                                    };
                                     Step::Value {
-                                        result: insert(table, generation, span, node, rest),
+                                        result: insert(table, generation, op_span, node, rest),
                                         depth: depth - 1
                                     }
                                 },
@@ -689,7 +2178,21 @@ machine push_operator(
         next.infix.policy != |domain|::ARITH_EXACT && site.constant_position -> {
             refuse(ExpressionError::ConstantPolicy { span: next.span.span, spelling_end: next.spelling_end }, site)
         },
-        _ -> descend(stack, depth, Frame::Binary { left: left, infix: next.infix, span: next.span }, next.rest)
+        next.span.source_id > 4294967295u64 || next.span.span.start > 4294967295u64 || next.span.span.end > 4294967295u64 ->
+            Step::Stop { result: ExpressionResult::Incomplete },
+        _ ->
+            descend(
+                stack,
+                depth,
+                Frame::Binary {
+                    left: left,
+                    infix: next.infix,
+                    source_id: next.span.source_id as u32,
+                    span_start: next.span.span.start as u32,
+                    span_end: next.span.span.end as u32
+                },
+                next.rest
+            )
     }
 }
 
@@ -1006,7 +2509,7 @@ machine begin_arguments(
     let code: u8 = |input|::cursor_code(stream, first);
     transition code == |input|::PUNCT_RIGHT_PAREN || code == |input|::PUNCT_SEMICOLON {
         true -> finish_arguments(source, stream, table, stack, depth, purpose, items, base, first),
-        false -> descend(stack, depth, Frame::Arguments { purpose: purpose, items: items, value_base: base }, first)
+        false -> descend_arguments(stack, depth, purpose, items, base, first)
     }
 }
 
@@ -1099,10 +2602,9 @@ machine begin_index(
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, opening.pos);
     let site: IndexSite = IndexSite {
         collection: collection,
-        operator_span: |rel|::SyntaxSourceSpan {
-            source_id: opening.source_id as u64,
-            span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
-        }
+        source_id: opening.source_id,
+        span_start: span.start,
+        span_end: span.end
     };
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
     transition range_separator(|input|::cursor_code(stream, after)) {
@@ -1162,8 +2664,12 @@ machine finish_index(
         true -> {
             let indexed: |values|::TableIndexedExpression = |values|::TableIndexedExpression { collection: site.collection, index: index };
             let node: |values|::ExpressionNode = |values|::ExpressionNode::Indexed { expression: indexed };
+            let operator_span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                source_id: site.source_id as u64,
+                span: |rel|::SyntaxSpan { start: site.span_start as u64, end: site.span_end as u64 }
+            };
             Step::Value {
-                result: insert(table, site.collection.generation, site.operator_span, node, |input|::cursor_advance(stream, closing)),
+                result: insert(table, site.collection.generation, operator_span, node, |input|::cursor_advance(stream, closing)),
                 depth: depth
             }
         }
@@ -1626,41 +3132,56 @@ machine primary_name_value(
     members: |rel|::PageHandleSpan
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, rest);
-    // Only an applied domain can turn membership into a type operand.
-    // Leave ranges, case paths and ordinary domains to the fact parser.
-    let opening: |input|::ParserCursor = match code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
-            |text|::spelling(source, |tokens|::stream_span(stream, rest.pos)),
-            "in"
-        ) {
-        false -> rest,
-        true -> {
-            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
-            let domain: |paths|::PathResult = |paths|::parse_path_handle_span(
-                source,
-                stream,
-                |input|::cursor_advance(stream, rest),
-                generation,
-                table,
-                |paths|::PathSpelling::FullName
-            );
-            |values|::rewind(table, before);
-            match domain {
-                |paths|::PathResult::Parsed { rest as suffix,.. } -> suffix,
-                _ -> rest
+    let less_code: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
+    // Fast path: only `<` (generic type operand) or `in <domain><...>` can
+    // turn a name into a type operand. Everything else is an ordinary name.
+    transition code != less_code && code != |tokens|::KIND_IDENTIFIER {
+        true -> ordinary_name(rest, generation, table, depth, name, members),
+        false -> {
+            let is_in_keyword: bool8 = code == |tokens|::KIND_IDENTIFIER && |input|::at_contextual(source, stream, rest, "in");
+            transition code != less_code && !is_in_keyword {
+                true -> ordinary_name(rest, generation, table, depth, name, members),
+                false -> {
+                    // Only an applied domain can turn membership into a type operand.
+                    // Leave ranges, case paths and ordinary domains to the fact parser.
+                    let opening: |input|::ParserCursor = match is_in_keyword {
+                        false -> rest,
+                        true -> {
+                            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
+                            let domain: |paths|::PathResult = |paths|::parse_path_handle_span(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, rest),
+                                generation,
+                                table,
+                                |paths|::PathSpelling::FullName
+                            );
+                            |values|::rewind(table, before);
+                            match domain {
+                                |paths|::PathResult::Parsed { rest as suffix,.. } -> suffix,
+                                _ -> rest
+                            }
+                        }
+                    };
+                    let candidate: bool8 = match |input|::cursor_code(stream, opening) == less_code {
+                        false -> false,
+                        true ->
+                            match |input|::after_static_argument_list(stream, opening) {
+                                |input|::StaticArgumentEnd::Closed { rest as after,.. } -> accepts_type_operand(source, stream, stack, depth, after),
+                                _ -> false
+                            }
+                    };
+                    transition candidate && !(stack.goal in Goal::ConstInteger) {
+                        true -> Step::TypePrimary {
+                                cursor: cursor,
+                                depth: depth,
+                                fallback: TypeFallback::Name { name: name, members: members, rest: rest }
+                            },
+                        false -> ordinary_name(rest, generation, table, depth, name, members)
+                    }
+                }
             }
         }
-    };
-    let candidate: bool8 = match |input|::after_static_argument_list(stream, opening) {
-        |input|::StaticArgumentEnd::Closed { rest as after,.. } -> accepts_type_operand(source, stream, stack, depth, after),
-        _ -> false
-    };
-    transition candidate && !(stack.goal in Goal::ConstInteger) {
-        true -> Step::TypePrimary {
-                cursor: cursor,
-                depth: depth,
-                fallback: TypeFallback::Name { name: name, members: members, rest: rest }
-            },
-        false -> ordinary_name(rest, generation, table, depth, name, members)
     }
 }
 
@@ -1691,7 +3212,8 @@ machine at_pattern_head(
         depth <= stack.base || depth > stack.frames.length -> false,
         _ -> {
             transition stack.frames[depth - 1] {
-                Frame::Match { state } -> {
+                Frame::Match -> {
+                    let state: |arms|::Frame = stack.match_frames[depth - 1];
                     transition state.phase {
                         |arms|::Phase::Condition ->
                             state.subjects.count == 1 && |records|::is_head(table, handle, |tokens|::stream_span(stream, state.arm_start_token).start as u64),
@@ -1720,8 +3242,8 @@ machine begin_named_pattern(
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
             transition stack.frames[depth - 1] {
-                Frame::Match { state } -> {
-                    mutable next: |arms|::Frame = state;
+                Frame::Match -> {
+                    mutable next: |arms|::Frame = stack.match_frames[depth - 1];
                     next.decomposition = |records|::retain_pattern(source, table, types, handle);
                     let first: u64 = stack.match_fields.used;
                     transition next.decomposition.head.arena_index != 0 {
@@ -1861,7 +3383,7 @@ machine constructor_fields(
                                         result: ExpressionResult::Expected { code: colon, site: rest }
                                     },
                                 !|constructors|::begin_field(frame, table, qualifier, name) -> Step::Stop { result: ExpressionResult::Incomplete },
-                                _ -> descend(stack, depth, Frame::StructLiteral { literal_frame: frame }, |input|::cursor_advance(stream, rest))
+                                _ -> descend_struct_literal(stack, depth, frame, |input|::cursor_advance(stream, rest))
                             }
                         }
                     }
@@ -1884,9 +3406,9 @@ machine allows_constructor(
         true -> {
             transition stack.frames[depth - 1] {
                 Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
-                Frame::Prefix { .. } -> allows_constructor(stack, depth - 1),
-                Frame::FieldValue { .. } -> false,
-                Frame::Match { state } -> state.phase in |arms|::Phase::Value,
+                Frame::Prefix -> allows_constructor(stack, depth - 1),
+                Frame::FieldValue -> false,
+                Frame::Match -> stack.match_frames[depth - 1].phase in |arms|::Phase::Value,
                 _ -> true
             }
         }
@@ -1918,13 +3440,13 @@ machine begin_match(
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> {
                     next.phase = |arms|::Phase::TupleSubject { subject_base: stack.lists.pending_count as u32 };
-                    descend(stack, depth, Frame::Match { state: next }, |input|::cursor_advance(stream, first))
+                    descend_match(stack, depth, next, |input|::cursor_advance(stream, first))
                 }
             }
         },
         |input|::cursor_code(stream, first) == |input|::PUNCT_LEFT_BRACE ->
             match_arms(source, stream, generation, table, stack, depth, frame, |input|::cursor_advance(stream, first)),
-        _ -> descend(stack, depth, Frame::Match { state: frame }, first)
+        _ -> descend_match(stack, depth, frame, first)
     }
 }
 
@@ -2046,7 +3568,7 @@ machine match_arms(
                                 false -> match_after_pattern(stream, stack, depth, next, after_name)
                             }
                         },
-                        _ -> descend(stack, depth, Frame::Match { state: next }, row)
+                        _ -> descend_match(stack, depth, next, row)
                     }
                 }
             }
@@ -2198,7 +3720,7 @@ machine tuple_components(
                 },
                 _ -> {
                     next.phase = |arms|::Phase::TuplePattern { offset: offset, start_token: cursor.pos as u32 };
-                    descend(stack, depth, Frame::Match { state: next }, cursor)
+                    descend_match(stack, depth, next, cursor)
                 }
             }
         }
@@ -2218,7 +3740,7 @@ machine named_pattern(
 ) -> Step {
     mutable next: |arms|::Frame = frame;
     transition |named_fields|::parse(source, stream, cursor, @mutable stack.match_fields, @mutable next, first, after_field) {
-        |named_fields|::Result::Test { field, start } -> descend(stack, depth, Frame::FieldValue { state: next, field: field }, start),
+        |named_fields|::Result::Test { field, start } -> descend_field_value(stack, depth, next, field, start),
         |named_fields|::Result::Parsed { rest } -> {
             transition |named_fields|::publish(source, table, @mutable stack.matches, @mutable next, @mutable stack.match_fields, first) {
                 true -> finish_named_pattern(source, stream, table, stack, depth, next, rest),
@@ -2234,7 +3756,8 @@ machine named_pattern(
             // in its current slot while it reads the selector suffix.
             transition depth < stack.frames.length {
                 true -> {
-                    stack.frames[depth] = Frame::Match { state: next };
+                    stack.match_frames[depth] = next;
+                    stack.frames[depth] = Frame::Match;
                     Step::ProofSelectors { start: start, depth: depth, first: first }
                 },
                 false -> Step::Stop { result: ExpressionResult::Incomplete }
@@ -2290,8 +3813,8 @@ public machine resume_proof_selectors(
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
             transition stack.frames[depth] {
-                Frame::Match { state } -> {
-                    mutable frame: |arms|::Frame = state;
+                Frame::Match -> {
+                    mutable frame: |arms|::Frame = stack.match_frames[depth];
                     let result: ExpressionResult = |selectors|::parse(source, stream, start, generation, @mutable tables.statements.dispatches, @mutable frame);
                     transition result {
                         ExpressionResult::Parsed { rest,.. } -> {
@@ -2332,12 +3855,13 @@ machine match_after_pattern(
         },
         code == ARROW && |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_BRACE && depth < stack.frames.length -> {
             next.phase = |arms|::Phase::Value;
-            stack.frames[depth] = Frame::Match { state: next };
+            stack.match_frames[depth] = next;
+            stack.frames[depth] = Frame::Match;
             Step::Block { opening: after, depth: depth + 1 }
         },
         code == ARROW -> {
             next.phase = |arms|::Phase::Value;
-            descend(stack, depth, Frame::Match { state: next }, after)
+            descend_match(stack, depth, next, after)
         },
         frame.subjects.count == 0u32 -> Step::Stop {
                 result: ExpressionResult::Expected { code: ARROW, site: rest }
@@ -2346,7 +3870,7 @@ machine match_after_pattern(
         frame.phase in |arms|::Phase::Guard -> refuse(ExpressionError::GuardTail, rest),
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_IF -> {
             next.phase = |arms|::Phase::Guard;
-            descend(stack, depth, Frame::Match { state: next }, |input|::cursor_advance(stream, rest))
+            descend_match(stack, depth, next, |input|::cursor_advance(stream, rest))
         },
         _ -> refuse(ExpressionError::PatternTail, rest)
     }
@@ -2369,9 +3893,9 @@ public machine resume_match(
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
             transition stack.frames[depth - 1] {
-                Frame::Match { state } -> {
+                Frame::Match -> {
                     stack.base = root;
-                    match_value(source, stream, generation, table, stack, depth - 1, state, block, rest)
+                    match_value(source, stream, generation, table, stack, depth - 1, stack.match_frames[depth - 1], block, rest)
                 },
                 _ -> Step::Stop { result: ExpressionResult::Incomplete }
             }
@@ -2409,7 +3933,7 @@ machine match_value(
                 !push_value(@mutable stack.lists, @mutable stack.pending[..], value) -> Step::Stop { result: ExpressionResult::Incomplete },
                 |input|::cursor_code(stream, tail) == |input|::PUNCT_RIGHT_PAREN ->
                     finish_tuple_subjects(source, stream, generation, table, stack, depth, frame, subject_base as u64, |input|::cursor_advance(stream, tail)),
-                code == |input|::PUNCT_COMMA -> descend(stack, depth, Frame::Match { state: frame }, tail),
+                code == |input|::PUNCT_COMMA -> descend_match(stack, depth, frame, tail),
                 _ -> Step::Stop {
                         result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest }
                     }
