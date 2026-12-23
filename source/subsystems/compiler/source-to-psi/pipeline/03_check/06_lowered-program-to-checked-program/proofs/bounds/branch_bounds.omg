@@ -949,23 +949,26 @@ public machine intersect(
         true -> left.limit,
         false -> right.limit
     };
-    step(left, right, BlockSet { limit: limit,.. }, 0)
+    // Words above the shorter set's limit are already zero. Share the
+    // inputs and fill one result, even when a join spans the whole page.
+    mutable result_set: BlockSet = BlockSet { limit: limit, .. };
+    step(@left, @right, @mutable result_set, 0);
+    result_set
 
     machine step(
-        left: BlockSet,
-        right: BlockSet,
-        prior: BlockSet,
+        left: @BlockSet,
+        right: @BlockSet,
+        output: @mutable BlockSet,
         i: u64
-    ) -> BlockSet
+    )
         requires i <= WORDS
         terminates by WORDS - i {
-        transition i < WORDS {
-            false -> prior,
+        transition i < WORDS && (i << 6u64) < output.limit {
             true -> {
-                mutable set: BlockSet = prior;
-                set.words[i] = left.words[i] & right.words[i];
-                step(left, right, set, i + 1)
-            }
+                output.words[i] = left.words[i] & right.words[i];
+                step(left, right, output, i + 1)
+            },
+            false -> {}
         }
     }
 }
