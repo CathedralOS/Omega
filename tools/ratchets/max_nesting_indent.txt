@@ -1377,10 +1377,8 @@
 64 source/subsystems/interpreter/host/guest_descriptors/guest_descriptor_table.omg
 72 source/subsystems/interpreter/host/host-imports/host_imports_dispatch.omg
 88 source/subsystems/interpreter/host/host-imports/io/descriptor_io_and_process.omg
-152 source/subsystems/interpreter/host/host-imports/io/macos_gui.omg
 64 source/subsystems/interpreter/host/host-imports/io/numerics_and_io.omg
 64 source/subsystems/interpreter/host/host-imports/io/program_launch_policy.omg
-140 source/subsystems/interpreter/host/host-imports/io/windows_network_and_gui.omg
 64 source/subsystems/interpreter/host/host-imports/native_provider/linux_static_args_and_owned_provider.omg
 64 source/subsystems/interpreter/host/host-imports/native_provider/native_provider_shapes.omg
 56 source/subsystems/interpreter/host/host-imports/serial_synchronization.omg

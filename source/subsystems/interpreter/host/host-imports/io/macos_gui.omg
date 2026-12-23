@@ -195,6 +195,44 @@ public machine macos_bytes_equal(
     }
 }
 
+machine select_macos_libobjc_symbol(
+    symbol: @[u8]
+) -> u8 {
+    match {
+        macos_bytes_equal(symbol, "_objc_getClass") -> MACOS_GUI_SYM_OBJC_GET_CLASS,
+        macos_bytes_equal(symbol, "_sel_registerName") -> MACOS_GUI_SYM_SEL_REGISTER_NAME,
+        macos_bytes_equal(symbol, "_objc_msgSend") -> MACOS_GUI_SYM_OBJC_MSG_SEND,
+        macos_bytes_equal(symbol, "_objc_autoreleasePoolPush") -> MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_PUSH,
+        macos_bytes_equal(symbol, "_objc_autoreleasePoolPop") -> MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_POP,
+        _ -> MACOS_GUI_SYM_NONE
+    }
+}
+
+machine select_macos_coregraphics_symbol(
+    symbol: @[u8]
+) -> u8 {
+    match {
+        macos_bytes_equal(symbol, "_CGColorSpaceCreateDeviceRGB") -> MACOS_GUI_SYM_CG_COLOR_SPACE_CREATE_DEVICE_RGB,
+        macos_bytes_equal(symbol, "_CGColorSpaceRelease") -> MACOS_GUI_SYM_CG_COLOR_SPACE_RELEASE,
+        macos_bytes_equal(symbol, "_CGEventSourceKeyState") -> MACOS_GUI_SYM_CG_EVENT_SOURCE_KEY_STATE,
+        macos_bytes_equal(symbol, "_CGDataProviderCreateWithCFData") -> MACOS_GUI_SYM_CG_DATA_PROVIDER_CREATE_WITH_CF_DATA,
+        macos_bytes_equal(symbol, "_CGDataProviderRelease") -> MACOS_GUI_SYM_CG_DATA_PROVIDER_RELEASE,
+        macos_bytes_equal(symbol, "_CGImageRelease") -> MACOS_GUI_SYM_CG_IMAGE_RELEASE,
+        macos_bytes_equal(symbol, "_CGImageCreate") -> MACOS_GUI_SYM_CG_IMAGE_CREATE,
+        _ -> MACOS_GUI_SYM_NONE
+    }
+}
+
+machine select_macos_corefoundation_symbol(
+    symbol: @[u8]
+) -> u8 {
+    match {
+        macos_bytes_equal(symbol, "_CFDataCreate") -> MACOS_GUI_SYM_CF_DATA_CREATE,
+        macos_bytes_equal(symbol, "_CFRelease") -> MACOS_GUI_SYM_CF_RELEASE,
+        _ -> MACOS_GUI_SYM_NONE
+    }
+}
+
 // Mirrors `MacosGuiSymbol::select`.
 public machine select_macos_gui_symbol(
     target_profile: u8,
@@ -203,89 +241,14 @@ public machine select_macos_gui_symbol(
     symbol: @[u8]
 ) -> u8 {
     let valid_target: bool8 = target_profile == MACOS_TARGET_ARM64 || target_profile == MACOS_TARGET_X64;
-    transition (!valid_target || locator_kind != MACOS_LOCATOR_MACHO_DYLIB_SYMBOL) {
-        true -> MACOS_GUI_SYM_NONE,
-        false -> {
-            transition (macos_bytes_equal(install_name, "/System/Library/Frameworks/AppKit.framework/AppKit")) {
-                true ->
-                    match macos_bytes_equal(symbol, "_NSApplicationLoad") {
-                        true -> MACOS_GUI_SYM_NS_APPLICATION_LOAD,
-                        false -> MACOS_GUI_SYM_NONE
-                    },
-                false -> {
-                    transition (macos_bytes_equal(install_name, "/usr/lib/libobjc.A.dylib")) {
-                        true ->
-                            match macos_bytes_equal(symbol, "_objc_getClass") {
-                                true -> MACOS_GUI_SYM_OBJC_GET_CLASS,
-                                false ->
-                                    match macos_bytes_equal(symbol, "_sel_registerName") {
-                                        true -> MACOS_GUI_SYM_SEL_REGISTER_NAME,
-                                        false ->
-                                            match macos_bytes_equal(symbol, "_objc_msgSend") {
-                                                true -> MACOS_GUI_SYM_OBJC_MSG_SEND,
-                                                false ->
-                                                    match macos_bytes_equal(symbol, "_objc_autoreleasePoolPush") {
-                                                        true -> MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_PUSH,
-                                                        false ->
-                                                            match macos_bytes_equal(symbol, "_objc_autoreleasePoolPop") {
-                                                                true -> MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_POP,
-                                                                false -> MACOS_GUI_SYM_NONE
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            },
-                        false -> {
-                            transition (macos_bytes_equal(install_name, "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")) {
-                                true ->
-                                    match macos_bytes_equal(symbol, "_CGColorSpaceCreateDeviceRGB") {
-                                        true -> MACOS_GUI_SYM_CG_COLOR_SPACE_CREATE_DEVICE_RGB,
-                                        false ->
-                                            match macos_bytes_equal(symbol, "_CGColorSpaceRelease") {
-                                                true -> MACOS_GUI_SYM_CG_COLOR_SPACE_RELEASE,
-                                                false ->
-                                                    match macos_bytes_equal(symbol, "_CGEventSourceKeyState") {
-                                                        true -> MACOS_GUI_SYM_CG_EVENT_SOURCE_KEY_STATE,
-                                                        false ->
-                                                            match macos_bytes_equal(symbol, "_CGDataProviderCreateWithCFData") {
-                                                                true -> MACOS_GUI_SYM_CG_DATA_PROVIDER_CREATE_WITH_CF_DATA,
-                                                                false ->
-                                                                    match macos_bytes_equal(symbol, "_CGDataProviderRelease") {
-                                                                        true -> MACOS_GUI_SYM_CG_DATA_PROVIDER_RELEASE,
-                                                                        false ->
-                                                                            match macos_bytes_equal(symbol, "_CGImageRelease") {
-                                                                                true -> MACOS_GUI_SYM_CG_IMAGE_RELEASE,
-                                                                                false ->
-                                                                                    match macos_bytes_equal(symbol, "_CGImageCreate") {
-                                                                                        true -> MACOS_GUI_SYM_CG_IMAGE_CREATE,
-                                                                                        false -> MACOS_GUI_SYM_NONE
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    },
-                                false -> {
-                                    transition (macos_bytes_equal(install_name, "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")) {
-                                        true ->
-                                            match macos_bytes_equal(symbol, "_CFDataCreate") {
-                                                true -> MACOS_GUI_SYM_CF_DATA_CREATE,
-                                                false ->
-                                                    match macos_bytes_equal(symbol, "_CFRelease") {
-                                                        true -> MACOS_GUI_SYM_CF_RELEASE,
-                                                        false -> MACOS_GUI_SYM_NONE
-                                                    }
-                                            },
-                                        false -> MACOS_GUI_SYM_NONE
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    match {
+        !valid_target || locator_kind != MACOS_LOCATOR_MACHO_DYLIB_SYMBOL -> MACOS_GUI_SYM_NONE,
+        macos_bytes_equal(install_name, "/System/Library/Frameworks/AppKit.framework/AppKit") && macos_bytes_equal(symbol, "_NSApplicationLoad") ->
+            MACOS_GUI_SYM_NS_APPLICATION_LOAD,
+        macos_bytes_equal(install_name, "/usr/lib/libobjc.A.dylib") -> select_macos_libobjc_symbol(symbol),
+        macos_bytes_equal(install_name, "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics") -> select_macos_coregraphics_symbol(symbol),
+        macos_bytes_equal(install_name, "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation") -> select_macos_corefoundation_symbol(symbol),
+        _ -> MACOS_GUI_SYM_NONE
     }
 }
 
@@ -425,6 +388,28 @@ machine admit_ok_storage(
     }
 }
 
+machine admit_objc_msg_send_rect_record(
+    structural_params: @[MacosStructuralParamDecl],
+    layouts: @[MacosStorageLayoutRow]
+) -> MacosGuiAdmitResult {
+    let lk: MacosLayoutLookupResult = require_layout_at(structural_params, layouts, 0u64, MACOS_ACCESS_OWNED, 32u64, true, 32u64);
+    match lk.found {
+        true -> admit_ok_storage(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_RECT_RECORD, lk.byte_size, MACOS_ACCESS_OWNED),
+        false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, MACOS_GUI_SYM_OBJC_MSG_SEND)
+    }
+}
+
+machine admit_objc_msg_send_c_string(
+    structural_params: @[MacosStructuralParamDecl],
+    layouts: @[MacosStorageLayoutRow]
+) -> MacosGuiAdmitResult {
+    let lk: MacosLayoutLookupResult = require_layout_at(structural_params, layouts, 0u64, MACOS_ACCESS_SHARED_BORROW, 1u64, false, 0u64);
+    match lk.found {
+        true -> admit_ok_storage(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_C_STRING, lk.byte_size, MACOS_ACCESS_SHARED_BORROW),
+        false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, MACOS_GUI_SYM_OBJC_MSG_SEND)
+    }
+}
+
 machine admit_objc_msg_send(
     scalar_params: @[u8],
     structural_params: @[MacosStructuralParamDecl],
@@ -432,110 +417,106 @@ machine admit_objc_msg_send(
     result_kind: u8,
     layouts: @[MacosStorageLayoutRow]
 ) -> MacosGuiAdmitResult {
-    // 1. [u64, u64] -> u64
-    transition (is_all_u64_scalars(scalar_params, 2u64) && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64) {
-        true -> admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND),
-        false -> {
-            // 2. [u64, u64, u64] -> u64
-            transition (is_all_u64_scalars(scalar_params, 3u64) && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64) {
-                true -> admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_SCALAR),
-                false -> {
-                    // 3. [u64, u64, u64, u64, f64] -> unit
-                    let is_delayed: bool8 = scalar_params.length == 5u64 && structural_params.length == 0u64 && result_kind == MACOS_RESULT_UNIT
-                        && scalar_params[0u64] == MACOS_SCALAR_U64 && scalar_params[1u64] == MACOS_SCALAR_U64 && scalar_params[2u64] == MACOS_SCALAR_U64
-                        && scalar_params[3u64] == MACOS_SCALAR_U64 && scalar_params[4u64] == MACOS_SCALAR_F64;
-                    transition (is_delayed) {
-                        true -> admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_DELAYED),
-                        false -> {
-                            // 4. [u64, u64, f64, f64, f64, f64, u64, u64, u64] -> u64
-                            let is_rect_flat: bool8 = scalar_params.length == 9u64 && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64
-                                && scalar_params[0u64] == MACOS_SCALAR_U64 && scalar_params[1u64] == MACOS_SCALAR_U64 && scalar_params[2u64] == MACOS_SCALAR_F64
-                                && scalar_params[3u64] == MACOS_SCALAR_F64 && scalar_params[4u64] == MACOS_SCALAR_F64 && scalar_params[5u64] == MACOS_SCALAR_F64
-                                && scalar_params[6u64] == MACOS_SCALAR_U64 && scalar_params[7u64] == MACOS_SCALAR_U64 && scalar_params[8u64] == MACOS_SCALAR_U64;
-                            transition (is_rect_flat) {
-                                true -> admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_RECT_FLAT),
-                                false -> {
-                                    // 5. [u64; 5] + 1 Owned 32-byte structural at order [S, S, St, S, S, S] -> u64
-                                    let is_rect_rec: bool8 = is_all_u64_scalars(scalar_params, 5u64) && structural_params.length == 1u64 && param_order.length == 6u64
-                                        && param_order[0u64] == MACOS_PARAM_SCALAR && param_order[1u64] == MACOS_PARAM_SCALAR && param_order[2u64] == MACOS_PARAM_STRUCTURAL
-                                        && param_order[3u64] == MACOS_PARAM_SCALAR && param_order[4u64] == MACOS_PARAM_SCALAR && param_order[5u64] == MACOS_PARAM_SCALAR
-                                        && result_kind == MACOS_RESULT_SCALAR_U64;
-                                    transition (is_rect_rec) {
-                                        true -> {
-                                            let lk: MacosLayoutLookupResult = require_layout_at(
-                                                structural_params,
-                                                layouts,
-                                                0u64,
-                                                MACOS_ACCESS_OWNED,
-                                                32u64,
-                                                true,
-                                                32u64
-                                            );
-                                            transition (lk.found) {
-                                                true ->
-                                                    admit_ok_storage(
-                                                        MACOS_GUI_SYM_OBJC_MSG_SEND,
-                                                        MACOS_GUI_OP_OBJC_MSG_SEND_RECT_RECORD,
-                                                        lk.byte_size,
-                                                        MACOS_ACCESS_OWNED
-                                                    ),
-                                                false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, MACOS_GUI_SYM_OBJC_MSG_SEND)
-                                            }
-                                        },
-                                        false -> {
-                                            // 6. [u64, u64, u64, f64, f64] -> u64
-                                            let is_img_size: bool8 = scalar_params.length == 5u64 && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64
-                                                && scalar_params[0u64] == MACOS_SCALAR_U64 && scalar_params[1u64] == MACOS_SCALAR_U64 && scalar_params[2u64] == MACOS_SCALAR_U64
-                                                && scalar_params[3u64] == MACOS_SCALAR_F64 && scalar_params[4u64] == MACOS_SCALAR_F64;
-                                            transition (is_img_size) {
-                                                true -> admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_IMAGE_SIZE),
-                                                false -> {
-                                                    // 7. [u64, u64] + 1 SharedBorrow >= 1-byte structural at [S, S, St] -> u64
-                                                    let is_cstr: bool8 = is_all_u64_scalars(scalar_params, 2u64) && structural_params.length == 1u64
-                                                        && param_order.length == 3u64 && param_order[0u64] == MACOS_PARAM_SCALAR && param_order[1u64] == MACOS_PARAM_SCALAR
-                                                        && param_order[2u64] == MACOS_PARAM_STRUCTURAL && result_kind == MACOS_RESULT_SCALAR_U64;
-                                                    transition (is_cstr) {
-                                                        true -> {
-                                                            let lk: MacosLayoutLookupResult = require_layout_at(
-                                                                structural_params,
-                                                                layouts,
-                                                                0u64,
-                                                                MACOS_ACCESS_SHARED_BORROW,
-                                                                1u64,
-                                                                false,
-                                                                0u64
-                                                            );
-                                                            transition (lk.found) {
-                                                                true ->
-                                                                    admit_ok_storage(
-                                                                        MACOS_GUI_SYM_OBJC_MSG_SEND,
-                                                                        MACOS_GUI_OP_OBJC_MSG_SEND_C_STRING,
-                                                                        lk.byte_size,
-                                                                        MACOS_ACCESS_SHARED_BORROW
-                                                                    ),
-                                                                false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, MACOS_GUI_SYM_OBJC_MSG_SEND)
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            // 8. [u64; 6] -> u64
-                                                            transition (is_all_u64_scalars(scalar_params, 6u64) && structural_params.length == 0u64
-                                                                    && result_kind == MACOS_RESULT_SCALAR_U64) {
-                                                                true -> admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_SCALAR4),
-                                                                false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, MACOS_GUI_SYM_OBJC_MSG_SEND)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let is_delayed: bool8 = scalar_params.length == 5u64 && structural_params.length == 0u64 && result_kind == MACOS_RESULT_UNIT && scalar_params[0u64] == MACOS_SCALAR_U64
+        && scalar_params[1u64] == MACOS_SCALAR_U64 && scalar_params[2u64] == MACOS_SCALAR_U64 && scalar_params[3u64] == MACOS_SCALAR_U64 && scalar_params[4u64] == MACOS_SCALAR_F64;
+    let is_rect_flat: bool8 = scalar_params.length == 9u64 && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64 && scalar_params[0u64] == MACOS_SCALAR_U64
+        && scalar_params[1u64] == MACOS_SCALAR_U64 && scalar_params[2u64] == MACOS_SCALAR_F64 && scalar_params[3u64] == MACOS_SCALAR_F64 && scalar_params[4u64] == MACOS_SCALAR_F64
+        && scalar_params[5u64] == MACOS_SCALAR_F64 && scalar_params[6u64] == MACOS_SCALAR_U64 && scalar_params[7u64] == MACOS_SCALAR_U64 && scalar_params[8u64] == MACOS_SCALAR_U64;
+    let is_rect_rec: bool8 = is_all_u64_scalars(scalar_params, 5u64) && structural_params.length == 1u64 && param_order.length == 6u64 && param_order[0u64] == MACOS_PARAM_SCALAR
+        && param_order[1u64] == MACOS_PARAM_SCALAR && param_order[2u64] == MACOS_PARAM_STRUCTURAL && param_order[3u64] == MACOS_PARAM_SCALAR && param_order[4u64] == MACOS_PARAM_SCALAR
+        && param_order[5u64] == MACOS_PARAM_SCALAR && result_kind == MACOS_RESULT_SCALAR_U64;
+    let is_img_size: bool8 = scalar_params.length == 5u64 && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64 && scalar_params[0u64] == MACOS_SCALAR_U64
+        && scalar_params[1u64] == MACOS_SCALAR_U64 && scalar_params[2u64] == MACOS_SCALAR_U64 && scalar_params[3u64] == MACOS_SCALAR_F64 && scalar_params[4u64] == MACOS_SCALAR_F64;
+    let is_cstr: bool8 = is_all_u64_scalars(scalar_params, 2u64) && structural_params.length == 1u64 && param_order.length == 3u64 && param_order[0u64] == MACOS_PARAM_SCALAR
+        && param_order[1u64] == MACOS_PARAM_SCALAR && param_order[2u64] == MACOS_PARAM_STRUCTURAL && result_kind == MACOS_RESULT_SCALAR_U64;
+    match {
+        is_all_u64_scalars(scalar_params, 2u64) && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64 ->
+            admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND),
+        is_all_u64_scalars(scalar_params, 3u64) && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64 ->
+            admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_SCALAR),
+        is_delayed -> admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_DELAYED),
+        is_rect_flat -> admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_RECT_FLAT),
+        is_rect_rec -> admit_objc_msg_send_rect_record(structural_params, layouts),
+        is_img_size -> admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_IMAGE_SIZE),
+        is_cstr -> admit_objc_msg_send_c_string(structural_params, layouts),
+        is_all_u64_scalars(scalar_params, 6u64) && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64 ->
+            admit_ok_simple(MACOS_GUI_SYM_OBJC_MSG_SEND, MACOS_GUI_OP_OBJC_MSG_SEND_SCALAR4),
+        _ -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, MACOS_GUI_SYM_OBJC_MSG_SEND)
+    }
+}
+
+machine admit_objc_name_lookup(
+    sym: u8,
+    scalar_params: @[u8],
+    structural_params: @[MacosStructuralParamDecl],
+    param_order: @[u8],
+    result_kind: u8,
+    layouts: @[MacosStorageLayoutRow]
+) -> MacosGuiAdmitResult {
+    let shape_ok: bool8 = scalar_params.length == 0u64 && structural_params.length == 1u64 && param_order.length == 1u64 && param_order[0u64] == MACOS_PARAM_STRUCTURAL
+        && result_kind == MACOS_RESULT_SCALAR_U64;
+    let lk: MacosLayoutLookupResult = require_layout_at(structural_params, layouts, 0u64, MACOS_ACCESS_SHARED_BORROW, 256u64, true, 256u64);
+    let op: u8 = match sym == MACOS_GUI_SYM_OBJC_GET_CLASS {
+        true -> MACOS_GUI_OP_OBJC_GET_CLASS,
+        false -> MACOS_GUI_OP_SEL_REGISTER_NAME
+    };
+    match shape_ok && lk.found {
+        true -> admit_ok_storage(sym, op, lk.byte_size, MACOS_ACCESS_SHARED_BORROW),
+        false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
+    }
+}
+
+machine admit_macos_release_op(
+    sym: u8
+) -> u8 {
+    match {
+        sym == MACOS_GUI_SYM_CG_COLOR_SPACE_RELEASE -> MACOS_GUI_OP_CG_COLOR_SPACE_RELEASE,
+        sym == MACOS_GUI_SYM_CF_RELEASE -> MACOS_GUI_OP_CF_RELEASE,
+        sym == MACOS_GUI_SYM_CG_DATA_PROVIDER_RELEASE -> MACOS_GUI_OP_CG_DATA_PROVIDER_RELEASE,
+        _ -> MACOS_GUI_OP_CG_IMAGE_RELEASE
+    }
+}
+
+machine admit_macos_cf_data_create(
+    sym: u8,
+    scalar_params: @[u8],
+    structural_params: @[MacosStructuralParamDecl],
+    param_order: @[u8],
+    result_kind: u8
+) -> MacosGuiAdmitResult {
+    let cf_ok: bool8 = is_all_u64_scalars(scalar_params, 1u64) && structural_params.length == 1u64 && param_order.length == 2u64 && param_order[0u64] == MACOS_PARAM_SCALAR
+        && param_order[1u64] == MACOS_PARAM_STRUCTURAL && result_kind == MACOS_RESULT_SCALAR_U64 && structural_params[0u64].access == MACOS_ACCESS_SHARED_BORROW
+        && is_macos_shared_byte_view(structural_params[0u64]);
+    match cf_ok {
+        true -> admit_ok_simple(sym, MACOS_GUI_OP_CF_DATA_CREATE),
+        false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
+    }
+}
+
+machine admit_macos_cg_image_create(
+    sym: u8,
+    scalar_params: @[u8],
+    structural_params: @[MacosStructuralParamDecl],
+    result_kind: u8
+) -> MacosGuiAdmitResult {
+    let img_ok: bool8 = scalar_params.length == 11u64 && structural_params.length == 0u64 && result_kind == MACOS_RESULT_SCALAR_U64 && scalar_params[0u64] == MACOS_SCALAR_U64
+        && scalar_params[1u64] == MACOS_SCALAR_U64 && scalar_params[2u64] == MACOS_SCALAR_U64 && scalar_params[3u64] == MACOS_SCALAR_U64 && scalar_params[4u64] == MACOS_SCALAR_U64
+        && scalar_params[5u64] == MACOS_SCALAR_U64 && scalar_params[6u64] == MACOS_SCALAR_U32 && scalar_params[7u64] == MACOS_SCALAR_U64 && scalar_params[8u64] == MACOS_SCALAR_U64
+        && scalar_params[9u64] == MACOS_SCALAR_BOOL && scalar_params[10u64] == MACOS_SCALAR_U32;
+    match img_ok {
+        true -> admit_ok_simple(sym, MACOS_GUI_OP_CG_IMAGE_CREATE),
+        false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
+    }
+}
+
+machine admit_macos_simple_contract(
+    sym: u8,
+    op: u8,
+    contract_ok: bool8
+) -> MacosGuiAdmitResult {
+    match contract_ok {
+        true -> admit_ok_simple(sym, op),
+        false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
     }
 }
 
@@ -549,173 +530,58 @@ public machine admit_macos_gui_import(
     param_order: @[u8],
     layouts: @[MacosStorageLayoutRow]
 ) -> MacosGuiAdmitResult {
-    transition (!decl.has_foreign_locator) {
-        true -> admit_err(MACOS_ADMIT_NOT_APPLICABLE, MACOS_GUI_SYM_NONE),
-        false -> {
-            let sym: u8 = select_macos_gui_symbol(decl.target_profile, decl.locator_kind, install_name, symbol_name);
-            transition (sym == MACOS_GUI_SYM_NONE) {
-                true -> admit_err(MACOS_ADMIT_NOT_APPLICABLE, MACOS_GUI_SYM_NONE),
-                false -> {
-                    transition (!decl.has_supported_host || decl.host_profile != decl.target_profile) {
-                        true -> admit_err(MACOS_ADMIT_ERR_HOST_MISMATCH, sym),
-                        false -> {
-                            transition (!decl.is_normal_return || decl.root_introduction_count != 0u64 || !decl.has_valid_entry_mechanism) {
-                                true -> admit_err(MACOS_ADMIT_ERR_DECLARATION_POLICY, sym),
-                                false -> {
-                                    transition (sym == MACOS_GUI_SYM_NS_APPLICATION_LOAD) {
-                                        true ->
-                                            match scalar_params.length == 0u64 && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_SCALAR_BOOL {
-                                                true -> admit_ok_simple(sym, MACOS_GUI_OP_NS_APPLICATION_LOAD),
-                                                false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
-                                            },
-                                        false -> {
-                                            transition (sym == MACOS_GUI_SYM_OBJC_GET_CLASS || sym == MACOS_GUI_SYM_SEL_REGISTER_NAME) {
-                                                true -> {
-                                                    let shape_ok: bool8 = scalar_params.length == 0u64 && structural_params.length == 1u64 && param_order.length == 1u64
-                                                        && param_order[0u64] == MACOS_PARAM_STRUCTURAL && decl.result_kind == MACOS_RESULT_SCALAR_U64;
-                                                    transition (!shape_ok) {
-                                                        true -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym),
-                                                        false -> {
-                                                            let lk: MacosLayoutLookupResult = require_layout_at(
-                                                                structural_params,
-                                                                layouts,
-                                                                0u64,
-                                                                MACOS_ACCESS_SHARED_BORROW,
-                                                                256u64,
-                                                                true,
-                                                                256u64
-                                                            );
-                                                            let op: u8 = match sym == MACOS_GUI_SYM_OBJC_GET_CLASS {
-                                                                true -> MACOS_GUI_OP_OBJC_GET_CLASS,
-                                                                false -> MACOS_GUI_OP_SEL_REGISTER_NAME
-                                                            };
-                                                            transition (lk.found) {
-                                                                true -> admit_ok_storage(sym, op, lk.byte_size, MACOS_ACCESS_SHARED_BORROW),
-                                                                false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition (sym == MACOS_GUI_SYM_OBJC_MSG_SEND) {
-                                                        true -> admit_objc_msg_send(scalar_params, structural_params, param_order, decl.result_kind, layouts),
-                                                        false -> {
-                                                            transition (sym == MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_PUSH || sym == MACOS_GUI_SYM_CG_COLOR_SPACE_CREATE_DEVICE_RGB) {
-                                                                true -> {
-                                                                    let op: u8 = match sym == MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_PUSH {
-                                                                        true -> MACOS_GUI_OP_OBJC_AUTORELEASE_POOL_PUSH,
-                                                                        false -> MACOS_GUI_OP_CG_COLOR_SPACE_CREATE_DEVICE_RGB
-                                                                    };
-                                                                    match scalar_params.length == 0u64 && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_SCALAR_U64 {
-                                                                        true -> admit_ok_simple(sym, op),
-                                                                        false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition (sym == MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_POP || sym == MACOS_GUI_SYM_CG_DATA_PROVIDER_CREATE_WITH_CF_DATA) {
-                                                                        true -> {
-                                                                            let op: u8 = match sym == MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_POP {
-                                                                                true -> MACOS_GUI_OP_OBJC_AUTORELEASE_POOL_POP,
-                                                                                false -> MACOS_GUI_OP_CG_DATA_PROVIDER_CREATE_WITH_CF_DATA
-                                                                            };
-                                                                            match is_all_u64_scalars(scalar_params, 1u64) && structural_params.length == 0u64
-                                                                                    && decl.result_kind == MACOS_RESULT_SCALAR_U64 {
-                                                                                true -> admit_ok_simple(sym, op),
-                                                                                false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            transition (sym == MACOS_GUI_SYM_CG_COLOR_SPACE_RELEASE || sym == MACOS_GUI_SYM_CF_RELEASE
-                                                                                    || sym == MACOS_GUI_SYM_CG_DATA_PROVIDER_RELEASE || sym == MACOS_GUI_SYM_CG_IMAGE_RELEASE) {
-                                                                                true -> {
-                                                                                    let op: u8 = match sym == MACOS_GUI_SYM_CG_COLOR_SPACE_RELEASE {
-                                                                                        true -> MACOS_GUI_OP_CG_COLOR_SPACE_RELEASE,
-                                                                                        false ->
-                                                                                            match sym == MACOS_GUI_SYM_CF_RELEASE {
-                                                                                                true -> MACOS_GUI_OP_CF_RELEASE,
-                                                                                                false ->
-                                                                                                    match sym == MACOS_GUI_SYM_CG_DATA_PROVIDER_RELEASE {
-                                                                                                        true -> MACOS_GUI_OP_CG_DATA_PROVIDER_RELEASE,
-                                                                                                        false -> MACOS_GUI_OP_CG_IMAGE_RELEASE
-                                                                                                    }
-                                                                                            }
-                                                                                    };
-                                                                                    match is_all_u64_scalars(scalar_params, 1u64) && structural_params.length == 0u64
-                                                                                            && decl.result_kind == MACOS_RESULT_UNIT {
-                                                                                        true -> admit_ok_simple(sym, op),
-                                                                                        false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
-                                                                                    }
-                                                                                },
-                                                                                false -> {
-                                                                                    transition (sym == MACOS_GUI_SYM_CG_EVENT_SOURCE_KEY_STATE) {
-                                                                                        true ->
-                                                                                            match is_all_u64_scalars(scalar_params, 2u64) && structural_params.length == 0u64
-                                                                                                    && decl.result_kind == MACOS_RESULT_SCALAR_U64 {
-                                                                                                true ->
-                                                                                                    admit_ok_simple(sym, MACOS_GUI_OP_CG_EVENT_SOURCE_KEY_STATE),
-                                                                                                false -> admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
-                                                                                            },
-                                                                                        false -> {
-                                                                                            transition (sym == MACOS_GUI_SYM_CF_DATA_CREATE) {
-                                                                                                true -> {
-                                                                                                    let cf_ok: bool8 = is_all_u64_scalars(scalar_params, 1u64)
-                                                                                                        && structural_params.length == 1u64 && param_order.length == 2u64
-                                                                                                        && param_order[0u64] == MACOS_PARAM_SCALAR
-                                                                                                        && param_order[1u64] == MACOS_PARAM_STRUCTURAL
-                                                                                                        && decl.result_kind == MACOS_RESULT_SCALAR_U64
-                                                                                                        && structural_params[0u64].access == MACOS_ACCESS_SHARED_BORROW
-                                                                                                        && is_macos_shared_byte_view(structural_params[0u64]);
-                                                                                                    match cf_ok {
-                                                                                                        true ->
-                                                                                                            admit_ok_simple(sym, MACOS_GUI_OP_CF_DATA_CREATE),
-                                                                                                        false ->
-                                                                                                            admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
-                                                                                                    }
-                                                                                                },
-                                                                                                false -> {
-                                                                                                    // `CGImageCreate`: [u64*6, u32, u64, u64, bool, u32] -> u64
-                                                                                                    let img_ok: bool8 = scalar_params.length == 11u64
-                                                                                                        && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_SCALAR_U64
-                                                                                                        && scalar_params[0u64] == MACOS_SCALAR_U64
-                                                                                                        && scalar_params[1u64] == MACOS_SCALAR_U64
-                                                                                                        && scalar_params[2u64] == MACOS_SCALAR_U64
-                                                                                                        && scalar_params[3u64] == MACOS_SCALAR_U64
-                                                                                                        && scalar_params[4u64] == MACOS_SCALAR_U64
-                                                                                                        && scalar_params[5u64] == MACOS_SCALAR_U64
-                                                                                                        && scalar_params[6u64] == MACOS_SCALAR_U32
-                                                                                                        && scalar_params[7u64] == MACOS_SCALAR_U64
-                                                                                                        && scalar_params[8u64] == MACOS_SCALAR_U64
-                                                                                                        && scalar_params[9u64] == MACOS_SCALAR_BOOL
-                                                                                                        && scalar_params[10u64] == MACOS_SCALAR_U32;
-                                                                                                    match img_ok {
-                                                                                                        true ->
-                                                                                                            admit_ok_simple(sym, MACOS_GUI_OP_CG_IMAGE_CREATE),
-                                                                                                        false ->
-                                                                                                            admit_err(MACOS_ADMIT_ERR_CONTRACT_MISMATCH, sym)
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let sym: u8 = select_macos_gui_symbol(decl.target_profile, decl.locator_kind, install_name, symbol_name);
+    match {
+        !decl.has_foreign_locator || sym == MACOS_GUI_SYM_NONE -> admit_err(MACOS_ADMIT_NOT_APPLICABLE, MACOS_GUI_SYM_NONE),
+        !decl.has_supported_host || decl.host_profile != decl.target_profile -> admit_err(MACOS_ADMIT_ERR_HOST_MISMATCH, sym),
+        !decl.is_normal_return || decl.root_introduction_count != 0u64 || !decl.has_valid_entry_mechanism -> admit_err(MACOS_ADMIT_ERR_DECLARATION_POLICY, sym),
+        sym == MACOS_GUI_SYM_NS_APPLICATION_LOAD ->
+            admit_macos_simple_contract(
+                sym,
+                MACOS_GUI_OP_NS_APPLICATION_LOAD,
+                scalar_params.length == 0u64 && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_SCALAR_BOOL
+            ),
+        sym == MACOS_GUI_SYM_OBJC_GET_CLASS || sym == MACOS_GUI_SYM_SEL_REGISTER_NAME ->
+            admit_objc_name_lookup(sym, scalar_params, structural_params, param_order, decl.result_kind, layouts),
+        sym == MACOS_GUI_SYM_OBJC_MSG_SEND -> admit_objc_msg_send(scalar_params, structural_params, param_order, decl.result_kind, layouts),
+        sym == MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_PUSH ->
+            admit_macos_simple_contract(
+                sym,
+                MACOS_GUI_OP_OBJC_AUTORELEASE_POOL_PUSH,
+                scalar_params.length == 0u64 && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_SCALAR_U64
+            ),
+        sym == MACOS_GUI_SYM_CG_COLOR_SPACE_CREATE_DEVICE_RGB ->
+            admit_macos_simple_contract(
+                sym,
+                MACOS_GUI_OP_CG_COLOR_SPACE_CREATE_DEVICE_RGB,
+                scalar_params.length == 0u64 && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_SCALAR_U64
+            ),
+        sym == MACOS_GUI_SYM_OBJC_AUTORELEASE_POOL_POP ->
+            admit_macos_simple_contract(
+                sym,
+                MACOS_GUI_OP_OBJC_AUTORELEASE_POOL_POP,
+                is_all_u64_scalars(scalar_params, 1u64) && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_SCALAR_U64
+            ),
+        sym == MACOS_GUI_SYM_CG_DATA_PROVIDER_CREATE_WITH_CF_DATA ->
+            admit_macos_simple_contract(
+                sym,
+                MACOS_GUI_OP_CG_DATA_PROVIDER_CREATE_WITH_CF_DATA,
+                is_all_u64_scalars(scalar_params, 1u64) && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_SCALAR_U64
+            ),
+        sym == MACOS_GUI_SYM_CG_COLOR_SPACE_RELEASE || sym == MACOS_GUI_SYM_CF_RELEASE || sym == MACOS_GUI_SYM_CG_DATA_PROVIDER_RELEASE || sym == MACOS_GUI_SYM_CG_IMAGE_RELEASE ->
+            admit_macos_simple_contract(
+                sym,
+                admit_macos_release_op(sym),
+                is_all_u64_scalars(scalar_params, 1u64) && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_UNIT
+            ),
+        sym == MACOS_GUI_SYM_CG_EVENT_SOURCE_KEY_STATE ->
+            admit_macos_simple_contract(
+                sym,
+                MACOS_GUI_OP_CG_EVENT_SOURCE_KEY_STATE,
+                is_all_u64_scalars(scalar_params, 2u64) && structural_params.length == 0u64 && decl.result_kind == MACOS_RESULT_SCALAR_U64
+            ),
+        sym == MACOS_GUI_SYM_CF_DATA_CREATE -> admit_macos_cf_data_create(sym, scalar_params, structural_params, param_order, decl.result_kind),
+        _ -> admit_macos_cg_image_create(sym, scalar_params, structural_params, decl.result_kind)
     }
 }
 
@@ -852,6 +718,81 @@ machine check_slot_zero(
     }
 }
 
+machine validate_macos_delayed_call(
+    scalar_args: @[MacosScalarOperand]
+) -> u8 {
+    let st: u8 = check_u64_args_loop(scalar_args, 0u64, 4u64);
+    match st != MACOS_EXEC_OK {
+        true -> st,
+        false -> extract_macos_scalar_f64(scalar_args, 4u64).status
+    }
+}
+
+machine validate_macos_rect_flat_call(
+    scalar_args: @[MacosScalarOperand]
+) -> u8 {
+    let s0: u8 = check_u64_args_loop(scalar_args, 0u64, 2u64);
+    let f_ok: bool8 = extract_macos_scalar_f64(scalar_args, 2u64).status == MACOS_EXEC_OK && extract_macos_scalar_f64(scalar_args, 3u64).status == MACOS_EXEC_OK
+        && extract_macos_scalar_f64(scalar_args, 4u64).status == MACOS_EXEC_OK && extract_macos_scalar_f64(scalar_args, 5u64).status == MACOS_EXEC_OK;
+    match {
+        s0 != MACOS_EXEC_OK -> s0,
+        !f_ok -> MACOS_EXEC_ERR_SCALAR_TYPE,
+        _ -> check_u64_args_loop(scalar_args, 6u64, 9u64)
+    }
+}
+
+machine validate_macos_rect_record_call(
+    scalar_args: @[MacosScalarOperand],
+    buffer_arg_indices: @[u64],
+    captured_bytes_len: u64
+) -> u8 {
+    let sl: u8 = check_slot_zero(buffer_arg_indices);
+    match {
+        sl != MACOS_EXEC_OK -> sl,
+        captured_bytes_len < 32u64 -> MACOS_EXEC_ERR_RECT_LENGTH,
+        _ -> check_u64_args_loop(scalar_args, 0u64, 5u64)
+    }
+}
+
+machine validate_macos_image_size_call(
+    scalar_args: @[MacosScalarOperand]
+) -> u8 {
+    let s0: u8 = check_u64_args_loop(scalar_args, 0u64, 3u64);
+    let f3: u8 = extract_macos_scalar_f64(scalar_args, 3u64).status;
+    match {
+        s0 != MACOS_EXEC_OK -> s0,
+        f3 != MACOS_EXEC_OK -> f3,
+        _ -> extract_macos_scalar_f64(scalar_args, 4u64).status
+    }
+}
+
+machine validate_macos_c_string_call(
+    scalar_args: @[MacosScalarOperand],
+    buffer_arg_indices: @[u64]
+) -> u8 {
+    let sl: u8 = check_slot_zero(buffer_arg_indices);
+    match sl != MACOS_EXEC_OK {
+        true -> sl,
+        false -> check_u64_args_loop(scalar_args, 0u64, 2u64)
+    }
+}
+
+machine validate_macos_cg_image_create_call(
+    scalar_args: @[MacosScalarOperand]
+) -> u8 {
+    let s0: u8 = check_u64_args_loop(scalar_args, 0u64, 6u64);
+    let s6: u8 = extract_macos_scalar_u32(scalar_args, 6u64).status;
+    let s7: u8 = check_u64_args_loop(scalar_args, 7u64, 9u64);
+    let s9: u8 = extract_macos_scalar_bool(scalar_args, 9u64).status;
+    match {
+        s0 != MACOS_EXEC_OK -> s0,
+        s6 != MACOS_EXEC_OK -> s6,
+        s7 != MACOS_EXEC_OK -> s7,
+        s9 != MACOS_EXEC_OK -> s9,
+        _ -> extract_macos_scalar_u32(scalar_args, 10u64).status
+    }
+}
+
 // Mirrors `MacosGuiImport::handle_effect` pre-dispatch host/storage/operand validation.
 public machine validate_macos_gui_execution_call(
     is_macos_host: bool8,
@@ -861,175 +802,25 @@ public machine validate_macos_gui_execution_call(
     has_byte_sequence_arg0: bool8,
     captured_bytes_len: u64
 ) -> u8 {
-    transition (!is_macos_host) {
-        true -> MACOS_EXEC_ERR_NON_MACOS_HOST,
-        false -> {
-            transition (operation == MACOS_GUI_OP_NS_APPLICATION_LOAD || operation == MACOS_GUI_OP_OBJC_AUTORELEASE_POOL_PUSH || operation == MACOS_GUI_OP_CG_COLOR_SPACE_CREATE_DEVICE_RGB) {
-                true -> MACOS_EXEC_OK,
-                false -> {
-                    transition (operation == MACOS_GUI_OP_OBJC_GET_CLASS || operation == MACOS_GUI_OP_SEL_REGISTER_NAME) {
-                        true -> check_slot_zero(buffer_arg_indices),
-                        false -> {
-                            transition (operation == MACOS_GUI_OP_OBJC_MSG_SEND || operation == MACOS_GUI_OP_CG_EVENT_SOURCE_KEY_STATE) {
-                                true -> check_u64_args_loop(scalar_args, 0u64, 2u64),
-                                false -> {
-                                    transition (operation == MACOS_GUI_OP_OBJC_MSG_SEND_SCALAR) {
-                                        true -> check_u64_args_loop(scalar_args, 0u64, 3u64),
-                                        false -> {
-                                            transition (operation == MACOS_GUI_OP_OBJC_MSG_SEND_DELAYED) {
-                                                true -> {
-                                                    let st: u8 = check_u64_args_loop(scalar_args, 0u64, 4u64);
-                                                    transition (st != MACOS_EXEC_OK) {
-                                                        true -> st,
-                                                        false -> extract_macos_scalar_f64(scalar_args, 4u64).status
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition (operation == MACOS_GUI_OP_OBJC_MSG_SEND_RECT_FLAT) {
-                                                        true -> {
-                                                            let s0: u8 = check_u64_args_loop(scalar_args, 0u64, 2u64);
-                                                            transition (s0 != MACOS_EXEC_OK) {
-                                                                true -> s0,
-                                                                false -> {
-                                                                    let f_ok: bool8 = extract_macos_scalar_f64(scalar_args, 2u64).status == MACOS_EXEC_OK
-                                                                        && extract_macos_scalar_f64(scalar_args, 3u64).status == MACOS_EXEC_OK
-                                                                        && extract_macos_scalar_f64(scalar_args, 4u64).status == MACOS_EXEC_OK
-                                                                        && extract_macos_scalar_f64(scalar_args, 5u64).status == MACOS_EXEC_OK;
-                                                                    transition (!f_ok) {
-                                                                        true -> MACOS_EXEC_ERR_SCALAR_TYPE,
-                                                                        false -> check_u64_args_loop(scalar_args, 6u64, 9u64)
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            transition (operation == MACOS_GUI_OP_OBJC_MSG_SEND_RECT_RECORD) {
-                                                                true -> {
-                                                                    let sl: u8 = check_slot_zero(buffer_arg_indices);
-                                                                    transition (sl != MACOS_EXEC_OK) {
-                                                                        true -> sl,
-                                                                        false -> {
-                                                                            transition (captured_bytes_len < 32u64) {
-                                                                                true -> MACOS_EXEC_ERR_RECT_LENGTH,
-                                                                                false -> check_u64_args_loop(scalar_args, 0u64, 5u64)
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    transition (operation == MACOS_GUI_OP_OBJC_MSG_SEND_IMAGE_SIZE) {
-                                                                        true -> {
-                                                                            let s0: u8 = check_u64_args_loop(scalar_args, 0u64, 3u64);
-                                                                            transition (s0 != MACOS_EXEC_OK) {
-                                                                                true -> s0,
-                                                                                false -> {
-                                                                                    let f3: u8 = extract_macos_scalar_f64(scalar_args, 3u64).status;
-                                                                                    transition (f3 != MACOS_EXEC_OK) {
-                                                                                        true -> f3,
-                                                                                        false -> extract_macos_scalar_f64(scalar_args, 4u64).status
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            transition (operation == MACOS_GUI_OP_OBJC_MSG_SEND_C_STRING) {
-                                                                                true -> {
-                                                                                    let sl: u8 = check_slot_zero(buffer_arg_indices);
-                                                                                    transition (sl != MACOS_EXEC_OK) {
-                                                                                        true -> sl,
-                                                                                        false -> check_u64_args_loop(scalar_args, 0u64, 2u64)
-                                                                                    }
-                                                                                },
-                                                                                false -> {
-                                                                                    transition (operation == MACOS_GUI_OP_OBJC_MSG_SEND_SCALAR4) {
-                                                                                        true -> check_u64_args_loop(scalar_args, 0u64, 6u64),
-                                                                                        false -> {
-                                                                                            transition (operation == MACOS_GUI_OP_OBJC_AUTORELEASE_POOL_POP
-                                                                                                    || operation == MACOS_GUI_OP_CG_COLOR_SPACE_RELEASE
-                                                                                                    || operation == MACOS_GUI_OP_CF_RELEASE || operation == MACOS_GUI_OP_CG_DATA_PROVIDER_CREATE_WITH_CF_DATA
-                                                                                                    || operation == MACOS_GUI_OP_CG_DATA_PROVIDER_RELEASE
-                                                                                                    || operation == MACOS_GUI_OP_CG_IMAGE_RELEASE) {
-                                                                                                true -> check_u64_args_loop(scalar_args, 0u64, 1u64),
-                                                                                                false -> {
-                                                                                                    transition (operation == MACOS_GUI_OP_CF_DATA_CREATE) {
-                                                                                                        true -> {
-                                                                                                            transition (!has_byte_sequence_arg0) {
-                                                                                                                true -> MACOS_EXEC_ERR_BYTE_SEQUENCE_MISSING,
-                                                                                                                false ->
-                                                                                                                    check_u64_args_loop(scalar_args, 0u64, 1u64)
-                                                                                                            }
-                                                                                                        },
-                                                                                                        false -> {
-                                                                                                            transition (operation == MACOS_GUI_OP_CG_IMAGE_CREATE) {
-                                                                                                                true -> {
-                                                                                                                    let s0: u8 = check_u64_args_loop(
-                                                                                                                        scalar_args,
-                                                                                                                        0u64,
-                                                                                                                        6u64
-                                                                                                                    );
-                                                                                                                    transition (s0 != MACOS_EXEC_OK) {
-                                                                                                                        true -> s0,
-                                                                                                                        false -> {
-                                                                                                                            let s6: u8 = extract_macos_scalar_u32(
-                                                                                                                                scalar_args,
-                                                                                                                                6u64
-                                                                                                                            ).status;
-                                                                                                                            transition (s6 != MACOS_EXEC_OK) {
-                                                                                                                                true -> s6,
-                                                                                                                                false -> {
-                                                                                                                                    let s7: u8 = check_u64_args_loop(
-                                                                                                                                        scalar_args,
-                                                                                                                                        7u64,
-                                                                                                                                        9u64
-                                                                                                                                    );
-                                                                                                                                    transition (s7 != MACOS_EXEC_OK) {
-                                                                                                                                        true -> s7,
-                                                                                                                                        false -> {
-                                                                                                                                            let s9: u8 = extract_macos_scalar_bool(
-                                                                                                                                                scalar_args,
-                                                                                                                                                9u64
-                                                                                                                                            ).status;
-                                                                                                                                            transition (s9 != MACOS_EXEC_OK) {
-                                                                                                                                                true -> s9,
-                                                                                                                                                false ->
-                                                                                                                                                    extract_macos_scalar_u32(
-                                                                                                                                                        scalar_args,
-                                                                                                                                                        10u64
-                                                                                                                                                    ).status
-                                                                                                                                            }
-                                                                                                                                        }
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                },
-                                                                                                                false -> MACOS_EXEC_ERR_INVALID_OPERANDS
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let is_zero_arg: bool8 = operation == MACOS_GUI_OP_NS_APPLICATION_LOAD || operation == MACOS_GUI_OP_OBJC_AUTORELEASE_POOL_PUSH || operation == MACOS_GUI_OP_CG_COLOR_SPACE_CREATE_DEVICE_RGB;
+    let is_one_u64: bool8 = operation == MACOS_GUI_OP_OBJC_AUTORELEASE_POOL_POP || operation == MACOS_GUI_OP_CG_COLOR_SPACE_RELEASE || operation == MACOS_GUI_OP_CF_RELEASE
+        || operation == MACOS_GUI_OP_CG_DATA_PROVIDER_CREATE_WITH_CF_DATA || operation == MACOS_GUI_OP_CG_DATA_PROVIDER_RELEASE || operation == MACOS_GUI_OP_CG_IMAGE_RELEASE;
+    match {
+        !is_macos_host -> MACOS_EXEC_ERR_NON_MACOS_HOST,
+        is_zero_arg -> MACOS_EXEC_OK,
+        operation == MACOS_GUI_OP_OBJC_GET_CLASS || operation == MACOS_GUI_OP_SEL_REGISTER_NAME -> check_slot_zero(buffer_arg_indices),
+        operation == MACOS_GUI_OP_OBJC_MSG_SEND || operation == MACOS_GUI_OP_CG_EVENT_SOURCE_KEY_STATE -> check_u64_args_loop(scalar_args, 0u64, 2u64),
+        operation == MACOS_GUI_OP_OBJC_MSG_SEND_SCALAR -> check_u64_args_loop(scalar_args, 0u64, 3u64),
+        operation == MACOS_GUI_OP_OBJC_MSG_SEND_DELAYED -> validate_macos_delayed_call(scalar_args),
+        operation == MACOS_GUI_OP_OBJC_MSG_SEND_RECT_FLAT -> validate_macos_rect_flat_call(scalar_args),
+        operation == MACOS_GUI_OP_OBJC_MSG_SEND_RECT_RECORD -> validate_macos_rect_record_call(scalar_args, buffer_arg_indices, captured_bytes_len),
+        operation == MACOS_GUI_OP_OBJC_MSG_SEND_IMAGE_SIZE -> validate_macos_image_size_call(scalar_args),
+        operation == MACOS_GUI_OP_OBJC_MSG_SEND_C_STRING -> validate_macos_c_string_call(scalar_args, buffer_arg_indices),
+        operation == MACOS_GUI_OP_OBJC_MSG_SEND_SCALAR4 -> check_u64_args_loop(scalar_args, 0u64, 6u64),
+        is_one_u64 -> check_u64_args_loop(scalar_args, 0u64, 1u64),
+        operation == MACOS_GUI_OP_CF_DATA_CREATE && !has_byte_sequence_arg0 -> MACOS_EXEC_ERR_BYTE_SEQUENCE_MISSING,
+        operation == MACOS_GUI_OP_CF_DATA_CREATE -> check_u64_args_loop(scalar_args, 0u64, 1u64),
+        operation == MACOS_GUI_OP_CG_IMAGE_CREATE -> validate_macos_cg_image_create_call(scalar_args),
+        _ -> MACOS_EXEC_ERR_INVALID_OPERANDS
     }
 }
