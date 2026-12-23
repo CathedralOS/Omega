@@ -7,7 +7,7 @@ use register_model::{PreparedRegisterConstraintCatalog, RegisterOperandAccess};
 use selected_instructions::{
     SelectedBlockId, SelectedConstraintKeys, SelectedFunction, SelectedInstructionId,
     SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand, ShiftDirection,
-    ShiftedAluOp, terminator_instruction, terminator_successors,
+    ShiftedAluOp, terminator_instruction,
 };
 
 fn merge_provenance(
@@ -259,7 +259,7 @@ fn fuse_shifted_alu_inner(
             &mut uses,
             &mut pinned_or_tied,
         );
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             for binding in &succ.bindings {
                 if let selected_instructions::SelectedValueTransport::Registers {
                     argument,

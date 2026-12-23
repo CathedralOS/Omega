@@ -139,7 +139,8 @@ pub(crate) fn emit(
             .len()
             .checked_sub(result_registers.len())
             .ok_or(SelectedInstructionError::custody())?;
-        operands.insert(inputs, dispatch);
+        operands.push(dispatch);
+        operands[inputs..].rotate_right(1);
     }
     let kind = if call.structural_result.is_some()
         && !call.result_placement.as_ref().is_some_and(
@@ -165,12 +166,20 @@ pub(crate) fn emit(
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![operation.operation],
-                values: call
-                    .arguments
-                    .iter()
-                    .filter_map(|argument| argument.scalar_source())
-                    .chain(call.target.selector())
-                    .collect(),
+                values: {
+                    let mut values = Vec::with_capacity(
+                        call.arguments.len() + usize::from(call.target.selector().is_some()),
+                    );
+                    for argument in &call.arguments {
+                        if let Some(value) = argument.scalar_source() {
+                            values.push(value);
+                        }
+                    }
+                    if let Some(selector) = call.target.selector() {
+                        values.push(selector);
+                    }
+                    values
+                },
                 obligations: call.requirement_obligations.clone(),
                 work: operation.work.clone(),
                 ..Default::default()

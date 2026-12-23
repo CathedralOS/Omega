@@ -593,35 +593,79 @@ pub(crate) fn validate_with_resolved_key(
         {
             return Err(invalid());
         }
-        if call.arguments.iter().any(|argument| matches!(argument, LegalizedScalarArgument::Structural { semantic, .. } if semantic.access == StructuralAccess::Owned)) {
-            owned_argument::validate_owned_arguments(source, call, operation).ok_or_else(invalid)?;
+        let mut has_owned_structural = false;
+        let mut has_borrowed_structural = false;
+        for argument in &call.arguments {
+            if let LegalizedScalarArgument::Structural { semantic, .. } = argument {
+                if semantic.access == StructuralAccess::Owned {
+                    has_owned_structural = true;
+                } else {
+                    has_borrowed_structural = true;
+                }
+            }
         }
+        if has_owned_structural {
+            owned_argument::validate_owned_arguments(source, call, operation)
+                .ok_or_else(invalid)?;
+        }
+        if has_borrowed_structural {
+            call.stored_plan_placements(source.call_plan.policy)
+                .ok_or_else(|| {
+                    SelectedInstructionError::custody_because(
+                        "borrowed call argument does not match its retained source geometry and ABI",
+                    )
+                })?;
+            for argument in &call.arguments {
+                if let LegalizedScalarArgument::Scalar {
+                    source: value,
+                    placement,
+                } = argument
+                    && scalar_argument_shape_indexed(call_tables, *value) != Some(placement.shape)
+                {
+                    return Err(SelectedInstructionError::custody_because(
+                        "borrowed call argument does not match its retained source geometry and ABI",
+                    ));
+                }
+            }
+        }
+        let mut structural_ordinal = 0usize;
         for (argument_index, argument) in call.arguments.iter().enumerate() {
             if let LegalizedScalarArgument::Structural {
                 semantic, target, ..
             } = argument
-                && target.opened_referent.is_some()
-                && (!matches!(owner, target_vocabulary::CallSiteOwner::Operation(_))
-                    || !matches!(call.source, target_vocabulary::NativeCallOrigin::Authored)
-                    || !matches!(
-                        call.target,
-                        target_vocabulary::NativeCallTarget::Callable { .. }
+            {
+                if target.opened_referent.is_some()
+                    && (!matches!(owner, target_vocabulary::CallSiteOwner::Operation(_))
+                        || !matches!(call.source, target_vocabulary::NativeCallOrigin::Authored)
+                        || !matches!(
+                            call.target,
+                            target_vocabulary::NativeCallTarget::Callable { .. }
+                        )
+                        || semantic.access == StructuralAccess::Owned
+                        || semantic.path.last()
+                            != Some(&terminal_psi::StructuralPathSegment::Referent))
+                {
+                    return Err(SelectedInstructionError::custody_because(
+                        "an opened reference belongs to an authored indirect call argument",
+                    ));
+                }
+                if semantic.access != StructuralAccess::Owned {
+                    validate_borrowed_argument(
+                        source,
+                        call,
+                        operation,
+                        argument_index,
+                        structural_ordinal,
+                        true,
+                        call_tables,
                     )
-                    || semantic.access == StructuralAccess::Owned
-                    || semantic.path.last() != Some(&terminal_psi::StructuralPathSegment::Referent))
-            {
-                return Err(SelectedInstructionError::custody_because(
-                    "an opened reference belongs to an authored indirect call argument",
-                ));
-            }
-            if matches!(argument, LegalizedScalarArgument::Structural { semantic, .. } if semantic.access != StructuralAccess::Owned)
-            {
-                validate_borrowed_argument(source, call, operation, argument_index, call_tables)
                     .ok_or_else(|| {
                         SelectedInstructionError::custody_because(
                             "borrowed call argument does not match its retained source geometry and ABI",
                         )
                     })?;
+                }
+                structural_ordinal += 1;
             }
         }
     }

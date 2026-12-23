@@ -184,7 +184,7 @@ pub(super) fn thread_boolean_joins(
                 }
             }
         }
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             let dst = id_to_pos
                 .get(succ.block.0 as usize)
                 .copied()
@@ -811,7 +811,7 @@ pub(super) fn fuse_materialized_boolean_branches(
                 }
             }
         }
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             for binding in &succ.bindings {
                 if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
                     bump(&mut uses, argument, 2);

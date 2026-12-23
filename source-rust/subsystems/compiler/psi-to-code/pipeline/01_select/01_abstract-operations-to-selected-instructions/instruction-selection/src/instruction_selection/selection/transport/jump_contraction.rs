@@ -34,8 +34,7 @@ use selected_instructions::{
     SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
     SelectedInstructionProvenance, SelectedMemoryAccessOrigin, SelectedSuccessorRole,
     SelectedTerminator, SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_instruction_mut, terminator_successors,
-    terminator_successors_mut,
+    terminator_instruction, terminator_instruction_mut, terminator_successors_mut,
 };
 use semantic_vocabulary::BlockId;
 
@@ -166,7 +165,7 @@ fn prune_unreachable_blocks(
     worklist.push(entry_pos);
     let mut reachable_count = 1usize;
     while let Some(pos) = worklist.pop() {
-        for succ in terminator_successors(&function.blocks[pos].terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&function.blocks[pos].terminator) {
             let dst = id_to_pos
                 .get(succ.block.0 as usize)
                 .copied()
@@ -412,7 +411,7 @@ fn contract_inner(
                 if removed[pos] {
                     continue;
                 }
-                let succs = terminator_successors(&block.terminator);
+                let succs = crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator);
                 for succ in &succs {
                     let dst = id_to_pos
                         .get(succ.block.0 as usize)
@@ -481,7 +480,7 @@ fn contract_inner(
                     // (for example after constant-boolean join threading removes `MaterializeI64`).
                     if is_conditional_branch(&a.terminator) {
                         for (succ_idx, a_succ) in
-                            terminator_successors(&a.terminator).iter().enumerate()
+                            crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&a.terminator).iter().enumerate()
                         {
                             if a_succ.role != SelectedSuccessorRole::Semantic
                                 || has_live_value_bindings(a_succ)
@@ -1331,7 +1330,7 @@ fn tail_duplicate_empty_returns(
                     }
                 }
             }
-            for succ in terminator_successors(&block.terminator) {
+            for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers {
                         argument,
@@ -1746,7 +1745,7 @@ fn tail_duplicate_empty_returns(
         if removed[pos] {
             continue;
         }
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             let dst = id_to_pos
                 .get(succ.block.0 as usize)
                 .copied()
@@ -1826,7 +1825,7 @@ fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> bool {
         if !is_conditional_branch(&block.terminator) {
             continue;
         }
-        let succs = terminator_successors(&block.terminator);
+        let succs = crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator);
         let Some(ft) = succs.get(1) else {
             return false;
         };
@@ -2194,7 +2193,7 @@ fn can_fold_target(
     // correspondence (`established_views`) when crossing source-block boundaries.
     let a_source = a.source_block();
     if b.source_block() != a_source {
-        if terminator_successors(&b.terminator).iter().any(|next| {
+        if crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&b.terminator).iter().any(|next| {
             matches!(
                 next.role,
                 SelectedSuccessorRole::OperationContinuation { .. }
@@ -3223,7 +3222,7 @@ fn collect_vreg_def_use_facts(
             &mut uses,
             &mut pinned_or_tied,
         );
-        for succ in terminator_successors(&block.terminator) {
+        for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
             for binding in &succ.bindings {
                 if let selected_instructions::SelectedValueTransport::Registers {
                     argument,
