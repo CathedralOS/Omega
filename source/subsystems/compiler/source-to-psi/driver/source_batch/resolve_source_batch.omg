@@ -34,6 +34,7 @@ public machine resolve_parsed_file(
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 ) {
     |stage02_resolve|::init_side_table(resolved);
+    |rside|::begin_page(resolved, roots.tables.expressions.count, syntax_extent(roots));
     let item_count: u64 = roots.count;
     let member_count: u64 = roots.used as u64;
     transition item_count <= roots.items.length && member_count <= roots.members.length {

@@ -580,6 +580,74 @@ public machine test_open_values_distinguish_operands_and_operators()
     check(!|static_values|::same_value(@tables.spellings, @tables, @resolved, handle(5), handle(6), |types|::TYPE_U64, @typed));
 }
 
+// The left operand of the outermost sum waits in the comparison table until
+// every nested sum has been compared. Each depth outgrows one more table.
+public machine test_deep_values_compare_every_operand()
+    satisfies DeclarationContextTests::run
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |declarations|::init_typed_side_table(@resolved, @mutable typed);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    check_depth(70, @resolved, @typed, @mutable tables);
+    check_depth(5000, @resolved, @typed, @mutable tables);
+}
+
+machine check_depth(
+    depth: u64,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    tables: @mutable |trees|::SyntaxTreeTables
+)
+    requires depth <= 5000
+    crashes? Trap {
+    tables.text.sources[0].generation = 1;
+    // Every pair costs one step, and shared leaves are compared repeatedly.
+    tables.expressions.count = 2 * depth + 5;
+    tables.expressions.nodes[0] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
+    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
+    tables.expressions.nodes[2] = sum(1, 5);
+    tables.expressions.nodes[3] = sum(2, 5);
+    tables.expressions.nodes[depth + 4] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(4), .. };
+    nest(@mutable tables.expressions.nodes[..], depth);
+    check(|static_values|::same_value(@tables.spellings, tables, resolved, handle(3), handle(4), |types|::TYPE_U64, typed));
+    tables.expressions.nodes[1] = |expressions|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(3), .. };
+    check(!|static_values|::same_value(@tables.spellings, tables, resolved, handle(3), handle(4), |types|::TYPE_U64, typed));
+
+    // Nodes 5 through depth + 4 are sums, and the node after them is a literal.
+    machine nest(
+        nodes: @mutable [|expressions|::ExpressionNode],
+        remaining: u64
+    )
+        requires remaining <= 5000 && nodes.length > 5004
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                nodes[remaining + 3] = sum(1, (remaining + 5) as u32);
+                nest(nodes, remaining - 1)
+            }
+        }
+    }
+
+    machine sum(
+        left: u32,
+        right: u32
+    ) -> |expressions|::ExpressionNode {
+        |expressions|::ExpressionNode::Binary {
+            expression: |expressions|::TableBinaryExpression {
+                left: handle(left),
+                right: handle(right),
+                operator: |expressions|::BinaryOperator::Add,
+                policy: |numeric|::ARITH_EXACT,
+                ..
+            }
+        }
+    }
+}
+
 public machine test_empty_requirement_and_stored_fields()
     satisfies DeclarationContextTests::run
     crashes? Trap {

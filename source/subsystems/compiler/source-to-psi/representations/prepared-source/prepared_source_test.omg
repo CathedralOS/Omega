@@ -1008,3 +1008,52 @@ public machine test_prepared_side_table_prefix_reset(
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(bufs.side_table.exposed_symbols in |pst|::PreparedExtent::Unknown);
 }
+
+// A page's row count bounds only the next reset. The planted row past the
+// count shows which rows that reset visited.
+public machine test_prepared_reset_clears_the_active_page(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedResetTests::run
+    crashes? Trap {
+    let last: u64 = |pst|::MAX_PREPARED_EXPRS - 1;
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    |pst|::begin_page(@mutable bufs.side_table, 3);
+    plant(@mutable bufs.side_table, 0);
+    plant(@mutable bufs.side_table, 2);
+    plant(@mutable bufs.side_table, 3);
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    require_ok(is_empty(@bufs.side_table, 0) && is_empty(@bufs.side_table, 2) && !is_empty(@bufs.side_table, 3));
+
+    // No page was started, so this reset clears every row.
+    plant(@mutable bufs.side_table, last);
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    require_ok(is_empty(@bufs.side_table, 3) && is_empty(@bufs.side_table, last));
+
+    // So does a page that fills the columns or claims too many rows.
+    |pst|::begin_page(@mutable bufs.side_table, |pst|::MAX_PREPARED_EXPRS);
+    plant(@mutable bufs.side_table, last);
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    require_ok(is_empty(@bufs.side_table, last));
+    |pst|::begin_page(@mutable bufs.side_table, |pst|::MAX_PREPARED_EXPRS + 1);
+    plant(@mutable bufs.side_table, last);
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    require_ok(is_empty(@bufs.side_table, last));
+
+    machine plant(
+        prepared: @mutable |pst|::PreparedSyntaxSideTable,
+        slot: u64
+    )
+        requires slot < |pst|::MAX_PREPARED_EXPRS {
+        prepared.expr_const[slot] = |pst|::ConstValue { kind: |pst|::CONST_UINT, u64_val: 9, .. };
+        prepared.calls[slot].value_count = 9;
+    }
+
+    machine is_empty(
+        prepared: @|pst|::PreparedSyntaxSideTable,
+        slot: u64
+    ) -> bool8
+        requires slot < |pst|::MAX_PREPARED_EXPRS {
+        prepared.expr_const[slot].kind == |pst|::CONST_NONE && prepared.expr_const[slot].u64_val == 0 && prepared.calls[slot].value_count == 0
+    }
+}

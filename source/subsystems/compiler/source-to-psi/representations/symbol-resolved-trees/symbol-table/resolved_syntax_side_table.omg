@@ -2580,6 +2580,21 @@ public machine init_side_table(
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Trapping");
 }
 
+// Call this directly after initialization, while every page column is empty.
+// The next reset then clears these rows instead of whole columns. The page
+// must not write a row past the counts given here.
+public machine begin_page(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    expressions: u64,
+    extent: SyntaxExtent
+) {
+    resolved.expression_extent = match expressions <= MAX_EXPR_SYMS {
+        true -> ExpressionExtent::Rows { count: expressions },
+        false -> ExpressionExtent::Unknown
+    };
+    resolved.syntax_extent = extent;
+}
+
 // Counts past a column's end cannot describe a prefix.
 public machine syntax_extent(
     static_arguments: u64,

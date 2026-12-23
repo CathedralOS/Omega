@@ -280,6 +280,45 @@ public machine test_symbol_index_epochs_wrap_to_empty_columns(
     require_true(name_id != 0 && |side|::lookup_name_id(@symbols.names, "after_wrap") == name_id);
 }
 
+// A page's extents bound only the next reset. The planted rows past them show
+// which rows that reset visited.
+public machine test_resolved_reset_clears_the_active_page(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap {
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let last: u64 = |side|::MAX_EXPR_SYMS - 1;
+    let rows: |side|::SyntaxRows = |side|::SyntaxRows {
+        static_arguments: 2,
+        type_references: 3,
+        statements: 4,
+        facts: 5
+    };
+    |side|::init_side_table(@mutable symbols);
+    |side|::begin_page(@mutable symbols, 3, |side|::SyntaxExtent::Rows { rows: rows });
+    symbols.expr_syms[2] = 7;
+    symbols.expr_syms[3] = 7;
+    symbols.static_syms[1] = 7;
+    symbols.static_syms[2] = 7;
+    symbols.fact_syms[4] = 7;
+    symbols.fact_syms[5] = 7;
+    |side|::init_side_table(@mutable symbols);
+    require_true(symbols.expr_syms[2] == 0 && symbols.static_syms[1] == 0 && symbols.fact_syms[4] == 0);
+    require_true(symbols.expr_syms[3] == 7 && symbols.static_syms[2] == 7 && symbols.fact_syms[5] == 7);
+
+    // No page was started, so this reset clears every row.
+    symbols.expr_syms[last] = 7;
+    |side|::init_side_table(@mutable symbols);
+    require_true(symbols.expr_syms[3] == 0 && symbols.expr_syms[last] == 0 && symbols.static_syms[2] == 0 && symbols.fact_syms[5] == 0);
+
+    // So does a page that claims more rows than the columns hold.
+    |side|::begin_page(@mutable symbols, |side|::MAX_EXPR_SYMS + 1, |side|::SyntaxExtent::Rows { rows: rows });
+    symbols.expr_syms[last] = 7;
+    |side|::init_side_table(@mutable symbols);
+    require_true(symbols.expr_syms[last] == 0);
+}
+
 // Third column of Rust BuiltinTypeAtom::SPELLINGS. The table's first
 // slot is the root; these are its zero-based child ordinals.
 public machine test_builtin_type_sequence(

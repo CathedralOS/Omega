@@ -347,6 +347,18 @@ data Pair [copy] {
     supplied: |rel|::PageHandle;
 }
 
+data ScalarMatch [copy] {
+    case Equal;
+    case Different;
+    case TableFull;
+}
+
+// Each nested operator adds one pending pair. Most arguments are a literal
+// or a name and need a single row.
+const SCALAR_PAIRS: u64 = 64;
+const WIDE_SCALAR_PAIRS: u64 = 4096;
+const WIDER_TABLES: u64 = 2;
+
 machine scalar(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -356,9 +368,68 @@ machine scalar(
     typed: @|types|::TypedSyntaxSideTable,
     fuel: u64
 ) -> bool8 {
-    mutable stack: [Pair; |exprs|::EXPRESSION_CAPACITY];
+    mutable stack: [Pair; SCALAR_PAIRS];
     stack[0] = Pair { expected: expected, supplied: supplied };
-    compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel)
+    match compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) {
+        ScalarMatch::Equal -> true,
+        ScalarMatch::Different -> false,
+        ScalarMatch::TableFull -> compare_widening(tables, resolved, expected, supplied, carrier, typed, fuel, 0)
+    }
+
+    // Start over with a larger table. The last one has a row for every
+    // expression on the page.
+    //
+    // That table takes 852 KB of this machine's frame, which is probed on
+    // every activation. A machine that repeats itself is never inlined, so
+    // ordinary arguments do not carry the frame.
+    machine compare_widening(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        expected: |rel|::PageHandle,
+        supplied: |rel|::PageHandle,
+        carrier: u32,
+        typed: @|types|::TypedSyntaxSideTable,
+        fuel: u64,
+        attempt: u64
+    ) -> bool8
+        requires attempt < WIDER_TABLES
+        terminates by WIDER_TABLES - attempt {
+        transition attempt == 0 {
+            true -> {
+                mutable stack: [Pair; WIDE_SCALAR_PAIRS];
+                stack[0] = Pair { expected: expected, supplied: supplied };
+                transition compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) {
+                    ScalarMatch::Equal -> true,
+                    ScalarMatch::Different -> false,
+                    ScalarMatch::TableFull -> compare_widening(tables, resolved, expected, supplied, carrier, typed, fuel, 1)
+                }
+            },
+            false -> {
+                mutable stack: [Pair; |exprs|::EXPRESSION_CAPACITY];
+                stack[0] = Pair { expected: expected, supplied: supplied };
+                compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) in ScalarMatch::Equal
+            }
+        }
+    }
+
+    // Replace the pair on top with its two operand pairs. A count past the end
+    // means the second pair had no room.
+    machine push_operands(
+        expected: |exprs|::TableBinaryExpression,
+        supplied: |exprs|::TableBinaryExpression,
+        stack: @mutable [Pair],
+        count: u64
+    ) -> u64
+        requires count > 0 && count <= stack.length && stack.length <= |exprs|::EXPRESSION_CAPACITY {
+        stack[count - 1] = Pair { expected: expected.left, supplied: supplied.left };
+        match count < stack.length {
+            true -> {
+                stack[count] = Pair { expected: expected.right, supplied: supplied.right };
+            },
+            false -> {}
+        };
+        count + 1
+    }
 
     machine compare(
         tables: @|trees|::SyntaxTreeTables,
@@ -368,19 +439,21 @@ machine scalar(
         carrier: u32,
         typed: @|types|::TypedSyntaxSideTable,
         fuel: u64
-    ) -> bool8
+    ) -> ScalarMatch
+        requires stack.length <= |exprs|::EXPRESSION_CAPACITY
         terminates by fuel {
         transition {
-            count == 0 -> true,
-            count > stack.length || fuel == 0 -> false,
+            count == 0 -> ScalarMatch::Equal,
+            count > stack.length || fuel == 0 -> ScalarMatch::Different,
             _ -> {
                 let pair: Pair = stack[count - 1];
                 let left: u64 = pair.expected.arena_index as u64;
                 let right: u64 = pair.supplied.arena_index as u64;
                 transition {
-                    pair.expected.generation != pair.supplied.generation || pair.expected.generation != tables.text.sources[0].generation -> false,
+                    pair.expected.generation != pair.supplied.generation || pair.expected.generation != tables.text.sources[0].generation ->
+                        ScalarMatch::Different,
                     left == 0 || left > tables.expressions.nodes.length || left > tables.expressions.count || right == 0 || right > tables.expressions.nodes.length || right > tables.expressions.count ->
-                        false,
+                        ScalarMatch::Different,
                     _ -> {
                         let other: |exprs|::ExpressionNode = tables.expressions.nodes[right - 1];
                         let initial: |exprs|::ExpressionNode = tables.expressions.nodes[left - 1];
@@ -415,13 +488,9 @@ machine scalar(
                                         let same: bool8 = (expression.operator in |exprs|::BinaryOperator::Add && actual.operator in |exprs|::BinaryOperator::Add)
                                             || (expression.operator in |exprs|::BinaryOperator::Subtract && actual.operator in |exprs|::BinaryOperator::Subtract)
                                             || (expression.operator in |exprs|::BinaryOperator::Multiply && actual.operator in |exprs|::BinaryOperator::Multiply);
-                                        match count < stack.length && same && expression.policy == |numeric|::ARITH_EXACT && actual.policy == |numeric|::ARITH_EXACT
-                                                && !expression.negation && !actual.negation {
-                                            true -> {
-                                                stack[count - 1] = Pair { expected: expression.left, supplied: actual.left };
-                                                stack[count] = Pair { expected: expression.right, supplied: actual.right };
-                                                count + 1
-                                            },
+                                        match same && expression.policy == |numeric|::ARITH_EXACT && actual.policy == |numeric|::ARITH_EXACT && !expression.negation
+                                                && !actual.negation {
+                                            true -> push_operands(expression, actual, stack, count),
                                             false -> count
                                         }
                                     },
@@ -429,9 +498,10 @@ machine scalar(
                                 },
                             _ -> count
                         };
-                        transition next == count {
-                            true -> false,
-                            false -> compare(tables, resolved, stack, next, carrier, typed, fuel - 1)
+                        transition {
+                            next == count -> ScalarMatch::Different,
+                            next > stack.length -> ScalarMatch::TableFull,
+                            _ -> compare(tables, resolved, stack, next, carrier, typed, fuel - 1)
                         }
                     }
                 }

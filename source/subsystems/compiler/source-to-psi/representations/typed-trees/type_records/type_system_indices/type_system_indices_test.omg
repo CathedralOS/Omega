@@ -1098,3 +1098,115 @@ public machine test_domain_index_param_symbols_erased_data_and_generic_carrier_m
     |side|::reset_domain_index_param_symbols(@mutable typed);
     require_true(|side|::find_domain_index_param_span(@typed, 70u32).domain_symbol == 0u32);
 }
+
+// A page's extents bound only the next reset. The planted rows past them show
+// which rows that reset visited.
+public machine test_typed_reset_clears_the_active_page()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap {
+    mutable typed: |side|::TypedSyntaxSideTable;
+    let last: u64 = |side|::MAX_EXPR_TYPES - 1;
+    let rows: |symbols|::SyntaxRows = |symbols|::SyntaxRows {
+        static_arguments: 2,
+        type_references: 3,
+        statements: 0,
+        facts: 4
+    };
+    |side|::init_typed_side_table(@mutable typed);
+    |side|::begin_page(@mutable typed, 3, |symbols|::SyntaxExtent::Rows { rows: rows });
+    plant(@mutable typed, 0);
+    plant(@mutable typed, 2);
+    plant(@mutable typed, 3);
+    plant_syntax(@mutable typed, 1, 2, 3);
+    plant_syntax(@mutable typed, 2, 3, 4);
+    |side|::init_typed_side_table(@mutable typed);
+    require_true(is_empty(@typed, 0) && is_empty(@typed, 2) && !is_empty(@typed, 3));
+    require_true(syntax_is_empty(@typed, 1, 2, 3) && !syntax_is_empty(@typed, 2, 3, 4));
+
+    // No page was started, so this reset clears every row.
+    plant(@mutable typed, last);
+    |side|::init_typed_side_table(@mutable typed);
+    require_true(is_empty(@typed, 3) && is_empty(@typed, last) && syntax_is_empty(@typed, 2, 3, 4));
+
+    // A loaded page can hold any row, whatever the page before it held.
+    |side|::begin_page(@mutable typed, 1, |symbols|::SyntaxExtent::Rows { rows: rows });
+    |side|::forget_page(@mutable typed);
+    plant(@mutable typed, last);
+    plant_syntax(@mutable typed, 2, 3, 4);
+    |side|::init_typed_side_table(@mutable typed);
+    require_true(is_empty(@typed, last) && syntax_is_empty(@typed, 2, 3, 4));
+
+    // Counts the columns cannot hold also clear every row.
+    |side|::begin_page(
+        @mutable typed,
+        |side|::MAX_EXPR_TYPES + 1,
+        |symbols|::SyntaxExtent::Rows {
+            rows: |symbols|::SyntaxRows {
+                static_arguments: 0,
+                type_references: |side|::MAX_TYPE_REF_TYPES + 1,
+                statements: 0,
+                facts: 0
+            }
+        }
+    );
+    plant(@mutable typed, last);
+    plant_syntax(@mutable typed, 2, 3, 4);
+    |side|::init_typed_side_table(@mutable typed);
+    require_true(is_empty(@typed, last) && syntax_is_empty(@typed, 2, 3, 4));
+
+    machine plant(
+        typed: @mutable |side|::TypedSyntaxSideTable,
+        slot: u64
+    )
+        requires slot < |side|::MAX_EXPR_TYPES {
+        typed.expr_types[slot] = 1;
+        typed.member_fields[slot] = 1;
+        typed.initializer_fields[slot] = 1;
+        typed.call_targets[slot] = 1;
+        typed.selection_ids[slot] = 1;
+        typed.inferred_calls[slot] = 1;
+        typed.default_trait_applications[slot] = 1;
+        typed.membership_domains[slot] = 1;
+        typed.expr_meaning_kinds[slot] = 1;
+        typed.expr_result_routes[slot] = 1;
+    }
+
+    // True only when all ten columns are empty, and false only when all ten
+    // still hold the planted value.
+    machine is_empty(
+        typed: @|side|::TypedSyntaxSideTable,
+        slot: u64
+    ) -> bool8
+        requires slot < |side|::MAX_EXPR_TYPES
+        crashes? Trap {
+        let planted: u64 = (typed.expr_types[slot] as u64) +| (typed.member_fields[slot] as u64) +| (typed.initializer_fields[slot] as u64) +| (typed.call_targets[slot] as u64) +| (typed.selection_ids[slot] as u64) +| (typed.inferred_calls[slot] as u64) +| (typed.default_trait_applications[slot] as u64) +| (typed.membership_domains[slot] as u64) +| (typed.expr_meaning_kinds[slot] as u64) +| (typed.expr_result_routes[slot] as u64);
+        require_true(planted == 0 || planted == 10);
+        planted == 0
+    }
+
+    machine plant_syntax(
+        typed: @mutable |side|::TypedSyntaxSideTable,
+        argument: u64,
+        reference: u64,
+        fact: u64
+    )
+        requires argument < 8 && reference < 8 && fact < 8 {
+        typed.static_types[argument] = 1;
+        typed.static_fields[argument] = 1;
+        typed.type_ref_types[reference] = 1;
+        typed.fact_targets[fact] = 1;
+    }
+
+    machine syntax_is_empty(
+        typed: @|side|::TypedSyntaxSideTable,
+        argument: u64,
+        reference: u64,
+        fact: u64
+    ) -> bool8
+        requires argument < 8 && reference < 8 && fact < 8
+        crashes? Trap {
+        let planted: u64 = (typed.static_types[argument] as u64) +| (typed.static_fields[argument] as u64) +| (typed.type_ref_types[reference] as u64) +| (typed.fact_targets[fact] as u64);
+        require_true(planted == 0 || planted == 4);
+        planted == 0
+    }
+}
