@@ -902,9 +902,10 @@ impl Denotation {
                         return Ok((ctx, Some(self.empty_elim(goal, absurd))));
                     }
                     if let (Some(av), Some(dv)) =
-                        (self.closed_math_value(a), self.closed_math_value(d))
+                        (self.closed_math_value_ref(a), self.closed_math_value_ref(d))
                         && ((strict && av >= dv) || (!strict && av > dv))
                     {
+                        let (av, dv) = (av.clone(), dv.clone());
                         let combined = self.ord_trans(s1, s2, a, b, d, e1, e2)?;
                         if let Some(absurd) =
                             self.order_contradiction_big(strict, a, d, &av, &dv, combined)?
@@ -1520,11 +1521,7 @@ impl Denotation {
                         Some(false) => (c, a, b, proof),
                         Some(true) => (c, b, a, self.symmetry(c, a, b, proof)),
                         None => {
-                            let refl =
-                                self.denote(&Proposition::Equal(left.clone(), left.clone()))?;
-                            let Some((_, from, _)) = self.identity_parts(refl) else {
-                                return Ok(None);
-                            };
+                            let from = self.fixed_scalar_term(left)?;
                             if self.arena.structurally_equal(a, from) {
                                 (c, from, b, proof)
                             } else if self.arena.structurally_equal(b, from) {
@@ -1604,13 +1601,27 @@ impl Denotation {
             });
         }
         let mut rem = MAX_ELABORATION_NODES;
-        self.simplify_closed_equations(&mut eqs, &mut rem)?;
         let mut scratch_seen = std::mem::take(&mut self.transport_seen);
         let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
         let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
         scratch_seen.reset_for_arena(&self.arena);
         scratch_no_redex.reset_for_arena(&self.arena);
         scratch_replacements.clear();
+        let mut no_redex_mask = self.transport_theory_mask();
+        let simplify_res = self.simplify_closed_equations_with_scratch(
+            &mut eqs,
+            &mut rem,
+            &mut scratch_seen,
+            &mut scratch_no_redex,
+            &mut scratch_replacements,
+            &mut no_redex_mask,
+        );
+        if let Err(err) = simplify_res {
+            self.transport_seen = scratch_seen;
+            self.transport_no_redex = scratch_no_redex;
+            self.transport_replacements = scratch_replacements;
+            return Err(err);
+        }
         let outcome = (|| -> Result<Option<TermHandle>, BoundedDenotationError> {
             let (mut np, mut fwd) = if truth_prem {
                 (pt, Vec::new())
@@ -1644,6 +1655,11 @@ impl Denotation {
                 self.arena.structurally_equal(np, ng)
             };
             if !already_matched {
+                let current_mask = self.transport_theory_mask();
+                if current_mask != no_redex_mask {
+                    scratch_no_redex.clear();
+                    no_redex_mask = current_mask;
+                }
                 if !truth_prem {
                     let Some((norm_p, norm_fwd)) = self.normalize_transport_term_with_scratch(
                         np,
@@ -1657,6 +1673,11 @@ impl Denotation {
                     };
                     np = norm_p;
                     fwd.extend(norm_fwd);
+                }
+                let current_mask = self.transport_theory_mask();
+                if current_mask != no_redex_mask {
+                    scratch_no_redex.clear();
+                    no_redex_mask = current_mask;
                 }
                 let Some((norm_g, norm_bwd)) = self.normalize_transport_term_with_scratch(
                     ng,
@@ -1772,13 +1793,93 @@ impl Denotation {
     /// Collapse equations whose right-hand sides fold to closed literals once, so
     /// chained definitions (such as multi-step LCG/arithmetic chains) substitute
     /// directly in O(N) instead of re-expanding and re-folding at every use site.
-    pub(super) fn simplify_closed_equations(
+    pub(super) fn simplify_closed_equations_with_scratch(
         &mut self,
         equations: &mut [Equation],
         remaining_budget: &mut u64,
+        scratch_seen: &mut DenseIndexSet,
+        scratch_no_redex: &mut DenseIndexSet,
+        scratch_replacements: &mut ReplacementTable,
+        no_redex_mask: &mut u8,
     ) -> Result<(), BoundedDenotationError> {
         let equation_count = equations.len();
         if equation_count < 2 {
+            return Ok(());
+        }
+        if equation_count <= 8 {
+            let all_mask = (1u8 << equation_count) - 1;
+            let mut closed_mask = 0u8;
+            let mut closed_equations = [equations[0]; 8];
+            let mut closed_len = 0usize;
+            for (equation_index, equation) in equations.iter().enumerate() {
+                if self.is_closed_literal(equation.to) {
+                    closed_mask |= 1u8 << equation_index;
+                    closed_equations[closed_len] = *equation;
+                    closed_len += 1;
+                }
+            }
+            let mut ready_mask = all_mask & !closed_mask;
+            while ready_mask != 0 {
+                let equation_index = ready_mask.trailing_zeros() as usize;
+                ready_mask &= !(1u8 << equation_index);
+                if (closed_mask & (1u8 << equation_index)) != 0 {
+                    continue;
+                }
+                let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
+                let Some((expanded_term, mut replacements)) = self.expand_equations_with_scratch(
+                    equations[equation_index].to,
+                    &closed_equations[..closed_len],
+                    &mut rewrite_budget,
+                    scratch_seen,
+                    scratch_replacements,
+                )?
+                else {
+                    continue;
+                };
+                let current_mask = self.transport_theory_mask();
+                if current_mask != *no_redex_mask {
+                    scratch_no_redex.clear();
+                    *no_redex_mask = current_mask;
+                }
+                let Some((normalized_term, normalization_replacements)) = self
+                    .normalize_transport_term_with_scratch(
+                        expanded_term,
+                        &mut rewrite_budget,
+                        scratch_seen,
+                        scratch_no_redex,
+                        scratch_replacements,
+                    )?
+                else {
+                    continue;
+                };
+                if !self.is_closed_literal(normalized_term) {
+                    continue;
+                }
+                replacements.extend(normalization_replacements);
+                let mut evidence = equations[equation_index].evidence;
+                let shifted_carrier =
+                    shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
+                let shifted_source_term =
+                    shift(&mut self.arena, equations[equation_index].from, 0, 1);
+                for replacement in replacements {
+                    let identity_context =
+                        self.id(shifted_carrier, shifted_source_term, replacement.context);
+                    evidence = self.replace_evidence(
+                        Replacement {
+                            equation: replacement.equation,
+                            context: identity_context,
+                        },
+                        evidence,
+                        false,
+                    );
+                }
+                equations[equation_index].to = normalized_term;
+                equations[equation_index].evidence = evidence;
+                closed_mask |= 1u8 << equation_index;
+                closed_equations[closed_len] = equations[equation_index];
+                closed_len += 1;
+                ready_mask |= all_mask & !closed_mask;
+            }
             return Ok(());
         }
         let mut is_closed = vec![false; equation_count];
@@ -1855,84 +1956,75 @@ impl Denotation {
             write_cursor[key_node] = slot + 1;
         }
 
-        let mut scratch_seen = std::mem::take(&mut self.transport_seen);
-        let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
-        let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
-        scratch_seen.reset_for_arena(&self.arena);
-        scratch_no_redex.reset_for_arena(&self.arena);
-        scratch_replacements.clear();
-        let outcome = (|| -> Result<(), BoundedDenotationError> {
-            while let Some(equation_index) = ready_queue.pop_front() {
-                in_queue[equation_index] = false;
-                if is_closed[equation_index] {
-                    continue;
-                }
-                let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
-                let Some((expanded_term, mut replacements)) = self.expand_equations_with_scratch(
-                    equations[equation_index].to,
-                    &closed_equations,
+        while let Some(equation_index) = ready_queue.pop_front() {
+            in_queue[equation_index] = false;
+            if is_closed[equation_index] {
+                continue;
+            }
+            let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
+            let Some((expanded_term, mut replacements)) = self.expand_equations_with_scratch(
+                equations[equation_index].to,
+                &closed_equations,
+                &mut rewrite_budget,
+                scratch_seen,
+                scratch_replacements,
+            )?
+            else {
+                continue;
+            };
+            let current_mask = self.transport_theory_mask();
+            if current_mask != *no_redex_mask {
+                scratch_no_redex.clear();
+                *no_redex_mask = current_mask;
+            }
+            let Some((normalized_term, normalization_replacements)) = self
+                .normalize_transport_term_with_scratch(
+                    expanded_term,
                     &mut rewrite_budget,
-                    &mut scratch_seen,
-                    &mut scratch_replacements,
+                    scratch_seen,
+                    scratch_no_redex,
+                    scratch_replacements,
                 )?
-                else {
-                    continue;
-                };
-                let Some((normalized_term, normalization_replacements)) = self
-                    .normalize_transport_term_with_scratch(
-                        expanded_term,
-                        &mut rewrite_budget,
-                        &mut scratch_seen,
-                        &mut scratch_no_redex,
-                        &mut scratch_replacements,
-                    )?
-                else {
-                    continue;
-                };
-                if !self.is_closed_literal(normalized_term) {
-                    continue;
-                }
-                replacements.extend(normalization_replacements);
-                let mut evidence = equations[equation_index].evidence;
-                let shifted_carrier =
-                    shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
-                let shifted_source_term =
-                    shift(&mut self.arena, equations[equation_index].from, 0, 1);
-                for replacement in replacements {
-                    let identity_context =
-                        self.id(shifted_carrier, shifted_source_term, replacement.context);
-                    evidence = self.replace_evidence(
-                        Replacement {
-                            equation: replacement.equation,
-                            context: identity_context,
-                        },
-                        evidence,
-                        false,
-                    );
-                }
-                equations[equation_index].to = normalized_term;
-                equations[equation_index].evidence = evidence;
-                is_closed[equation_index] = true;
-                closed_equations.push(equations[equation_index]);
+            else {
+                continue;
+            };
+            if !self.is_closed_literal(normalized_term) {
+                continue;
+            }
+            replacements.extend(normalization_replacements);
+            let mut evidence = equations[equation_index].evidence;
+            let shifted_carrier = shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
+            let shifted_source_term = shift(&mut self.arena, equations[equation_index].from, 0, 1);
+            for replacement in replacements {
+                let identity_context =
+                    self.id(shifted_carrier, shifted_source_term, replacement.context);
+                evidence = self.replace_evidence(
+                    Replacement {
+                        equation: replacement.equation,
+                        context: identity_context,
+                    },
+                    evidence,
+                    false,
+                );
+            }
+            equations[equation_index].to = normalized_term;
+            equations[equation_index].evidence = evidence;
+            is_closed[equation_index] = true;
+            closed_equations.push(equations[equation_index]);
 
-                let closed_key = equations[equation_index].from.arena_index();
-                if let Ok(key_node) = from_keys.binary_search(&closed_key) {
-                    for &waiting_index in
-                        &waiting_equations[waiting_offsets[key_node]..waiting_offsets[key_node + 1]]
-                    {
-                        if !is_closed[waiting_index] && !in_queue[waiting_index] {
-                            in_queue[waiting_index] = true;
-                            ready_queue.push_back(waiting_index);
-                        }
+            let closed_key = equations[equation_index].from.arena_index();
+            if let Ok(key_node) = from_keys.binary_search(&closed_key) {
+                for &waiting_index in
+                    &waiting_equations[waiting_offsets[key_node]..waiting_offsets[key_node + 1]]
+                {
+                    if !is_closed[waiting_index] && !in_queue[waiting_index] {
+                        in_queue[waiting_index] = true;
+                        ready_queue.push_back(waiting_index);
                     }
                 }
             }
-            Ok(())
-        })();
-        self.transport_seen = scratch_seen;
-        self.transport_no_redex = scratch_no_redex;
-        self.transport_replacements = scratch_replacements;
-        outcome
+        }
+        Ok(())
     }
 
     pub(in crate::bounded_denotation) fn expand_equations(

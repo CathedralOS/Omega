@@ -5,23 +5,6 @@ use super::transport::{DenseIndexSet, ReplacementTable};
 use super::*;
 
 impl Denotation {
-    pub(super) fn normalize_transport_term(
-        &mut self,
-        stmt: TermHandle,
-        rem: &mut u64,
-    ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
-        let mut visited = DenseIndexSet::for_arena(&self.arena);
-        let mut no_redex = DenseIndexSet::for_arena(&self.arena);
-        let mut memo = ReplacementTable::default();
-        self.normalize_transport_term_with_scratch(
-            stmt,
-            rem,
-            &mut visited,
-            &mut no_redex,
-            &mut memo,
-        )
-    }
-
     pub(super) fn normalize_transport_term_with_scratch(
         &mut self,
         mut stmt: TermHandle,
