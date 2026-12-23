@@ -910,12 +910,11 @@ public machine test_installation_contracts(
     );
     require_ok(summary.status == |i_cand|::PI_OK && summary.selection_count == 1 && installed[0].candidate_machine == 33 && installed[0].candidate_identity == 900);
 
-    mutable decl: |i_call|::BoundaryDecl;
+    mutable decl: |i_call|::CsrBoundaryDecl;
     decl.boundary_id = 10u64;
-    decl.external_result_erased = true;
-    decl.accepts_provider_result = true;
+    decl.flags = |i_call|::BDECL_FLAG_EXTERNAL_ERASED + |i_call|::BDECL_FLAG_ACCEPTS_RESULT;
     require_ok(|i_call|::external_completion_provider_result(@decl) == |i_call|::VALIDATION_OK);
-    decl.accepts_provider_result = false;
+    decl.flags = |i_call|::BDECL_FLAG_EXTERNAL_ERASED;
     require_ok(|i_call|::external_completion_provider_result(@decl) != |i_call|::VALIDATION_OK);
 }
 

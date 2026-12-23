@@ -35,12 +35,36 @@ machine require_true(
     }
 }
 
+data TestCallFixture [copy] {
+    installed_count: u64;
+    installed: [|ir|::InstalledConformance; 4];
+    boundary_count: u64;
+    boundaries: [|ir|::CsrBoundaryDecl; 4];
+    machine_count: u64;
+    machines: [|ir|::CsrTerminalMachine; 4];
+    domain_count: u64;
+    domains: [|ir|::DomainDecl; 4];
+    op_count: u64;
+    ops: [|ir|::CsrPlanOp; 4];
+    proj_qual_pool: [u64; 4];
+    param_quals: [|ir|::CsrParamQual; 4];
+    entry_claims: [|ir|::EntryClaimRow; 4];
+    content_claims: [|ir|::CsrContentEntryClaim; 4];
+    content_projs: [|ir|::ContentProjection; 4];
+    receipts: [|ir|::CompletionReceipt; 4];
+}
+
+data TestCallOutput [copy] {
+    summary: |ir|::CsrCallValidationSummary;
+    calls: [|ir|::ValidatedCall; 4];
+}
+
 machine make_scalar_result(
     val_id: u64,
     ty_id: u64
-) -> |ir|::ResultDescriptor
+) -> |ir|::CsrResultDescriptor
     reaches none {
-    mutable r: |ir|::ResultDescriptor;
+    mutable r: |ir|::CsrResultDescriptor;
     r.kind = |ir|::RES_SCALAR;
     r.value_id = val_id;
     r.type_id = ty_id;
@@ -51,168 +75,215 @@ machine make_struct_result(
     ty_id: u64,
     mult: u64,
     qh: u64,
-    q0: u64,
-    q1: u64,
-    pn: u64
-) -> |ir|::ResultDescriptor
+    pq_start: u64,
+    pq_len: u64
+) -> |ir|::CsrResultDescriptor
     reaches none {
-    mutable r: |ir|::ResultDescriptor;
+    mutable r: |ir|::CsrResultDescriptor;
     r.kind = |ir|::RES_STRUCTURAL;
     r.type_id = ty_id;
     r.multiplicity = mult;
     r.qual_hash = qh;
-    r.proj_qual_count = pn;
-    r.proj_quals[0] = q0;
-    r.proj_quals[1] = q1;
+    r.proj_qual_start = pq_start;
+    r.proj_qual_len = pq_len;
     r
 }
 
-machine make_valid_call_input(
-) -> |ir|::CallValidationInput
+machine make_valid_call_fixture(
+) -> TestCallFixture
     reaches none {
-    mutable inp: |ir|::CallValidationInput;
+    mutable fx: TestCallFixture;
+
+    // Projected qualification pool: [10, 20, 30]
+    fx.proj_qual_pool[0] = 10;
+    fx.proj_qual_pool[1] = 20;
+    fx.proj_qual_pool[2] = 30;
+
+    // Param 0 has 3 qualification slots matching path 42 -> domains 502, 501, 502 (unsorted + duplicate)
+    fx.param_quals[0] = |ir|::CsrParamQual { param_index: 0, path_hash: 42, domain_id: 502 };
+    fx.param_quals[1] = |ir|::CsrParamQual { param_index: 0, path_hash: 42, domain_id: 501 };
+    fx.param_quals[2] = |ir|::CsrParamQual { param_index: 0, path_hash: 42, domain_id: 502 };
 
     // Two installed providers (deliberately unsorted + duplicate boundary 100 to verify stable dedup keeps first = candidate 20)
-    inp.installed[0] = |ir|::InstalledConformance {
+    fx.installed[0] = |ir|::InstalledConformance {
         boundary_id: 200,
         candidate_machine: 30,
         requirement_identity: 9200,
         sig_param_count: 1
     };
-    inp.installed[1] = |ir|::InstalledConformance {
+    fx.installed[1] = |ir|::InstalledConformance {
         boundary_id: 100,
         candidate_machine: 20,
         requirement_identity: 9100,
         sig_param_count: 0
     };
-    inp.installed[2] = |ir|::InstalledConformance {
+    fx.installed[2] = |ir|::InstalledConformance {
         boundary_id: 100,
         candidate_machine: 99,
         requirement_identity: 9999,
         sig_param_count: 0
     };
-    inp.installed_count = 3;
+    fx.installed_count = 3;
 
     // Boundaries (unsorted): 200 = structural BoundaryCall with content projections, 100 = ExternalCompletion
-    mutable b200: |ir|::BoundaryDecl;
+    mutable b200: |ir|::CsrBoundaryDecl;
     b200.boundary_id = 200;
     b200.identity = 9200;
-    b200.accepts_provider_result = true;
-    b200.result = make_struct_result(55, 1, 777, 10, 20, 2);
+    b200.flags = |ir|::BDECL_FLAG_ACCEPTS_RESULT;
+    b200.result = make_struct_result(55, 1, 777, 0, 2);
     b200.structural_param_count = 1;
-    // Param 0 has 3 qualification slots matching path 42 -> domains 502, 501, 502 (unsorted + duplicate)
-    b200.param_qual_domain_count[0] = 3;
-    b200.param_qual_domains[0] = 502;
-    b200.param_qual_paths[0] = 42;
-    b200.param_qual_domains[1] = 501;
-    b200.param_qual_paths[1] = 42;
-    b200.param_qual_domains[2] = 502;
-    b200.param_qual_paths[2] = 42;
+    b200.param_qual_start = 0;
+    b200.param_qual_len = 3;
 
-    mutable b100: |ir|::BoundaryDecl;
+    mutable b100: |ir|::CsrBoundaryDecl;
     b100.boundary_id = 100;
     b100.identity = 9100;
     b100.completion_kind = 7;
-    b100.external_result_erased = true;
-    b100.accepts_provider_result = true;
+    b100.flags = |ir|::BDECL_FLAG_EXTERNAL_ERASED + |ir|::BDECL_FLAG_ACCEPTS_RESULT;
     b100.scalar_param_count = 2;
     b100.structural_param_count = 0;
 
-    inp.boundaries[0] = b200;
-    inp.boundaries[1] = b100;
-    inp.boundary_count = 2;
+    fx.boundaries[0] = b200;
+    fx.boundaries[1] = b100;
+    fx.boundary_count = 2;
 
     // Domains 501 -> proj (1, 10), 502 -> proj (2, 20)
-    inp.domains[0] = |ir|::DomainDecl {
+    fx.domains[0] = |ir|::DomainDecl {
         domain_id: 501,
         has_projection: true,
         projection: |ir|::ContentProjection { projection_id: 1, algebra_id: 10 }
     };
-    inp.domains[1] = |ir|::DomainDecl {
+    fx.domains[1] = |ir|::DomainDecl {
         domain_id: 502,
         has_projection: true,
         projection: |ir|::ContentProjection { projection_id: 2, algebra_id: 20 }
     };
-    inp.domain_count = 2;
+    fx.domain_count = 2;
 
-    // Machines (unsorted): caller 10, external candidate 20, boundary candidate 30
-    mutable m30: |ir|::TerminalMachineInfo;
-    m30.machine_id = 30;
-    // Candidate has extra projected qualification 30 (superset of [10, 20])
-    m30.result = make_struct_result(55, 1, 777, 10, 20, 3);
-    m30.result.proj_quals[2] = 30;
-    m30.abs_result = m30.result;
-    m30.structural_param_count = 1;
-    m30.return_claim_paths_ok = true;
-    m30.entry_claim_count = 1;
-    m30.entry_claims[0] = |ir|::EntryClaimRow {
+    // Entry claims, content claims, and content projections for machine 30
+    fx.entry_claims[0] = |ir|::EntryClaimRow {
         param_index: 0,
         valid_param: true,
         path_hash: 42,
         claim_id: 700
     };
-    m30.content_claim_count = 1;
-    m30.content_claims[0].claim_id = 700;
-    m30.content_claims[0].projection_count = 2;
-    m30.content_claims[0].projections[0] = |ir|::ContentProjection { projection_id: 1, algebra_id: 10 };
-    m30.content_claims[0].projections[1] = |ir|::ContentProjection { projection_id: 2, algebra_id: 20 };
+    fx.content_projs[0] = |ir|::ContentProjection { projection_id: 1, algebra_id: 10 };
+    fx.content_projs[1] = |ir|::ContentProjection { projection_id: 2, algebra_id: 20 };
+    fx.content_claims[0] = |ir|::CsrContentEntryClaim { claim_id: 700, proj_start: 0, proj_len: 2 };
+    fx.content_claims[1] = |ir|::CsrContentEntryClaim { claim_id: 9999, proj_start: 0, proj_len: 0 };
 
-    mutable m20: |ir|::TerminalMachineInfo;
+    // Machines (unsorted): caller 10, external candidate 20, boundary candidate 30
+    mutable m30: |ir|::CsrTerminalMachine;
+    m30.machine_id = 30;
+    // Candidate has extra projected qualification 30 (superset of [10, 20])
+    m30.result = make_struct_result(55, 1, 777, 0, 3);
+    m30.abs_result = m30.result;
+    m30.structural_param_count = 1;
+    m30.return_claim_paths_ok = 1;
+    m30.entry_claim_start = 0;
+    m30.entry_claim_len = 1;
+    m30.content_claim_start = 0;
+    m30.content_claim_len = 1;
+
+    mutable m20: |ir|::CsrTerminalMachine;
     m20.machine_id = 20;
     m20.scalar_param_count = 2;
     m20.structural_param_count = 0;
 
-    mutable m10: |ir|::TerminalMachineInfo;
+    mutable m10: |ir|::CsrTerminalMachine;
     m10.machine_id = 10;
 
-    inp.machines[0] = m30;
-    inp.machines[1] = m10;
-    inp.machines[2] = m20;
-    inp.machine_count = 3;
+    fx.machines[0] = m30;
+    fx.machines[1] = m10;
+    fx.machines[2] = m20;
+    fx.machine_count = 3;
 
-    // Operations: 0 = ExternalCompletion to 100, 1 = BoundaryCall to 200, 2 = BoundaryCall to uninstalled 999
-    mutable op0: |ir|::PlanOp;
-    op0.caller_machine = 10;
-    op0.op_kind = |ir|::OP_EXTERNAL_COMPLETION;
-    op0.site_id = 1;
-    op0.boundary_id = 100;
-    op0.ext_kind = 7;
-    op0.terminal_matches_count = 1;
-    op0.terminal_fields_equal = true;
-    op0.scalar_arg_count = 2;
-    op0.structural_arg_count = 0;
-
-    mutable op1: |ir|::PlanOp;
-    op1.caller_machine = 10;
-    op1.op_kind = |ir|::OP_BOUNDARY_CALL;
-    op1.site_id = 2;
-    op1.boundary_id = 200;
-    op1.terminal_matches_count = 1;
-    op1.terminal_fields_equal = true;
-    op1.suspension_crossing = false;
-    op1.terminal_suspension_crossing = false;
-    op1.abs_result = make_struct_result(55, 1, 777, 10, 20, 2);
-    op1.terminal_result = op1.abs_result;
-    op1.structural_arg_count = 1;
-    op1.receipt_count = 1;
-    op1.receipts[0] = |ir|::CompletionReceipt {
+    // Receipts for op1
+    fx.receipts[0] = |ir|::CompletionReceipt {
         argument_index: 0,
         path_hash: 42,
         claim_id: 800,
         source_has_content: true
     };
 
-    mutable op2: |ir|::PlanOp;
+    // Operations: 0 = ExternalCompletion to 100, 1 = BoundaryCall to 200, 2 = BoundaryCall to uninstalled 999
+    mutable op0: |ir|::CsrPlanOp;
+    op0.caller_machine = 10;
+    op0.op_kind = |ir|::OP_EXTERNAL_COMPLETION;
+    op0.site_id = 1;
+    op0.boundary_id = 100;
+    op0.ext_kind = 7;
+    op0.terminal_matches_count = 1;
+    op0.flags = |ir|::OP_FLAG_TERMINAL_FIELDS_EQUAL;
+    op0.scalar_arg_count = 2;
+    op0.structural_arg_count = 0;
+
+    mutable op1: |ir|::CsrPlanOp;
+    op1.caller_machine = 10;
+    op1.op_kind = |ir|::OP_BOUNDARY_CALL;
+    op1.site_id = 2;
+    op1.boundary_id = 200;
+    op1.terminal_matches_count = 1;
+    op1.flags = |ir|::OP_FLAG_TERMINAL_FIELDS_EQUAL;
+    op1.abs_result = make_struct_result(55, 1, 777, 0, 2);
+    op1.terminal_result = op1.abs_result;
+    op1.structural_arg_count = 1;
+    op1.receipt_start = 0;
+    op1.receipt_len = 1;
+
+    mutable op2: |ir|::CsrPlanOp;
     op2.caller_machine = 10;
     op2.op_kind = |ir|::OP_BOUNDARY_CALL;
     op2.site_id = 3;
     op2.boundary_id = 999;
 
-    inp.ops[0] = op0;
-    inp.ops[1] = op1;
-    inp.ops[2] = op2;
-    inp.op_count = 3;
-    inp
+    fx.ops[0] = op0;
+    fx.ops[1] = op1;
+    fx.ops[2] = op2;
+    fx.op_count = 3;
+    fx
+}
+
+machine run_call_fixture(
+    fx: @TestCallFixture
+) -> TestCallOutput
+    reaches none {
+    mutable out: TestCallOutput;
+    transition fx.installed_count <= 4 && fx.boundary_count <= 4 && fx.machine_count <= 4 && fx.domain_count <= 4 && fx.op_count <= 4 {
+        false -> {
+            out.summary.status = |ir|::VALIDATION_ERR_CALL_MISMATCH;
+            out
+        },
+        true -> {
+            mutable idx_inst: [|ir|::KeyIndexEntry; 4];
+            mutable idx_bdecl: [|ir|::KeyIndexEntry; 4];
+            mutable idx_mach: [|ir|::KeyIndexEntry; 4];
+            mutable idx_dom: [|ir|::KeyIndexEntry; 4];
+            mutable proj_scratch: [|ir|::ContentProjection; 4];
+            mutable claim_stamps: [u64; 4];
+            out.summary = |ir|::validate_installed_provider_calls_csr(
+                @fx.installed[0..fx.installed_count],
+                @fx.boundaries[0..fx.boundary_count],
+                @fx.machines[0..fx.machine_count],
+                @fx.domains[0..fx.domain_count],
+                @fx.ops[0..fx.op_count],
+                @fx.proj_qual_pool[..],
+                @fx.param_quals[..],
+                @fx.entry_claims[..],
+                @fx.content_claims[..],
+                @fx.content_projs[..],
+                @fx.receipts[..],
+                @mutable idx_inst[..],
+                @mutable idx_bdecl[..],
+                @mutable idx_mach[..],
+                @mutable idx_dom[..],
+                @mutable proj_scratch[..],
+                @mutable claim_stamps[..],
+                @mutable out.calls[..]
+            );
+            out
+        }
+    }
 }
 
 public machine test_validation_happy_and_external()
@@ -220,348 +291,135 @@ public machine test_validation_happy_and_external()
     crashes? Trap
     reaches none {
     // 1. Empty installed fast path
-    mutable empty_inp: |ir|::CallValidationInput;
-    let r_empty: |ir|::CallValidationResult = |ir|::validate_installed_provider_calls(@empty_inp);
-    require_true(r_empty.status == |ir|::VALIDATION_OK && r_empty.empty_fast_path && r_empty.call_count == 0);
+    mutable empty_fx: TestCallFixture;
+    let r_empty: TestCallOutput = run_call_fixture(@empty_fx);
+    require_true(r_empty.summary.status == |ir|::VALIDATION_OK && r_empty.summary.flags == |ir|::CSR_FLAG_EMPTY_FAST_PATH && r_empty.summary.call_count == 0);
 
     // 2. Full validation of unsorted tables, stable dedup, ExternalCompletion + BoundaryCall with content projections
-    let valid: |ir|::CallValidationInput = make_valid_call_input();
-    let r_ok: |ir|::CallValidationResult = |ir|::validate_installed_provider_calls(@valid);
-    require_true(r_ok.status == |ir|::VALIDATION_OK && !r_ok.empty_fast_path && r_ok.call_count == 2);
+    let valid: TestCallFixture = make_valid_call_fixture();
+    let r_ok: TestCallOutput = run_call_fixture(@valid);
+    require_true(r_ok.summary.status == |ir|::VALIDATION_OK && (r_ok.summary.flags & |ir|::CSR_FLAG_EMPTY_FAST_PATH) == 0 && r_ok.summary.call_count == 2);
     require_true(r_ok.calls[0].is_external && r_ok.calls[0].candidate_machine == 20 && r_ok.calls[0].boundary_id == 100);
     require_true(!r_ok.calls[1].is_external && r_ok.calls[1].candidate_machine == 30 && r_ok.calls[1].boundary_id == 200);
 
     // 3. ExternalCompletion: non-erased result and logical mismatch errors take precedence over malformed
-    mutable not_erased: |ir|::CallValidationInput = make_valid_call_input();
-    not_erased.boundaries[1].external_result_erased = false;
-    not_erased.ops[0].terminal_fields_equal = false;
-    require_true(|ir|::validate_installed_provider_calls(@not_erased).status == |ir|::VALIDATION_ERR_EXT_RESULT_NOT_ERASED);
+    mutable not_erased: TestCallFixture = make_valid_call_fixture();
+    not_erased.boundaries[1].flags = |ir|::BDECL_FLAG_ACCEPTS_RESULT;
+    not_erased.ops[0].flags = 0;
+    require_true(|ir|::external_completion_provider_result(@not_erased.boundaries[1]) == |ir|::VALIDATION_ERR_EXT_RESULT_NOT_ERASED);
+    require_true(run_call_fixture(@not_erased).summary.status == |ir|::VALIDATION_ERR_EXT_RESULT_NOT_ERASED);
 
-    mutable bad_logical: |ir|::CallValidationInput = make_valid_call_input();
-    bad_logical.boundaries[1].accepts_provider_result = false;
-    require_true(|ir|::validate_installed_provider_calls(@bad_logical).status == |ir|::VALIDATION_ERR_EXT_LOGICAL_MISMATCH);
+    mutable bad_logical: TestCallFixture = make_valid_call_fixture();
+    bad_logical.boundaries[1].flags = |ir|::BDECL_FLAG_EXTERNAL_ERASED;
+    require_true(|ir|::external_completion_provider_result(@bad_logical.boundaries[1]) == |ir|::VALIDATION_ERR_EXT_LOGICAL_MISMATCH);
+    require_true(run_call_fixture(@bad_logical).summary.status == |ir|::VALIDATION_ERR_EXT_LOGICAL_MISMATCH);
 
     // 4. ExternalCompletion: duplicate edge, field mismatch, completion kind drift, non-empty entry claims
-    mutable dup_edge: |ir|::CallValidationInput = make_valid_call_input();
+    mutable dup_edge: TestCallFixture = make_valid_call_fixture();
     dup_edge.ops[0].terminal_matches_count = 2;
-    require_true(|ir|::validate_installed_provider_calls(@dup_edge).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    require_true(run_call_fixture(@dup_edge).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
-    mutable bad_fields: |ir|::CallValidationInput = make_valid_call_input();
-    bad_fields.ops[0].terminal_fields_equal = false;
-    require_true(|ir|::validate_installed_provider_calls(@bad_fields).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable bad_fields: TestCallFixture = make_valid_call_fixture();
+    bad_fields.ops[0].flags = 0;
+    require_true(run_call_fixture(@bad_fields).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
-    mutable bad_kind: |ir|::CallValidationInput = make_valid_call_input();
+    mutable bad_kind: TestCallFixture = make_valid_call_fixture();
     bad_kind.ops[0].ext_kind = 9;
-    require_true(|ir|::validate_installed_provider_calls(@bad_kind).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    require_true(run_call_fixture(@bad_kind).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
-    mutable ext_claims: |ir|::CallValidationInput = make_valid_call_input();
-    ext_claims.machines[2].entry_claim_count = 1;
-    require_true(|ir|::validate_installed_provider_calls(@ext_claims).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable ext_claims: TestCallFixture = make_valid_call_fixture();
+    ext_claims.machines[2].entry_claim_len = 1;
+    require_true(run_call_fixture(@ext_claims).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 }
 
 public machine test_validation_boundary_and_claims()
     satisfies ProviderCallValidationTests::run
     crashes? Trap
     reaches none {
-    // 1. Scalar result validation & Unit result validation + empty claims fast path
-    mutable scalar_inp: |ir|::CallValidationInput = make_valid_call_input();
-    scalar_inp.boundaries[0].result = make_scalar_result(0, 11);
-    scalar_inp.machines[0].result = make_scalar_result(5, 11);
-    scalar_inp.machines[0].abs_result = make_scalar_result(5, 11);
-    scalar_inp.machines[0].entry_claim_count = 0;
-    scalar_inp.machines[0].content_claim_count = 0;
-    scalar_inp.ops[1].abs_result = make_scalar_result(5, 11);
-    scalar_inp.ops[1].terminal_result = make_scalar_result(5, 11);
-    scalar_inp.ops[1].receipt_count = 0;
-    require_true(|ir|::validate_installed_provider_calls(@scalar_inp).status == |ir|::VALIDATION_OK);
+    // 1. Scalar result validation + empty claims fast path
+    mutable scalar_fx: TestCallFixture = make_valid_call_fixture();
+    scalar_fx.boundaries[0].result = make_scalar_result(0, 11);
+    scalar_fx.machines[0].result = make_scalar_result(5, 11);
+    scalar_fx.machines[0].abs_result = make_scalar_result(5, 11);
+    scalar_fx.machines[0].entry_claim_len = 0;
+    scalar_fx.machines[0].content_claim_len = 0;
+    scalar_fx.ops[1].abs_result = make_scalar_result(5, 11);
+    scalar_fx.ops[1].terminal_result = make_scalar_result(5, 11);
+    scalar_fx.ops[1].receipt_len = 0;
+    require_true(run_call_fixture(@scalar_fx).summary.status == |ir|::VALIDATION_OK);
 
     // Orphan content claim on empty receipts fast path refused
-    scalar_inp.machines[0].content_claim_count = 1;
-    require_true(|ir|::validate_installed_provider_calls(@scalar_inp).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    scalar_fx.machines[0].content_claim_len = 1;
+    require_true(run_call_fixture(@scalar_fx).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
     // Scalar value id mismatch between abs_result and terminal_result refused
-    scalar_inp.machines[0].content_claim_count = 0;
-    scalar_inp.ops[1].abs_result.value_id = 6;
-    require_true(|ir|::validate_installed_provider_calls(@scalar_inp).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    scalar_fx.machines[0].content_claim_len = 0;
+    scalar_fx.ops[1].abs_result.value_id = 6;
+    require_true(run_call_fixture(@scalar_fx).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
     // 2. Suspension crossing drift refused
-    mutable bad_susp: |ir|::CallValidationInput = make_valid_call_input();
-    bad_susp.ops[1].suspension_crossing = true;
-    require_true(|ir|::validate_installed_provider_calls(@bad_susp).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable bad_susp: TestCallFixture = make_valid_call_fixture();
+    bad_susp.ops[1].flags = |ir|::OP_FLAG_TERMINAL_FIELDS_EQUAL + |ir|::OP_FLAG_SUSPENSION_CROSSING;
+    require_true(run_call_fixture(@bad_susp).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
     // 3. Return claim paths mismatch refused on Structural result
-    mutable bad_ret_claims: |ir|::CallValidationInput = make_valid_call_input();
-    bad_ret_claims.machines[0].return_claim_paths_ok = false;
-    require_true(|ir|::validate_installed_provider_calls(@bad_ret_claims).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable bad_ret_claims: TestCallFixture = make_valid_call_fixture();
+    bad_ret_claims.machines[0].return_claim_paths_ok = 0;
+    require_true(run_call_fixture(@bad_ret_claims).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
     // 4. Candidate missing required projected qualification refused
-    mutable bad_proj_q: |ir|::CallValidationInput = make_valid_call_input();
-    bad_proj_q.machines[0].result.proj_qual_count = 1;
-    bad_proj_q.machines[0].abs_result.proj_qual_count = 1;
-    require_true(|ir|::validate_installed_provider_calls(@bad_proj_q).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable bad_proj_q: TestCallFixture = make_valid_call_fixture();
+    bad_proj_q.machines[0].result.proj_qual_len = 1;
+    bad_proj_q.machines[0].abs_result.proj_qual_len = 1;
+    require_true(run_call_fixture(@bad_proj_q).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
     // 5. Receipt count vs entry claims count mismatch refused
-    mutable bad_rcnt: |ir|::CallValidationInput = make_valid_call_input();
-    bad_rcnt.ops[1].receipt_count = 0;
-    require_true(|ir|::validate_installed_provider_calls(@bad_rcnt).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable bad_rcnt: TestCallFixture = make_valid_call_fixture();
+    bad_rcnt.ops[1].receipt_len = 0;
+    require_true(run_call_fixture(@bad_rcnt).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
     // 6. Content projection mismatch refused with VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH
-    mutable bad_cproj: |ir|::CallValidationInput = make_valid_call_input();
-    bad_cproj.machines[0].content_claims[0].projections[1].algebra_id = 999;
-    require_true(|ir|::validate_installed_provider_calls(@bad_cproj).status == |ir|::VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH);
+    mutable bad_cproj: TestCallFixture = make_valid_call_fixture();
+    bad_cproj.content_projs[1].algebra_id = 999;
+    require_true(run_call_fixture(@bad_cproj).summary.status == |ir|::VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH);
 
     // 7. Missing domain in module refused with VALIDATION_ERR_CONTENT_DOMAIN_ABSENT
-    mutable bad_dom: |ir|::CallValidationInput = make_valid_call_input();
+    mutable bad_dom: TestCallFixture = make_valid_call_fixture();
     bad_dom.domain_count = 1;
-    require_true(|ir|::validate_installed_provider_calls(@bad_dom).status == |ir|::VALIDATION_ERR_CONTENT_DOMAIN_ABSENT);
+    require_true(run_call_fixture(@bad_dom).summary.status == |ir|::VALIDATION_ERR_CONTENT_DOMAIN_ABSENT);
 
     // 8. Missing content entry claim on candidate when required projections non-empty refused
-    mutable no_cclaim: |ir|::CallValidationInput = make_valid_call_input();
-    no_cclaim.machines[0].content_claim_count = 0;
-    require_true(|ir|::validate_installed_provider_calls(@no_cclaim).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable no_cclaim: TestCallFixture = make_valid_call_fixture();
+    no_cclaim.machines[0].content_claim_len = 0;
+    require_true(run_call_fixture(@no_cclaim).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
     // 9. Orphan content entry claim not linked to any entry claim refused
-    mutable orphan_cc: |ir|::CallValidationInput = make_valid_call_input();
-    orphan_cc.machines[0].content_claim_count = 2;
-    orphan_cc.machines[0].content_claims[1].claim_id = 9999;
-    require_true(|ir|::validate_installed_provider_calls(@orphan_cc).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable orphan_cc: TestCallFixture = make_valid_call_fixture();
+    orphan_cc.machines[0].content_claim_len = 2;
+    require_true(run_call_fixture(@orphan_cc).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
-    // 10. Over-capacity table counts, projection/claim counts, and unknown op_kind fail closed
-    mutable over_ops: |ir|::CallValidationInput = make_valid_call_input();
-    over_ops.op_count = 33;
-    require_true(|ir|::validate_installed_provider_calls(@over_ops).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    // 10. Out-of-bounds pool spans and unknown op_kind fail closed
+    mutable over_proj_q: TestCallFixture = make_valid_call_fixture();
+    over_proj_q.boundaries[0].result.proj_qual_len = 5;
+    over_proj_q.ops[1].abs_result.proj_qual_len = 5;
+    over_proj_q.ops[1].terminal_result.proj_qual_len = 5;
+    over_proj_q.machines[0].result.proj_qual_len = 5;
+    over_proj_q.machines[0].abs_result.proj_qual_len = 5;
+    require_true(run_call_fixture(@over_proj_q).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
-    mutable over_empty_ops: |ir|::CallValidationInput;
-    over_empty_ops.op_count = 33;
-    require_true(|ir|::validate_installed_provider_calls(@over_empty_ops).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable over_param_quals: TestCallFixture = make_valid_call_fixture();
+    over_param_quals.boundaries[0].param_qual_len = 5;
+    require_true(run_call_fixture(@over_param_quals).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
-    mutable over_proj_q: |ir|::CallValidationInput = make_valid_call_input();
-    over_proj_q.boundaries[0].result.proj_qual_count = 5;
-    over_proj_q.ops[1].abs_result.proj_qual_count = 5;
-    over_proj_q.ops[1].terminal_result.proj_qual_count = 5;
-    over_proj_q.machines[0].result.proj_qual_count = 5;
-    over_proj_q.machines[0].abs_result.proj_qual_count = 5;
-    require_true(|ir|::validate_installed_provider_calls(@over_proj_q).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+    mutable over_receipts: TestCallFixture = make_valid_call_fixture();
+    over_receipts.ops[1].receipt_len = 5;
+    over_receipts.machines[0].entry_claim_len = 5;
+    require_true(run_call_fixture(@over_receipts).summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 
-    mutable over_param_quals: |ir|::CallValidationInput = make_valid_call_input();
-    over_param_quals.boundaries[0].param_qual_domain_count[0] = 5;
-    require_true(|ir|::validate_installed_provider_calls(@over_param_quals).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
-
-    mutable over_receipts: |ir|::CallValidationInput = make_valid_call_input();
-    over_receipts.ops[1].receipt_count = 9;
-    over_receipts.machines[0].entry_claim_count = 9;
-    require_true(|ir|::validate_installed_provider_calls(@over_receipts).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
-
-    mutable bad_op_kind: |ir|::CallValidationInput = make_valid_call_input();
+    mutable bad_op_kind: TestCallFixture = make_valid_call_fixture();
     bad_op_kind.ops[2].op_kind = 99;
-    let r_bad_kind: |ir|::CallValidationResult = |ir|::validate_installed_provider_calls(@bad_op_kind);
-    require_true(r_bad_kind.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && r_bad_kind.call_count == 0);
-}
-
-machine fill_unbounded_call_tables(
-    inst: @mutable [|ir|::InstalledConformance],
-    bdecl: @mutable [|ir|::BoundaryDecl],
-    mach: @mutable [|ir|::TerminalMachineInfo],
-    index: u64
-)
-    requires index <= 20 && inst.length >= 24 && bdecl.length >= 20 && mach.length >= 21
-    terminates by 20 - index {
-    transition index < 20 {
-        true -> {
-            // Deliberately insert in reverse boundary_id order to exercise in-place sort past 16.
-            let bid: u64 = 120u64 - index;
-            let cid: u64 = 220u64 - index;
-            let req_id: u64 = 9000u64 + bid;
-            inst[index] = |ir|::InstalledConformance {
-                boundary_id: bid,
-                candidate_machine: cid,
-                requirement_identity: req_id,
-                sig_param_count: 1u64
-            };
-            mutable b: |ir|::BoundaryDecl;
-            b.boundary_id = bid;
-            b.identity = req_id;
-            b.accepts_provider_result = true;
-            b.result = make_struct_result(55u64, 1u64, 777u64, 10u64, 20u64, 2u64);
-            b.structural_param_count = 1u64;
-            b.param_qual_domain_count[0] = 1u64;
-            b.param_qual_domains[0] = 519u64;
-            b.param_qual_paths[0] = 42u64;
-            bdecl[index] = b;
-
-            mutable m: |ir|::TerminalMachineInfo;
-            m.machine_id = cid;
-            m.result = make_struct_result(55u64, 1u64, 777u64, 10u64, 20u64, 2u64);
-            m.abs_result = m.result;
-            m.structural_param_count = 1u64;
-            m.return_claim_paths_ok = true;
-            m.entry_claim_count = 1u64;
-            m.entry_claims[0] = |ir|::EntryClaimRow {
-                param_index: 0u64,
-                valid_param: true,
-                path_hash: 42u64,
-                claim_id: 700u64
-            };
-            m.content_claim_count = 1u64;
-            m.content_claims[0].claim_id = 700u64;
-            m.content_claims[0].projection_count = 1u64;
-            m.content_claims[0].projections[0] = |ir|::ContentProjection { projection_id: 19u64, algebra_id: 190u64 };
-            mach[index] = m;
-
-            fill_unbounded_call_tables(inst, bdecl, mach, index + 1u64)
-        },
-        _ -> {}
-    }
-}
-
-machine fill_unbounded_domains(
-    domains: @mutable [|ir|::DomainDecl],
-    index: u64
-)
-    requires index <= 20 && domains.length >= 20
-    terminates by 20 - index {
-    transition index < 20 {
-        true -> {
-            domains[index] = |ir|::DomainDecl {
-                domain_id: 500u64 + index,
-                has_projection: true,
-                projection: |ir|::ContentProjection { projection_id: index, algebra_id: index * 10u64 }
-            };
-            fill_unbounded_domains(domains, index + 1u64)
-        },
-        _ -> {}
-    }
-}
-
-machine fill_unbounded_ops(
-    ops: @mutable [|ir|::PlanOp],
-    index: u64
-)
-    requires index <= 40 && ops.length >= 40
-    terminates by 40 - index {
-    transition index < 40 {
-        true -> {
-            let slot: u64 = index % 20u64;
-            let bid: u64 = 101u64 + slot;
-            mutable op: |ir|::PlanOp;
-            op.caller_machine = 10u64;
-            op.op_kind = |ir|::OP_BOUNDARY_CALL;
-            op.site_id = 1u64 + index;
-            op.boundary_id = bid;
-            op.terminal_matches_count = 1u64;
-            op.terminal_fields_equal = true;
-            op.abs_result = make_struct_result(55u64, 1u64, 777u64, 10u64, 20u64, 2u64);
-            op.terminal_result = op.abs_result;
-            op.structural_arg_count = 1u64;
-            op.receipt_count = 1u64;
-            op.receipts[0] = |ir|::CompletionReceipt {
-                argument_index: 0u64,
-                path_hash: 42u64,
-                claim_id: 800u64,
-                source_has_content: true
-            };
-            ops[index] = op;
-            fill_unbounded_ops(ops, index + 1u64)
-        },
-        _ -> {}
-    }
-}
-
-public machine test_unbounded_installed_provider_calls_into()
-    satisfies ProviderCallValidationTests::run
-    crashes? Trap
-    reaches none {
-    mutable inst: [|ir|::InstalledConformance; 24];
-    mutable bdecl: [|ir|::BoundaryDecl; 20];
-    mutable mach: [|ir|::TerminalMachineInfo; 21];
-    mutable domains: [|ir|::DomainDecl; 20];
-    mutable ops: [|ir|::PlanOp; 40];
-    mutable out_calls: [|ir|::ValidatedCall; 40];
-    mutable small_calls: [|ir|::ValidatedCall; 32];
-    mutable out_projs: [|ir|::ContentProjection; 4];
-
-    fill_unbounded_call_tables(@mutable inst[..], @mutable bdecl[..], @mutable mach[..], 0u64);
-    // Append 4 duplicate conformances (24 total > MAX_INSTALLED = 16) to exercise in-place dedup.
-    inst[20] = inst[0];
-    inst[21] = inst[1];
-    inst[22] = inst[2];
-    inst[23] = inst[3];
-    // Caller machine 10 at slot 20 (21 machines total > MAX_FUNCTIONS = 16).
-    mutable caller: |ir|::TerminalMachineInfo;
-    caller.machine_id = 10u64;
-    mach[20] = caller;
-
-    fill_unbounded_domains(@mutable domains[..], 0u64);
-    fill_unbounded_ops(@mutable ops[..], 0u64);
-
-    // 1. Direct slice-backed projection extraction finds domain 519 at index 19 (> MAX_DOMAINS = 16).
-    let ph: |ir|::ProjectionsHeader = |ir|::claim_content_projections_into(@bdecl[0], 0u64, 42u64, @domains[..], 20u64, @mutable out_projs[..]);
-    require_true(ph.status == |ir|::VALIDATION_OK && ph.count == 1u64 && out_projs[0].projection_id == 19u64 && out_projs[0].algebra_id == 190u64);
-
-    // 2. Full 24-installed, 20-boundary, 21-machine, 20-domain, 40-op batch succeeds into 40-call output slice.
-    let hdr: |ir|::CallValidationHeader = |ir|::validate_installed_provider_calls_into(
-        @mutable inst[..],
-        24u64,
-        @mutable bdecl[..],
-        20u64,
-        @mutable mach[..],
-        21u64,
-        @domains[..],
-        20u64,
-        @ops[..],
-        40u64,
-        @mutable out_calls[..]
-    );
-    require_true(hdr.status == |ir|::VALIDATION_OK && !hdr.empty_fast_path && hdr.call_count == 40u64);
-    require_true(out_calls[39].boundary_id == 120u64 && out_calls[39].candidate_machine == 220u64 && !out_calls[39].is_external);
-
-    // 3. Undersized out_calls slice (32 < 40) refuses fail-closed with call_count == 0.
-    let hdr_small: |ir|::CallValidationHeader = |ir|::validate_installed_provider_calls_into(
-        @mutable inst[..],
-        20u64,
-        @mutable bdecl[..],
-        20u64,
-        @mutable mach[..],
-        21u64,
-        @domains[..],
-        20u64,
-        @ops[..],
-        40u64,
-        @mutable small_calls[..]
-    );
-    require_true(hdr_small.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && hdr_small.call_count == 0u64);
-
-    // 4. Truncating domain_count to 19 omits domain 519 -> VALIDATION_ERR_CONTENT_DOMAIN_ABSENT.
-    let hdr_missing_dom: |ir|::CallValidationHeader = |ir|::validate_installed_provider_calls_into(
-        @mutable inst[..],
-        20u64,
-        @mutable bdecl[..],
-        20u64,
-        @mutable mach[..],
-        21u64,
-        @domains[..],
-        19u64,
-        @ops[..],
-        40u64,
-        @mutable out_calls[..]
-    );
-    require_true(hdr_missing_dom.status == |ir|::VALIDATION_ERR_CONTENT_DOMAIN_ABSENT && hdr_missing_dom.call_count == 0u64);
-
-    // 5. Count exceeding slice length refuses fail-closed.
-    let hdr_oob: |ir|::CallValidationHeader = |ir|::validate_installed_provider_calls_into(
-        @mutable inst[..],
-        25u64,
-        @mutable bdecl[..],
-        20u64,
-        @mutable mach[..],
-        21u64,
-        @domains[..],
-        20u64,
-        @ops[..],
-        40u64,
-        @mutable out_calls[..]
-    );
-    require_true(hdr_oob.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && hdr_oob.call_count == 0u64);
+    let r_bad_kind: TestCallOutput = run_call_fixture(@bad_op_kind);
+    require_true(r_bad_kind.summary.status == |ir|::VALIDATION_ERR_CALL_MISMATCH && r_bad_kind.summary.call_count == 0);
 }
 
 machine fill_csr_proj_quals(
