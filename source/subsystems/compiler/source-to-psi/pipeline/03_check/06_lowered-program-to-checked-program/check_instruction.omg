@@ -477,6 +477,7 @@ machine check_instruction(
                                                         loaded,
                                                         0,
                                                         inst_id,
+                                                        block_local_slot,
                                                         machine_idx,
                                                         block_idx,
                                                         states,

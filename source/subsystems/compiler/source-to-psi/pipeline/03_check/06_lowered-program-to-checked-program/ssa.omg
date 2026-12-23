@@ -741,8 +741,12 @@ machine check_ssa_use(
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, current_inst_id, value_id),
         false -> {}
     };
-    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0
-            || verdict.moved_into_local[(value_id - 1u32) as u64] != 0 {
+    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || moved_on_path(
+            workspace,
+            verdict,
+            (value_id - 1u32) as u64,
+            current_block_local
+        ) {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, current_inst_id, value_id),
         false -> {
             let def_tag: u32 = visible_definition(workspace, (value_id - 1u32) as u64, block_idx);
@@ -783,8 +787,12 @@ machine check_ssa_use_at_terminator(
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, 0, value_id),
         false -> {}
     };
-    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0
-            || verdict.moved_into_local[(value_id - 1u32) as u64] != 0 {
+    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || moved_on_path(
+            workspace,
+            verdict,
+            (value_id - 1u32) as u64,
+            current_block_local
+        ) {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, 0u32, value_id),
         false -> {
             let def_tag: u32 = visible_definition(workspace, (value_id - 1u32) as u64, block_idx);
@@ -857,6 +865,112 @@ machine record_block_join_history(
                         copy_join_preds(workspace, begin, pcount, base_slot, offset + 1u64)
                     }
                 }
+            }
+        }
+    }
+}
+
+// Returns queue.length + 1u64 as a sentinel when target_block is reached or malformed.
+machine push_reach_preds(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    target_block: u64,
+    visited: @mutable [bool8],
+    queue: @mutable [u32],
+    tail: u64,
+    edge: u64,
+    end: u64
+) -> u64
+    requires tail <= queue.length && edge <= end && end <= workspace.pred_sources.length
+    requires visited.length == |check_workspace|::MAX_MACHINE_BLOCKS && queue.length == |check_workspace|::MAX_MACHINE_BLOCKS
+    ensures result >= tail
+    terminates by end - edge {
+    transition edge == end {
+        true -> tail,
+        false -> {
+            let pred: u64 = workspace.pred_sources[edge];
+            transition {
+                pred == target_block || pred >= visited.length -> queue.length + 1u64,
+                visited[pred] -> push_reach_preds(workspace, target_block, visited, queue, tail, edge + 1u64, end),
+                tail >= queue.length -> queue.length + 1u64,
+                _ -> {
+                    visited[pred] = true;
+                    queue[tail] = pred as u32;
+                    push_reach_preds(workspace, target_block, visited, queue, tail + 1u64, edge + 1u64, end)
+                }
+            }
+        }
+    }
+}
+
+machine walk_block_reaches(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    target_block: u64,
+    visited: @mutable [bool8],
+    queue: @mutable [u32],
+    head: u64,
+    tail: u64
+) -> bool8
+    requires head <= tail
+        && tail <= queue.length
+        && visited.length == |check_workspace|::MAX_MACHINE_BLOCKS
+        && queue.length == |check_workspace|::MAX_MACHINE_BLOCKS
+    terminates by queue.length - head {
+    transition head == tail {
+        true -> false,
+        false -> {
+            let current: u64 = queue[head] as u64;
+            let begin: u64 = match current < |check_workspace|::MAX_MACHINE_BLOCKS {
+                true -> workspace.pred_offsets[current],
+                false -> workspace.pred_sources.length + 1u64
+            };
+            let end: u64 = match current < |check_workspace|::MAX_MACHINE_BLOCKS {
+                true -> workspace.pred_offsets[current + 1u64],
+                false -> 0u64
+            };
+            transition current >= |check_workspace|::MAX_MACHINE_BLOCKS || begin > end || end > workspace.pred_sources.length {
+                true -> true,
+                false -> {
+                    let next_tail: u64 = push_reach_preds(workspace, target_block, visited, queue, tail, begin, end);
+                    transition next_tail > queue.length {
+                        true -> true,
+                        false -> walk_block_reaches(workspace, target_block, visited, queue, head + 1u64, next_tail)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine block_reaches(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    target_block: u64,
+    start_block: u64
+) -> bool8
+    requires target_block < |check_workspace|::MAX_MACHINE_BLOCKS && start_block < |check_workspace|::MAX_MACHINE_BLOCKS {
+    mutable visited: [bool8; |check_workspace|::MAX_MACHINE_BLOCKS];
+    mutable queue: [u32; |check_workspace|::MAX_MACHINE_BLOCKS];
+    visited[start_block] = true;
+    queue[0u64] = start_block as u32;
+    walk_block_reaches(workspace, target_block, @mutable visited[..], @mutable queue[..], 0u64, 1u64)
+}
+
+machine moved_on_path(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    slot: u64,
+    current_block_local: u64
+) -> bool8
+    requires slot < |lpir|::MAX_LOWERED_INSTS && current_block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
+    let moved: bool8 = verdict.moved_into_argument[slot] != 0u32 || verdict.moved_into_local[slot] != 0u32;
+    transition moved {
+        false -> false,
+        true -> {
+            let moved_tag: u32 = workspace.val_moved_block[slot];
+            transition {
+                moved_tag == 0u32 -> true,
+                ((moved_tag - 1u32) as u64) == current_block_local -> true,
+                ((moved_tag - 1u32) as u64) >= |check_workspace|::MAX_MACHINE_BLOCKS -> true,
+                _ -> block_reaches(workspace, (moved_tag - 1u32) as u64, current_block_local)
             }
         }
     }
