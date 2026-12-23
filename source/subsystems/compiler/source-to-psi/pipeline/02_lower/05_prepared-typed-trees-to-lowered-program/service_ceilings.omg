@@ -156,6 +156,9 @@ data Calls {
     boundary_calls: [u64; |ir|::MAX_LOWERED_INSTS];
     boundary_used: u64;
     used: u64;
+    failed_kind: u8;
+    failed_symbol: u32;
+    failed_spec: u64;
 }
 
 public machine finish(
@@ -170,12 +173,16 @@ public machine finish(
     calls.used = 0;
     calls.offsets[0] = 0u32;
     calls.boundary_used = 0;
+    calls.failed_kind = |ir|::LOWER_REFUSAL_UNRESOLVED_CALL;
+    calls.failed_symbol = 0u32;
+    calls.failed_spec = 0u64;
     transition {
         !|ir|::is_ok(program) -> {},
         !|service_parents|::close(roots, resolved, typed, program) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !derive && program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
-        !index_requirements(@program.requirement_reach, @mutable calls, program.requirement_count) || n > calls.machines.length || !index_calls(program, typed, @mutable calls, n, 0) ->
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
+        !index_requirements(@program.requirement_reach, @mutable calls, program.requirement_count) || n > calls.machines.length ->
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        !index_calls(program, typed, @mutable calls, n, 0) -> |ir|::record_refusal(program, calls.failed_kind, calls.failed_spec, 0, calls.failed_symbol),
         _ -> {
             let used: u64 = calls.used;
             transition {
@@ -282,7 +289,15 @@ machine index_calls(
             let boundary: u64 = calls.boundary_used;
             transition !blocks (program, typed, calls, machine_row.block_start as u64, machine_row.block_count as u64) || calls.used > calls.targets.length
                     || slot + 1 >= calls.offsets.length {
-                true -> false,
+                true -> {
+                    match calls.failed_symbol == 0u32 {
+                        true -> {
+                            calls.failed_symbol = machine_row.sym_id;
+                        },
+                        false -> {}
+                    };
+                    false
+                },
                 false -> {
                     calls.offsets[slot + 1] = calls.used as u32;
                     calls.machines[slot] = |reach|::MachineReachInput {
@@ -343,7 +358,15 @@ machine instructions(
                     let id: u32 = |ir|::find_machine_by_spec(program, spec);
                     let slot: u64 = calls.used;
                     transition {
-                        id == 0 || slot >= calls.targets.length -> false,
+                        id == 0 -> {
+                            calls.failed_kind = |ir|::LOWER_REFUSAL_UNRESOLVED_CALL;
+                            calls.failed_spec = spec as u64;
+                            false
+                        },
+                        slot >= calls.targets.length -> {
+                            calls.failed_kind = |ir|::LOWER_REFUSAL_CAPACITY;
+                            false
+                        },
                         _ -> {
                             calls.targets[slot] = id - 1;
                             calls.used = slot + 1;
@@ -394,7 +417,11 @@ machine record_boundary(
             let id: u64 = |ir|::requirement_id(program, typed.boundary_applications[index].symbol);
             transition {
                 id == 0 -> true,
-                id > program.requirement_count || at >= calls.boundary_calls.length -> false,
+                id > program.requirement_count || at >= calls.boundary_calls.length -> {
+                    calls.failed_kind = |ir|::LOWER_REFUSAL_CAPACITY;
+                    calls.failed_symbol = typed.boundary_applications[index].symbol;
+                    false
+                },
                 _ -> {
                     calls.boundary_calls[at] = id;
                     calls.boundary_used = at + 1;

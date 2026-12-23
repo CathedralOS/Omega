@@ -1,4 +1,5 @@
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
@@ -1735,6 +1736,46 @@ machine check_instruction(
                 ) {
                 true -> |cverdict|::set_value_range(verdict, inst_id, |layout_queries|::layout_query_interval(program, @facts.pool, op, inst.arg_a)),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
+            };
+        },
+        op == |lpir|::OP_CPU_SUPPORTS -> {
+            let valid_query: bool8 = inst.type_id == |lowered_types|::TYPE_BOOL && inst.imm_u64 == 0u64 && inst.arg_a <= 255u32 && inst.arg_b <= 255u32
+                && |cpu_features|::cpu_feature_from_tags(inst.arg_a as u8, inst.arg_b as u8).found;
+            match valid_query {
+                true -> {},
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_b)
+            };
+        },
+        op == |lpir|::OP_SCALAR_BIT -> {
+            |ssa|::check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
+            let operand_slot: u64 = (inst.arg_b as u64) -| 1u64;
+            let valid_shape: bool8 = inst.imm_u64 == 0u64 && inst.arg_a <= |lpir|::SCALAR_BIT_OP_SWAP_BYTES && (inst.type_id == |lowered_types|::TYPE_U32
+                || inst.type_id == |lowered_types|::TYPE_U64) && inst.arg_b > 0u32 && operand_slot < program.insts.length && program.insts[operand_slot].type_id == inst.type_id;
+            match |cverdict|::is_ok(verdict) {
+                false -> {},
+                true ->
+                    match valid_shape {
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_b),
+                        true -> {
+                            let width_max: i128 = match inst.type_id == |lowered_types|::TYPE_U32 {
+                                true -> 32i128,
+                                false -> 64i128
+                            };
+                            let upper: i128 = match inst.arg_a == |lpir|::SCALAR_BIT_OP_SWAP_BYTES {
+                                true ->
+                                    match inst.type_id == |lowered_types|::TYPE_U32 {
+                                        true -> 4294967295i128,
+                                        false -> 18446744073709551615i128
+                                    },
+                                false ->
+                                    match operand_slot < |cverdict|::MAX_CHECKED_VALUES && verdict.ranges[operand_slot].known && verdict.ranges[operand_slot].minimum > 0i128 {
+                                        true -> width_max - 1i128,
+                                        false -> width_max
+                                    }
+                            };
+                            |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 0i128, maximum: upper });
+                        }
+                    }
             };
         },
         op == |lpir|::OP_ATOMIC_OP -> {

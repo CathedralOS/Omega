@@ -140,6 +140,18 @@ public const OP_BYTE_PREDICATE: u8 = 55u8;
 // word type (u32 or u64). Unlike indexing, the proof spans multiple bytes.
 public const OP_BYTE_WORD_READ: u8 = 56u8;
 public const OP_BYTE_WORD_WRITE: u8 = 57u8;
+// Runtime CPU feature query (`x86_64::cpu_supports` / `aarch64::cpu_supports`).
+// arg_a holds the wire architecture tag (0 x86-64, 1 AArch64); arg_b holds the
+// nonzero ISA catalog feature tag. Result is plain `bool8`.
+public const OP_CPU_SUPPORTS: u8 = 58u8;
+// Hardware scalar bit operation (`trailing_zeros`, `leading_zeros`, `swap_bytes`).
+// arg_a holds SCALAR_BIT_OP_* (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes);
+// arg_b holds the unsigned u32/u64 SSA operand.
+public const OP_SCALAR_BIT: u8 = 59u8;
+
+public const SCALAR_BIT_OP_TRAILING_ZEROS: u32 = 0u32;
+public const SCALAR_BIT_OP_LEADING_ZEROS: u32 = 1u32;
+public const SCALAR_BIT_OP_SWAP_BYTES: u32 = 2u32;
 
 public const ATOMIC_OP_LOAD: u32 = 1u32;
 public const ATOMIC_OP_STORE: u32 = 2u32;
