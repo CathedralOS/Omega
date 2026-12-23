@@ -168,6 +168,89 @@ machine validate_aliases_loop(
     }
 }
 
+const ALIAS_PROBE_SLOTS: u64 = 512u64;
+const ALIAS_PROBE_MASK: u64 = 511u64;
+
+machine alias_slot_hash(
+    alias_id: u32
+) -> u64
+    ensures result < ALIAS_PROBE_SLOTS {
+    let wide: u64 = alias_id as u64;
+    let low_half: u64 = wide & 65535u64;
+    let high_half: u64 = wide >> 16u64;
+    let mixed: u64 = low_half + high_half * 37u64;
+    let product: u64 = mixed * 40503u64;
+    (product >> 4u64) & ALIAS_PROBE_MASK
+}
+
+machine alias_probe_insert(
+    inputs: @[AliasInput],
+    selected_names: @[u32],
+    idx: u64,
+    count: u64,
+    alias_id: u32,
+    slots: @mutable [u16; ALIAS_PROBE_SLOTS],
+    slot: u64,
+    steps_left: u64
+) -> u64
+    requires count <= inputs.length && count <= selected_names.length && count <= 256u64 && idx < count
+    requires slot < ALIAS_PROBE_SLOTS
+    terminates by steps_left {
+    transition steps_left == 0u64 {
+        true -> NONE_IDX,
+        false -> {
+            let entry: u16 = slots[slot];
+            match entry == 0u16 {
+                true -> {
+                    let stored: u64 = idx + 1u64;
+                    slots[slot] = stored as u16;
+                    NONE_IDX
+                },
+                false -> {
+                    let prior: u64 = (entry - 1u16) as u64;
+                    match prior < count && resolve_alias_id(inputs[prior], selected_names[prior]) == alias_id {
+                        true -> prior,
+                        false -> alias_probe_insert(inputs, selected_names, idx, count, alias_id, slots, (slot + 1u64) & ALIAS_PROBE_MASK, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_aliases_indexed_loop(
+    inputs: @[AliasInput],
+    selected_names: @[u32],
+    idx: u64,
+    count: u64,
+    slots: @mutable [u16; ALIAS_PROBE_SLOTS]
+) -> AliasValidationResult
+    requires count <= inputs.length && count <= selected_names.length && count <= 256u64
+    requires idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> AliasValidationResult {
+                status: ALIAS_OK,
+                first_occurrence: 0u64,
+                conflicting_occurrence: 0u64,
+                dup_alias_id: 0u32
+            },
+        false -> {
+            let alias_id: u32 = resolve_alias_id(inputs[idx], selected_names[idx]);
+            let prior: u64 = alias_probe_insert(inputs, selected_names, idx, count, alias_id, slots, alias_slot_hash(alias_id), ALIAS_PROBE_SLOTS);
+            match prior != NONE_IDX {
+                true -> AliasValidationResult {
+                        status: ALIAS_ERR_DUPLICATE,
+                        first_occurrence: prior,
+                        conflicting_occurrence: idx,
+                        dup_alias_id: alias_id
+                    },
+                false -> validate_aliases_indexed_loop(inputs, selected_names, idx + 1u64, count, slots)
+            }
+        }
+    }
+}
+
 public machine validate_alias_uniqueness(
     inputs: @[AliasInput],
     input_count: u64,
@@ -192,7 +275,14 @@ public machine validate_alias_uniqueness(
                         conflicting_occurrence: 0u64,
                         dup_alias_id: 0u32
                     },
-                false -> validate_aliases_loop(inputs, selected_names, 0u64, input_count)
+                false ->
+                    match input_count > 12u64 && input_count <= 256u64 {
+                        true -> {
+                            mutable slots: [u16; ALIAS_PROBE_SLOTS];
+                            validate_aliases_indexed_loop(inputs, selected_names, 0u64, input_count, @mutable slots)
+                        },
+                        false -> validate_aliases_loop(inputs, selected_names, 0u64, input_count)
+                    }
             }
     }
 }
@@ -356,89 +446,6 @@ machine resolve_edge_target_node_index(
     }
 }
 
-// Pre-resolves each edge's target node index in O(1) when recorded during
-// reconciliation (with key-scan fallback). Returns false if any edge target
-// cannot be resolved within `nodes[0..pkg_count]`.
-machine resolve_targets_loop(
-    nodes: @[AcceptedNode],
-    pkg_count: u64,
-    edges: @[ResolvedEdge],
-    edge_index: u64,
-    edge_count: u64,
-    edge_target_indices: @mutable [u64; MAX_RECONCILED_EDGES]
-) -> bool8
-    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
-    requires edge_count <= edges.length && edge_count <= MAX_RECONCILED_EDGES && edge_index <= edge_count
-    terminates by edge_count - edge_index {
-    transition edge_index >= edge_count {
-        true -> true,
-        false -> {
-            let target_node_index: u64 = resolve_edge_target_node_index(nodes, pkg_count, edges[edge_index]);
-            match target_node_index < pkg_count && target_node_index < MAX_RECONCILED_PACKAGES {
-                false -> false,
-                true -> {
-                    edge_target_indices[edge_index] = target_node_index;
-                    resolve_targets_loop(nodes, pkg_count, edges, edge_index + 1u64, edge_count, edge_target_indices)
-                }
-            }
-        }
-    }
-}
-
-machine accumulate_node_edge_indegrees_loop(
-    edge_target_indices: @[u64; MAX_RECONCILED_EDGES],
-    edge_start: u64,
-    edge_offset: u64,
-    edge_length: u64,
-    pkg_count: u64,
-    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES]
-) -> bool8
-    requires pkg_count <= MAX_RECONCILED_PACKAGES
-    requires edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start && edge_offset <= edge_length
-    terminates by edge_length - edge_offset {
-    transition edge_offset >= edge_length {
-        true -> true,
-        false -> {
-            let target_node_index: u64 = edge_target_indices[edge_start + edge_offset];
-            match target_node_index < pkg_count && target_node_index < MAX_RECONCILED_PACKAGES && indegrees[target_node_index] < NONE_IDX {
-                false -> false,
-                true -> {
-                    indegrees[target_node_index] = indegrees[target_node_index] + 1u64;
-                    accumulate_node_edge_indegrees_loop(edge_target_indices, edge_start, edge_offset + 1u64, edge_length, pkg_count, indegrees)
-                }
-            }
-        }
-    }
-}
-
-machine accumulate_all_node_indegrees_loop(
-    nodes: @[AcceptedNode],
-    node_index: u64,
-    pkg_count: u64,
-    edge_count: u64,
-    edge_target_indices: @[u64; MAX_RECONCILED_EDGES],
-    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES]
-) -> bool8
-    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES && node_index <= pkg_count
-    requires edge_count <= MAX_RECONCILED_EDGES
-    terminates by pkg_count - node_index {
-    transition node_index >= pkg_count {
-        true -> true,
-        false -> {
-            let edge_start: u64 = nodes[node_index].edges_start;
-            let edge_length: u64 = nodes[node_index].edges_len;
-            match edge_start <= edge_count && edge_length <= edge_count - edge_start && edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start {
-                false -> false,
-                true ->
-                    match accumulate_node_edge_indegrees_loop(edge_target_indices, edge_start, 0u64, edge_length, pkg_count, indegrees) {
-                        false -> false,
-                        true -> accumulate_all_node_indegrees_loop(nodes, node_index + 1u64, pkg_count, edge_count, edge_target_indices, indegrees)
-                    }
-            }
-        }
-    }
-}
-
 machine node_edge_slices_in_bounds_loop(
     nodes: @[AcceptedNode],
     node_index: u64,
@@ -459,151 +466,6 @@ machine node_edge_slices_in_bounds_loop(
     }
 }
 
-machine seed_zero_indegree_queue_loop(
-    indegrees: @[u64; MAX_RECONCILED_PACKAGES],
-    node_index: u64,
-    pkg_count: u64,
-    zero_indegree_queue: @mutable [u64; MAX_RECONCILED_PACKAGES],
-    queue_tail: u64
-) -> u64
-    requires pkg_count <= MAX_RECONCILED_PACKAGES && node_index <= pkg_count && queue_tail <= MAX_RECONCILED_PACKAGES
-    terminates by pkg_count - node_index {
-    transition node_index >= pkg_count {
-        true -> queue_tail,
-        false ->
-            match indegrees[node_index] == 0u64 && queue_tail < MAX_RECONCILED_PACKAGES {
-                true -> {
-                    zero_indegree_queue[queue_tail] = node_index;
-                    seed_zero_indegree_queue_loop(indegrees, node_index + 1u64, pkg_count, zero_indegree_queue, queue_tail + 1u64)
-                },
-                false -> seed_zero_indegree_queue_loop(indegrees, node_index + 1u64, pkg_count, zero_indegree_queue, queue_tail)
-            }
-    }
-}
-
-machine decrement_kahn_neighbors_loop(
-    edge_target_indices: @[u64; MAX_RECONCILED_EDGES],
-    edge_start: u64,
-    edge_offset: u64,
-    edge_length: u64,
-    pkg_count: u64,
-    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES],
-    zero_indegree_queue: @mutable [u64; MAX_RECONCILED_PACKAGES],
-    queue_tail: u64
-) -> u64
-    requires pkg_count <= MAX_RECONCILED_PACKAGES
-    requires edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start && edge_offset <= edge_length
-    requires queue_tail <= MAX_RECONCILED_PACKAGES
-    terminates by edge_length - edge_offset {
-    transition edge_offset >= edge_length {
-        true -> queue_tail,
-        false -> {
-            let target_node_index: u64 = edge_target_indices[edge_start + edge_offset];
-            match target_node_index < pkg_count && target_node_index < MAX_RECONCILED_PACKAGES && indegrees[target_node_index] > 0u64 {
-                true -> {
-                    let next_indegree: u64 = indegrees[target_node_index] - 1u64;
-                    indegrees[target_node_index] = next_indegree;
-                    match next_indegree == 0u64 && queue_tail < MAX_RECONCILED_PACKAGES {
-                        true -> {
-                            zero_indegree_queue[queue_tail] = target_node_index;
-                            decrement_kahn_neighbors_loop(
-                                edge_target_indices,
-                                edge_start,
-                                edge_offset + 1u64,
-                                edge_length,
-                                pkg_count,
-                                indegrees,
-                                zero_indegree_queue,
-                                queue_tail + 1u64
-                            )
-                        },
-                        false ->
-                            decrement_kahn_neighbors_loop(
-                                edge_target_indices,
-                                edge_start,
-                                edge_offset + 1u64,
-                                edge_length,
-                                pkg_count,
-                                indegrees,
-                                zero_indegree_queue,
-                                queue_tail
-                            )
-                    }
-                },
-                false ->
-                    decrement_kahn_neighbors_loop(
-                        edge_target_indices,
-                        edge_start,
-                        edge_offset + 1u64,
-                        edge_length,
-                        pkg_count,
-                        indegrees,
-                        zero_indegree_queue,
-                        queue_tail
-                    )
-            }
-        }
-    }
-}
-
-machine kahn_queue_loop(
-    nodes: @[AcceptedNode],
-    pkg_count: u64,
-    edge_count: u64,
-    edge_target_indices: @[u64; MAX_RECONCILED_EDGES],
-    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES],
-    zero_indegree_queue: @mutable [u64; MAX_RECONCILED_PACKAGES],
-    queue_head: u64,
-    queue_tail: u64
-) -> u64
-    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
-    requires edge_count <= MAX_RECONCILED_EDGES
-    requires queue_head <= MAX_RECONCILED_PACKAGES && queue_tail <= MAX_RECONCILED_PACKAGES
-    terminates by MAX_RECONCILED_PACKAGES - queue_head {
-    transition queue_head >= queue_tail || queue_head >= MAX_RECONCILED_PACKAGES {
-        true -> queue_head,
-        false -> {
-            let current_node_index: u64 = zero_indegree_queue[queue_head];
-            match current_node_index >= pkg_count || current_node_index >= MAX_RECONCILED_PACKAGES {
-                true -> queue_head,
-                false -> {
-                    let edge_start: u64 = nodes[current_node_index].edges_start;
-                    let edge_length: u64 = nodes[current_node_index].edges_len;
-                    match edge_start <= edge_count && edge_length <= edge_count - edge_start && edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start {
-                        false -> queue_head,
-                        true -> {
-                            let next_tail: u64 = decrement_kahn_neighbors_loop(
-                                edge_target_indices,
-                                edge_start,
-                                0u64,
-                                edge_length,
-                                pkg_count,
-                                indegrees,
-                                zero_indegree_queue,
-                                queue_tail
-                            );
-                            match next_tail <= MAX_RECONCILED_PACKAGES {
-                                true ->
-                                    kahn_queue_loop(
-                                        nodes,
-                                        pkg_count,
-                                        edge_count,
-                                        edge_target_indices,
-                                        indegrees,
-                                        zero_indegree_queue,
-                                        queue_head + 1u64,
-                                        next_tail
-                                    ),
-                                false -> queue_head + 1u64
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 public machine closure_has_cycle(
     nodes: @[AcceptedNode],
     pkg_count: u64,
@@ -612,40 +474,21 @@ public machine closure_has_cycle(
 ) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires edge_count <= edges.length {
-    match edge_count > MAX_RECONCILED_EDGES || !node_edge_slices_in_bounds_loop(nodes, 0u64, pkg_count, edge_count) {
+    match edge_count > MAX_RECONCILED_EDGES {
         true -> true,
         false -> {
-            mutable indegrees: [u64; MAX_RECONCILED_PACKAGES];
-            mutable edge_target_indices: [u64; MAX_RECONCILED_EDGES];
-            mutable zero_indegree_queue: [u64; MAX_RECONCILED_PACKAGES];
-            match !resolve_targets_loop(nodes, pkg_count, edges, 0u64, edge_count, @mutable edge_target_indices) || !accumulate_all_node_indegrees_loop(
-                    nodes,
-                    0u64,
-                    pkg_count,
-                    edge_count,
-                    @edge_target_indices,
-                    @mutable indegrees
-                ) {
-                true -> true,
-                false -> {
-                    let initial_tail: u64 = seed_zero_indegree_queue_loop(@indegrees, 0u64, pkg_count, @mutable zero_indegree_queue, 0u64);
-                    let visited_count: u64 = match initial_tail <= MAX_RECONCILED_PACKAGES {
-                        true ->
-                            kahn_queue_loop(
-                                nodes,
-                                pkg_count,
-                                edge_count,
-                                @edge_target_indices,
-                                @mutable indegrees,
-                                @mutable zero_indegree_queue,
-                                0u64,
-                                initial_tail
-                            ),
-                        false -> 0u64
-                    };
-                    visited_count < pkg_count
-                }
-            }
+            mutable indegrees: [u32; MAX_RECONCILED_PACKAGES];
+            mutable edge_target_indices: [u32; MAX_RECONCILED_EDGES];
+            mutable zero_indegree_queue: [u32; MAX_RECONCILED_PACKAGES];
+            closure_has_cycle_csr(
+                nodes,
+                pkg_count,
+                edges,
+                edge_count,
+                @mutable indegrees[..],
+                @mutable edge_target_indices[..],
+                @mutable zero_indegree_queue[..]
+            )
         }
     }
 }
@@ -1268,15 +1111,16 @@ public machine reconcile_source_closure(
 
 machine clear_preds_loop(
     preds: @mutable [PredecessorEntry; MAX_RECONCILED_PACKAGES],
+    pkg_count: u64,
     idx: u64
 )
-    requires idx <= MAX_RECONCILED_PACKAGES
-    terminates by MAX_RECONCILED_PACKAGES - idx {
-    transition idx >= MAX_RECONCILED_PACKAGES {
+    requires pkg_count <= MAX_RECONCILED_PACKAGES && idx <= pkg_count
+    terminates by pkg_count - idx {
+    transition idx >= pkg_count {
         true -> {},
         false -> {
             preds[idx] = PredecessorEntry { present: false, requester_pos: 0u64, edge_idx: 0u64 };
-            clear_preds_loop(preds, idx + 1u64)
+            clear_preds_loop(preds, pkg_count, idx + 1u64)
         }
     }
 }
@@ -1438,7 +1282,7 @@ public machine build_dependency_request_paths(
     preds: @mutable [PredecessorEntry; MAX_RECONCILED_PACKAGES]
 ) -> bool8
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES {
-    clear_preds_loop(preds, 0u64);
+    clear_preds_loop(preds, pkg_count, 0u64);
     let root_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
     match root_pos >= pkg_count || root_pos >= MAX_RECONCILED_PACKAGES {
         true -> false,
