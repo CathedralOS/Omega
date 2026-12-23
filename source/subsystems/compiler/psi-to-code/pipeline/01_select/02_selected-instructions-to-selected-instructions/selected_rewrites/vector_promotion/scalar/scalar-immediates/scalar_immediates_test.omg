@@ -153,3 +153,31 @@ public machine test_zero_extension_widths()
     let ok_zext: |bsf|::RewriteDecision = |bsf|::fold_zero_extend_width(1u32, 16u8, true, 0x123456u64, false, 64u8);
     require_true(ok_zext.rewritten && ok_zext.constant_result == 0x3456u64);
 }
+
+public machine test_commuted_compare_immediates_and_branches()
+    satisfies ScalarImmediatesTests::run
+    crashes? Trap {
+    // AArch64 unsigned compare immediates: unshifted 12-bit and shifted-12-bit (`0x32000`).
+    require_true(|bsf|::admits_arm64_unsigned_cmp_imm(0u64));
+    require_true(|bsf|::admits_arm64_unsigned_cmp_imm(4095u64));
+    require_true(|bsf|::admits_arm64_unsigned_cmp_imm(0x32000u64));
+    require_true(|bsf|::admits_arm64_unsigned_cmp_imm(0xFFF000u64));
+    require_true(!|bsf|::admits_arm64_unsigned_cmp_imm(4096u64 + 1u64));
+    require_true(!|bsf|::admits_arm64_unsigned_cmp_imm(0x32001u64));
+    require_true(!|bsf|::admits_arm64_unsigned_cmp_imm(0x1000000u64));
+    require_true(!|bsf|::admits_arm64_unsigned_cmp_imm(18446744073709551615u64));
+
+    // Commutable equality and unsigned ordering branches.
+    require_true(|bsf|::commute_unsigned_or_eq_branch(2u64) == 2u64);
+    require_true(|bsf|::commute_unsigned_or_eq_branch(3u64) == 3u64);
+    require_true(|bsf|::commute_unsigned_or_eq_branch(4u64) == 9u64);
+    require_true(|bsf|::commute_unsigned_or_eq_branch(6u64) == 8u64);
+    require_true(|bsf|::commute_unsigned_or_eq_branch(8u64) == 6u64);
+    require_true(|bsf|::commute_unsigned_or_eq_branch(9u64) == 4u64);
+    // Fail closed on signed branches (`ILT=5`, `IGE=7`, `ILE=10`, `IGT=11`) and invalid kinds.
+    require_true(|bsf|::commute_unsigned_or_eq_branch(5u64) == 0u64);
+    require_true(|bsf|::commute_unsigned_or_eq_branch(7u64) == 0u64);
+    require_true(|bsf|::commute_unsigned_or_eq_branch(10u64) == 0u64);
+    require_true(|bsf|::commute_unsigned_or_eq_branch(11u64) == 0u64);
+    require_true(|bsf|::commute_unsigned_or_eq_branch(0u64) == 0u64);
+}

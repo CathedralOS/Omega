@@ -85,6 +85,33 @@ public machine admits_unsigned_imm12(
     }
 }
 
+// Positive 12-bit unshifted or left-shifted-by-12 AArch64 `subs`/`cmp` immediate
+// (`0..=0xfff` or `(0..=0xfff) << 12`). Excludes negative `cmn` immediates because
+// `adds` sets the carry flag differently from `subs` for unsigned ordering branches.
+public machine admits_arm64_unsigned_cmp_imm(
+    val: u64
+) -> bool8 {
+    val <= 4095u64 || ((val & 4095u64) == 0u64 && (val >> 12u64) <= 4095u64)
+}
+
+// Commute a conditional branch kind after swapping `CompareI64(const_lhs, rhs)`
+// into `CompareI64Zero(rhs)` / `CompareI64Immediate(rhs, const_lhs)`.
+// Commutes symmetric equality (`NE=2`, `EQ=3`) and unsigned ordering (`ULT=4 <-> UGT=9`,
+// `UGE=6 <-> ULE=8`); fails closed (`0`) on signed ordering and unknown kinds.
+public machine commute_unsigned_or_eq_branch(
+    branch_kind: u64
+) -> u64 {
+    match branch_kind {
+        2u64 -> 2u64,
+        3u64 -> 3u64,
+        4u64 -> 9u64,
+        6u64 -> 8u64,
+        8u64 -> 6u64,
+        9u64 -> 4u64,
+        _ -> 0u64
+    }
+}
+
 machine no_rewrite_decision(
 ) -> RewriteDecision {
     RewriteDecision {

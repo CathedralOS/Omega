@@ -8392,3 +8392,182 @@ public machine test_expression_reuse_past_register_count(
     let product: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[1];
     require_ok(product.opcode == |selected_ir|::SEL_OP_MUL_RR && product.source_left_vreg == 5 && product.source_right_vreg == 5);
 }
+
+public machine test_commuted_lhs_constant_compare_folding(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // 1. AArch64 shifted-12-bit LHS constant (0x32000): ULT(4) <-> UGT(9), UGE(6) <-> ULE(8), NE(2), EQ(3).
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32000u64, 4u64, false, false, |selected_ir|::SEL_OP_CMP_RI, 9u64);
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32000u64, 9u64, false, false, |selected_ir|::SEL_OP_CMP_RI, 4u64);
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32000u64, 6u64, false, false, |selected_ir|::SEL_OP_CMP_RI, 8u64);
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32000u64, 8u64, false, false, |selected_ir|::SEL_OP_CMP_RI, 6u64);
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32000u64, 2u64, false, false, |selected_ir|::SEL_OP_CMP_RI, 2u64);
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32000u64, 3u64, false, false, |selected_ir|::SEL_OP_CMP_RI, 3u64);
+    // 2. LHS zero folds to CMP_ZERO with commuted branch.
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0u64, 4u64, false, false, |selected_ir|::SEL_OP_CMP_ZERO, 9u64);
+    // 3. x86-64 admits signed 32-bit negative immediates (-5 = 0xfffffffffffffffb).
+    check_commuted(
+        @mutable bufs.selected_program,
+        |selected_ir|::SEL_ARCH_X86_64,
+        0xfffffffffffffffbu64,
+        8u64,
+        false,
+        false,
+        |selected_ir|::SEL_OP_CMP_RI,
+        6u64
+    );
+    // 4. Fail closed on AArch64 non-encodable immediate (0x32001) and negative immediate (-1, cmn unsafe for unsigned).
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32001u64, 4u64, false, false, |selected_ir|::SEL_OP_CMP_RR, 4u64);
+    check_commuted(
+        @mutable bufs.selected_program,
+        |selected_ir|::SEL_ARCH_AARCH64,
+        18446744073709551615u64,
+        4u64,
+        false,
+        false,
+        |selected_ir|::SEL_OP_CMP_RR,
+        4u64
+    );
+    // 5. Fail closed on signed branches (`ILT=5`, `IGE=7`), intervening flag reader (`MAT_BOOL`), and successor flag reader.
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32000u64, 5u64, false, false, |selected_ir|::SEL_OP_CMP_RR, 5u64);
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64, 42u64, 7u64, false, false, |selected_ir|::SEL_OP_CMP_RR, 7u64);
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32000u64, 4u64, true, false, |selected_ir|::SEL_OP_CMP_RR, 4u64);
+    check_commuted(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64, 0x32000u64, 4u64, false, true, |selected_ir|::SEL_OP_CMP_RR, 4u64);
+
+    machine check_commuted(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        arch: u8,
+        lhs_imm: u64,
+        branch_cond: u64,
+        intervening_mat_bool: bool8,
+        succ_reads_flags: bool8,
+        expected_opcode: u8,
+        expected_branch: u64
+    )
+        crashes? Trap {
+        seed_selected_for_rewrite(program, arch);
+        program.block_count = 3u64;
+        program.vreg_count = 10u64;
+        program.functions[0u64].blocks_len = 3u64;
+        let b0_len: u64 = match intervening_mat_bool {
+            true -> 3u64,
+            false -> 2u64
+        };
+        program.blocks[0u64].instructions_start = 0u64;
+        program.blocks[0u64].instructions_len = b0_len;
+        program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            destination_vreg: 2u64,
+            immediate_value: lhs_imm,
+            ..
+        };
+        program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_CMP_RR,
+            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            source_left_vreg: 2u64,
+            source_right_vreg: 1u64,
+            auxiliary_kind: |selected_ir|::SEL_CMP_RR_PLAIN,
+            writes_flags: true,
+            ..
+        };
+        match intervening_mat_bool {
+            true -> {
+                program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    destination_vreg: 4u64,
+                    auxiliary_kind: 2u8,
+                    reads_flags: true,
+                    ..
+                };
+            },
+            false -> {}
+        };
+        program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+            terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+            branch_condition_kind: branch_cond,
+            taken_target_block: 1u64,
+            fallthrough_target_block: 2u64,
+            ..
+        };
+        // Block 1: either returns v4 (or reads incoming flags if succ_reads_flags) and returns.
+        program.blocks[1u64].block_id = 1u64;
+        program.blocks[1u64].instructions_start = b0_len;
+        program.blocks[1u64].instructions_len = match succ_reads_flags {
+            true -> 1u64,
+            false -> 0u64
+        };
+        match succ_reads_flags {
+            true -> {
+                program.instructions[b0_len] = |selected_ir|::SelectedInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    destination_vreg: 5u64,
+                    auxiliary_kind: 2u8,
+                    reads_flags: true,
+                    ..
+                };
+            },
+            false -> {}
+        };
+        program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+            terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+            condition_vreg: match intervening_mat_bool {
+                true -> 4u64,
+                false ->
+                    match succ_reads_flags {
+                        true -> 5u64,
+                        false -> 1u64
+                    }
+            },
+            ..
+        };
+        // Block 2: returns v1.
+        program.blocks[2u64].block_id = 2u64;
+        program.blocks[2u64].instructions_start = b0_len + program.blocks[1u64].instructions_len;
+        program.blocks[2u64].instructions_len = 0u64;
+        program.terminators[2u64] = |selected_ir|::SelectedTerminatorEntry {
+            terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+            condition_vreg: 1u64,
+            ..
+        };
+        program.instruction_count = program.blocks[2u64].instructions_start;
+
+        require_ok(|stage02|::rewrite_selected_instructions(program, scalar_cleanup()) == |selected_ir|::REWRITE_OK);
+        require_ok(program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH);
+        require_ok(program.terminators[0u64].branch_condition_kind == expected_branch);
+        // Find the compare instruction in block 0.
+        let b0_start: u64 = program.blocks[0u64].instructions_start;
+        let b0_out_len: u64 = program.blocks[0u64].instructions_len;
+        let cmp_off: u64 = match expected_opcode == |selected_ir|::SEL_OP_CMP_RR {
+            true -> 1u64,
+            false -> 0u64
+        };
+        match b0_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && b0_out_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - b0_start && cmp_off < b0_out_len {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let cmp: |selected_ir|::SelectedInstructionEntry = program.instructions[b0_start + cmp_off];
+                require_ok(cmp.opcode == expected_opcode);
+                match expected_opcode == |selected_ir|::SEL_OP_CMP_RI {
+                    true -> {
+                        require_ok(cmp.source_left_vreg == 1u64 && cmp.immediate_value == lhs_imm);
+                    },
+                    false ->
+                        match expected_opcode == |selected_ir|::SEL_OP_CMP_ZERO {
+                            true -> {
+                                require_ok(cmp.source_left_vreg == 1u64);
+                            },
+                            false -> {
+                                require_ok(cmp.source_left_vreg == 2u64 && cmp.source_right_vreg == 1u64);
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
