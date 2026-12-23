@@ -88,15 +88,17 @@ machine find_declared_field_index(
 
 machine clear_counts(
     counts: @mutable [u32],
-    slot_index: u64
+    slot_index: u64,
+    limit: u64
 )
-    requires slot_index <= counts.length
-    terminates by counts.length - slot_index {
-    transition slot_index >= counts.length {
+    requires limit <= counts.length
+    requires slot_index <= limit
+    terminates by limit - slot_index {
+    transition slot_index >= limit {
         true -> {},
         false -> {
             counts[slot_index] = 0u32;
-            clear_counts(counts, slot_index + 1u64)
+            clear_counts(counts, slot_index + 1u64, limit)
         }
     }
 }
@@ -133,9 +135,12 @@ public machine validate_struct_literal_field_roster(
     transition authored_field_hashes.length != sorted_declared_hashes.length || declared_hit_counts.length < sorted_declared_hashes.length {
         true -> ROSTER_STATUS_LENGTH_MISMATCH,
         false -> {
-            clear_counts(declared_hit_counts, 0u64);
-            tally_declared_hits(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, 0u64);
-            verify_authored_fields(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, 0u64)
+            clear_counts(declared_hit_counts, 0u64, sorted_declared_hashes.length);
+            let all_unique_present: bool8 = tally_declared_hits(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, 0u64, true);
+            match all_unique_present {
+                true -> ROSTER_STATUS_OK,
+                false -> verify_authored_fields(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, 0u64)
+            }
         }
     }
 
@@ -143,26 +148,28 @@ public machine validate_struct_literal_field_roster(
         sorted_declared_hashes: @[u64],
         authored_field_hashes: @[u64],
         declared_hit_counts: @mutable [u32],
-        authored_index: u64
-    )
+        authored_index: u64,
+        all_unique_present: bool8
+    ) -> bool8
         requires authored_index <= authored_field_hashes.length
         terminates by authored_field_hashes.length - authored_index {
         transition authored_index >= authored_field_hashes.length {
-            true -> {},
+            true -> all_unique_present,
             false -> {
                 let target_hash: u64 = authored_field_hashes[authored_index];
                 let declared_index: u64 = find_declared_field_index(sorted_declared_hashes, target_hash, 0u64, sorted_declared_hashes.length);
-                match declared_index < declared_hit_counts.length {
+                let step_ok: bool8 = match declared_index < declared_hit_counts.length {
                     true -> {
                         let current: u32 = declared_hit_counts[declared_index];
                         declared_hit_counts[declared_index] = match current < 2u32 {
                             true -> current + 1u32,
                             false -> 2u32
                         };
+                        current == 0u32
                     },
-                    false -> {}
+                    false -> false
                 };
-                tally_declared_hits(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, authored_index + 1u64)
+                tally_declared_hits(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, authored_index + 1u64, all_unique_present && step_ok)
             }
         }
     }
