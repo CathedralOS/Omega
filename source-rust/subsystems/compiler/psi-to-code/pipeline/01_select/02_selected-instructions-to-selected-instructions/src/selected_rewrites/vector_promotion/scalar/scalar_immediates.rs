@@ -617,6 +617,23 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     || o.tied_to.is_some()
                     || (o.access != RegisterOperandAccess::Def && o.early_clobber)
             });
+            let is_fixed_count_shift = matches!(
+                inst.kind,
+                SelectedInstructionKind::WrappingShiftLeftI64
+                    | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+                    | SelectedInstructionKind::WrappingShiftRightU64
+                    | SelectedInstructionKind::ExactShiftRightU64 { .. }
+                    | SelectedInstructionKind::WrappingShiftRightI64
+                    | SelectedInstructionKind::ExactShiftRightI64 { .. }
+            ) && inst.operands.len() == 3
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == RegisterOperandAccess::Use
+                && inst.operands[2].access == RegisterOperandAccess::Def
+                && inst.operands[0].fixed_view.is_none()
+                && inst.operands[2].fixed_view.is_none()
+                && inst.operands.iter().all(|o| o.tied_to.is_none())
+                && !inst.operands[0].early_clobber
+                && !inst.operands[1].early_clobber;
             if !has_fixed_or_tied {
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted immediate-folding peephole match; unmatched instructions are left unchanged.
@@ -648,7 +665,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         let src_bits = clean_bits.get(&src).copied();
                         let src_lin = linear_offset.get(&src).copied();
                         let src_mod64 = masked_mod64.get(&src).copied();
@@ -680,7 +697,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         let src_lin = linear_offset.get(&src).copied();
                         clear_dst_facts(
                             dst,
@@ -721,7 +738,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         let src_lin = linear_offset.get(&src).copied();
                         clear_dst_facts(
                             dst,
@@ -765,7 +782,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         clear_dst_facts(
                             dst,
                             &mut consts,
@@ -798,7 +815,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         clear_dst_facts(
                             dst,
                             &mut consts,
@@ -830,7 +847,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         let src_bits = clean_bits.get(&src).copied();
                         clear_dst_facts(
                             dst,
@@ -867,7 +884,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         clear_dst_facts(
                             dst,
                             &mut consts,
@@ -899,7 +916,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         clear_dst_facts(
                             dst,
                             &mut consts,
@@ -931,7 +948,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         clear_dst_facts(
                             dst,
                             &mut consts,
@@ -965,7 +982,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                     {
                         let src = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
-                        let src_const = consts.get(&src).copied();
+                        let src_const = get_const(src, &consts);
                         clear_dst_facts(
                             dst,
                             &mut consts,
@@ -1906,7 +1923,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if let Some(&c) = consts.get(&rhs)
+                        if let Some(c) = get_const(rhs, &consts)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -1957,7 +1974,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if let Some(&c) = consts.get(&rhs)
+                        if let Some(c) = get_const(rhs, &consts)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -2012,7 +2029,7 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if let Some(&c) = consts.get(&rhs)
+                        if let Some(c) = get_const(rhs, &consts)
                             && let Some(row) = copy_row
                             && can_rewrite(row, 2, inst)
                         {
@@ -2550,6 +2567,81 @@ pub(super) fn fold_scalar_immediates_with_scratch(
                         }
                     }
                     _ => {}
+                }
+            } else if is_fixed_count_shift {
+                let lhs = inst.operands[0].virtual_register;
+                let rhs = inst.operands[1].virtual_register;
+                let dst = inst.operands[2].virtual_register;
+                if let Some(c) = get_const(rhs, &consts) {
+                    if c == 0 {
+                        if let Some(row) = copy_row
+                            && can_rewrite(row, 2, inst)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::CopyI64,
+                                keys.copy_i64,
+                                row,
+                                &[lhs, dst],
+                            );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
+                            continue;
+                        }
+                    } else if (1..=63).contains(&c)
+                        && let Some(erow) = ext_row
+                        && can_rewrite(erow, 2, inst)
+                    {
+                        #[allow(
+                            clippy::wildcard_enum_match_arm,
+                            reason = "guarded by is_fixed_count_shift matching only the six 64-bit shift kinds"
+                        )]
+                        let imm_kind = match inst.kind {
+                            SelectedInstructionKind::WrappingShiftLeftI64
+                            | SelectedInstructionKind::ExactShiftLeftI64 { .. } => {
+                                Some(SelectedInstructionKind::ShiftLeftI64Immediate {
+                                    shift: c as u8,
+                                })
+                            }
+                            SelectedInstructionKind::WrappingShiftRightU64
+                            | SelectedInstructionKind::ExactShiftRightU64 { .. } => {
+                                Some(SelectedInstructionKind::ShiftRightU64Immediate {
+                                    shift: c as u8,
+                                })
+                            }
+                            SelectedInstructionKind::WrappingShiftRightI64
+                            | SelectedInstructionKind::ExactShiftRightI64 { .. } => {
+                                Some(SelectedInstructionKind::ShiftRightI64Immediate {
+                                    shift: c as u8,
+                                })
+                            }
+                            _ => None,
+                        };
+                        if let Some(new_kind) = imm_kind {
+                            let is_shr_u = matches!(
+                                new_kind,
+                                SelectedInstructionKind::ShiftRightU64Immediate { .. }
+                            );
+                            rewrite(inst, new_kind, keys.extend_integer_word, erow, &[lhs, dst]);
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
+                            if is_shr_u && !multi_def_vregs.contains(&dst) {
+                                let out_bits = 64u8.saturating_sub(c as u8);
+                                clean_bits.insert(dst, out_bits);
+                            }
+                            continue;
+                        }
+                    }
                 }
             }
             // Elide redundant `& 63` (`BitwiseAndI64Mask { width: 6 }`) on wrapping 64-bit

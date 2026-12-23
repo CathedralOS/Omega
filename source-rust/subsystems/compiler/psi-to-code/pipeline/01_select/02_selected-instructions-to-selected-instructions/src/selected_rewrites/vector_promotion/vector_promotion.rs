@@ -1042,6 +1042,9 @@ fn promote_function(
             scalar_imm_scratch,
         );
     }
+    let pre_ror = cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
+        multi_def_vregs_pre.contains(&v)
+    });
     if cleanup::fold_constant_branches(
         function,
         environment,
@@ -1115,8 +1118,8 @@ fn promote_function(
     } else {
         (multi_def_vregs_pre, pre_slot_analysis)
     };
-    let mut dirty_for_machine = pre_dce_changed;
-    let mut dirty_since_renumber = pre_dce_changed;
+    let mut dirty_for_machine = pre_dce_changed || pre_ror;
+    let mut dirty_since_renumber = pre_dce_changed || pre_ror;
     let mut multi_def_dirty = false;
     let mut next_inst_id = function
         .blocks
@@ -1272,7 +1275,11 @@ fn promote_function(
             |v| post_multi_def.contains(&v),
             true,
         );
-    let mid_rewrote = split_tbl || elided_mul || mid_fold || mid_bool || mid_const;
+    let mid_ror = run_mid_scalar
+        && cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
+            post_multi_def.contains(&v)
+        });
+    let mid_rewrote = split_tbl || elided_mul || mid_fold || mid_bool || mid_const || mid_ror;
     if mid_rewrote {
         machine_fresh = false;
         dirty_for_machine = true;
@@ -1411,6 +1418,20 @@ fn promote_function(
         }
         crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
         crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
+        if cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
+            post_contract_multi_def.contains(&v)
+        }) {
+            cleanup::dce_and_copy_prop_with_scratch(
+                function,
+                &slot_sizes,
+                &all_non_escaping,
+                &all_edge_reads,
+                |v| post_contract_multi_def.contains(&v),
+                |id| folded_ext_load_ids.contains(&id),
+                true,
+                dce_scratch,
+            );
+        }
         reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
         renumber_function(function);
