@@ -216,141 +216,151 @@ fn parse_statement_handle<'tokens, 'source>(
         }
     }
 
-    match input.first_punctuation() {
-        Some(PunctuationKind::Equal) => {
-            let input = input.take_punctuation(PunctuationKind::Equal, "=")?;
-            let (value, input) = parse_expression_handle(syntax_trees, input)?;
-            return finish_semicolon_statement(
-                syntax_trees,
-                StatementNode::Assignment(TableAssignment {
-                    target: expression,
-                    value,
-                }),
-                input,
-            );
-        }
-        Some(
-            punctuation @ (PunctuationKind::PlusEqual
-            | PunctuationKind::MinusEqual
-            | PunctuationKind::AsteriskEqual
-            | PunctuationKind::SlashEqual
-            | PunctuationKind::PercentEqual),
-        ) => {
-            let (label, operator) = match punctuation {
-                PunctuationKind::PlusEqual => ("+=", BinaryOperator::Add),
-                PunctuationKind::MinusEqual => ("-=", BinaryOperator::Subtract),
-                PunctuationKind::AsteriskEqual => ("*=", BinaryOperator::Multiply),
-                PunctuationKind::SlashEqual => ("/=", BinaryOperator::Divide),
-                PunctuationKind::PercentEqual => ("%=", BinaryOperator::Modulo),
-                PunctuationKind::PlusWrapping
-                | PunctuationKind::PlusSaturating
-                | PunctuationKind::PlusTrapping
-                | PunctuationKind::Plus
-                | PunctuationKind::MinusWrapping
-                | PunctuationKind::MinusSaturating
-                | PunctuationKind::MinusTrapping
-                | PunctuationKind::Arrow
-                | PunctuationKind::Minus
-                | PunctuationKind::AsteriskWrapping
-                | PunctuationKind::AsteriskSaturating
-                | PunctuationKind::AsteriskTrapping
-                | PunctuationKind::Asterisk
-                | PunctuationKind::SlashWrapping
-                | PunctuationKind::SlashSaturating
-                | PunctuationKind::SlashTrapping
-                | PunctuationKind::Slash
-                | PunctuationKind::PercentWrapping
-                | PunctuationKind::PercentSaturating
-                | PunctuationKind::PercentTrapping
-                | PunctuationKind::Percent
-                | PunctuationKind::LessLessWrapping
-                | PunctuationKind::LessLessSaturating
-                | PunctuationKind::LessLessTrapping
-                | PunctuationKind::LessLess
-                | PunctuationKind::LessEqual
-                | PunctuationKind::Less
-                | PunctuationKind::ColonColon
-                | PunctuationKind::Colon
-                | PunctuationKind::DotDotEqual
-                | PunctuationKind::DotDot
-                | PunctuationKind::Dot
-                | PunctuationKind::EqualEqual
-                | PunctuationKind::Equal
-                | PunctuationKind::ExclamationEqual
-                | PunctuationKind::Exclamation
-                | PunctuationKind::GreaterEqual
-                | PunctuationKind::Greater
-                | PunctuationKind::Backslash
-                | PunctuationKind::Dollar
-                | PunctuationKind::At
-                | PunctuationKind::AndAnd
-                | PunctuationKind::Ampersand
-                | PunctuationKind::PipePipe
-                | PunctuationKind::Pipe
-                | PunctuationKind::Apostrophe
-                | PunctuationKind::Caret
-                | PunctuationKind::Comma
-                | PunctuationKind::Hash
-                | PunctuationKind::LeftBrace
-                | PunctuationKind::LeftBracket
-                | PunctuationKind::LeftParen
-                | PunctuationKind::RightBrace
-                | PunctuationKind::RightBracket
-                | PunctuationKind::RightParen
-                | PunctuationKind::Semicolon
-                | PunctuationKind::Question
-                | PunctuationKind::Tilde => unreachable!("matched compound assignment operator"),
-            };
-            let read_target = copy_compound_assignment_target(syntax_trees, expression);
-            if !read_target.is_valid() {
-                return Err(input.error_here("compound assignment target must be a place"));
-            }
-            let operator_span = input.current_source_span();
-            let input = input.take_punctuation(punctuation, label)?;
-            let (right, input) = parse_expression_handle(syntax_trees, input)?;
-            let value = crate::expressions::operators::insert_binary_expression(
-                syntax_trees,
-                read_target,
-                operator,
-                numerics::arithmetic::ArithmeticDomain::Exact,
-                right,
-                operator_span,
-            );
-            return finish_semicolon_statement(
-                syntax_trees,
-                StatementNode::Assignment(TableAssignment {
-                    target: expression,
-                    value,
-                }),
-                input,
-            );
-        }
-        punctuation
-            if punctuation == Some(PunctuationKind::RightBrace)
-                || starts_machine_declaration(input) =>
-        {
-            let target = syntax_trees
+    const EQUAL: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Equal);
+    const SEMICOLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Semicolon);
+    const RIGHT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
+    const PLUS_EQUAL: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::PlusEqual);
+    const MINUS_EQUAL: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::MinusEqual);
+    const ASTERISK_EQUAL: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::AsteriskEqual);
+    const SLASH_EQUAL: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::SlashEqual);
+    const PERCENT_EQUAL: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::PercentEqual);
+
+    let next_code = input.first_compact_kind().map(|kind| kind.0);
+    if next_code == Some(SEMICOLON) {
+        let input = input.after_raw_prefix(1);
+        let node = expression_handle_to_statement_call(syntax_trees, expression)
+            .map_or(StatementNode::Expression(expression), StatementNode::Call);
+        return Ok((syntax_trees.statements.insert(node), input));
+    }
+    if next_code == Some(EQUAL) {
+        let input = input.after_raw_prefix(1);
+        let (value, input) = parse_expression_handle(syntax_trees, input)?;
+        return finish_semicolon_statement(
+            syntax_trees,
+            StatementNode::Assignment(TableAssignment {
+                target: expression,
+                value,
+            }),
+            input,
+        );
+    }
+    if next_code == Some(RIGHT_BRACE) || starts_machine_declaration(input) {
+        let target = syntax_trees
+            .statements
+            .insert_transition_target(TransitionTargetNode::Value(expression));
+        let source_span = syntax_trees.expressions.source_span(expression);
+        return Ok((
+            syntax_trees
                 .statements
-                .insert_transition_target(TransitionTargetNode::Value(expression));
-            let source_span = syntax_trees.expressions.source_span(expression);
-            return Ok((
-                syntax_trees
-                    .statements
-                    .insert_transition_statement(TableTransition {
-                        patterns: HandleSpan::empty(),
-                        target,
-                        continuation: TransitionTargetHandle::invalid(),
-                        guard: TransitionGuardNode::Always,
-                        proof_selectors: HandleSpan::empty(),
-                        exit: TransitionExit::Ordinary,
-                        subject_count: 0,
-                        ends_dispatch: true,
-                        source_span,
-                    }),
-                input,
-            ));
+                .insert_transition_statement(TableTransition {
+                    patterns: HandleSpan::empty(),
+                    target,
+                    continuation: TransitionTargetHandle::invalid(),
+                    guard: TransitionGuardNode::Always,
+                    proof_selectors: HandleSpan::empty(),
+                    exit: TransitionExit::Ordinary,
+                    subject_count: 0,
+                    ends_dispatch: true,
+                    source_span,
+                }),
+            input,
+        ));
+    }
+    if matches!(
+        next_code,
+        Some(PLUS_EQUAL | MINUS_EQUAL | ASTERISK_EQUAL | SLASH_EQUAL | PERCENT_EQUAL)
+    ) {
+        let Some(punctuation) = input.first_punctuation() else {
+            unreachable!("matched compound assignment compact token code");
+        };
+        let (label, operator) = match punctuation {
+            PunctuationKind::PlusEqual => ("+=", BinaryOperator::Add),
+            PunctuationKind::MinusEqual => ("-=", BinaryOperator::Subtract),
+            PunctuationKind::AsteriskEqual => ("*=", BinaryOperator::Multiply),
+            PunctuationKind::SlashEqual => ("/=", BinaryOperator::Divide),
+            PunctuationKind::PercentEqual => ("%=", BinaryOperator::Modulo),
+            PunctuationKind::PlusWrapping
+            | PunctuationKind::PlusSaturating
+            | PunctuationKind::PlusTrapping
+            | PunctuationKind::Plus
+            | PunctuationKind::MinusWrapping
+            | PunctuationKind::MinusSaturating
+            | PunctuationKind::MinusTrapping
+            | PunctuationKind::Arrow
+            | PunctuationKind::Minus
+            | PunctuationKind::AsteriskWrapping
+            | PunctuationKind::AsteriskSaturating
+            | PunctuationKind::AsteriskTrapping
+            | PunctuationKind::Asterisk
+            | PunctuationKind::SlashWrapping
+            | PunctuationKind::SlashSaturating
+            | PunctuationKind::SlashTrapping
+            | PunctuationKind::Slash
+            | PunctuationKind::PercentWrapping
+            | PunctuationKind::PercentSaturating
+            | PunctuationKind::PercentTrapping
+            | PunctuationKind::Percent
+            | PunctuationKind::LessLessWrapping
+            | PunctuationKind::LessLessSaturating
+            | PunctuationKind::LessLessTrapping
+            | PunctuationKind::LessLess
+            | PunctuationKind::LessEqual
+            | PunctuationKind::Less
+            | PunctuationKind::ColonColon
+            | PunctuationKind::Colon
+            | PunctuationKind::DotDotEqual
+            | PunctuationKind::DotDot
+            | PunctuationKind::Dot
+            | PunctuationKind::EqualEqual
+            | PunctuationKind::Equal
+            | PunctuationKind::ExclamationEqual
+            | PunctuationKind::Exclamation
+            | PunctuationKind::GreaterEqual
+            | PunctuationKind::Greater
+            | PunctuationKind::Backslash
+            | PunctuationKind::Dollar
+            | PunctuationKind::At
+            | PunctuationKind::AndAnd
+            | PunctuationKind::Ampersand
+            | PunctuationKind::PipePipe
+            | PunctuationKind::Pipe
+            | PunctuationKind::Apostrophe
+            | PunctuationKind::Caret
+            | PunctuationKind::Comma
+            | PunctuationKind::Hash
+            | PunctuationKind::LeftBrace
+            | PunctuationKind::LeftBracket
+            | PunctuationKind::LeftParen
+            | PunctuationKind::RightBrace
+            | PunctuationKind::RightBracket
+            | PunctuationKind::RightParen
+            | PunctuationKind::Semicolon
+            | PunctuationKind::Question
+            | PunctuationKind::Tilde => unreachable!("matched compound assignment operator"),
+        };
+        let read_target = copy_compound_assignment_target(syntax_trees, expression);
+        if !read_target.is_valid() {
+            return Err(input.error_here("compound assignment target must be a place"));
         }
-        _ => {}
+        let operator_span = input.current_source_span();
+        let input = input.take_punctuation(punctuation, label)?;
+        let (right, input) = parse_expression_handle(syntax_trees, input)?;
+        let value = crate::expressions::operators::insert_binary_expression(
+            syntax_trees,
+            read_target,
+            operator,
+            numerics::arithmetic::ArithmeticDomain::Exact,
+            right,
+            operator_span,
+        );
+        return finish_semicolon_statement(
+            syntax_trees,
+            StatementNode::Assignment(TableAssignment {
+                target: expression,
+                value,
+            }),
+            input,
+        );
     }
 
     let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;

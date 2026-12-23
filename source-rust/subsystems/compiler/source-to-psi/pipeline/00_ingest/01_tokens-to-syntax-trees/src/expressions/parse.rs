@@ -2049,7 +2049,11 @@ impl Machine {
                         return self.finish_arguments(syntax_trees, frame, cursor);
                     }
                     InlineStep::Descend(descent) => {
-                        self.pending_calls.insert(call_base, frame);
+                        let call_len = self.pending_calls.len();
+                        self.pending_calls.push(frame);
+                        if call_base < call_len {
+                            self.pending_calls[call_base..=call_len].rotate_right(1);
+                        }
                         self.insert_frame_at(frame_base, Frame::Arguments(context));
                         return Ok(Step::Descend(descent, cursor));
                     }
@@ -2115,9 +2119,8 @@ impl Machine {
                 target,
                 machine_arguments,
             } => {
-                let call = syntax_trees
-                    .expressions
-                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                let call = syntax_trees.expressions.insert_spanned(
+                    ExpressionNode::Call(Box::new(TableCallExpression {
                         callee: ExpressionHandle::invalid(),
                         receiver,
                         target,
@@ -2127,8 +2130,9 @@ impl Machine {
                         arguments,
                         evidence_arguments,
                         operational_acknowledgement: Default::default(),
-                    })));
-                syntax_trees.expressions.set_source_span(call, source);
+                    })),
+                    source,
+                );
                 Ok(Step::Value(call, input))
             }
         }

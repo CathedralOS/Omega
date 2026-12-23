@@ -363,6 +363,14 @@ impl ExpressionTable {
         self.members.reserve(source_bytes / 64);
         self.casts.reserve(source_bytes / 256);
         self.struct_literals.reserve(source_bytes / 256);
+        if source_bytes >= 8192 {
+            self.struct_fields.reserve(source_bytes / 512);
+            self.match_arms.reserve(source_bytes / 256);
+            self.match_patterns.reserve(source_bytes / 256);
+            self.match_fields.reserve(source_bytes / 512);
+            self.match_subjects.reserve(source_bytes / 512);
+            self.match_capture_handles.reserve(source_bytes / 512);
+        }
     }
 
     #[inline]

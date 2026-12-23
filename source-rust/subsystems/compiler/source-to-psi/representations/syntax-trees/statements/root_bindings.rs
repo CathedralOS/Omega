@@ -22,6 +22,7 @@ pub fn is_root_binding_candidate(
     if !call.target_is_static
         || !call.receiver.is_valid()
         || !call.machine_arguments.is_empty()
+        || call.target.source_span().span.len() != 4
         || call.target.as_str(syntax_trees) != "bind"
     {
         return false;
@@ -39,7 +40,7 @@ pub fn is_root_binding_candidate(
     let owner = syntax_trees
         .expressions
         .identifier_path_members(owner.to_owned());
-    matches!(owner, [name] if name.as_str(syntax_trees) == "Build")
+    matches!(owner, [name] if name.source_span().span.len() == 5 && name.as_str(syntax_trees) == "Build")
 }
 
 pub fn root_binding_declaration(

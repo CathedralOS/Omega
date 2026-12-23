@@ -121,6 +121,11 @@ impl StatementTable {
         self.block_statements.reserve(statements);
         self.local_datas.reserve(source_bytes / 224);
         self.transitions.reserve(source_bytes / 224);
+        if source_bytes >= 8192 {
+            self.dispatches.reserve(source_bytes / 1024);
+            self.transition_targets.reserve(source_bytes / 512);
+            self.transition_patterns.reserve(source_bytes / 512);
+        }
     }
 
     #[inline]
