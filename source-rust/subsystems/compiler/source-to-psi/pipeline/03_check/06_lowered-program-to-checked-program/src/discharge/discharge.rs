@@ -2003,6 +2003,13 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         cleanup_catalog: owned_cleanup::Catalog::new(module),
         received_claims: verified.map_or(&[][..], |verified| verified.claims.as_slice()),
         carried_referents: places::CarriedReferentsTable::new(module.types.structural_types.len()),
+        field_overlaps: terminal_psi::OverlappingFields::from_applications(
+            &module.layouts.target_layout_applications,
+        )
+        .map(std::sync::Arc::new),
+        type_clauses: std::sync::Arc::new(places::ModuleTypeClauses::new(
+            &module.types.structural_types,
+        )),
     };
     let seal_type_index = matches!(
         retention,
