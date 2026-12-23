@@ -90,37 +90,16 @@ public machine translate_wasi_errno_to_preview2(
     wasi_errno: i32
 ) -> u32
     reaches none {
-    match wasi_errno == WASI_EACCES || wasi_errno == WASI_EPERM || wasi_errno == WASI_ENOTCAPABLE {
-        true -> 0u32,
-        false ->
-            match wasi_errno == WASI_EAGAIN {
-                true -> 1u32,
-                false ->
-                    match wasi_errno == WASI_EEXIST {
-                        true -> 2u32,
-                        false ->
-                            match wasi_errno == WASI_EBADF {
-                                true -> 3u32,
-                                false ->
-                                    match wasi_errno == WASI_EINVAL {
-                                        true -> 12u32,
-                                        false ->
-                                            match wasi_errno == WASI_EISDIR {
-                                                true -> 14u32,
-                                                false ->
-                                                    match wasi_errno == WASI_ENOENT {
-                                                        true -> 20u32,
-                                                        false ->
-                                                            match wasi_errno == WASI_ENOTSUP {
-                                                                true -> 27u32,
-                                                                false -> 22u32
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        wasi_errno == WASI_EACCES || wasi_errno == WASI_EPERM || wasi_errno == WASI_ENOTCAPABLE -> 0u32,
+        wasi_errno == WASI_EAGAIN -> 1u32,
+        wasi_errno == WASI_EEXIST -> 2u32,
+        wasi_errno == WASI_EBADF -> 3u32,
+        wasi_errno == WASI_EINVAL -> 12u32,
+        wasi_errno == WASI_EISDIR -> 14u32,
+        wasi_errno == WASI_ENOENT -> 20u32,
+        wasi_errno == WASI_ENOTSUP -> 27u32,
+        _ -> 22u32
     }
 }
 
@@ -352,114 +331,70 @@ machine p2_bytes_equal(
 machine select_p2_filesystem_types_op(
     name: @[u8]
 ) -> u8 {
-    match p2_bytes_equal(name, "[resource-drop]descriptor") {
-        true -> WASI_P2_OP_FS_DROP_DESCRIPTOR,
-        false ->
-            match p2_bytes_equal(name, "[resource-drop]directory-entry-stream") {
-                true -> WASI_P2_OP_FS_DROP_DIR_STREAM,
-                false ->
-                    match p2_bytes_equal(name, "[method]descriptor.open-at") {
-                        true -> WASI_P2_OP_FS_OPEN_AT,
-                        false ->
-                            match p2_bytes_equal(name, "[method]descriptor.read") {
-                                true -> WASI_P2_OP_FS_READ,
-                                false ->
-                                    match p2_bytes_equal(name, "[method]descriptor.write") {
-                                        true -> WASI_P2_OP_FS_WRITE,
-                                        false ->
-                                            match p2_bytes_equal(name, "[method]descriptor.sync") {
-                                                true -> WASI_P2_OP_FS_SYNC,
-                                                false ->
-                                                    match p2_bytes_equal(name, "[method]descriptor.sync-data") {
-                                                        true -> WASI_P2_OP_FS_SYNC_DATA,
-                                                        false ->
-                                                            match p2_bytes_equal(name, "[method]descriptor.set-size") {
-                                                                true -> WASI_P2_OP_FS_SET_SIZE,
-                                                                false ->
-                                                                    match p2_bytes_equal(name, "[method]descriptor.stat") {
-                                                                        true -> WASI_P2_OP_FS_STAT,
-                                                                        false ->
-                                                                            match p2_bytes_equal(name, "[method]descriptor.stat-at") {
-                                                                                true -> WASI_P2_OP_FS_STAT_AT,
-                                                                                false ->
-                                                                                    match p2_bytes_equal(name, "[method]descriptor.create-directory-at") {
-                                                                                        true -> WASI_P2_OP_FS_CREATE_DIRECTORY_AT,
-                                                                                        false ->
-                                                                                            match p2_bytes_equal(name, "[method]descriptor.unlink-file-at") {
-                                                                                                true -> WASI_P2_OP_FS_UNLINK_FILE_AT,
-                                                                                                false ->
-                                                                                                    match p2_bytes_equal(
-                                                                                                            name,
-                                                                                                            "[method]descriptor.remove-directory-at"
-                                                                                                        ) {
-                                                                                                        true -> WASI_P2_OP_FS_REMOVE_DIRECTORY_AT,
-                                                                                                        false ->
-                                                                                                            match p2_bytes_equal(
-                                                                                                                    name,
-                                                                                                                    "[method]descriptor.rename-at"
-                                                                                                                ) {
-                                                                                                                true -> WASI_P2_OP_FS_RENAME_AT,
-                                                                                                                false ->
-                                                                                                                    match p2_bytes_equal(
-                                                                                                                            name,
-                                                                                                                            "[method]descriptor.symlink-at"
-                                                                                                                        ) {
-                                                                                                                        true -> WASI_P2_OP_FS_SYMLINK_AT,
-                                                                                                                        false ->
-                                                                                                                            match p2_bytes_equal(
-                                                                                                                                    name,
-                                                                                                                                    "[method]descriptor.link-at"
-                                                                                                                                ) {
-                                                                                                                                true -> WASI_P2_OP_FS_LINK_AT,
-                                                                                                                                false ->
-                                                                                                                                    match p2_bytes_equal(
-                                                                                                                                            name,
-                                                                                                                                            "[method]descriptor.readlink-at"
-                                                                                                                                        ) {
-                                                                                                                                        true ->
-                                                                                                                                            WASI_P2_OP_FS_READLINK_AT,
-                                                                                                                                        false ->
-                                                                                                                                            match p2_bytes_equal(
-                                                                                                                                                    name,
-                                                                                                                                                    "[method]descriptor.set-times"
-                                                                                                                                                ) {
-                                                                                                                                                true ->
-                                                                                                                                                    WASI_P2_OP_FS_SET_TIMES,
-                                                                                                                                                false ->
-                                                                                                                                                    match p2_bytes_equal(
-                                                                                                                                                            name,
-                                                                                                                                                            "[method]descriptor.read-directory"
-                                                                                                                                                        ) {
-                                                                                                                                                        true ->
-                                                                                                                                                            WASI_P2_OP_FS_READ_DIRECTORY,
-                                                                                                                                                        false ->
-                                                                                                                                                            match p2_bytes_equal(
-                                                                                                                                                                    name,
-                                                                                                                                                                    "[method]directory-entry-stream.read-directory-entry"
-                                                                                                                                                                ) {
-                                                                                                                                                                true ->
-                                                                                                                                                                    WASI_P2_OP_FS_READ_DIRECTORY_ENTRY,
-                                                                                                                                                                false ->
-                                                                                                                                                                    WASI_P2_OP_NONE
-                                                                                                                                                            }
-                                                                                                                                                    }
-                                                                                                                                            }
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        p2_bytes_equal(name, "[resource-drop]descriptor") -> WASI_P2_OP_FS_DROP_DESCRIPTOR,
+        p2_bytes_equal(name, "[resource-drop]directory-entry-stream") -> WASI_P2_OP_FS_DROP_DIR_STREAM,
+        p2_bytes_equal(name, "[method]descriptor.open-at") -> WASI_P2_OP_FS_OPEN_AT,
+        p2_bytes_equal(name, "[method]descriptor.read") -> WASI_P2_OP_FS_READ,
+        p2_bytes_equal(name, "[method]descriptor.write") -> WASI_P2_OP_FS_WRITE,
+        p2_bytes_equal(name, "[method]descriptor.sync") -> WASI_P2_OP_FS_SYNC,
+        p2_bytes_equal(name, "[method]descriptor.sync-data") -> WASI_P2_OP_FS_SYNC_DATA,
+        p2_bytes_equal(name, "[method]descriptor.set-size") -> WASI_P2_OP_FS_SET_SIZE,
+        p2_bytes_equal(name, "[method]descriptor.stat") -> WASI_P2_OP_FS_STAT,
+        p2_bytes_equal(name, "[method]descriptor.stat-at") -> WASI_P2_OP_FS_STAT_AT,
+        p2_bytes_equal(name, "[method]descriptor.create-directory-at") -> WASI_P2_OP_FS_CREATE_DIRECTORY_AT,
+        p2_bytes_equal(name, "[method]descriptor.unlink-file-at") -> WASI_P2_OP_FS_UNLINK_FILE_AT,
+        p2_bytes_equal(name, "[method]descriptor.remove-directory-at") -> WASI_P2_OP_FS_REMOVE_DIRECTORY_AT,
+        p2_bytes_equal(name, "[method]descriptor.rename-at") -> WASI_P2_OP_FS_RENAME_AT,
+        p2_bytes_equal(name, "[method]descriptor.symlink-at") -> WASI_P2_OP_FS_SYMLINK_AT,
+        p2_bytes_equal(name, "[method]descriptor.link-at") -> WASI_P2_OP_FS_LINK_AT,
+        p2_bytes_equal(name, "[method]descriptor.readlink-at") -> WASI_P2_OP_FS_READLINK_AT,
+        p2_bytes_equal(name, "[method]descriptor.set-times") -> WASI_P2_OP_FS_SET_TIMES,
+        p2_bytes_equal(name, "[method]descriptor.read-directory") -> WASI_P2_OP_FS_READ_DIRECTORY,
+        p2_bytes_equal(name, "[method]directory-entry-stream.read-directory-entry") -> WASI_P2_OP_FS_READ_DIRECTORY_ENTRY,
+        _ -> WASI_P2_OP_NONE
+    }
+}
+
+machine select_p2_cabi_mem_op(
+    symbol_name: @[u8]
+) -> u8 {
+    match {
+        p2_bytes_equal(symbol_name, "read_u32") -> WASI_P2_OP_CABI_READ_U32,
+        p2_bytes_equal(symbol_name, "copy_bytes") -> WASI_P2_OP_CABI_COPY_BYTES,
+        _ -> WASI_P2_OP_NONE
+    }
+}
+
+machine select_p2_io_streams_op(
+    symbol_name: @[u8]
+) -> u8 {
+    match {
+        p2_bytes_equal(symbol_name, "[method]output-stream.blocking-write-and-flush") -> WASI_P2_OP_STREAM_BLOCKING_WRITE_AND_FLUSH,
+        p2_bytes_equal(symbol_name, "[method]input-stream.blocking-read") -> WASI_P2_OP_STREAM_BLOCKING_READ,
+        p2_bytes_equal(symbol_name, "[resource-drop]output-stream") -> WASI_P2_OP_STREAM_DROP_OUTPUT,
+        p2_bytes_equal(symbol_name, "[resource-drop]input-stream") -> WASI_P2_OP_STREAM_DROP_INPUT,
+        _ -> WASI_P2_OP_NONE
+    }
+}
+
+machine select_p2_monotonic_clock_op(
+    symbol_name: @[u8]
+) -> u8 {
+    match {
+        p2_bytes_equal(symbol_name, "now") -> WASI_P2_OP_MONOTONIC_NOW,
+        p2_bytes_equal(symbol_name, "subscribe-duration") -> WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION,
+        _ -> WASI_P2_OP_NONE
+    }
+}
+
+machine select_p2_io_poll_op(
+    symbol_name: @[u8]
+) -> u8 {
+    match {
+        p2_bytes_equal(symbol_name, "[method]pollable.block") -> WASI_P2_OP_POLLABLE_BLOCK,
+        p2_bytes_equal(symbol_name, "[resource-drop]pollable") -> WASI_P2_OP_POLLABLE_DROP,
+        _ -> WASI_P2_OP_NONE
     }
 }
 
@@ -468,121 +403,20 @@ public machine select_wasi_preview2_operation(
     module_name: @[u8],
     symbol_name: @[u8]
 ) -> u8 {
-    match p2_bytes_equal(module_name, "__omega_cabi_mem") {
-        true ->
-            match p2_bytes_equal(symbol_name, "read_u32") {
-                true -> WASI_P2_OP_CABI_READ_U32,
-                false ->
-                    match p2_bytes_equal(symbol_name, "copy_bytes") {
-                        true -> WASI_P2_OP_CABI_COPY_BYTES,
-                        false -> WASI_P2_OP_NONE
-                    }
-            },
-        false ->
-            match p2_bytes_equal(module_name, "wasi:cli/stdout@0.2.0") {
-                true ->
-                    match p2_bytes_equal(symbol_name, "get-stdout") {
-                        true -> WASI_P2_OP_CLI_GET_STDOUT,
-                        false -> WASI_P2_OP_NONE
-                    },
-                false ->
-                    match p2_bytes_equal(module_name, "wasi:cli/stderr@0.2.0") {
-                        true ->
-                            match p2_bytes_equal(symbol_name, "get-stderr") {
-                                true -> WASI_P2_OP_CLI_GET_STDERR,
-                                false -> WASI_P2_OP_NONE
-                            },
-                        false ->
-                            match p2_bytes_equal(module_name, "wasi:cli/stdin@0.2.0") {
-                                true ->
-                                    match p2_bytes_equal(symbol_name, "get-stdin") {
-                                        true -> WASI_P2_OP_CLI_GET_STDIN,
-                                        false -> WASI_P2_OP_NONE
-                                    },
-                                false ->
-                                    match p2_bytes_equal(module_name, "wasi:cli/environment@0.2.0") {
-                                        true ->
-                                            match p2_bytes_equal(symbol_name, "get-arguments") {
-                                                true -> WASI_P2_OP_CLI_GET_ARGUMENTS,
-                                                false -> WASI_P2_OP_NONE
-                                            },
-                                        false ->
-                                            match p2_bytes_equal(module_name, "wasi:io/streams@0.2.0") {
-                                                true ->
-                                                    match p2_bytes_equal(symbol_name, "[method]output-stream.blocking-write-and-flush") {
-                                                        true -> WASI_P2_OP_STREAM_BLOCKING_WRITE_AND_FLUSH,
-                                                        false ->
-                                                            match p2_bytes_equal(symbol_name, "[method]input-stream.blocking-read") {
-                                                                true -> WASI_P2_OP_STREAM_BLOCKING_READ,
-                                                                false ->
-                                                                    match p2_bytes_equal(symbol_name, "[resource-drop]output-stream") {
-                                                                        true -> WASI_P2_OP_STREAM_DROP_OUTPUT,
-                                                                        false ->
-                                                                            match p2_bytes_equal(symbol_name, "[resource-drop]input-stream") {
-                                                                                true -> WASI_P2_OP_STREAM_DROP_INPUT,
-                                                                                false -> WASI_P2_OP_NONE
-                                                                            }
-                                                                    }
-                                                            }
-                                                    },
-                                                false ->
-                                                    match p2_bytes_equal(module_name, "wasi:io/error@0.2.0") {
-                                                        true ->
-                                                            match p2_bytes_equal(symbol_name, "[resource-drop]error") {
-                                                                true -> WASI_P2_OP_ERROR_DROP,
-                                                                false -> WASI_P2_OP_NONE
-                                                            },
-                                                        false ->
-                                                            match p2_bytes_equal(module_name, "wasi:clocks/monotonic-clock@0.2.0") {
-                                                                true ->
-                                                                    match p2_bytes_equal(symbol_name, "now") {
-                                                                        true -> WASI_P2_OP_MONOTONIC_NOW,
-                                                                        false ->
-                                                                            match p2_bytes_equal(symbol_name, "subscribe-duration") {
-                                                                                true -> WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION,
-                                                                                false -> WASI_P2_OP_NONE
-                                                                            }
-                                                                    },
-                                                                false ->
-                                                                    match p2_bytes_equal(module_name, "wasi:clocks/wall-clock@0.2.0") {
-                                                                        true ->
-                                                                            match p2_bytes_equal(symbol_name, "now") {
-                                                                                true -> WASI_P2_OP_WALL_NOW,
-                                                                                false -> WASI_P2_OP_NONE
-                                                                            },
-                                                                        false ->
-                                                                            match p2_bytes_equal(module_name, "wasi:io/poll@0.2.0") {
-                                                                                true ->
-                                                                                    match p2_bytes_equal(symbol_name, "[method]pollable.block") {
-                                                                                        true -> WASI_P2_OP_POLLABLE_BLOCK,
-                                                                                        false ->
-                                                                                            match p2_bytes_equal(symbol_name, "[resource-drop]pollable") {
-                                                                                                true -> WASI_P2_OP_POLLABLE_DROP,
-                                                                                                false -> WASI_P2_OP_NONE
-                                                                                            }
-                                                                                    },
-                                                                                false ->
-                                                                                    match p2_bytes_equal(module_name, "wasi:filesystem/preopens@0.2.0") {
-                                                                                        true ->
-                                                                                            match p2_bytes_equal(symbol_name, "get-directories") {
-                                                                                                true -> WASI_P2_OP_FS_GET_DIRECTORIES,
-                                                                                                false -> WASI_P2_OP_NONE
-                                                                                            },
-                                                                                        false ->
-                                                                                            match p2_bytes_equal(module_name, "wasi:filesystem/types@0.2.0") {
-                                                                                                true -> select_p2_filesystem_types_op(symbol_name),
-                                                                                                false -> WASI_P2_OP_NONE
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        p2_bytes_equal(module_name, "__omega_cabi_mem") -> select_p2_cabi_mem_op(symbol_name),
+        p2_bytes_equal(module_name, "wasi:cli/stdout@0.2.0") && p2_bytes_equal(symbol_name, "get-stdout") -> WASI_P2_OP_CLI_GET_STDOUT,
+        p2_bytes_equal(module_name, "wasi:cli/stderr@0.2.0") && p2_bytes_equal(symbol_name, "get-stderr") -> WASI_P2_OP_CLI_GET_STDERR,
+        p2_bytes_equal(module_name, "wasi:cli/stdin@0.2.0") && p2_bytes_equal(symbol_name, "get-stdin") -> WASI_P2_OP_CLI_GET_STDIN,
+        p2_bytes_equal(module_name, "wasi:cli/environment@0.2.0") && p2_bytes_equal(symbol_name, "get-arguments") -> WASI_P2_OP_CLI_GET_ARGUMENTS,
+        p2_bytes_equal(module_name, "wasi:io/streams@0.2.0") -> select_p2_io_streams_op(symbol_name),
+        p2_bytes_equal(module_name, "wasi:io/error@0.2.0") && p2_bytes_equal(symbol_name, "[resource-drop]error") -> WASI_P2_OP_ERROR_DROP,
+        p2_bytes_equal(module_name, "wasi:clocks/monotonic-clock@0.2.0") -> select_p2_monotonic_clock_op(symbol_name),
+        p2_bytes_equal(module_name, "wasi:clocks/wall-clock@0.2.0") && p2_bytes_equal(symbol_name, "now") -> WASI_P2_OP_WALL_NOW,
+        p2_bytes_equal(module_name, "wasi:io/poll@0.2.0") -> select_p2_io_poll_op(symbol_name),
+        p2_bytes_equal(module_name, "wasi:filesystem/preopens@0.2.0") && p2_bytes_equal(symbol_name, "get-directories") -> WASI_P2_OP_FS_GET_DIRECTORIES,
+        p2_bytes_equal(module_name, "wasi:filesystem/types@0.2.0") -> select_p2_filesystem_types_op(symbol_name),
+        _ -> WASI_P2_OP_NONE
     }
 }
 
