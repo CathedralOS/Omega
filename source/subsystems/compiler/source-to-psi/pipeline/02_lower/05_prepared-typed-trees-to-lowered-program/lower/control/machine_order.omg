@@ -470,19 +470,236 @@ machine tarjan_outer_step(
 // depends on it! So a single pass over `scc_id = 0..scc_count` (or relaxation)
 // computes exact wave depth: `wave_of_scc[s] = max_{callee_scc} (wave[callee_scc] + 1)`.
 // That's strictly simpler and ZERO allocation compared to building `scc_callers` + Kahn queues!
-machine init_wave_depths(
-    scc_count: u64,
-    i: u64,
-    scc_wave: @mutable [u32]
-) -> u64
-    requires scc_count <= scc_wave.length
-    requires i <= scc_count
-    terminates by scc_count - i {
-    transition i == scc_count {
-        true -> scc_count,
+machine zero_u32_prefix(
+    buf: @mutable [u32],
+    limit: u64,
+    idx: u64
+)
+    requires limit <= buf.length
+    requires idx <= limit
+    terminates by limit - idx {
+    transition idx == limit {
+        true -> {},
         false -> {
-            scc_wave[i] = 0u32;
-            init_wave_depths(scc_count, i + 1u64, scc_wave)
+            buf[idx] = 0u32;
+            zero_u32_prefix(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+machine count_scc_members_loop(
+    node: u64,
+    count: u64,
+    scc_count: u64,
+    scc_of: @[u32],
+    scc_counts: @mutable [u32]
+)
+    requires count <= scc_of.length
+    requires scc_count <= scc_counts.length
+    requires node <= count
+    terminates by count - node {
+    transition node == count {
+        true -> {},
+        false -> {
+            let s: u64 = scc_of[node] as u64;
+            match s < scc_count && scc_counts[s] < 4294967295u32 {
+                true -> {
+                    scc_counts[s] = scc_counts[s] + 1u32;
+                },
+                false -> {}
+            };
+            count_scc_members_loop(node + 1u64, count, scc_count, scc_of, scc_counts)
+        }
+    }
+}
+
+machine prefix_sum_scc_starts_loop(
+    scc_idx: u64,
+    scc_count: u64,
+    scc_counts: @[u32],
+    scc_starts: @mutable [u32],
+    scc_cursors: @mutable [u32],
+    running: u64
+)
+    requires scc_count <= scc_counts.length
+    requires scc_count <= scc_starts.length
+    requires scc_count <= scc_cursors.length
+    requires scc_idx <= scc_count
+    requires running <= 4294967295u64
+    terminates by scc_count - scc_idx {
+    transition scc_idx == scc_count {
+        true -> {},
+        false -> {
+            let start_u32: u32 = running as u32;
+            scc_starts[scc_idx] = start_u32;
+            scc_cursors[scc_idx] = start_u32;
+            let c: u64 = scc_counts[scc_idx] as u64;
+            let sum: u64 = running + c;
+            let next_running: u64 = match sum <= 4294967295u64 {
+                true -> sum,
+                false -> 4294967295u64
+            };
+            prefix_sum_scc_starts_loop(scc_idx + 1u64, scc_count, scc_counts, scc_starts, scc_cursors, next_running)
+        }
+    }
+}
+
+machine scatter_scc_members_loop(
+    node: u64,
+    count: u64,
+    scc_count: u64,
+    scc_of: @[u32],
+    scc_cursors: @mutable [u32],
+    scc_members: @mutable [u32]
+)
+    requires count <= scc_of.length
+    requires scc_count <= scc_cursors.length
+    requires node <= count
+    terminates by count - node {
+    transition node == count {
+        true -> {},
+        false -> {
+            let s: u64 = scc_of[node] as u64;
+            match s < scc_count && node <= 4294967295u64 {
+                true -> {
+                    let pos: u64 = scc_cursors[s] as u64;
+                    match pos < scc_members.length && scc_cursors[s] < 4294967295u32 {
+                        true -> {
+                            scc_members[pos] = node as u32;
+                            scc_cursors[s] = scc_cursors[s] + 1u32;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            };
+            scatter_scc_members_loop(node + 1u64, count, scc_count, scc_of, scc_cursors, scc_members)
+        }
+    }
+}
+
+machine relax_scc_node_edges(
+    src_scc: u64,
+    e_idx: u64,
+    e_end: u64,
+    count: u64,
+    scc_count: u64,
+    edge_targets: @[u32],
+    scc_of: @[u32],
+    scc_wave: @mutable [u32],
+    saw_forward: bool8
+) -> bool8
+    requires e_end <= edge_targets.length
+    requires e_idx <= e_end
+    requires count <= scc_of.length
+    requires scc_count <= scc_wave.length
+    requires src_scc < scc_count
+    terminates by e_end - e_idx {
+    transition e_idx == e_end {
+        true -> saw_forward,
+        false -> {
+            let dst: u64 = edge_targets[e_idx] as u64;
+            match dst < count && dst < scc_of.length {
+                false -> relax_scc_node_edges(src_scc, e_idx + 1u64, e_end, count, scc_count, edge_targets, scc_of, scc_wave, saw_forward),
+                true -> {
+                    let dst_scc: u64 = scc_of[dst] as u64;
+                    match dst_scc < scc_count && dst_scc != src_scc && dst_scc < scc_wave.length {
+                        false -> relax_scc_node_edges(src_scc, e_idx + 1u64, e_end, count, scc_count, edge_targets, scc_of, scc_wave, saw_forward),
+                        true -> {
+                            let need: u32 = match scc_wave[dst_scc] < 4294967294u32 {
+                                true -> scc_wave[dst_scc] + 1u32,
+                                false -> scc_wave[dst_scc]
+                            };
+                            match need > scc_wave[src_scc] {
+                                true -> {
+                                    scc_wave[src_scc] = need;
+                                },
+                                false -> {}
+                            };
+                            let next_fwd: bool8 = saw_forward || (dst_scc > src_scc);
+                            relax_scc_node_edges(src_scc, e_idx + 1u64, e_end, count, scc_count, edge_targets, scc_of, scc_wave, next_fwd)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine relax_scc_member_range(
+    src_scc: u64,
+    pos: u64,
+    end_pos: u64,
+    count: u64,
+    scc_count: u64,
+    edge_offsets: @[u32],
+    edge_targets: @[u32],
+    scc_of: @[u32],
+    scc_members: @[u32],
+    scc_wave: @mutable [u32],
+    saw_forward: bool8
+) -> bool8
+    requires edge_offsets.length > 0u64
+    requires count <= edge_offsets.length - 1u64
+    requires count <= scc_of.length
+    requires scc_count <= scc_wave.length
+    requires src_scc < scc_count
+    requires end_pos <= scc_members.length
+    requires pos <= end_pos
+    terminates by end_pos - pos {
+    transition pos == end_pos {
+        true -> saw_forward,
+        false -> {
+            let node: u64 = scc_members[pos] as u64;
+            let next_fwd: bool8 = match node < count && node + 1u64 < edge_offsets.length {
+                false -> saw_forward,
+                true -> {
+                    let es: u64 = edge_offsets[node] as u64;
+                    let ee: u64 = edge_offsets[node + 1u64] as u64;
+                    match es <= ee && ee <= edge_targets.length {
+                        true -> relax_scc_node_edges(src_scc, es, ee, count, scc_count, edge_targets, scc_of, scc_wave, saw_forward),
+                        false -> saw_forward
+                    }
+                }
+            };
+            relax_scc_member_range(src_scc, pos + 1u64, end_pos, count, scc_count, edge_offsets, edge_targets, scc_of, scc_members, scc_wave, next_fwd)
+        }
+    }
+}
+
+machine relax_sccs_topo_order(
+    src_scc: u64,
+    count: u64,
+    scc_count: u64,
+    edge_offsets: @[u32],
+    edge_targets: @[u32],
+    scc_of: @[u32],
+    scc_counts: @[u32],
+    scc_starts: @[u32],
+    scc_members: @[u32],
+    scc_wave: @mutable [u32],
+    saw_forward: bool8
+) -> bool8
+    requires edge_offsets.length > 0u64
+    requires count <= edge_offsets.length - 1u64
+    requires count <= scc_of.length
+    requires scc_count <= scc_counts.length
+    requires scc_count <= scc_starts.length
+    requires scc_count <= scc_wave.length
+    requires src_scc <= scc_count
+    terminates by scc_count - src_scc {
+    transition src_scc == scc_count {
+        true -> saw_forward,
+        false -> {
+            let start: u64 = scc_starts[src_scc] as u64;
+            let cnt: u64 = scc_counts[src_scc] as u64;
+            let end_pos: u64 = start + cnt;
+            let next_fwd: bool8 = match start <= end_pos && end_pos <= scc_members.length {
+                true ->
+                    relax_scc_member_range(src_scc, start, end_pos, count, scc_count, edge_offsets, edge_targets, scc_of, scc_members, scc_wave, saw_forward),
+                false -> true
+            };
+            relax_sccs_topo_order(src_scc + 1u64, count, scc_count, edge_offsets, edge_targets, scc_of, scc_counts, scc_starts, scc_members, scc_wave, next_fwd)
         }
     }
 }
@@ -613,121 +830,160 @@ machine find_max_wave(
     }
 }
 
-machine collect_wave_members(
-    node: u64,
-    count: u64,
-    target_wave: u32,
-    scc_count: u64,
-    is_active: @[bool8],
-    scc_of: @[u32],
-    scc_wave: @[u32],
-    out_wave_nodes: @mutable [u32],
-    write_pos: u64
-) -> u64
-    requires count <= is_active.length
-    requires count <= scc_of.length
-    requires scc_count <= scc_wave.length
-    requires node <= count
-    requires write_pos <= out_wave_nodes.length
-    terminates by count - node {
-    transition node == count {
-        true -> write_pos,
-        false ->
-            match !is_active[node] {
-                true -> collect_wave_members(node + 1u64, count, target_wave, scc_count, is_active, scc_of, scc_wave, out_wave_nodes, write_pos),
-                false -> {
-                    let s: u64 = scc_of[node] as u64;
-                    let matches_wave: bool8 = s < scc_count && s < scc_wave.length && scc_wave[s] == target_wave;
-                    match matches_wave && write_pos < out_wave_nodes.length && node <= 4294967295u64 {
-                        true -> {
-                            out_wave_nodes[write_pos] = node as u32;
-                            collect_wave_members(node + 1u64, count, target_wave, scc_count, is_active, scc_of, scc_wave, out_wave_nodes, write_pos + 1u64)
-                        },
-                        false -> collect_wave_members(node + 1u64, count, target_wave, scc_count, is_active, scc_of, scc_wave, out_wave_nodes, write_pos)
-                    }
-                }
-            }
-    }
-}
-
 data EmitWavesState [copy] {
     wave_count: u64;
     written_nodes: u64;
 }
 
-machine emit_nonempty_waves(
-    depth: u64,
-    depth_limit: u64,
+machine count_active_per_depth_loop(
+    node: u64,
     count: u64,
+    depth_limit: u64,
     scc_count: u64,
     is_active: @[bool8],
     scc_of: @[u32],
     scc_wave: @[u32],
-    out_wave_offsets: @mutable [u32],
-    out_wave_nodes: @mutable [u32],
-    st: EmitWavesState
-) -> EmitWavesState
+    depth_counts: @mutable [u32]
+)
     requires count <= is_active.length
     requires count <= scc_of.length
     requires scc_count <= scc_wave.length
-    requires st.written_nodes <= out_wave_nodes.length
+    requires depth_limit <= depth_counts.length
+    requires node <= count
+    terminates by count - node {
+    transition node == count {
+        true -> {},
+        false -> {
+            match is_active[node] && node <= 4294967295u64 {
+                true -> {
+                    let s: u64 = scc_of[node] as u64;
+                    match s < scc_count {
+                        true -> {
+                            let d: u64 = scc_wave[s] as u64;
+                            match d < depth_limit && depth_counts[d] < 4294967295u32 {
+                                true -> {
+                                    depth_counts[d] = depth_counts[d] + 1u32;
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            };
+            count_active_per_depth_loop(node + 1u64, count, depth_limit, scc_count, is_active, scc_of, scc_wave, depth_counts)
+        }
+    }
+}
+
+machine compact_wave_offsets_loop(
+    depth: u64,
+    depth_limit: u64,
+    depth_counts: @[u32],
+    depth_cursors: @mutable [u32],
+    out_wave_offsets: @mutable [u32],
+    max_nodes: u64,
+    st: EmitWavesState
+) -> EmitWavesState
+    requires depth_limit <= depth_counts.length
+    requires depth_limit <= depth_cursors.length
     requires depth <= depth_limit
     terminates by depth_limit - depth {
     transition depth == depth_limit {
         true -> {
-            let _: u64 = match st.wave_count < out_wave_offsets.length && st.written_nodes <= 4294967295u64 {
+            match st.wave_count < out_wave_offsets.length && st.written_nodes <= 4294967295u64 {
                 true -> {
                     out_wave_offsets[st.wave_count] = st.written_nodes as u32;
-                    1u64
                 },
-                false -> 0u64
+                false -> {}
             };
             st
         },
         false -> {
-            let d_u32: u32 = match depth <= 4294967295u64 {
-                true -> depth as u32,
-                false -> 4294967295u32
+            let c: u64 = depth_counts[depth] as u64;
+            let room: u64 = match st.written_nodes <= max_nodes {
+                true -> max_nodes - st.written_nodes,
+                false -> 0u64
             };
-            let new_written: u64 = collect_wave_members(0u64, count, d_u32, scc_count, is_active, scc_of, scc_wave, out_wave_nodes, st.written_nodes);
-            match new_written <= out_wave_nodes.length {
-                false -> st,
-                true ->
-                    match new_written > st.written_nodes && st.wave_count < out_wave_offsets.length && st.written_nodes <= 4294967295u64 {
-                        true -> {
-                            out_wave_offsets[st.wave_count] = st.written_nodes as u32;
-                            let next_wc: u64 = match st.wave_count < 1048576u64 {
-                                true -> st.wave_count + 1u64,
-                                false -> st.wave_count
-                            };
-                            emit_nonempty_waves(
-                                depth + 1u64,
-                                depth_limit,
-                                count,
-                                scc_count,
-                                is_active,
-                                scc_of,
-                                scc_wave,
-                                out_wave_offsets,
-                                out_wave_nodes,
-                                EmitWavesState { wave_count: next_wc, written_nodes: new_written }
-                            )
-                        },
-                        false ->
-                            emit_nonempty_waves(
-                                depth + 1u64,
-                                depth_limit,
-                                count,
-                                scc_count,
-                                is_active,
-                                scc_of,
-                                scc_wave,
-                                out_wave_offsets,
-                                out_wave_nodes,
-                                EmitWavesState { wave_count: st.wave_count, written_nodes: new_written }
-                            )
-                    }
+            let take: u64 = match c <= room {
+                true -> c,
+                false -> room
+            };
+            match take > 0u64 && st.wave_count < out_wave_offsets.length && st.written_nodes <= 4294967295u64 {
+                true -> {
+                    out_wave_offsets[st.wave_count] = st.written_nodes as u32;
+                    depth_cursors[depth] = st.written_nodes as u32;
+                    let next_wc: u64 = match st.wave_count < 1048576u64 {
+                        true -> st.wave_count + 1u64,
+                        false -> st.wave_count
+                    };
+                    compact_wave_offsets_loop(
+                        depth + 1u64,
+                        depth_limit,
+                        depth_counts,
+                        depth_cursors,
+                        out_wave_offsets,
+                        max_nodes,
+                        EmitWavesState { wave_count: next_wc, written_nodes: st.written_nodes + take }
+                    )
+                },
+                false -> {
+                    depth_cursors[depth] = 4294967295u32;
+                    compact_wave_offsets_loop(depth + 1u64, depth_limit, depth_counts, depth_cursors, out_wave_offsets, max_nodes, st)
+                }
             }
+        }
+    }
+}
+
+machine scatter_wave_nodes_loop(
+    node: u64,
+    count: u64,
+    depth_limit: u64,
+    scc_count: u64,
+    is_active: @[bool8],
+    scc_of: @[u32],
+    scc_wave: @[u32],
+    depth_cursors: @mutable [u32],
+    out_wave_nodes: @mutable [u32]
+)
+    requires count <= is_active.length
+    requires count <= scc_of.length
+    requires scc_count <= scc_wave.length
+    requires depth_limit <= depth_cursors.length
+    requires node <= count
+    terminates by count - node {
+    transition node == count {
+        true -> {},
+        false -> {
+            match is_active[node] && node <= 4294967295u64 {
+                true -> {
+                    let s: u64 = scc_of[node] as u64;
+                    match s < scc_count {
+                        true -> {
+                            let d: u64 = scc_wave[s] as u64;
+                            match d < depth_limit {
+                                true -> {
+                                    let cur: u32 = depth_cursors[d];
+                                    let pos: u64 = cur as u64;
+                                    match cur != 4294967295u32 && pos < out_wave_nodes.length && cur < 4294967294u32 {
+                                        true -> {
+                                            out_wave_nodes[pos] = node as u32;
+                                            depth_cursors[d] = cur + 1u32;
+                                        },
+                                        false -> {}
+                                    }
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            };
+            scatter_wave_nodes_loop(node + 1u64, count, depth_limit, scc_count, is_active, scc_of, scc_wave, depth_cursors, out_wave_nodes)
         }
     }
 }
@@ -800,25 +1056,50 @@ public machine compute_scc_waves(
                 true -> ts.scc_count,
                 false -> count
             };
-            _ = init_wave_depths(sc, 0u64, scc_wave);
-            _ = relax_waves_loop(sc + 1u64, count, sc, edge_offsets, edge_targets, scc_of, scc_wave);
-            let max_d: u64 = find_max_wave(0u64, sc, scc_wave, 0u64);
+            zero_u32_prefix(scc_wave, sc, 0u64);
+            // Reuse dead Tarjan scratch (`index_of`, `lowlink`, `call_pos`, `tarjan_stack`)
+            // to bucket nodes by SCC and compute wave depths in one O(V + E) reverse-topo pass.
+            zero_u32_prefix(index_of, sc, 0u64);
+            count_scc_members_loop(0u64, count, sc, @scc_of[..], index_of);
+            prefix_sum_scc_starts_loop(0u64, sc, @index_of[..], lowlink, call_pos, 0u64);
+            scatter_scc_members_loop(0u64, count, sc, @scc_of[..], call_pos, tarjan_stack);
+            let saw_forward: bool8 = relax_sccs_topo_order(
+                0u64,
+                count,
+                sc,
+                edge_offsets,
+                edge_targets,
+                @scc_of[..],
+                @index_of[..],
+                @lowlink[..],
+                @tarjan_stack[..],
+                scc_wave,
+                false
+            );
+            match saw_forward {
+                true -> {
+                    _ = relax_waves_loop(sc + 1u64, count, sc, edge_offsets, edge_targets, @scc_of[..], scc_wave);
+                },
+                false -> {}
+            };
+            let max_d: u64 = find_max_wave(0u64, sc, @scc_wave[..], 0u64);
             let depth_lim: u64 = match max_d < count {
                 true -> max_d + 1u64,
                 false -> count
             };
-            let emitted: EmitWavesState = emit_nonempty_waves(
+            // Counting-sort active nodes by wave depth in O(V) while keeping ascending node order per wave.
+            zero_u32_prefix(index_of, depth_lim, 0u64);
+            count_active_per_depth_loop(0u64, count, depth_lim, sc, is_active, @scc_of[..], @scc_wave[..], index_of);
+            let emitted: EmitWavesState = compact_wave_offsets_loop(
                 0u64,
                 depth_lim,
-                count,
-                sc,
-                is_active,
-                scc_of,
-                scc_wave,
+                @index_of[..],
+                lowlink,
                 out_wave_offsets,
-                out_wave_nodes,
+                out_wave_nodes.length,
                 EmitWavesState { wave_count: 0u64, written_nodes: 0u64 }
             );
+            scatter_wave_nodes_loop(0u64, count, depth_lim, sc, is_active, @scc_of[..], @scc_wave[..], lowlink, out_wave_nodes);
             WaveScheduleSummary {
                 scc_count: sc,
                 wave_count: emitted.wave_count,
