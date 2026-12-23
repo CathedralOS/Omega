@@ -1,6 +1,6 @@
 // Output buffer, comment/gap emitters, and leaf formatters for `printer.omg`.
 
-use {wire}/codec_bytes.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use format/rules.omg as rules_mod;
 use format/stream.omg;
 use format/scan.omg as scan_mod;
@@ -71,20 +71,42 @@ public machine push_span(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    transition !out_buffer.overflow && start <= source_bytes.length && span_length <= source_bytes.length - start {
+    let dest_pos: u64 = out_buffer.len;
+    transition !out_buffer.overflow && start <= source_bytes.length && span_length <= source_bytes.length - start && dest_pos <= output_bytes.length
+            && span_length <= output_bytes.length - dest_pos {
         true -> {
-            let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, out_buffer.len, @source_bytes[start..start + span_length]);
-            match written.ok {
-                true -> {
-                    out_buffer.len = written.next_pos;
-                },
-                _ -> {
-                    out_buffer.overflow = true;
-                }
-            }
+            copy_span_words(@source_bytes[start..start + span_length], @mutable output_bytes[dest_pos..dest_pos + span_length], span_length, 0u64);
+            out_buffer.len = dest_pos + span_length;
         },
         _ -> {
             out_buffer.overflow = true;
+        }
+    }
+
+    machine copy_span_words(
+        src: @[u8],
+        dst: @mutable [u8],
+        span_length: u64,
+        offset: u64
+    )
+        requires span_length <= src.length, span_length <= dst.length, offset <= span_length
+        terminates by span_length - offset {
+        transition {
+            span_length - offset >= 8u64 -> {
+                let word: u64 = |byte_obs|::load_u64_le(src, offset);
+                |byte_obs|::store_u64_le(dst, offset, word);
+                copy_span_words(src, dst, span_length, offset + 8u64)
+            },
+            span_length - offset >= 4u64 -> {
+                let half: u32 = |byte_obs|::load_u32_le(src, offset);
+                |byte_obs|::store_u32_le(dst, offset, half);
+                copy_span_words(src, dst, span_length, offset + 4u64)
+            },
+            offset < span_length -> {
+                dst[offset] = src[offset];
+                copy_span_words(src, dst, span_length, offset + 1u64)
+            },
+            _ -> {}
         }
     }
 }
