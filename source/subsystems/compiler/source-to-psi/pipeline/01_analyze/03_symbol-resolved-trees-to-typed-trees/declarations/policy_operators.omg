@@ -79,6 +79,7 @@ public machine retain(
                                 left: left != 0,
                                 right: right != 0
                             };
+                            |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
                         },
                         _ -> {}
                     };
@@ -99,6 +100,7 @@ public machine retain(
                                 left: left != 0,
                                 right: right != 0
                             };
+                            |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
                         },
                         _ -> {}
                     };

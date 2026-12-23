@@ -25,6 +25,33 @@ public const MAX_ERASED_DATA: u64 = 1024u64;
 public const MAX_DOMAIN_INDEX_OWNERS: u64 = |symbols|::MAX_DOMAINS;
 public const MAX_DOMAIN_INDEX_PARAMS: u64 = 16384u64;
 // Stage 03 indexes these rows by the one-based symbol IDs issued by Stage 02.
+// Dirty-tracking bitmask for cold per-symbol columns whose default state is
+// all-zero bytes. Write sites call `mark_symbol_dirty`; `clear_symbol_rows`
+// clears only the columns written in the previous module over `0..symbol_dirty_end`.
+public const COLD_POLICY_OPERATORS: u32 = 1u32 << 0u32;
+public const COLD_RESULT_LIFETIME_DEPS: u32 = 1u32 << 1u32;
+public const COLD_NUMERIC_POLICY_MODULES: u32 = 1u32 << 2u32;
+public const COLD_BINDING_DOMAINS: u32 = 1u32 << 3u32;
+public const COLD_INDEX_VALUES: u32 = 1u32 << 4u32;
+public const COLD_RECEIVER_CAPTURES: u32 = 1u32 << 5u32;
+public const COLD_SCALAR_ALIAS_TARGETS: u32 = 1u32 << 6u32;
+public const COLD_PROVIDER_ALIAS_TARGETS: u32 = 1u32 << 7u32;
+public const COLD_DIRECT_PROVIDER_TARGETS: u32 = 1u32 << 8u32;
+public const COLD_BYTE_FIELD_DOMAINS: u32 = 1u32 << 9u32;
+public const COLD_ATOMIC_DOMAINS: u32 = 1u32 << 10u32;
+public const COLD_PLAIN_SCALAR_FIELDS: u32 = 1u32 << 11u32;
+public const COLD_WAITING: u32 = 1u32 << 12u32;
+public const COLD_CALLABLE_CONTRACTS: u32 = 1u32 << 13u32;
+public const COLD_BOUNDARY_OWNER: u32 = 1u32 << 14u32;
+public const COLD_BOUNDARY_CRASHES: u32 = 1u32 << 15u32;
+public const COLD_DATA_PARAMETERS: u32 = 1u32 << 16u32;
+public const COLD_VARIANT_OWNER: u32 = 1u32 << 17u32;
+public const COLD_VARIANT_ARITY: u32 = 1u32 << 18u32;
+public const COLD_DOMAIN_PREDICATES: u32 = 1u32 << 19u32;
+public const COLD_ACCESS_POLICIES: u32 = 1u32 << 20u32;
+public const COLD_RANKING_EXPRESSION_CUSTODY: u32 = 1u32 << 21u32;
+public const COLD_SYM_STORAGE_USAGE: u32 = 1u32 << 22u32;
+
 public const MAX_TYPED_SYMBOLS: u64 = |symbols|::MAX_SYMBOLS;
 public const MAX_TYPE_REF_TYPES: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_EXPR_TYPES: u64 = |values|::EXPRESSION_CAPACITY;
@@ -410,6 +437,7 @@ public data BoundaryTypes {
     count: u64;
     bytes: [u8; |symbols|::MAX_NAME_BYTES];
     used: u64;
+    methods_dirty_end: u32;
 }
 
 // Body typing checks one literal or destructure at a time, after its children.
@@ -857,6 +885,8 @@ public data TypedSyntaxSideTable {
     metrics: TypedMetrics;
     // Largest symbol prefix exposed during this use, including extensions.
     symbol_limit: u64;
+    symbol_dirty: u32;
+    symbol_dirty_end: u32;
     initialized: bool8;
     projection: ProjectionSymbols;
     // Sealed compiler-builtin `Resident::*` / `Each::*` boundary machine symbols (no trait owner).
@@ -3443,80 +3473,654 @@ public machine append_type_arg(
 
 // A caller without a resolved table may use every slot. Keep the bulk
 // operation for those pages so interpreted resets need no per-slot walk.
+public machine mark_symbol_dirty(
+    typed: @mutable TypedSyntaxSideTable,
+    bit: u32,
+    slot: u64
+) {
+    typed.symbol_dirty = typed.symbol_dirty | bit;
+    match slot < MAX_TYPED_SYMBOLS && ((slot + 1u64) as u32) > typed.symbol_dirty_end {
+        true -> {
+            typed.symbol_dirty_end = (slot + 1u64) as u32;
+        },
+        false -> {}
+    };
+}
+
+machine clear_sym_types_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.sym_types[row] = 0;
+            clear_sym_types_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_policy_operators_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.policy_operators[row] = PolicyOperator { .. };
+            clear_policy_operators_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_result_lifetime_deps_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.result_lifetime_deps[row] = ResultLifetimeDeps { .. };
+            clear_result_lifetime_deps_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_numeric_policy_modules_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.numeric_policy_modules[row] = false;
+            clear_numeric_policy_modules_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_binding_domains_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.binding_domains[row] = 0;
+            clear_binding_domains_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_index_values_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.index_values[row] = IndexValue::Unknown;
+            clear_index_values_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_receiver_captures_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.receiver_captures[row] = 0;
+            clear_receiver_captures_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_scalar_alias_targets_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.scalar_alias_targets[row] = 0;
+            clear_scalar_alias_targets_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_provider_alias_targets_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.provider_alias_targets[row] = 0;
+            clear_provider_alias_targets_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_direct_provider_targets_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.direct_provider_targets[row] = 0;
+            clear_direct_provider_targets_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_byte_field_domains_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.byte_field_domains[row] = 0;
+            clear_byte_field_domains_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_atomic_domains_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.atomic_domains[row] = 0;
+            clear_atomic_domains_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_plain_scalar_fields_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.plain_scalar_fields[row] = false;
+            clear_plain_scalar_fields_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_waiting_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.waiting[row] = WaitingContract { .. };
+            clear_waiting_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_callable_contracts_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.callable_contracts[row] = CallableContract { .. };
+            clear_callable_contracts_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_boundary_types_methods_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.boundary_types.methods[row] = DeclaredBoundary::Absent;
+            clear_boundary_types_methods_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_boundary_owner_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.boundary_owner[row] = 0;
+            clear_boundary_owner_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_boundary_crashes_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.boundary_crashes[row] = 0;
+            clear_boundary_crashes_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_data_parameters_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.data_parameters[row] = DataParameters { .. };
+            clear_data_parameters_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_variant_owner_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.variant_owner[row] = 0;
+            clear_variant_owner_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_variant_arity_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.variant_arity[row] = 0;
+            clear_variant_arity_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_domain_predicates_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.domain_predicates[row] = DomainPredicate { .. };
+            clear_domain_predicates_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_access_policies_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.access_policies[row] = AccessPolicySelection { .. };
+            clear_access_policies_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_ranking_expression_custody_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.ranking_expression_custody[row] = RankingExpressionCustody { .. };
+            clear_ranking_expression_custody_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_sym_storage_usage_prefix(
+    typed: @mutable TypedSyntaxSideTable,
+    row: u64,
+    limit: u64
+)
+    requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+    terminates by limit - row {
+    transition row < limit {
+        false -> {},
+        true -> {
+            typed.sym_storage_usage[row] = 0;
+            clear_sym_storage_usage_prefix(typed, row + 1u64, limit)
+        }
+    }
+}
+
+machine clear_dirty_symbol_columns(
+    typed: @mutable TypedSyntaxSideTable,
+    mask: u32,
+    limit: u64
+)
+    requires limit <= MAX_TYPED_SYMBOLS {
+    match limit >= MAX_TYPED_SYMBOLS {
+        true -> {
+            match (mask & COLD_POLICY_OPERATORS) != 0u32 {
+                true -> clear_policy_operators(typed),
+                false -> {}
+            };
+            match (mask & COLD_RESULT_LIFETIME_DEPS) != 0u32 {
+                true -> clear_result_lifetime_deps(typed),
+                false -> {}
+            };
+            match (mask & COLD_NUMERIC_POLICY_MODULES) != 0u32 {
+                true -> clear_numeric_policy_modules(typed),
+                false -> {}
+            };
+            match (mask & COLD_BINDING_DOMAINS) != 0u32 {
+                true -> clear_binding_domains(typed),
+                false -> {}
+            };
+            match (mask & COLD_INDEX_VALUES) != 0u32 {
+                true -> clear_index_values(typed),
+                false -> {}
+            };
+            match (mask & COLD_RECEIVER_CAPTURES) != 0u32 {
+                true -> clear_receiver_captures(typed),
+                false -> {}
+            };
+            match (mask & COLD_SCALAR_ALIAS_TARGETS) != 0u32 {
+                true -> clear_scalar_alias_targets(typed),
+                false -> {}
+            };
+            match (mask & COLD_PROVIDER_ALIAS_TARGETS) != 0u32 {
+                true -> clear_provider_alias_targets(typed),
+                false -> {}
+            };
+            match (mask & COLD_DIRECT_PROVIDER_TARGETS) != 0u32 {
+                true -> clear_direct_provider_targets(typed),
+                false -> {}
+            };
+            match (mask & COLD_BYTE_FIELD_DOMAINS) != 0u32 {
+                true -> clear_byte_field_domains(typed),
+                false -> {}
+            };
+            match (mask & COLD_ATOMIC_DOMAINS) != 0u32 {
+                true -> clear_atomic_domains(typed),
+                false -> {}
+            };
+            match (mask & COLD_PLAIN_SCALAR_FIELDS) != 0u32 {
+                true -> clear_plain_scalar_fields(typed),
+                false -> {}
+            };
+            match (mask & COLD_WAITING) != 0u32 {
+                true -> clear_waiting(typed),
+                false -> {}
+            };
+            match (mask & COLD_CALLABLE_CONTRACTS) != 0u32 {
+                true -> clear_callable_contracts(typed),
+                false -> {}
+            };
+            match (mask & COLD_BOUNDARY_OWNER) != 0u32 {
+                true -> clear_boundary_owner(typed),
+                false -> {}
+            };
+            match (mask & COLD_BOUNDARY_CRASHES) != 0u32 {
+                true -> clear_boundary_crashes(typed),
+                false -> {}
+            };
+            match (mask & COLD_DATA_PARAMETERS) != 0u32 {
+                true -> clear_data_parameters(typed),
+                false -> {}
+            };
+            match (mask & COLD_VARIANT_OWNER) != 0u32 {
+                true -> clear_variant_owner(typed),
+                false -> {}
+            };
+            match (mask & COLD_VARIANT_ARITY) != 0u32 {
+                true -> clear_variant_arity(typed),
+                false -> {}
+            };
+            match (mask & COLD_DOMAIN_PREDICATES) != 0u32 {
+                true -> clear_domain_predicates(typed),
+                false -> {}
+            };
+            match (mask & COLD_ACCESS_POLICIES) != 0u32 {
+                true -> clear_access_policies(typed),
+                false -> {}
+            };
+            match (mask & COLD_RANKING_EXPRESSION_CUSTODY) != 0u32 {
+                true -> clear_ranking_expression_custody(typed),
+                false -> {}
+            };
+            match (mask & COLD_SYM_STORAGE_USAGE) != 0u32 {
+                true -> clear_sym_storage_usage(typed),
+                false -> {}
+            };
+        },
+        false -> {
+            match (mask & COLD_POLICY_OPERATORS) != 0u32 {
+                true -> clear_policy_operators_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_RESULT_LIFETIME_DEPS) != 0u32 {
+                true -> clear_result_lifetime_deps_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_NUMERIC_POLICY_MODULES) != 0u32 {
+                true -> clear_numeric_policy_modules_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_BINDING_DOMAINS) != 0u32 {
+                true -> clear_binding_domains_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_INDEX_VALUES) != 0u32 {
+                true -> clear_index_values_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_RECEIVER_CAPTURES) != 0u32 {
+                true -> clear_receiver_captures_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_SCALAR_ALIAS_TARGETS) != 0u32 {
+                true -> clear_scalar_alias_targets_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_PROVIDER_ALIAS_TARGETS) != 0u32 {
+                true -> clear_provider_alias_targets_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_DIRECT_PROVIDER_TARGETS) != 0u32 {
+                true -> clear_direct_provider_targets_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_BYTE_FIELD_DOMAINS) != 0u32 {
+                true -> clear_byte_field_domains_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_ATOMIC_DOMAINS) != 0u32 {
+                true -> clear_atomic_domains_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_PLAIN_SCALAR_FIELDS) != 0u32 {
+                true -> clear_plain_scalar_fields_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_WAITING) != 0u32 {
+                true -> clear_waiting_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_CALLABLE_CONTRACTS) != 0u32 {
+                true -> clear_callable_contracts_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_BOUNDARY_OWNER) != 0u32 {
+                true -> clear_boundary_owner_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_BOUNDARY_CRASHES) != 0u32 {
+                true -> clear_boundary_crashes_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_DATA_PARAMETERS) != 0u32 {
+                true -> clear_data_parameters_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_VARIANT_OWNER) != 0u32 {
+                true -> clear_variant_owner_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_VARIANT_ARITY) != 0u32 {
+                true -> clear_variant_arity_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_DOMAIN_PREDICATES) != 0u32 {
+                true -> clear_domain_predicates_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_ACCESS_POLICIES) != 0u32 {
+                true -> clear_access_policies_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_RANKING_EXPRESSION_CUSTODY) != 0u32 {
+                true -> clear_ranking_expression_custody_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+            match (mask & COLD_SYM_STORAGE_USAGE) != 0u32 {
+                true -> clear_sym_storage_usage_prefix(typed, 0u64, limit),
+                false -> {}
+            };
+        }
+    };
+}
+
 machine clear_symbol_rows(
     typed: @mutable TypedSyntaxSideTable,
     count: u64
 ) {
-    transition count < MAX_TYPED_SYMBOLS {
-        true -> remaining(typed, 0u64, count),
-        false -> {
-            clear_policy_operators(typed);
-            clear_result_lifetime_deps(typed);
-            clear_numeric_policy_modules(typed);
-            clear_sym_types(typed);
-            clear_binding_domains(typed);
-            clear_index_values(typed);
-            clear_receiver_captures(typed);
-            clear_scalar_alias_targets(typed);
-            clear_provider_alias_targets(typed);
-            clear_direct_provider_targets(typed);
-            clear_byte_field_domains(typed);
-            clear_atomic_domains(typed);
-            clear_plain_scalar_fields(typed);
-            clear_waiting(typed);
-            clear_callable_contracts(typed);
-            clear_boundary_types_methods(typed);
-            clear_boundary_owner(typed);
-            clear_boundary_crashes(typed);
-            clear_data_parameters(typed);
-            clear_variant_owner(typed);
-            clear_variant_arity(typed);
-            clear_domain_predicates(typed);
-            clear_access_policies(typed);
-            clear_ranking_expression_custody(typed);
-            clear_sym_storage_usage(typed);
-        }
-    }
-
-    machine remaining(
-        typed: @mutable TypedSyntaxSideTable,
-        row: u64,
-        limit: u64
-    )
-        requires row <= limit && limit <= MAX_TYPED_SYMBOLS
-        terminates by limit - row {
-        transition row < limit {
-            false -> {},
-            true -> {
-                typed.policy_operators[row] = PolicyOperator { .. };
-                typed.result_lifetime_deps[row] = ResultLifetimeDeps { .. };
-                typed.numeric_policy_modules[row] = false;
-                typed.sym_types[row] = 0;
-                typed.binding_domains[row] = 0;
-                typed.index_values[row] = IndexValue::Unknown;
-                typed.receiver_captures[row] = 0;
-                typed.scalar_alias_targets[row] = 0;
-                typed.provider_alias_targets[row] = 0;
-                typed.direct_provider_targets[row] = 0;
-                typed.byte_field_domains[row] = 0;
-                typed.atomic_domains[row] = 0;
-                typed.plain_scalar_fields[row] = false;
-                typed.waiting[row] = WaitingContract { .. };
-                typed.callable_contracts[row] = CallableContract { .. };
-                typed.boundary_types.methods[row] = DeclaredBoundary::Absent;
-                typed.boundary_owner[row] = 0;
-                typed.boundary_crashes[row] = 0;
-                typed.data_parameters[row] = DataParameters { .. };
-                typed.variant_owner[row] = 0;
-                typed.variant_arity[row] = 0;
-                typed.domain_predicates[row] = DomainPredicate { .. };
-                typed.access_policies[row] = AccessPolicySelection { .. };
-                typed.ranking_expression_custody[row] = RankingExpressionCustody { .. };
-                typed.sym_storage_usage[row] = 0;
-                remaining(typed, row + 1u64, limit)
-            }
-        }
-    }
+    match count < MAX_TYPED_SYMBOLS {
+        true -> clear_sym_types_prefix(typed, 0u64, count),
+        false -> clear_sym_types(typed)
+    };
+    let dirty_mask: u32 = typed.symbol_dirty;
+    match dirty_mask != 0u32 {
+        true -> {
+            let dirty_end: u64 = match (typed.symbol_dirty_end as u64) <= MAX_TYPED_SYMBOLS {
+                true -> typed.symbol_dirty_end as u64,
+                false -> MAX_TYPED_SYMBOLS
+            };
+            clear_dirty_symbol_columns(typed, dirty_mask, dirty_end);
+            typed.symbol_dirty = 0u32;
+            typed.symbol_dirty_end = 0u32;
+        },
+        false -> {}
+    };
+    let methods_end: u64 = typed.boundary_types.methods_dirty_end as u64;
+    match methods_end != 0u64 {
+        true -> {
+            let clamped: u64 = match methods_end <= MAX_TYPED_SYMBOLS {
+                true -> methods_end,
+                false -> MAX_TYPED_SYMBOLS
+            };
+            match clamped >= MAX_TYPED_SYMBOLS {
+                true -> clear_boundary_types_methods(typed),
+                false -> clear_boundary_types_methods_prefix(typed, 0u64, clamped)
+            };
+            typed.boundary_types.methods_dirty_end = 0u32;
+        },
+        false -> {}
+    };
 }
 
 public machine init_typed_side_table(

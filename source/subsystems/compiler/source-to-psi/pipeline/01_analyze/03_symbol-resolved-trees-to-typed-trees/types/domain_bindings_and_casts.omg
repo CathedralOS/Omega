@@ -136,7 +136,9 @@ machine bind_generic_scalar_domain(
                                     let domain_sym: u32 = resolve_cast_domain_symbol(source, @tables.type_references, resolved, constraint, carrier, typed);
                                     match |type_declarations|::lookup_symbol_kind(resolved, domain_sym) == |rside|::KIND_DOMAIN {
                                         true -> {
-                                            typed.binding_domains[(symbol - 1) as u64] = domain_sym;
+                                            let binding_slot: u64 = (symbol - 1) as u64;
+                                            typed.binding_domains[binding_slot] = domain_sym;
+                                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_BINDING_DOMAINS, binding_slot);
                                         },
                                         false -> {}
                                     };
@@ -516,7 +518,13 @@ machine check_binding_domain(
             let supplied: u32 = |queries|::get_expr_type(typed, value);
             match {
                 destination in |tside|::TypeEvidence::None -> {
-                    typed.binding_domains[slot] = actual;
+                    match actual != 0 {
+                        true -> {
+                            typed.binding_domains[slot] = actual;
+                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_BINDING_DOMAINS, slot);
+                        },
+                        false -> {}
+                    };
                 },
                 actual == 0 && wanted != 0 && resident_result(source, tables, resolved, symbol, value, wanted, carrier, typed) -> {},
                 actual != wanted -> {

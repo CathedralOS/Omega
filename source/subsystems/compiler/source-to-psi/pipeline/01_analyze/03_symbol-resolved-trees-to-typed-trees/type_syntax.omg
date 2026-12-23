@@ -599,6 +599,7 @@ public machine type_machine_body(
                             view_arguments: declaration.ranking_view_arguments,
                             rank_range: bounds
                         };
+                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_RANKING_EXPRESSION_CUSTODY, owner - 1);
                     }
                 };
             }

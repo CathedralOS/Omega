@@ -312,6 +312,7 @@ machine seed_prelude_data_lifetimes(
                         && slot < resolved.data_lifetime_count.length && resolved.data_lifetime_count[slot] > 0u32 {
                     true -> {
                         typed.data_parameters[slot].lifetimes = resolved.data_lifetime_count[slot];
+                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_DATA_PARAMETERS, slot);
                     },
                     false -> {}
                 };
@@ -354,9 +355,13 @@ machine seed_prelude_variants(
                                 match typed.variant_owner[slot] == |rside|::SYMBOL_NONE {
                                     true -> {
                                         typed.variant_owner[slot] = owner;
-                                        typed.variant_arity[slot] = match variant_sym == resolved.build_payloads.setting_set {
-                                            true -> 2u32,
-                                            false -> 0u32
+                                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_OWNER, slot);
+                                        match variant_sym == resolved.build_payloads.setting_set {
+                                            true -> {
+                                                typed.variant_arity[slot] = 2u32;
+                                                |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_ARITY, slot);
+                                            },
+                                            false -> {}
                                         };
                                     },
                                     false -> {}
@@ -480,6 +485,7 @@ machine set_boundary_req_1(
     match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && typed.boundary_owner[slot] == 0u32 {
         true -> {
             typed.boundary_owner[slot] = proto;
+            |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, slot);
         },
         false -> {}
     };
@@ -498,6 +504,7 @@ machine set_boundary_req_2(
     match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && typed.boundary_owner[slot] == 0u32 {
         true -> {
             typed.boundary_owner[slot] = proto;
+            |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, slot);
         },
         false -> {}
     };
@@ -517,6 +524,7 @@ machine set_boundary_req_3(
     match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && typed.boundary_owner[slot] == 0u32 {
         true -> {
             typed.boundary_owner[slot] = proto;
+            |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, slot);
         },
         false -> {}
     };
@@ -870,6 +878,7 @@ machine seed_payload_type(
                         typed.sym_types[slot] != |tside|::TYPE_NONE -> {},
                         arity < 4294967295u32 -> {
                             typed.variant_arity[variant_slot] = arity + 1u32;
+                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_ARITY, variant_slot);
                             set_type_if_absent(typed, field, field_type);
                         },
                         _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0)

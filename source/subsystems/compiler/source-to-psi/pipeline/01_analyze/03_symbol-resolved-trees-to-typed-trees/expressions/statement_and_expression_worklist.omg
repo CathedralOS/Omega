@@ -565,6 +565,7 @@ machine drain_expr_worklist(
                                         true -> |tside|::IndexValue::Input { symbol: local_sym, position: 0 },
                                         false -> saved
                                     };
+                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_INDEX_VALUES, binding - 1);
                                 },
                                 false -> {}
                             };

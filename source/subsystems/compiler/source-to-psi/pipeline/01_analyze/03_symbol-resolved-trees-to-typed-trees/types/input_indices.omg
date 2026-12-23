@@ -141,6 +141,7 @@ public machine bind_projection(
             match binding > 0 && binding <= typed.receiver_captures.length && position <= 4294967295u64 {
                 true -> {
                     typed.receiver_captures[binding - 1] = position as u32;
+                    |types|::mark_symbol_dirty(typed, |types|::COLD_RECEIVER_CAPTURES, binding - 1);
                     position as u32
                 },
                 false -> 0
