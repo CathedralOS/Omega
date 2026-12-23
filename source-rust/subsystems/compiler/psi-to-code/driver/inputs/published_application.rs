@@ -92,6 +92,19 @@ pub struct SourceNativeTarget<'a> {
 
 /// Package review preserves sealed deployment choices and review obligations.
 /// A source program closes its own roots under the requested engine and target.
+/// Verified provider reach closure already computed for the same in-process
+/// compilation and canonical artifact identity during dependency admission.
+pub struct PrecomputedProgramReach {
+    pub identity: terminal_psi::TerminalPsiIdentity,
+    pub target: String,
+    pub demand_roots: Vec<semantic_vocabulary::MachineId>,
+    pub selected_requirements: Vec<semantic_vocabulary::BoundaryMachineId>,
+    pub selected_covered_by_entries: bool,
+    pub numeric_support: Option<language_core::float_operations::NumericTargetCapabilities>,
+    pub closed: psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
+    pub analyses: Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>,
+}
+
 pub enum SourceProviderInput {
     Deployment(Box<provider_demand::PublishedTargetProviders>),
     Program(Vec<build_model::receipts::NativeBindingMaterialization>),
@@ -176,10 +189,43 @@ pub fn prepare_source_cohort_program_with_timings(
     timings: &mut CompileTimings,
     receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
+    prepare_source_cohort_program_with_reach_and_timings(
+        authorization,
+        exclusions,
+        native_bindings,
+        None,
+        publish,
+        target,
+        engine,
+        test_entries,
+        timings,
+        receive,
+    )
+}
+
+/// Prepare the complete source cohort, reusing a verified [`PrecomputedProgramReach`]
+/// when its canonical identity, target, roots, numeric capabilities, and boundary
+/// coverage match exactly.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_source_cohort_program_with_reach_and_timings(
+    authorization: psi_authorization::AuthorizedTerminalArtifact,
+    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
+    native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
+    precomputed_reach: Option<PrecomputedProgramReach>,
+    publish: impl FnMut(
+        semantic_vocabulary::PackageKeyIdentity,
+        target::TargetProfile,
+    ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
+    target: SourceNativeTarget<'_>,
+    engine: ExecutionEngine,
+    test_entries: &[semantic_vocabulary::MachineId],
+    timings: &mut CompileTimings,
+    receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
+) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
     let (issued, packages) = timings.record_result(
         StageMeta::new("Native 00 demand", "PublishedPsi", "IssuedDemand"),
         || {
-            source_demand(
+            source_demand_with_reach(
                 &authorization,
                 target.profile,
                 engine,
@@ -187,6 +233,7 @@ pub fn prepare_source_cohort_program_with_timings(
                 target.package_permissions,
                 target.semantic_bindings,
                 SourceProviderInput::Program(native_bindings),
+                precomputed_reach,
             )
         },
     )?;
@@ -222,14 +269,48 @@ fn source_demand(
     ),
     Vec<Diagnostic>,
 > {
+    source_demand_with_reach(
+        authorization,
+        profile,
+        engine,
+        test_entries,
+        permissions,
+        bindings,
+        supply,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn source_demand_with_reach(
+    authorization: &psi_authorization::AuthorizedTerminalArtifact,
+    profile: target::TargetProfile,
+    engine: ExecutionEngine,
+    test_entries: &[semantic_vocabulary::MachineId],
+    permissions: Option<declaration_scope::ProductDeclarationScope>,
+    bindings: Arc<[build_providers::acceptance::AcceptedSemanticBinding]>,
+    supply: SourceProviderInput,
+    precomputed_reach: Option<PrecomputedProgramReach>,
+) -> Result<
+    (
+        provider_demand::IssuedProviderDemand<terminal_codec::TerminalArtifactIdentity>,
+        Vec<semantic_vocabulary::PackageKeyIdentity>,
+    ),
+    Vec<Diagnostic>,
+> {
     let artifact = authorization.shared_artifact();
     let (demand, reusable_analyses) = match supply {
         SourceProviderInput::Deployment(publication) => {
             (publication.receive(artifact, profile.target_name())?, None)
         }
-        SourceProviderInput::Program(native_bindings) => {
-            close_program_demand(artifact, profile, engine, test_entries, native_bindings)?
-        }
+        SourceProviderInput::Program(native_bindings) => close_program_demand(
+            artifact,
+            profile,
+            engine,
+            test_entries,
+            native_bindings,
+            precomputed_reach,
+        )?,
     };
     let packages = demand.independent_packages().map_err(|reason| {
         vec![
@@ -255,6 +336,7 @@ fn close_program_demand(
     engine: ExecutionEngine,
     test_entries: &[semantic_vocabulary::MachineId],
     native_bindings: Vec<build_model::receipts::NativeBindingMaterialization>,
+    precomputed_reach: Option<PrecomputedProgramReach>,
 ) -> Result<
     (
         provider_demand::SourceProviderDemand,
@@ -351,17 +433,45 @@ fn close_program_demand(
         requested_boundaries.dedup();
     }
     let numeric_support = profile.numeric_source_capabilities();
-    let provider_reach = psi_provider_selections::logical_reach::ProviderReach::with_identity(
-        module,
-        artifact.view().identity(),
-    );
-    let closed = provider_reach.close_roots_with_numeric_support(
-        target_name,
-        &roots,
-        &requested_boundaries,
-        Some(&numeric_support),
-    )?;
-    let reusable_analyses = provider_reach.into_reusable_analyses();
+    let identity = artifact.view().identity();
+    let reused = precomputed_reach.and_then(|precomputed| {
+        let mut normalized_roots = roots.clone();
+        if normalized_roots.len() > 1 {
+            if !normalized_roots.is_sorted() {
+                normalized_roots.sort_unstable();
+            }
+            normalized_roots.dedup();
+        }
+        let boundaries_match = precomputed.selected_requirements == requested_boundaries
+            || (requested_boundaries.is_empty() && precomputed.selected_covered_by_entries);
+        if precomputed.identity == identity
+            && precomputed.target == target_name
+            && precomputed.demand_roots == normalized_roots
+            && precomputed.numeric_support.as_ref() == Some(&numeric_support)
+            && boundaries_match
+        {
+            Some((precomputed.closed, precomputed.analyses))
+        } else {
+            None
+        }
+    });
+    let (closed, reusable_analyses) = match reused {
+        Some(pair) => pair,
+        None => {
+            let provider_reach =
+                psi_provider_selections::logical_reach::ProviderReach::with_identity(
+                    module, identity,
+                );
+            let closed = provider_reach.close_roots_with_numeric_support(
+                target_name,
+                &roots,
+                &requested_boundaries,
+                Some(&numeric_support),
+            )?;
+            let reusable_analyses = provider_reach.into_reusable_analyses();
+            (closed, reusable_analyses)
+        }
+    };
     let requirements = closed.requirements();
     let mut labels = Vec::with_capacity(requirements.len());
     for id in requirements {

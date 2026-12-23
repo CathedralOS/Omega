@@ -223,6 +223,30 @@ pub struct SideTableCompiledProduct {
     // Verdicts already reached beside publication, one per calling target.
     // Empty when the caller did not ask for them or they had to wait.
     settled_admissions: Vec<(String, Result<(), Vec<Diagnostic>>)>,
+    // Exact provider reach closures settled during dependency admission, handed
+    // linearly to `Native 00 demand` to avoid recomputing the same fixpoint.
+    settled_reaches: Vec<SettledTargetReach>,
+}
+
+/// Verified provider reach closure and reusable module analyses produced by
+/// `Product/admit dependencies` for one target and canonical artifact identity.
+pub struct SettledTargetReach {
+    pub identity: terminal_psi::TerminalPsiIdentity,
+    pub target: String,
+    pub demand_roots: Vec<semantic_vocabulary::MachineId>,
+    pub selected_requirements: Vec<semantic_vocabulary::BoundaryMachineId>,
+    pub selected_covered_by_entries: bool,
+    pub numeric_support: Option<language_core::float_operations::NumericTargetCapabilities>,
+    pub closed: psi_provider_selections::logical_reach::ClosedLogicalProviderReach,
+    analyses: std::sync::Mutex<Option<terminal_semantics::module_analyses::ReusableModuleAnalyses>>,
+}
+
+impl SettledTargetReach {
+    pub fn take_analyses(
+        &self,
+    ) -> Option<terminal_semantics::module_analyses::ReusableModuleAnalyses> {
+        self.analyses.lock().ok().and_then(|mut guard| guard.take())
+    }
 }
 
 /// When a compiled Product decides each calling target's dependency reach.

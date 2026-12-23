@@ -54,6 +54,23 @@ impl Predecessors {
         }
     }
 
+    pub(super) fn clear_reached(&mut self, reached: &[Callable]) {
+        for &callable in reached {
+            let slot = match callable {
+                Callable::Machine(id) => self.machines.get_mut(id.get() as usize),
+                Callable::Boundary(id) => self.boundaries.get_mut(id.get() as usize),
+            };
+            if let Some(entry) = slot
+                && entry.take().is_some()
+            {
+                self.populated -= 1;
+            }
+        }
+        if self.populated != 0 {
+            self.clear();
+        }
+    }
+
     fn slot_mut(&mut self, callable: Callable) -> &mut Option<Via> {
         let (table, idx) = match callable {
             Callable::Machine(id) => (&mut self.machines, id.get() as usize),
@@ -96,12 +113,13 @@ impl Predecessors {
     }
 }
 
-pub(super) fn complete_paths(
+pub(super) fn complete_paths_into(
     calls: &CallGraph<'_>,
     paths: &mut Predecessors,
     pending: &mut VecDeque<Callable>,
-) -> Vec<Callable> {
-    let mut reached = Vec::new();
+    reached: &mut Vec<Callable>,
+) {
+    reached.clear();
     while let Some(current) = pending.pop_front() {
         reached.push(current);
         if let Some(callees) = calls.targets(current) {
@@ -112,7 +130,6 @@ pub(super) fn complete_paths(
             }
         }
     }
-    reached
 }
 
 pub(super) fn call_path(

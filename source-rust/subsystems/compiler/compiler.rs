@@ -811,10 +811,23 @@ impl Program<'_> {
         let authorized = authorize_current_compilation(std::sync::Arc::clone(&compiled.psi))?;
         let native_bindings = compiled.target_native_bindings(target.profile.target_name())?;
         let semantic_bindings = std::sync::Arc::clone(&target.semantic_bindings);
-        native_compiler::prepare_source_cohort_program_with_timings(
+        let precomputed_reach = compiled
+            .settled_target_reach(target.profile.target_name())
+            .map(|settled| native_compiler::PrecomputedProgramReach {
+                identity: settled.identity,
+                target: settled.target.clone(),
+                demand_roots: settled.demand_roots.clone(),
+                selected_requirements: settled.selected_requirements.clone(),
+                selected_covered_by_entries: settled.selected_covered_by_entries,
+                numeric_support: settled.numeric_support.clone(),
+                closed: settled.closed.clone(),
+                analyses: settled.take_analyses(),
+            });
+        native_compiler::prepare_source_cohort_program_with_reach_and_timings(
             authorized,
             &compiled.behavior_exclusions,
             native_bindings,
+            precomputed_reach,
             |package, profile| suppliers.publish(package, profile),
             target,
             engine,
