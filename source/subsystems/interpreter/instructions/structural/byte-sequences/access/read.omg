@@ -4,6 +4,7 @@
 // and `source-rust/subsystems/interpreter/memory/component_byte_loans.rs`.
 
 use access/storage.omg as st;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public data ScalarByteCell [copy] {
     is_unsigned_u8: bool8;
@@ -68,9 +69,19 @@ public machine contiguous_bytes_equal_loop(
                     transition (lp >= left.length || rp >= right.length) {
                         true -> false,
                         false -> {
-                            transition (left[lp] != right[rp]) {
-                                true -> false,
-                                false -> contiguous_bytes_equal_loop(left, left_start, right, right_start, len, idx + 1u64)
+                            transition {
+                                len - idx >= 8u64 && left.length - lp >= 8u64 && right.length - rp >= 8u64 ->
+                                    match |byte_obs|::load_u64_le(left, lp) == |byte_obs|::load_u64_le(right, rp) {
+                                        true -> contiguous_bytes_equal_loop(left, left_start, right, right_start, len, idx + 8u64),
+                                        false -> false
+                                    },
+                                len - idx >= 4u64 && left.length - lp >= 4u64 && right.length - rp >= 4u64 ->
+                                    match |byte_obs|::load_u32_le(left, lp) == |byte_obs|::load_u32_le(right, rp) {
+                                        true -> contiguous_bytes_equal_loop(left, left_start, right, right_start, len, idx + 4u64),
+                                        false -> false
+                                    },
+                                left[lp] != right[rp] -> false,
+                                _ -> contiguous_bytes_equal_loop(left, left_start, right, right_start, len, idx + 1u64)
                             }
                         }
                     }
@@ -214,12 +225,20 @@ machine zeroed_fill_loop(
     requires byte_index <= byte_length
     requires byte_length <= destination.length
     terminates by byte_length - byte_index {
-    transition (byte_index >= byte_length) {
-        true -> |st|::BS_OK,
-        false -> {
+    transition {
+        byte_length - byte_index >= 8u64 -> {
+            |byte_obs|::store_u64_le(destination, byte_index, 0u64);
+            zeroed_fill_loop(destination, byte_index + 8u64, byte_length)
+        },
+        byte_length - byte_index >= 4u64 -> {
+            |byte_obs|::store_u32_le(destination, byte_index, 0u32);
+            zeroed_fill_loop(destination, byte_index + 4u64, byte_length)
+        },
+        byte_index < byte_length -> {
             destination[byte_index] = 0u8;
             zeroed_fill_loop(destination, byte_index + 1u64, byte_length)
-        }
+        },
+        _ -> |st|::BS_OK
     }
 }
 
@@ -258,9 +277,19 @@ machine all_contiguous_bytes_zero_loop(
                     transition (position >= bytes.length) {
                         true -> false,
                         false -> {
-                            transition (bytes[position] != 0u8) {
-                                true -> false,
-                                false -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, offset + 1u64)
+                            transition {
+                                byte_length - offset >= 8u64 && bytes.length - position >= 8u64 ->
+                                    match |byte_obs|::load_u64_le(bytes, position) == 0u64 {
+                                        true -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, offset + 8u64),
+                                        false -> false
+                                    },
+                                byte_length - offset >= 4u64 && bytes.length - position >= 4u64 ->
+                                    match |byte_obs|::load_u32_le(bytes, position) == 0u32 {
+                                        true -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, offset + 4u64),
+                                        false -> false
+                                    },
+                                bytes[position] != 0u8 -> false,
+                                _ -> all_contiguous_bytes_zero_loop(bytes, start, byte_length, offset + 1u64)
                             }
                         }
                     }

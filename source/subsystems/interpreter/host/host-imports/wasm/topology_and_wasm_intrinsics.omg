@@ -1,4 +1,5 @@
 // Ported from:
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 //   - source-rust/subsystems/interpreter/host/src/execution/host_imports/topology.rs
 //   - source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/intrinsics.rs
 //
@@ -185,17 +186,21 @@ machine bytes_match_at_loop(
     requires hay_pos <= haystack.length
     requires needle_pos <= needle.length
     terminates by needle.length - needle_pos {
-    match needle_pos >= needle.length {
-        true -> true,
-        false ->
-            match hay_pos < haystack.length {
-                false -> false,
-                true ->
-                    match haystack[hay_pos] == needle[needle_pos] {
-                        true -> bytes_match_at_loop(haystack, hay_pos + 1u64, needle, needle_pos + 1u64),
-                        false -> false
-                    }
-            }
+    transition {
+        needle_pos >= needle.length -> true,
+        needle.length - needle_pos >= 8u64 && haystack.length - hay_pos >= 8u64 ->
+            match |byte_obs|::load_u64_le(haystack, hay_pos) == |byte_obs|::load_u64_le(needle, needle_pos) {
+                true -> bytes_match_at_loop(haystack, hay_pos + 8u64, needle, needle_pos + 8u64),
+                false -> false
+            },
+        needle.length - needle_pos >= 4u64 && haystack.length - hay_pos >= 4u64 ->
+            match |byte_obs|::load_u32_le(haystack, hay_pos) == |byte_obs|::load_u32_le(needle, needle_pos) {
+                true -> bytes_match_at_loop(haystack, hay_pos + 4u64, needle, needle_pos + 4u64),
+                false -> false
+            },
+        hay_pos >= haystack.length -> false,
+        haystack[hay_pos] != needle[needle_pos] -> false,
+        _ -> bytes_match_at_loop(haystack, hay_pos + 1u64, needle, needle_pos + 1u64)
     }
 }
 

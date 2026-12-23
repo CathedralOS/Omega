@@ -3,6 +3,7 @@
 // Mirrors `private_filesystem/{private_filesystem.rs, metadata.rs, paths.rs}` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // Linux errno constants.
 public const EPERM: i64 = 1i64;
@@ -187,9 +188,17 @@ machine zero_bytes(
 )
     requires idx <= buf.length
     terminates by buf.length - idx {
-    transition idx < count && idx < buf.length {
-        false -> {},
-        true -> {
+    transition {
+        idx >= count || idx >= buf.length -> {},
+        count - idx >= 8u64 && buf.length - idx >= 8u64 -> {
+            |byte_obs|::store_u64_le(buf, idx, 0u64);
+            zero_bytes(buf, count, idx + 8u64)
+        },
+        count - idx >= 4u64 && buf.length - idx >= 4u64 -> {
+            |byte_obs|::store_u32_le(buf, idx, 0u32);
+            zero_bytes(buf, count, idx + 4u64)
+        },
+        _ -> {
             buf[idx] = 0u8;
             zero_bytes(buf, count, idx + 1u64)
         }
@@ -203,9 +212,17 @@ machine copy_bytes_loop(
 )
     requires idx <= src.length
     terminates by src.length - idx {
-    transition idx < src.length && idx < dst.length {
-        false -> {},
-        true -> {
+    transition {
+        idx >= src.length || idx >= dst.length -> {},
+        src.length - idx >= 8u64 && dst.length - idx >= 8u64 -> {
+            |byte_obs|::store_u64_le(dst, idx, |byte_obs|::load_u64_le(src, idx));
+            copy_bytes_loop(dst, src, idx + 8u64)
+        },
+        src.length - idx >= 4u64 && dst.length - idx >= 4u64 -> {
+            |byte_obs|::store_u32_le(dst, idx, |byte_obs|::load_u32_le(src, idx));
+            copy_bytes_loop(dst, src, idx + 4u64)
+        },
+        _ -> {
             dst[idx] = src[idx];
             copy_bytes_loop(dst, src, idx + 1u64)
         }

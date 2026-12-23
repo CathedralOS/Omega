@@ -11,6 +11,7 @@
 // scalar argument validation.
 
 use model.omg as fs_core;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // Windows filesystem effect kinds (`windows/windows.rs::Effect`).
 public const WIN_EFFECT_NONE: u8 = 0u8;
@@ -122,13 +123,23 @@ machine bytes_equal(
     ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
-        transition byte_index < first_slice.length {
-            true ->
+        transition {
+            first_slice.length - byte_index >= 8u64 ->
+                match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
+                    true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
+                    false -> false
+                },
+            first_slice.length - byte_index >= 4u64 ->
+                match |byte_obs|::load_u32_le(first_slice, byte_index) == |byte_obs|::load_u32_le(second_slice, byte_index) {
+                    true -> compare_loop(first_slice, second_slice, byte_index + 4u64),
+                    false -> false
+                },
+            byte_index < first_slice.length ->
                 match first_slice[byte_index] == second_slice[byte_index] {
                     true -> compare_loop(first_slice, second_slice, byte_index + 1u64),
                     false -> false
                 },
-            false -> true
+            _ -> true
         }
     }
 }

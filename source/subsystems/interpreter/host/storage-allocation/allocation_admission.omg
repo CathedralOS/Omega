@@ -1,4 +1,5 @@
 // 1:1 Omega port of
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // `source-rust/subsystems/interpreter/host/src/execution/host_imports/storage/allocation/admission.rs`.
 // Selects and validates `calloc`, `free`, and `memset` foreign call bindings
 // for both bare scalar pointers and single-scalar owned record envelopes.
@@ -106,13 +107,23 @@ machine bytes_equal(
     ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
-        transition byte_index < first_slice.length {
-            true ->
+        transition {
+            first_slice.length - byte_index >= 8u64 ->
+                match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
+                    true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
+                    false -> false
+                },
+            first_slice.length - byte_index >= 4u64 ->
+                match |byte_obs|::load_u32_le(first_slice, byte_index) == |byte_obs|::load_u32_le(second_slice, byte_index) {
+                    true -> compare_loop(first_slice, second_slice, byte_index + 4u64),
+                    false -> false
+                },
+            byte_index < first_slice.length ->
                 match first_slice[byte_index] == second_slice[byte_index] {
                     true -> compare_loop(first_slice, second_slice, byte_index + 1u64),
                     false -> false
                 },
-            false -> true
+            _ -> true
         }
     }
 }

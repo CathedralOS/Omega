@@ -1,4 +1,5 @@
 // Boundary byte-view capture, original-write acknowledgment, shared-borrow
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // immutability verification, and structural buffer reference replacement staging.
 // Mirrors `source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/byte_views.rs`
 // and `source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/structural_buffer.rs`.
@@ -124,13 +125,23 @@ public machine verify_shared_byte_view_unchanged(
     ) -> u8
         requires original.length == current.length && byte_index <= original.length
         terminates by original.length - byte_index {
-        transition byte_index < original.length {
-            false -> BUFFER_STATUS_OK,
-            true ->
+        transition {
+            original.length - byte_index >= 8u64 ->
+                match |byte_obs|::load_u64_le(original, byte_index) == |byte_obs|::load_u64_le(current, byte_index) {
+                    true -> compare_bytes(original, current, byte_index + 8u64),
+                    false -> BUFFER_STATUS_ERR_SHARED_MUTATED
+                },
+            original.length - byte_index >= 4u64 ->
+                match |byte_obs|::load_u32_le(original, byte_index) == |byte_obs|::load_u32_le(current, byte_index) {
+                    true -> compare_bytes(original, current, byte_index + 4u64),
+                    false -> BUFFER_STATUS_ERR_SHARED_MUTATED
+                },
+            byte_index < original.length ->
                 match original[byte_index] != current[byte_index] {
                     true -> BUFFER_STATUS_ERR_SHARED_MUTATED,
                     false -> compare_bytes(original, current, byte_index + 1u64)
-                }
+                },
+            _ -> BUFFER_STATUS_OK
         }
     }
 }
