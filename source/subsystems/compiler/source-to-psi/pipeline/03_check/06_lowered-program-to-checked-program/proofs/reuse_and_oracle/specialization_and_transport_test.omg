@@ -328,7 +328,12 @@ public machine test_type_parameter_and_width_argument_instantiation()
     mutable empty_explicit: [|reuse|::ExplicitValueMapping; 1];
     let inst_policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_INSTANTIATION);
 
-    let moved_prop: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+    mutable work_stack: [|reuse|::WorkFrame; 32];
+    mutable local_map: [|reuse|::ExplicitValueMapping; 32];
+    mutable cmp_left: [u64; 32];
+    mutable cmp_right: [u64; 32];
+
+    let moved_prop: |reuse|::NodeTransportResult = |reuse|::transport_proposition_slice(
         inst_policy,
         @width_instance,
         @spec_values[..],
@@ -343,7 +348,10 @@ public machine test_type_parameter_and_width_argument_instantiation()
         @mutable dst_maths[..],
         @mutable dst_props[..],
         @mutable dst_children[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(moved_prop.status == |reuse|::STATUS_OK && moved_prop.result_node_index < 4u64);
 
@@ -353,7 +361,7 @@ public machine test_type_parameter_and_width_argument_instantiation()
     exp_terms[1u64] = make_value_term(1u64, u8_type);
     mutable exp_props: [|reuse|::PropositionNode; 1];
     exp_props[0u64] = make_scalar_rel_prop(|reuse|::PROP_EQUAL, 0u64, 1u64);
-    assert_true(|reuse|::propositions_equal(
+    assert_true(|reuse|::propositions_equal_slice(
         @dst_terms[..],
         @dst_maths[..],
         @dst_props[..],
@@ -363,11 +371,14 @@ public machine test_type_parameter_and_width_argument_instantiation()
         @src_maths[0u64..0u64],
         @exp_props[..],
         @src_children[0u64..0u64],
-        0u64
+        0u64,
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        256u64
     ));
 
     // Foreign width owner (machine 8) fails scalar term transport.
-    let bad_width_term: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term(
+    let bad_width_term: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term_slice(
         inst_policy,
         @width_instance,
         @spec_values[..],
@@ -376,7 +387,10 @@ public machine test_type_parameter_and_width_argument_instantiation()
         @src_terms[..],
         2u64,
         @mutable dst_terms[..],
-        moved_prop.counts
+        moved_prop.counts,
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(bad_width_term.status == |reuse|::STATUS_UNMAPPED_NODE);
 }
@@ -506,8 +520,12 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         ensures_count: 1u64
     };
 
+    mutable build_visited: [|reuse|::StructuralTypePair; 32];
+    mutable build_work_pairs: [|reuse|::StructuralTypePair; 32];
+    mutable build_taken: [bool8; 32];
+
     // Positive twin: matches even with extra requires clause in slot 0 and matching requires in slot 1.
-    let ok_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines(
+    let ok_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines_slice(
         true,
         g_summary,
         s_summary_ok,
@@ -529,7 +547,12 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         @s_props[..],
         @s_children[0u64..0u64],
         @s_requires[..],
-        @s_ensures[..]
+        @s_ensures[..],
+        @mutable build_visited[..],
+        @mutable build_work_pairs[..],
+        @mutable build_taken[..],
+        256u64,
+        1024u64
     );
     assert_true(ok_build.status == |reuse|::STATUS_OK);
     let moved_param: |reuse|::MovedValueResult = |reuse|::instantiation_moved_value(@ok_build.state, 2u64);
@@ -540,7 +563,7 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
     s_summary_bad_ens.ensures_start = 1u64;
     s_summary_bad_ens.requires_start = 1u64;
     s_summary_bad_ens.requires_count = 1u64;
-    let bad_ens_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines(
+    let bad_ens_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines_slice(
         true,
         g_summary,
         s_summary_bad_ens,
@@ -562,14 +585,19 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         @s_props[..],
         @s_children[0u64..0u64],
         @s_requires[..],
-        @s_ensures[..]
+        @s_ensures[..],
+        @mutable build_visited[..],
+        @mutable build_work_pairs[..],
+        @mutable build_taken[..],
+        256u64,
+        1024u64
     );
     assert_true(bad_ens_build.status == |reuse|::STATUS_FOREIGN_IDENTITY);
 
     // Negative twin 2: mismatched formal count -> ForeignIdentity.
     mutable s_summary_bad_formals: |reuse|::MachineContractSummary = s_summary_ok;
     s_summary_bad_formals.scalar_parameter_count = 2u64;
-    let bad_formals_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines(
+    let bad_formals_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines_slice(
         true,
         g_summary,
         s_summary_bad_formals,
@@ -591,7 +619,12 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         @s_props[..],
         @s_children[0u64..0u64],
         @s_requires[..],
-        @s_ensures[..]
+        @s_ensures[..],
+        @mutable build_visited[..],
+        @mutable build_work_pairs[..],
+        @mutable build_taken[..],
+        256u64,
+        1024u64
     );
     assert_true(bad_formals_build.status == |reuse|::STATUS_FOREIGN_IDENTITY);
 
@@ -600,7 +633,7 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
     g_summary_large.requires_count = 9u64;
     mutable s_summary_large: |reuse|::MachineContractSummary = s_summary_ok;
     s_summary_large.requires_count = 9u64;
-    let capped_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines(
+    let capped_build: |reuse|::InstantiationBuildResult = |reuse|::instantiation_build_from_machines_slice(
         true,
         g_summary_large,
         s_summary_large,
@@ -622,7 +655,12 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         @s_props[..],
         @s_children[0u64..0u64],
         @s_requires[..],
-        @s_ensures[..]
+        @s_ensures[..],
+        @mutable build_visited[..],
+        @mutable build_work_pairs[..],
+        @mutable build_taken[..],
+        256u64,
+        1024u64
     );
     assert_true(capped_build.status == |reuse|::STATUS_UNSUPPORTED);
 
@@ -671,7 +709,7 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
     s_stypes[2u64].primitive_scalar = u32_type;
 
     mutable visited: [|reuse|::StructuralTypePair; 32];
-    let struct_res: |reuse|::StructuralMatchResult = |reuse|::instantiation_match_structural_type(
+    let struct_res: |reuse|::StructuralMatchResult = |reuse|::instantiation_match_structural_type_slice(
         @mutable struct_state,
         1u64,
         @generic_values[..],
@@ -681,7 +719,9 @@ public machine test_instantiation_from_machines_requires_pairing_cap_and_structu
         10u64,
         110u64,
         @mutable visited[..],
-        0u64
+        0u64,
+        @mutable build_work_pairs[..],
+        256u64
     );
     assert_true(struct_res.matched && struct_res.next_visited_count == 3u64);
     let moved_extent: |reuse|::MovedValueResult = |reuse|::instantiation_moved_value(@struct_state, 2u64);
@@ -820,10 +860,12 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     mutable dst_props: [|reuse|::PropositionNode; 16];
     mutable dst_prop_children: [u64; 16];
 
+    mutable work_stack: [|reuse|::WorkFrame; 32];
+    mutable local_map: [|reuse|::ExplicitValueMapping; 32];
     let swap_policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_EXPLICIT_MAP);
 
     // Symmetric float Equal swaps (Value(2), Value(1)) back to canonical (Value(1), Value(2)).
-    let sym_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+    let sym_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -838,7 +880,10 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @mutable dst_maths[..],
         @mutable dst_props[..],
         @mutable dst_prop_children[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(sym_res.status == |reuse|::STATUS_OK);
     let sym_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], sym_res.result_node_index);
@@ -847,7 +892,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     assert_true(sym_left_term.value_id == 1u64 && sym_right_term.value_id == 2u64);
 
     // Asymmetric float LessOrEqual preserves swapped order (Value(2), Value(1)).
-    let asym_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+    let asym_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -862,7 +907,10 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @mutable dst_maths[..],
         @mutable dst_props[..],
         @mutable dst_prop_children[..],
-        sym_res.counts
+        sym_res.counts,
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(asym_res.status == |reuse|::STATUS_OK);
     let asym_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], asym_res.result_node_index);
@@ -871,7 +919,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     assert_true(asym_left_term.value_id == 2u64 && asym_right_term.value_id == 1u64);
 
     // Float literals preserve exact bits & format.
-    let f64_lit_res: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term(
+    let f64_lit_res: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -880,13 +928,16 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @src_terms[..],
         2u64,
         @mutable dst_terms[..],
-        asym_res.counts
+        asym_res.counts,
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(f64_lit_res.status == |reuse|::STATUS_OK);
     let moved_f64_lit: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], f64_lit_res.result_node_index);
     assert_true(moved_f64_lit.float_bits == 9223372036854775808u64);
 
-    let f32_lit_res: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term(
+    let f32_lit_res: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -895,7 +946,10 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @src_terms[..],
         3u64,
         @mutable dst_terms[..],
-        f64_lit_res.counts
+        f64_lit_res.counts,
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(f32_lit_res.status == |reuse|::STATUS_OK);
     let moved_f32_lit: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], f32_lit_res.result_node_index);
@@ -906,7 +960,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     shift_map[0u64] = |reuse|::ExplicitValueMapping { source_value_id: 1u64, target_value_id: 11u64 };
     shift_map[1u64] = |reuse|::ExplicitValueMapping { source_value_id: 2u64, target_value_id: 12u64 };
 
-    let conv_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+    let conv_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -921,7 +975,10 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @mutable dst_maths[..],
         @mutable dst_props[..],
         @mutable dst_prop_children[..],
-        f32_lit_res.counts
+        f32_lit_res.counts,
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(conv_res.status == |reuse|::STATUS_OK);
     let conv_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], conv_res.result_node_index);
@@ -930,7 +987,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     let conv_dst_term: |reuse|::ScalarTermNode = read_term_node(@dst_terms[..], conv_prop.right_index);
     assert_true(conv_src_term.value_id == 11u64 && conv_dst_term.value_id == 12u64);
 
-    let int_float_exact_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+    let int_float_exact_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -945,7 +1002,10 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @mutable dst_maths[..],
         @mutable dst_props[..],
         @mutable dst_prop_children[..],
-        conv_res.counts
+        conv_res.counts,
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(int_float_exact_res.status == |reuse|::STATUS_OK);
     let exact_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], int_float_exact_res.result_node_index);
@@ -956,7 +1016,7 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     mutable bad_policy: |reuse|::TransportPolicy = swap_policy;
     bad_policy.override_scalar_type = true;
     bad_policy.forced_scalar_type = |reuse|::scalar_type_boolean();
-    let refused_cmp: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+    let refused_cmp: |reuse|::NodeTransportResult = |reuse|::transport_proposition_slice(
         bad_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -971,7 +1031,10 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @mutable dst_maths[..],
         @mutable dst_props[..],
         @mutable dst_prop_children[..],
-        int_float_exact_res.counts
+        int_float_exact_res.counts,
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(refused_cmp.status == |reuse|::STATUS_UNMAPPED_NODE);
 
@@ -1025,7 +1088,15 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
     m_props[1u64] = m_props[0u64];
     m_props[1u64].operation_identity = 1002u64; // divide
 
-    assert_true(|reuse|::instantiation_unify_proposition(
+    mutable generic_leaves: [u64; 32];
+    mutable spec_leaves: [u64; 32];
+    mutable scratch_terms: [|reuse|::ScalarTermNode; 32];
+    mutable scratch_maths: [|reuse|::IntegerMathTermNode; 32];
+    mutable scratch_props: [|reuse|::PropositionNode; 32];
+    mutable scratch_prop_children: [u64; 32];
+    mutable cmp_left: [u64; 32];
+    mutable cmp_right: [u64; 32];
+    assert_true(|reuse|::instantiation_unify_proposition_slice(
         @mutable dummy_state,
         @f32_values[..],
         @m_terms[..],
@@ -1037,9 +1108,20 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @src_maths[0u64..0u64],
         @m_props[..],
         @m_children[..],
-        0u64
+        0u64,
+        @mutable generic_leaves[..],
+        @mutable spec_leaves[..],
+        @mutable scratch_terms[..],
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable scratch_prop_children[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        256u64
     ));
-    assert_true(!|reuse|::instantiation_unify_proposition(
+    assert_true(!|reuse|::instantiation_unify_proposition_slice(
         @mutable dummy_state,
         @f32_values[..],
         @m_terms[..],
@@ -1051,7 +1133,18 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
         @src_maths[0u64..0u64],
         @m_props[..],
         @m_children[..],
-        1u64
+        1u64,
+        @mutable generic_leaves[..],
+        @mutable spec_leaves[..],
+        @mutable scratch_terms[..],
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable scratch_prop_children[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        256u64
     ));
 }
 
@@ -1133,8 +1226,9 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
     policy.evidence_assumption_count = 1u64;
     policy.target_assumption_count = 10u64;
 
+    mutable dag_work_stack: [|reuse|::WorkFrame; 64];
     // Transport diamond DAG (root = 1): shared child 0 emitted ONCE, both edges share identical ID!
-    let dag_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+    let dag_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1161,7 +1255,9 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @mutable dst_lit_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable dag_work_stack[..],
+        256u64
     );
     assert_true(dag_res.status == |reuse|::STATUS_OK && dag_res.counts.proof_node_count == 2u64);
     let root_node: |reuse|::ProofNodeRecord = read_proof_node(@dst_proofs[..], dag_res.result_node_index);
@@ -1170,7 +1266,7 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
     assert_true(shared_child_node.cited_index == 4u64);
 
     // Local introduced premise (source index 2 >= evidence_assumption_count 1 -> target 10 + 1 = 11).
-    let local_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+    let local_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1197,14 +1293,16 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @mutable dst_lit_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        dag_res.counts
+        dag_res.counts,
+        @mutable dag_work_stack[..],
+        256u64
     );
     assert_true(local_res.status == |reuse|::STATUS_OK);
     let local_node: |reuse|::ProofNodeRecord = read_proof_node(@dst_proofs[..], local_res.result_node_index);
     assert_true(local_node.cited_index == 11u64);
 
     // Affine bound witness remaps def_axioms and present lit_axioms while keeping absent slots.
-    let affine_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+    let affine_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1231,7 +1329,9 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @mutable dst_lit_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        local_res.counts
+        local_res.counts,
+        @mutable dag_work_stack[..],
+        256u64
     );
     assert_true(affine_res.status == |reuse|::STATUS_OK);
     let affine_node: |reuse|::ProofNodeRecord = read_proof_node(@dst_proofs[..], affine_res.result_node_index);
@@ -1255,7 +1355,7 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         cited_kind: |reuse|::CITED_PROOF,
         target_index_or_proof_id: root_node.first_child_proof
     };
-    let good_cited_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+    let good_cited_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1282,7 +1382,9 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @mutable dst_lit_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        affine_res.counts
+        affine_res.counts,
+        @mutable dag_work_stack[..],
+        256u64
     );
     assert_true(good_cited_res.status == |reuse|::STATUS_OK && good_cited_res.result_node_index == root_node.first_child_proof);
 
@@ -1292,7 +1394,7 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         cited_kind: |reuse|::CITED_PROOF,
         target_index_or_proof_id: affine_res.result_node_index
     };
-    let bad_cited_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+    let bad_cited_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1319,12 +1421,14 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @mutable dst_lit_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        good_cited_res.counts
+        good_cited_res.counts,
+        @mutable dag_work_stack[..],
+        256u64
     );
     assert_true(bad_cited_res.status == |reuse|::STATUS_UNMAPPED_NODE);
 
     // Unsupported rule (`IntegerCastBound`) fails closed with STATUS_UNMAPPED_NODE.
-    let cast_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+    let cast_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
         policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1351,14 +1455,16 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @mutable dst_lit_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        good_cited_res.counts
+        good_cited_res.counts,
+        @mutable dag_work_stack[..],
+        256u64
     );
     assert_true(cast_res.status == |reuse|::STATUS_UNMAPPED_NODE);
 
     // Witness policy with `forbid_axioms: true` refuses `SemanticAxiom` with ForeignIdentity.
     mutable witness_policy: |reuse|::TransportPolicy = policy;
     witness_policy.forbid_axioms = true;
-    let forbid_axiom_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+    let forbid_axiom_res: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
         witness_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -1385,7 +1491,9 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
         @mutable dst_lit_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        good_cited_res.counts
+        good_cited_res.counts,
+        @mutable dag_work_stack[..],
+        256u64
     );
     assert_true(forbid_axiom_res.status == |reuse|::STATUS_FOREIGN_IDENTITY);
 }
@@ -1795,8 +1903,43 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
     props[1u64] = make_scalar_rel_prop(|reuse|::PROP_INT_MATH_EQUAL, 0u64, 1u64); // math Equal(v1, v2)
     mutable prop_children: [u64; 1];
 
-    assert_true(|reuse|::carry_same_relation(@terms[..], @maths[..], @props[..], @prop_children[0u64..0u64], 0u64, 1u64));
-    assert_true(|reuse|::carry_same_relation(@terms[..], @maths[..], @props[..], @prop_children[0u64..0u64], 1u64, 0u64));
+    mutable scratch_maths: [|reuse|::IntegerMathTermNode; 32];
+    mutable scratch_props: [|reuse|::PropositionNode; 8];
+    mutable work_stack: [|reuse|::WorkFrame; 32];
+    mutable local_map: [|reuse|::ExplicitValueMapping; 32];
+    mutable cmp_left: [u64; 32];
+    mutable cmp_right: [u64; 32];
+
+    assert_true(|reuse|::carry_same_relation_slice(
+        @terms[..],
+        @maths[..],
+        @props[..],
+        @prop_children[0u64..0u64],
+        0u64,
+        1u64,
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        256u64
+    ));
+    assert_true(|reuse|::carry_same_relation_slice(
+        @terms[..],
+        @maths[..],
+        @props[..],
+        @prop_children[0u64..0u64],
+        1u64,
+        0u64,
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        256u64
+    ));
 
     // Unique proof matching with derived-proof restatement (ImplicationElimination(ImplicationIntroduction(Assumption), proof)).
     mutable proofs: [|reuse|::ProofNodeRecord; 16];
@@ -1823,7 +1966,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         transported_status: |reuse|::STATUS_OK,
         proof_node_index: 1u64
     };
-    let matched: |reuse|::UniqueProofMatchResult = |reuse|::carry_match_unique_proof(
+    let matched: |reuse|::UniqueProofMatchResult = |reuse|::carry_match_unique_proof_slice(
         @single_cand[..],
         1u64,
         3u64,
@@ -1832,7 +1975,14 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @mutable props[..],
         @prop_children[0u64..0u64],
         @mutable proofs[..],
-        match_counts
+        match_counts,
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        256u64
     );
     assert_true(matched.status == |reuse|::STATUS_OK && matched.restated);
     let restated_proof: |reuse|::ProofNodeRecord = read_proof_node(@proofs[..], matched.matched_proof_node_index);
@@ -1846,7 +1996,7 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         transported_status: |reuse|::STATUS_OK,
         proof_node_index: 0u64
     };
-    let ambig: |reuse|::UniqueProofMatchResult = |reuse|::carry_match_unique_proof(
+    let ambig: |reuse|::UniqueProofMatchResult = |reuse|::carry_match_unique_proof_slice(
         @dup_cands[..],
         1u64,
         3u64,
@@ -1855,7 +2005,14 @@ public machine test_relation_lifting_restatement_unique_proof_match_and_reverify
         @mutable props[..],
         @prop_children[0u64..0u64],
         @mutable proofs[..],
-        matched.counts
+        matched.counts,
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        256u64
     );
     assert_true(ambig.status == |reuse|::STATUS_FOREIGN_IDENTITY);
 
@@ -2197,7 +2354,15 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
     mutable right_stack: [u64; 64];
     assert_true(|ro_ep|::reuse_compare_scalar_terms_slice(@terms[..], 40u64, @terms[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64) == |reuse|::CMP_EQUAL);
     assert_true(|ro_ep|::reuse_scalar_terms_equal_slice(@terms[..], 40u64, @terms[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64));
-    assert_true(!|reuse|::scalar_terms_equal(@terms[..], 40u64, @terms[..], 40u64));
+    assert_true(!|ro_ep|::reuse_scalar_terms_equal_slice(
+        @terms[..],
+        40u64,
+        @terms[..],
+        40u64,
+        @mutable left_stack[0u64..32u64],
+        @mutable right_stack[0u64..32u64],
+        512u64
+    ));
     assert_true(!|ro_ep|::reuse_scalar_terms_equal_slice(
         @terms[..],
         40u64,
@@ -2221,7 +2386,15 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
     init_left_nested_math_chain_step(@mutable maths[..], u32_type, 40u64, 0u64);
     assert_true(|ro_ep|::reuse_compare_math_terms_slice(@maths[..], 40u64, @maths[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64) == |reuse|::CMP_EQUAL);
     assert_true(|ro_ep|::reuse_math_terms_equal_slice(@maths[..], 40u64, @maths[..], 40u64, @mutable left_stack[..], @mutable right_stack[..], 512u64));
-    assert_true(!|reuse|::math_terms_equal(@maths[..], 40u64, @maths[..], 40u64));
+    assert_true(!|ro_ep|::reuse_math_terms_equal_slice(
+        @maths[..],
+        40u64,
+        @maths[..],
+        40u64,
+        @mutable left_stack[0u64..32u64],
+        @mutable right_stack[0u64..32u64],
+        512u64
+    ));
     assert_true(!|ro_ep|::reuse_math_terms_equal_slice(@maths[..], 40u64, @maths[..], 40u64, @mutable left_stack[0u64..0u64], @mutable right_stack[..], 512u64));
 
     // 3. 40-deep left-nested proposition implication chain (> legacy 32 stack cap).
@@ -2244,7 +2417,7 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
         @mutable right_stack[..],
         512u64
     ));
-    assert_true(!|reuse|::propositions_equal(
+    assert_true(!|ro_ep|::reuse_propositions_equal_slice(
         @terms[..],
         @maths[..],
         @props[..],
@@ -2254,7 +2427,10 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
         @maths[..],
         @props[..],
         @empty_children[0u64..0u64],
-        40u64
+        40u64,
+        @mutable left_stack[0u64..32u64],
+        @mutable right_stack[0u64..32u64],
+        512u64
     ));
 
     // 4. 40-child conjunction -> 80 leaves (> legacy 32-leaf and 32-stack caps).
@@ -2354,7 +2530,7 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(scalar_ok.status == |reuse|::STATUS_OK && scalar_ok.counts.scalar_term_count == 37u64);
 
-    let scalar_legacy_cap: |reuse|::NodeTransportResult = |reuse|::transport_scalar_term(
+    let scalar_short_stack: |reuse|::NodeTransportResult = |ro_ep|::reuse_transport_scalar_term_slice(
         policy,
         @inst,
         @empty_values[0u64..0u64],
@@ -2363,9 +2539,12 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
         @src_terms[..],
         36u64,
         @mutable dst_terms[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable work_stack[0u64..32u64],
+        @mutable local_map[..],
+        512u64
     );
-    assert_true(scalar_legacy_cap.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+    assert_true(scalar_short_stack.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
 
     let scalar_empty_stack: |reuse|::NodeTransportResult = |ro_ep|::reuse_transport_scalar_term_slice(
         policy,
@@ -2412,7 +2591,7 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(math_ok.status == |reuse|::STATUS_OK && math_ok.counts.math_term_count == 37u64);
 
-    let math_legacy_cap: |reuse|::NodeTransportResult = |reuse|::transport_integer_math_term(
+    let math_short_stack: |reuse|::NodeTransportResult = |ro_ep|::reuse_transport_integer_math_term_slice(
         policy,
         @inst,
         @empty_values[0u64..0u64],
@@ -2421,9 +2600,12 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
         @src_maths[..],
         36u64,
         @mutable dst_maths[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable work_stack[0u64..32u64],
+        @mutable local_map[..],
+        512u64
     );
-    assert_true(math_legacy_cap.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+    assert_true(math_short_stack.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
 
     // 3. 36-deep left-nested proposition implication chain (> legacy 32 stack/local_map cap).
     mutable src_props: [|reuse|::PropositionNode; 40];
@@ -2454,7 +2636,7 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(prop_ok.status == |reuse|::STATUS_OK && prop_ok.counts.proposition_count == 37u64);
 
-    let prop_legacy_cap: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+    let prop_short_stack: |reuse|::NodeTransportResult = |ro_ep|::reuse_transport_proposition_slice(
         policy,
         @inst,
         @empty_values[0u64..0u64],
@@ -2469,9 +2651,12 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
         @mutable dst_maths[..],
         @mutable dst_props[..],
         @mutable dst_prop_children[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable work_stack[0u64..32u64],
+        @mutable local_map[..],
+        512u64
     );
-    assert_true(prop_legacy_cap.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+    assert_true(prop_short_stack.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
 
     // 4. 70-deep unary proof DAG chain (> legacy 64 work_stack cap).
     mutable src_proofs: [|reuse|::ProofNodeRecord; 72];
@@ -2519,7 +2704,7 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     );
     assert_true(dag_ok.status == |reuse|::STATUS_OK && dag_ok.counts.proof_node_count == 71u64);
 
-    let dag_legacy_cap: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+    let dag_short_stack: |reuse|::NodeTransportResult = |ro_ep|::reuse_transport_proof_dag_slice(
         policy,
         @inst,
         @empty_values[0u64..0u64],
@@ -2546,9 +2731,11 @@ public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
         @mutable dag_dst_lit_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable work_stack[0u64..64u64],
+        512u64
     );
-    assert_true(dag_legacy_cap.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
+    assert_true(dag_short_stack.status == |reuse|::STATUS_CAPACITY_EXCEEDED);
 
     let dag_empty_stack: |reuse|::NodeTransportResult = |ro_ep|::reuse_transport_proof_dag_slice(
         policy,
@@ -2753,7 +2940,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable cmp_right[..],
         512u64
     ));
-    assert_true(!|reuse|::instantiation_unify_proposition(
+    assert_true(!|ro_ep|::reuse_instantiation_unify_proposition_slice(
         @mutable inst,
         @empty_values[0u64..0u64],
         @leaf_terms[..],
@@ -2765,7 +2952,18 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @empty_maths[0u64..0u64],
         @wide_props[..],
         @wide_children[..],
-        0u64
+        0u64,
+        @mutable generic_leaves[0u64..32u64],
+        @mutable spec_leaves[0u64..32u64],
+        @mutable scratch_terms[..],
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable scratch_prop_children[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left[..],
+        @mutable cmp_right[..],
+        512u64
     ));
 
     // 3. instantiation_pair_requires_clauses_slice with 40 spec requires (> legacy 32 cap) and dirty taken slice.
@@ -2802,8 +3000,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     );
     assert_true(pair_ok == |reuse|::STATUS_OK);
 
-    // Legacy 32-slot wrapper rejects 40 spec requires with STATUS_CAPACITY_EXCEEDED, and > 8 generic requires stays STATUS_UNSUPPORTED.
-    let pair_legacy_cap: u8 = |reuse|::instantiation_pair_requires_clauses(
+    // Undersized 32-slot taken slice rejects 40 spec requires with STATUS_CAPACITY_EXCEEDED, and > 8 generic requires stays STATUS_UNSUPPORTED.
+    let pair_short_taken: u8 = |ro_ep|::reuse_instantiation_pair_requires_clauses_slice(
         @mutable inst,
         @empty_values[0u64..0u64],
         @leaf_terms[..],
@@ -2819,9 +3017,11 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @empty_children[0u64..0u64],
         @spec_reqs_40[..],
         0u64,
-        40u64
+        40u64,
+        @mutable taken_48[0u64..32u64],
+        1024u64
     );
-    assert_true(pair_legacy_cap == |reuse|::STATUS_CAPACITY_EXCEEDED);
+    assert_true(pair_short_taken == |reuse|::STATUS_CAPACITY_EXCEEDED);
 
     let pair_over_8: u8 = |ro_ep|::reuse_instantiation_pair_requires_clauses_slice(
         @mutable inst,
@@ -2983,15 +3183,20 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     );
     assert_true(lifted_ok.status == |reuse|::STATUS_OK && lifted_ok.counts.math_term_count == 38u64);
 
-    let lifted_legacy_fail: |reuse|::NodeTransportResult = |reuse|::lift_fixed_integer_relation(
+    let lifted_short_stack: |reuse|::NodeTransportResult = |ro_ep|::reuse_lift_fixed_integer_relation_slice(
         @deep_terms[..],
         @rel_props[..],
         0u64,
         @mutable lift_maths[..],
         @mutable lift_props[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable work_stack[0u64..32u64],
+        @mutable local_map[0u64..32u64],
+        @mutable cmp_left[0u64..32u64],
+        @mutable cmp_right[0u64..32u64],
+        512u64
     );
-    assert_true(lifted_legacy_fail.status == |reuse|::STATUS_UNMAPPED_NODE);
+    assert_true(lifted_short_stack.status == |reuse|::STATUS_UNMAPPED_NODE);
 
     assert_true(|ro_ep|::reuse_carry_same_relation_slice(
         @deep_terms[..],
@@ -3008,7 +3213,21 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable cmp_right[..],
         512u64
     ));
-    assert_true(!|reuse|::carry_same_relation(@deep_terms[..], @deep_maths[..], @rel_props[..], @empty_children[0u64..0u64], 0u64, 1u64));
+    assert_true(!|ro_ep|::reuse_carry_same_relation_slice(
+        @deep_terms[..],
+        @deep_maths[..],
+        @rel_props[..],
+        @empty_children[0u64..0u64],
+        0u64,
+        1u64,
+        @mutable lift_maths[0u64..32u64],
+        @mutable lift_props[..],
+        @mutable work_stack[0u64..32u64],
+        @mutable local_map[0u64..32u64],
+        @mutable cmp_left[0u64..32u64],
+        @mutable cmp_right[0u64..32u64],
+        512u64
+    ));
 
     mutable proofs: [|reuse|::ProofNodeRecord; 16];
     proofs[0u64] = make_assumption_proof(0u64, 0u64);
@@ -3049,7 +3268,7 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
     );
     assert_true(unique_ok.status == |reuse|::STATUS_OK && unique_ok.restated);
 
-    let unique_legacy_fail: |reuse|::UniqueProofMatchResult = |reuse|::carry_match_unique_proof(
+    let unique_short_stack: |reuse|::UniqueProofMatchResult = |ro_ep|::reuse_carry_match_unique_proof_slice(
         @cand[..],
         1u64,
         2u64,
@@ -3058,9 +3277,16 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
         @mutable rel_props[..],
         @empty_children[0u64..0u64],
         @mutable proofs[..],
-        match_counts
+        match_counts,
+        @mutable lift_maths[0u64..32u64],
+        @mutable lift_props[..],
+        @mutable work_stack[0u64..32u64],
+        @mutable local_map[0u64..32u64],
+        @mutable cmp_left[0u64..32u64],
+        @mutable cmp_right[0u64..32u64],
+        512u64
     );
-    assert_true(unique_legacy_fail.status == |reuse|::STATUS_UNPROVED_NO_DERIVATION);
+    assert_true(unique_short_stack.status == |reuse|::STATUS_UNPROVED_NO_DERIVATION);
 }
 
 public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
@@ -3120,10 +3346,12 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
     mutable dst_props: [|reuse|::PropositionNode; 16];
     mutable dst_prop_children: [u64; 8];
 
+    mutable work_stack: [|reuse|::WorkFrame; 32];
+    mutable local_map: [|reuse|::ExplicitValueMapping; 32];
     let swap_policy: |reuse|::TransportPolicy = make_default_policy(|reuse|::TRANSPORT_MODE_EXPLICIT_MAP);
 
     // 1. Symmetric PROP_INT_MATH_EQUAL swaps mapped (Value(2), Value(1)) back to canonical (Value(1), Value(2)).
-    let eq_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+    let eq_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -3138,7 +3366,10 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
         @mutable dst_maths[..],
         @mutable dst_props[..],
         @mutable dst_prop_children[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(eq_res.status == |reuse|::STATUS_OK);
     let eq_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], eq_res.result_node_index);
@@ -3146,7 +3377,7 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
     assert_true(dst_maths[eq_prop.left_index].value_id == 1u64 && dst_maths[eq_prop.right_index].value_id == 2u64);
 
     // 2. Asymmetric PROP_INT_MATH_LESS_OR_EQUAL preserves mapped (Value(2), Value(1)) without swapping.
-    let le_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition(
+    let le_res: |reuse|::NodeTransportResult = |reuse|::transport_proposition_slice(
         swap_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -3161,7 +3392,10 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
         @mutable dst_maths[..],
         @mutable dst_props[..],
         @mutable dst_prop_children[..],
-        eq_res.counts
+        eq_res.counts,
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        256u64
     );
     assert_true(le_res.status == |reuse|::STATUS_OK);
     let le_prop: |reuse|::PropositionNode = read_prop_node(@dst_props[..], le_res.result_node_index);
@@ -3193,7 +3427,7 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
     dag_policy.evidence_assumption_count = 1u64;
     dag_policy.target_assumption_count = 8u64;
 
-    let rem_dag: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag(
+    let rem_dag: |reuse|::NodeTransportResult = |reuse|::transport_proof_dag_slice(
         dag_policy,
         @dummy_state,
         @empty_values[0u64..0u64],
@@ -3220,7 +3454,9 @@ public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
         @mutable dst_lit_axioms[..],
         @mutable t_entries[..],
         @mutable t_buckets[..],
-        make_zero_counts()
+        make_zero_counts(),
+        @mutable work_stack[..],
+        256u64
     );
     assert_true(rem_dag.status == |reuse|::STATUS_OK && rem_dag.counts.proof_node_count == 2u64);
     let rem_node: |reuse|::ProofNodeRecord = read_proof_node(@dst_proofs[..], rem_dag.result_node_index);
