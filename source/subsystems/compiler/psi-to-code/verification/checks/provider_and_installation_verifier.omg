@@ -617,7 +617,7 @@ public machine verify_target_provider_supply(
     supplied_candidates: @[|provider_selections|::ProviderInstallationSelection],
     scratch: @mutable |target_providers|::TargetProviderScratch
 ) -> AdmissionCheckResult {
-    let admit_result: |target_providers|::TargetProviderAdmitResult = |target_providers|::admit_selection(
+    let admit_result: |target_providers|::TargetProviderAdmitResult = |target_providers|::admit_selection_slices(
         target_id,
         plans,
         rows,
@@ -640,7 +640,37 @@ public machine verify_target_provider_supply(
         closure_target_id,
         folded_dependencies,
         supplied_candidates,
-        scratch
+        @mutable scratch.expected_roster[..],
+        @mutable scratch.sorted_supplied[..],
+        @mutable scratch.folded_preimages[..],
+        @mutable scratch.comp_scratch.sel_scratch.proj_rows[..],
+        @mutable scratch.comp_scratch.sel_scratch.proj_positions[..],
+        @mutable scratch.comp_scratch.inv_scratch.visited[..],
+        @mutable scratch.comp_scratch.inv_scratch.stack[..],
+        @mutable scratch.comp_scratch.inv_scratch.slots[..],
+        @mutable scratch.comp_scratch.inv_scratch.entries[..],
+        @mutable scratch.comp_scratch.req_slots[..],
+        @mutable scratch.comp_scratch.row_facts[..],
+        @mutable scratch.comp_scratch.checked_targets[..],
+        @mutable scratch.comp_scratch.checked_entries[..],
+        @mutable scratch.comp_scratch.fused_row_pos_starts[..],
+        @mutable scratch.comp_scratch.fused_row_pos_lens[..],
+        @mutable scratch.comp_scratch.fused_row_has_proj[..],
+        @mutable scratch.comp_scratch.fused_positions[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edge_starts[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edge_lens[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edges[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_row_node_starts[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_row_node_lens[..],
+        @mutable scratch.comp_scratch.sync_scratch.row_edges[..],
+        @mutable scratch.comp_scratch.sync_scratch.authored_targets[..],
+        @mutable scratch.comp_scratch.sync_scratch.authored_entries[..],
+        @mutable scratch.comp_scratch.sync_scratch.row_nodes[..],
+        @mutable scratch.comp_scratch.sync_scratch.color[..],
+        @mutable scratch.comp_scratch.sync_scratch.dfs_nodes[..],
+        @mutable scratch.comp_scratch.sync_scratch.dfs_edge_pos[..],
+        @mutable scratch.comp_scratch.sync_scratch.visited[..],
+        @mutable scratch.comp_scratch.sync_scratch.stack[..]
     );
     transition admit_result.status != |target_providers|::TP_OK {
         true -> AdmissionCheckResult {

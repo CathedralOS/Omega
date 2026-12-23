@@ -100,6 +100,464 @@ machine require_true(
     }
 }
 
+machine run_selected_checked_invocation_rows(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    callables: @[|sel|::ProofCallableAssociation],
+    headers: @[|sel|::ProofCallableHeader],
+    scratch: @mutable |sel|::SelectionScratch,
+    out_inv_rows: @mutable [|sel|::SelectedCheckedInvocationRow],
+    out_inv_row_count: @mutable u64,
+    out_cands: @mutable [|sel|::SelectedCheckedInvocationCandidate],
+    out_cand_count: @mutable u64
+) -> u8 {
+    |sel|::selected_checked_invocation_rows_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        callables,
+        headers,
+        @mutable scratch.proj_rows[..],
+        @mutable scratch.proj_positions[..],
+        out_inv_rows,
+        out_inv_row_count,
+        out_cands,
+        out_cand_count
+    )
+}
+
+machine run_checked_candidate_roster(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    scratch: @mutable |sel|::SelectionScratch,
+    out_installs: @mutable [|sel|::ProviderInstallationSelection],
+    out_count: @mutable u64
+) -> u8 {
+    |sel|::checked_candidate_roster_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        @mutable scratch.proj_rows[..],
+        @mutable scratch.proj_positions[..],
+        out_installs,
+        out_count
+    )
+}
+
+machine run_close_checked_provider_specializations(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    scratch: @mutable |sel|::SelectionScratch,
+    out_specs: @mutable [|sel|::SelectedRequirementSpecialization],
+    out_count: @mutable u64
+) -> u8 {
+    |sel|::close_checked_provider_specializations_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        @mutable scratch.proj_rows[..],
+        @mutable scratch.proj_positions[..],
+        out_specs,
+        out_count
+    )
+}
+
+machine run_derive_provider_realization_inventory(
+    candidate_machine_id: u64,
+    machines: @[|comp|::MachineCallNode],
+    m_start: u64,
+    m_len: u64,
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    boundaries: @[|comp|::BoundaryDeclSpec],
+    bdecl_start: u64,
+    bdecl_len: u64,
+    services: @[|comp|::ServiceDeclSpec],
+    svc_start: u64,
+    svc_len: u64,
+    schemas: @[|comp|::ServiceSchemaEntry],
+    sch_start: u64,
+    sch_len: u64,
+    receivers: @[|si|::ReceiverApplicationSpec],
+    scratch: @mutable |comp|::InventoryScratch,
+    out_slot_count: @mutable u64,
+    out_entry_count: @mutable u64
+) -> u8 {
+    |comp|::derive_provider_realization_inventory_slices(
+        candidate_machine_id,
+        machines,
+        m_start,
+        m_len,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        boundaries,
+        bdecl_start,
+        bdecl_len,
+        services,
+        svc_start,
+        svc_len,
+        schemas,
+        sch_start,
+        sch_len,
+        receivers,
+        @mutable scratch.visited[..],
+        @mutable scratch.stack[..],
+        @mutable scratch.slots[..],
+        out_slot_count,
+        @mutable scratch.entries[..],
+        out_entry_count
+    )
+}
+
+machine run_validate_selected_synchronous_composition(
+    plans: @[|si|::ProviderPlanSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    methods: @[|si|::ServiceMethodSpec],
+    invocations: @[|si|::ServiceSynchronousInvocation],
+    rows: @[|si|::PlanRowSpec],
+    checked_row_facts: @[|si|::RowFactsSlice],
+    checked_targets: @[|si|::SynchronousBoundaryTarget],
+    checked_entries: @[|si|::SynchronousEntryIdentity],
+    scratch: @mutable |si|::SyncScratch
+) -> |si|::SyncValidationResult {
+    |si|::validate_selected_synchronous_composition_slices(
+        plans,
+        receivers,
+        methods,
+        invocations,
+        rows,
+        checked_row_facts,
+        checked_targets,
+        checked_entries,
+        @mutable scratch.plan_edge_starts[..],
+        @mutable scratch.plan_edge_lens[..],
+        @mutable scratch.plan_edges[..],
+        @mutable scratch.plan_row_node_starts[..],
+        @mutable scratch.plan_row_node_lens[..],
+        @mutable scratch.row_edges[..],
+        @mutable scratch.authored_targets[..],
+        @mutable scratch.authored_entries[..],
+        @mutable scratch.row_nodes[..],
+        @mutable scratch.color[..],
+        @mutable scratch.dfs_nodes[..],
+        @mutable scratch.dfs_edge_pos[..],
+        @mutable scratch.visited[..],
+        @mutable scratch.stack[..]
+    )
+}
+
+machine run_validate_provider_composition(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    methods: @[|si|::ServiceMethodSpec],
+    invocations: @[|si|::ServiceSynchronousInvocation],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    machines: @[|comp|::MachineCallNode],
+    root_m_start: u64,
+    root_m_len: u64,
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    boundaries: @[|comp|::BoundaryDeclSpec],
+    root_b_start: u64,
+    root_b_len: u64,
+    services: @[|comp|::ServiceDeclSpec],
+    root_svc_start: u64,
+    root_svc_len: u64,
+    schemas: @[|comp|::ServiceSchemaEntry],
+    root_sch_start: u64,
+    root_sch_len: u64,
+    independent: @[|comp|::IndependentProviderModuleSpec],
+    ind_cands: @[|comp|::IndependentCandidatePair],
+    ind_outgoing: @[u64],
+    scratch: @mutable |comp|::CompositionScratch
+) -> |comp|::CompositionResult {
+    |comp|::validate_provider_composition_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        methods,
+        invocations,
+        candidates,
+        req_groups,
+        req_instances,
+        machines,
+        root_m_start,
+        root_m_len,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        boundaries,
+        root_b_start,
+        root_b_len,
+        services,
+        root_svc_start,
+        root_svc_len,
+        schemas,
+        root_sch_start,
+        root_sch_len,
+        independent,
+        ind_cands,
+        ind_outgoing,
+        @mutable scratch.sel_scratch.proj_rows[..],
+        @mutable scratch.sel_scratch.proj_positions[..],
+        @mutable scratch.inv_scratch.visited[..],
+        @mutable scratch.inv_scratch.stack[..],
+        @mutable scratch.inv_scratch.slots[..],
+        @mutable scratch.inv_scratch.entries[..],
+        @mutable scratch.req_slots[..],
+        @mutable scratch.row_facts[..],
+        @mutable scratch.checked_targets[..],
+        @mutable scratch.checked_entries[..],
+        @mutable scratch.fused_row_pos_starts[..],
+        @mutable scratch.fused_row_pos_lens[..],
+        @mutable scratch.fused_row_has_proj[..],
+        @mutable scratch.fused_positions[..],
+        @mutable scratch.sync_scratch.plan_edge_starts[..],
+        @mutable scratch.sync_scratch.plan_edge_lens[..],
+        @mutable scratch.sync_scratch.plan_edges[..],
+        @mutable scratch.sync_scratch.plan_row_node_starts[..],
+        @mutable scratch.sync_scratch.plan_row_node_lens[..],
+        @mutable scratch.sync_scratch.row_edges[..],
+        @mutable scratch.sync_scratch.authored_targets[..],
+        @mutable scratch.sync_scratch.authored_entries[..],
+        @mutable scratch.sync_scratch.row_nodes[..],
+        @mutable scratch.sync_scratch.color[..],
+        @mutable scratch.sync_scratch.dfs_nodes[..],
+        @mutable scratch.sync_scratch.dfs_edge_pos[..],
+        @mutable scratch.sync_scratch.visited[..],
+        @mutable scratch.sync_scratch.stack[..]
+    )
+}
+
+machine run_selection_from_plans(
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    provider_selections: @[|comp|::ModuleProviderSelectionSpec],
+    schemas: @[|comp|::ServiceSchemaEntry],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    scratch: @mutable |sel|::SelectionScratch,
+    out_roster: @mutable [|sel|::ProviderInstallationSelection],
+    out_roster_count: @mutable u64
+) -> |tp|::TargetProviderAdmitResult {
+    |tp|::selection_from_plans_slices(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        provider_selections,
+        schemas,
+        candidates,
+        req_groups,
+        req_instances,
+        @mutable scratch.proj_rows[..],
+        @mutable scratch.proj_positions[..],
+        out_roster,
+        out_roster_count
+    )
+}
+
+machine run_admit_checked_roster(
+    target_id: u64,
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    methods: @[|si|::ServiceMethodSpec],
+    invocations: @[|si|::ServiceSynchronousInvocation],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    machines: @[|comp|::MachineCallNode],
+    boundaries: @[|comp|::BoundaryDeclSpec],
+    services: @[|comp|::ServiceDeclSpec],
+    schemas: @[|comp|::ServiceSchemaEntry],
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    closure_has_target: bool8,
+    closure_target_id: u64,
+    folded_deps: @[|comp|::FoldedConstantDependencySpec],
+    supplied: @[|sel|::ProviderInstallationSelection],
+    supplied_len: u64,
+    comp_scratch: @mutable |comp|::CompositionScratch,
+    folded_preimages: @mutable [|si|::Digest32]
+) -> |tp|::TargetProviderAdmitResult {
+    |tp|::admit_checked_roster_slices(
+        target_id,
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        methods,
+        invocations,
+        candidates,
+        req_groups,
+        req_instances,
+        machines,
+        boundaries,
+        services,
+        schemas,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        closure_has_target,
+        closure_target_id,
+        folded_deps,
+        supplied,
+        supplied_len,
+        @mutable comp_scratch.sel_scratch.proj_rows[..],
+        @mutable comp_scratch.sel_scratch.proj_positions[..],
+        @mutable comp_scratch.inv_scratch.visited[..],
+        @mutable comp_scratch.inv_scratch.stack[..],
+        @mutable comp_scratch.inv_scratch.slots[..],
+        @mutable comp_scratch.inv_scratch.entries[..],
+        @mutable comp_scratch.req_slots[..],
+        @mutable comp_scratch.row_facts[..],
+        @mutable comp_scratch.checked_targets[..],
+        @mutable comp_scratch.checked_entries[..],
+        @mutable comp_scratch.fused_row_pos_starts[..],
+        @mutable comp_scratch.fused_row_pos_lens[..],
+        @mutable comp_scratch.fused_row_has_proj[..],
+        @mutable comp_scratch.fused_positions[..],
+        @mutable comp_scratch.sync_scratch.plan_edge_starts[..],
+        @mutable comp_scratch.sync_scratch.plan_edge_lens[..],
+        @mutable comp_scratch.sync_scratch.plan_edges[..],
+        @mutable comp_scratch.sync_scratch.plan_row_node_starts[..],
+        @mutable comp_scratch.sync_scratch.plan_row_node_lens[..],
+        @mutable comp_scratch.sync_scratch.row_edges[..],
+        @mutable comp_scratch.sync_scratch.authored_targets[..],
+        @mutable comp_scratch.sync_scratch.authored_entries[..],
+        @mutable comp_scratch.sync_scratch.row_nodes[..],
+        @mutable comp_scratch.sync_scratch.color[..],
+        @mutable comp_scratch.sync_scratch.dfs_nodes[..],
+        @mutable comp_scratch.sync_scratch.dfs_edge_pos[..],
+        @mutable comp_scratch.sync_scratch.visited[..],
+        @mutable comp_scratch.sync_scratch.stack[..],
+        folded_preimages
+    )
+}
+
+machine run_admit_selection(
+    target_id: u64,
+    plans: @[|si|::ProviderPlanSpec],
+    rows: @[|si|::PlanRowSpec],
+    receivers: @[|si|::ReceiverApplicationSpec],
+    receiver_reqs: @[u64],
+    methods: @[|si|::ServiceMethodSpec],
+    invocations: @[|si|::ServiceSynchronousInvocation],
+    provider_selections: @[|comp|::ModuleProviderSelectionSpec],
+    schemas: @[|comp|::ServiceSchemaEntry],
+    candidates: @[|sel|::ProviderCandidateConformance],
+    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
+    req_instances: @[|sel|::RequiredProviderInstance],
+    machines: @[|comp|::MachineCallNode],
+    boundaries: @[|comp|::BoundaryDeclSpec],
+    services: @[|comp|::ServiceDeclSpec],
+    callee_ids: @[u64],
+    boundary_call_ids: @[u64],
+    sync_service_ids: @[u64],
+    closure_has_target: bool8,
+    closure_target_id: u64,
+    folded_deps: @[|comp|::FoldedConstantDependencySpec],
+    supplied_candidates: @[|sel|::ProviderInstallationSelection],
+    scratch: @mutable |tp|::TargetProviderScratch
+) -> |tp|::TargetProviderAdmitResult {
+    |tp|::admit_selection_slices(
+        target_id,
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        methods,
+        invocations,
+        provider_selections,
+        schemas,
+        candidates,
+        req_groups,
+        req_instances,
+        machines,
+        boundaries,
+        services,
+        callee_ids,
+        boundary_call_ids,
+        sync_service_ids,
+        closure_has_target,
+        closure_target_id,
+        folded_deps,
+        supplied_candidates,
+        @mutable scratch.expected_roster[..],
+        @mutable scratch.sorted_supplied[..],
+        @mutable scratch.folded_preimages[..],
+        @mutable scratch.comp_scratch.sel_scratch.proj_rows[..],
+        @mutable scratch.comp_scratch.sel_scratch.proj_positions[..],
+        @mutable scratch.comp_scratch.inv_scratch.visited[..],
+        @mutable scratch.comp_scratch.inv_scratch.stack[..],
+        @mutable scratch.comp_scratch.inv_scratch.slots[..],
+        @mutable scratch.comp_scratch.inv_scratch.entries[..],
+        @mutable scratch.comp_scratch.req_slots[..],
+        @mutable scratch.comp_scratch.row_facts[..],
+        @mutable scratch.comp_scratch.checked_targets[..],
+        @mutable scratch.comp_scratch.checked_entries[..],
+        @mutable scratch.comp_scratch.fused_row_pos_starts[..],
+        @mutable scratch.comp_scratch.fused_row_pos_lens[..],
+        @mutable scratch.comp_scratch.fused_row_has_proj[..],
+        @mutable scratch.comp_scratch.fused_positions[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edge_starts[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edge_lens[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_edges[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_row_node_starts[..],
+        @mutable scratch.comp_scratch.sync_scratch.plan_row_node_lens[..],
+        @mutable scratch.comp_scratch.sync_scratch.row_edges[..],
+        @mutable scratch.comp_scratch.sync_scratch.authored_targets[..],
+        @mutable scratch.comp_scratch.sync_scratch.authored_entries[..],
+        @mutable scratch.comp_scratch.sync_scratch.row_nodes[..],
+        @mutable scratch.comp_scratch.sync_scratch.color[..],
+        @mutable scratch.comp_scratch.sync_scratch.dfs_nodes[..],
+        @mutable scratch.comp_scratch.sync_scratch.dfs_edge_pos[..],
+        @mutable scratch.comp_scratch.sync_scratch.visited[..],
+        @mutable scratch.comp_scratch.sync_scratch.stack[..]
+    )
+}
+
 machine make_child_plan(
     target_id: u64,
     owner_id: u64,
@@ -272,7 +730,7 @@ public machine test_headers_and_invocation_rows(
     let plans_ok: [|si|::ProviderPlanSpec; 1] = [plan_ok];
     mutable inv_row_count: u64 = 0u64;
     mutable inv_cand_count: u64 = 0u64;
-    let st_ok: u8 = |sel|::selected_checked_invocation_rows(
+    let st_ok: u8 = run_selected_checked_invocation_rows(
         @plans_ok[..],
         @rows[..],
         @receivers[..],
@@ -302,7 +760,7 @@ public machine test_headers_and_invocation_rows(
     let plans_nt: [|si|::ProviderPlanSpec; 1] = [plan_no_target];
     inv_row_count = 0u64;
     inv_cand_count = 0u64;
-    let st_nt: u8 = |sel|::selected_checked_invocation_rows(
+    let st_nt: u8 = run_selected_checked_invocation_rows(
         @plans_nt[..],
         @rows[..],
         @receivers[..],
@@ -324,7 +782,7 @@ public machine test_headers_and_invocation_rows(
     // missing header, missing association, duplicate header.
     let plan_bad_origin: |si|::ProviderPlanSpec = make_child_plan(TGT_MACOS_ARM64, ID_FIRST_MAP, true, |si|::digest_from_u64(999u64));
     let plans_bo: [|si|::ProviderPlanSpec; 1] = [plan_bad_origin];
-    let chk_1: u8 = |sel|::selected_checked_invocation_rows(
+    let chk_1: u8 = run_selected_checked_invocation_rows(
         @plans_bo[..],
         @rows[..],
         @receivers[..],
@@ -355,7 +813,7 @@ public machine test_headers_and_invocation_rows(
         },
         headers[1u64]
     ];
-    let chk_2: u8 = |sel|::selected_checked_invocation_rows(
+    let chk_2: u8 = run_selected_checked_invocation_rows(
         @plans_ok[..],
         @rows[..],
         @receivers[..],
@@ -374,7 +832,7 @@ public machine test_headers_and_invocation_rows(
     require_true(chk_2 == |sel|::SEL_ERR_HEADER_MISMATCH);
 
     let dup_headers: [|sel|::ProofCallableHeader; 3] = [headers[0u64], headers[0u64], headers[1u64]];
-    let chk_3: u8 = |sel|::selected_checked_invocation_rows(
+    let chk_3: u8 = run_selected_checked_invocation_rows(
         @plans_ok[..],
         @rows[..],
         @receivers[..],
@@ -393,7 +851,7 @@ public machine test_headers_and_invocation_rows(
     require_true(chk_3 == |sel|::SEL_ERR_DUPLICATE_HEADER);
 
     let empty_callables: [|sel|::ProofCallableAssociation; 0] = [];
-    let chk_4: u8 = |sel|::selected_checked_invocation_rows(
+    let chk_4: u8 = run_selected_checked_invocation_rows(
         @plans_ok[..],
         @rows[..],
         @receivers[..],
@@ -416,7 +874,7 @@ public machine test_headers_and_invocation_rows(
         make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_BOOL, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
         make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_BOOL, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_8, ID_SHARED_READ)
     ];
-    let chk_inst: u8 = |sel|::selected_checked_invocation_rows(
+    let chk_inst: u8 = run_selected_checked_invocation_rows(
         @plans_ok[..],
         @rows[..],
         @receivers[..],
@@ -480,7 +938,7 @@ public machine test_roster_specializations_and_inherited_receiver(
 
     mutable count_a: u64 = 0u64;
     mutable count_b: u64 = 0u64;
-    let chk_5: u8 = |sel|::checked_candidate_roster(
+    let chk_5: u8 = run_checked_candidate_roster(
         @plan_first[..],
         @rows[..],
         @receivers[..],
@@ -493,7 +951,7 @@ public machine test_roster_specializations_and_inherited_receiver(
         @mutable count_a
     );
     require_true(chk_5 == |sel|::SEL_OK);
-    let chk_6: u8 = |sel|::checked_candidate_roster(
+    let chk_6: u8 = run_checked_candidate_roster(
         @plan_second[..],
         @rows[..],
         @receivers[..],
@@ -514,7 +972,7 @@ public machine test_roster_specializations_and_inherited_receiver(
     // Specializations reprojection is deterministic and idempotent.
     mutable spec_count_a: u64 = 0u64;
     mutable spec_count_b: u64 = 0u64;
-    let chk_7: u8 = |sel|::close_checked_provider_specializations(
+    let chk_7: u8 = run_close_checked_provider_specializations(
         @plan_first[..],
         @rows[..],
         @receivers[..],
@@ -527,7 +985,7 @@ public machine test_roster_specializations_and_inherited_receiver(
         @mutable spec_count_a
     );
     require_true(chk_7 == |sel|::SEL_OK);
-    let chk_8: u8 = |sel|::close_checked_provider_specializations(
+    let chk_8: u8 = run_close_checked_provider_specializations(
         @plan_first[..],
         @rows[..],
         @receivers[..],
@@ -554,7 +1012,7 @@ public machine test_roster_specializations_and_inherited_receiver(
         make_candidate(1u64, 5u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_U64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ)
     ];
     let plan_win: [|si|::ProviderPlanSpec; 1] = [make_child_plan(TGT_WINDOWS_X86_64, ID_FIRST_MAP, false, |si|::digest_zero())];
-    let chk_9: u8 = |sel|::checked_candidate_roster(
+    let chk_9: u8 = run_checked_candidate_roster(
         @plan_win[..],
         @rows[..],
         @receivers[..],
@@ -595,7 +1053,7 @@ public machine test_roster_specializations_and_inherited_receiver(
         make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, 0u64, 0u64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
         make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, 0u64, 0u64, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_8, ID_SHARED_READ)
     ];
-    let chk_10: u8 = |sel|::checked_candidate_roster(
+    let chk_10: u8 = run_checked_candidate_roster(
         @plan_first[..],
         @rows[..],
         @inh_receivers[..],
@@ -615,7 +1073,7 @@ public machine test_roster_specializations_and_inherited_receiver(
         make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_CHILD_U8, ID_CHILD_U8, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
         make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, ID_CHILD_U8, ID_CHILD_U8, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_8, ID_SHARED_READ)
     ];
-    let chk_11: u8 = |sel|::checked_candidate_roster(
+    let chk_11: u8 = run_checked_candidate_roster(
         @plan_first[..],
         @rows[..],
         @inh_receivers[..],
@@ -879,7 +1337,7 @@ public machine test_composition_cycles_and_independent_providers(
     let empty_ind_cands: [|comp|::IndependentCandidatePair; 0] = [];
 
     let plans_acyclic: [|si|::ProviderPlanSpec; 2] = [plan_a, plan_leaf_b];
-    let res_ok: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let res_ok: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_acyclic[..],
         @rows_acyclic[..],
         @receivers[..],
@@ -913,7 +1371,7 @@ public machine test_composition_cycles_and_independent_providers(
 
     // Replace LeafB with CyclicB -> cycle refused!
     let plans_cyclic: [|si|::ProviderPlanSpec; 2] = [plan_a, plan_cyclic_b];
-    let res_cyc: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let res_cyc: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_cyclic[..],
         @rows_cyclic[..],
         @receivers[..],
@@ -948,7 +1406,7 @@ public machine test_composition_cycles_and_independent_providers(
 
     // Competing selected plans both matching the same requirement row must fail closed with COMP_ERR_COMPETING_SELECTED_SLOTS.
     let plans_competing: [|si|::ProviderPlanSpec; 3] = [plan_a, plan_leaf_b, plan_leaf_b];
-    let res_comp: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let res_comp: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_competing[..],
         @rows_acyclic[..],
         @receivers[..],
@@ -985,7 +1443,7 @@ public machine test_composition_cycles_and_independent_providers(
     plan_bad_rows.rows_start = 99u64;
     plan_bad_rows.rows_len = 1u64;
     let plans_oob_rows: [|si|::ProviderPlanSpec; 2] = [plan_a, plan_bad_rows];
-    let res_oob_rows: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let res_oob_rows: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_oob_rows[..],
         @rows_acyclic[..],
         @receivers[..],
@@ -1057,7 +1515,7 @@ public machine test_composition_cycles_and_independent_providers(
         }
     ];
     let empty_cands: [|sel|::ProviderCandidateConformance; 0] = [];
-    let ind_ok: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let ind_ok: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_acyclic[..],
         @rows_acyclic[..],
         @receivers[..],
@@ -1108,7 +1566,7 @@ public machine test_composition_cycles_and_independent_providers(
         },
         ind_acyclic[1u64]
     ];
-    let ind_miss_res: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let ind_miss_res: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_acyclic[..],
         @rows_acyclic[..],
         @receivers[..],
@@ -1159,7 +1617,7 @@ public machine test_composition_cycles_and_independent_providers(
             outgoing_len: 1u64
         }
     ];
-    let ind_cyc_res: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let ind_cyc_res: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_cyclic[..],
         @rows_cyclic[..],
         @receivers[..],
@@ -1451,7 +1909,7 @@ public machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
     let plans_both: [|si|::ProviderPlanSpec; 2] = [plan_a, plan_bus];
 
     // 1. Sibling method isolation: ServiceA::run calls Bus::register (boundary 2) -> accepts!
-    let res_iso: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let res_iso: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_both[..],
         @rows[..],
         @receivers[..],
@@ -1484,7 +1942,7 @@ public machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
     require_true(res_iso.status == |comp|::COMP_OK);
 
     // 2. ServiceA::run calls Bus::dispatch (boundary 3) -> reaches Handler -> ceiling exceeded!
-    let res_exc: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let res_exc: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_both[..],
         @rows[..],
         @receivers[..],
@@ -1519,7 +1977,7 @@ public machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
     require_true(res_exc.detail_id == ID_HANDLER);
 
     // 3. Covering Handler on ServiceA::run accepts!
-    let res_cov: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let res_cov: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_both[..],
         @rows[..],
         @receivers[..],
@@ -1553,7 +2011,7 @@ public machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
 
     // 4. Direct native leaf whose entry re-enters ServiceA closes a cycle!
     let plans_only_a: [|si|::ProviderPlanSpec; 1] = [plan_a];
-    let res_nat_cyc: |comp|::CompositionResult = |comp|::validate_provider_composition(
+    let res_nat_cyc: |comp|::CompositionResult = run_validate_provider_composition(
         @plans_only_a[..],
         @rows[..],
         @receivers[..],
@@ -1676,7 +2134,7 @@ public machine test_folded_constants_schemas_and_admission(
 
     // selection_from_plans + admit_selection end-to-end.
     mutable roster_count: u64 = 0u64;
-    let from_res: |tp|::TargetProviderAdmitResult = |tp|::selection_from_plans(
+    let from_res: |tp|::TargetProviderAdmitResult = run_selection_from_plans(
         @plans_ok[..],
         @rows[..],
         @receivers[..],
@@ -1694,7 +2152,7 @@ public machine test_folded_constants_schemas_and_admission(
     require_true(roster_count == 1u64);
 
     let supplied_ok: [|sel|::ProviderInstallationSelection; 1] = [bufs.roster_a[0u64]];
-    let admit_ok: |tp|::TargetProviderAdmitResult = |tp|::admit_selection(
+    let admit_ok: |tp|::TargetProviderAdmitResult = run_admit_selection(
         TGT_MACOS_ARM64,
         @plans_ok[..],
         @rows[..],
@@ -1725,7 +2183,7 @@ public machine test_folded_constants_schemas_and_admission(
 
     // Mismatched supplied roster refuses with TP_ERR_ROSTER_DIFFERS.
     let supplied_empty: [|sel|::ProviderInstallationSelection; 0] = [];
-    let admit_diff: |tp|::TargetProviderAdmitResult = |tp|::admit_selection(
+    let admit_diff: |tp|::TargetProviderAdmitResult = run_admit_selection(
         TGT_MACOS_ARM64,
         @plans_ok[..],
         @rows[..],
@@ -1781,7 +2239,7 @@ public machine test_folded_constants_schemas_and_admission(
         rows_len: 1u64
     };
     let plans_nt: [|si|::ProviderPlanSpec; 1] = [plan_no_tgt];
-    let admit_nt: |tp|::TargetProviderAdmitResult = |tp|::admit_checked_roster(
+    let admit_nt: |tp|::TargetProviderAdmitResult = run_admit_checked_roster(
         TGT_MACOS_ARM64,
         @plans_nt[..],
         @rows[..],
@@ -1827,7 +2285,7 @@ public machine test_target_providers_fail_closed_guards(
     let plan_ok: |si|::ProviderPlanSpec = make_child_plan(TGT_MACOS_ARM64, ID_FIRST_MAP, false, |si|::digest_zero());
     let plan_undeclared: [|si|::ProviderPlanSpec; 1] = [|si|::ProviderPlanSpec { name_id: plan_ok.name_id, target_id: plan_ok.target_id, provider_type_id: plan_ok.provider_type_id, has_provider_declaration: plan_ok.has_provider_declaration, provider_declaration_id: plan_ok.provider_declaration_id, has_provider_type_package: plan_ok.has_provider_type_package, provider_type_package_key: plan_ok.provider_type_package_key, has_application_identity: plan_ok.has_application_identity, application_identity: plan_ok.application_identity, has_origin_package: plan_ok.has_origin_package, origin_package_key: plan_ok.origin_package_key, plan_digest: plan_ok.plan_digest, report_fingerprint: plan_ok.report_fingerprint, plan_identity_preimage: plan_ok.plan_identity_preimage, schema_trait_name_id: plan_ok.schema_trait_name_id, has_schema_trait_package: plan_ok.has_schema_trait_package, schema_trait_package_key: plan_ok.schema_trait_package_key, schema_slot_digest: plan_ok.schema_slot_digest, schema_surface_digest: plan_ok.schema_surface_digest, receivers_start: 0u64, receivers_len: 1u64, methods_start: 0u64, methods_len: 0u64, rows_start: 0u64, rows_len: 1u64 }];
     mutable roster_count: u64 = 99u64;
-    let st_undeclared: u8 = |sel|::checked_candidate_roster(
+    let st_undeclared: u8 = run_checked_candidate_roster(
         @plan_undeclared[..],
         @rows[..],
         @unrelated_receivers[..],
@@ -1873,7 +2331,7 @@ public machine test_target_providers_fail_closed_guards(
         rows_len: 1u64
     };
     let plans_mixed: [|si|::ProviderPlanSpec; 2] = [plan_undeclared[0u64], plan_oob_rows];
-    let st_oob: u8 = |sel|::checked_candidate_roster(
+    let st_oob: u8 = run_checked_candidate_roster(
         @plans_mixed[..],
         @rows[..],
         @valid_receivers[..],
@@ -1889,7 +2347,7 @@ public machine test_target_providers_fail_closed_guards(
 
     // 3. OOB plan.receivers_start/receivers_len fails closed with SEL_ERR_CAPACITY.
     let plan_oob_recv: [|si|::ProviderPlanSpec; 1] = [|si|::ProviderPlanSpec { name_id: plan_ok.name_id, target_id: plan_ok.target_id, provider_type_id: plan_ok.provider_type_id, has_provider_declaration: plan_ok.has_provider_declaration, provider_declaration_id: plan_ok.provider_declaration_id, has_provider_type_package: plan_ok.has_provider_type_package, provider_type_package_key: plan_ok.provider_type_package_key, has_application_identity: plan_ok.has_application_identity, application_identity: plan_ok.application_identity, has_origin_package: plan_ok.has_origin_package, origin_package_key: plan_ok.origin_package_key, plan_digest: plan_ok.plan_digest, report_fingerprint: plan_ok.report_fingerprint, plan_identity_preimage: plan_ok.plan_identity_preimage, schema_trait_name_id: plan_ok.schema_trait_name_id, has_schema_trait_package: plan_ok.has_schema_trait_package, schema_trait_package_key: plan_ok.schema_trait_package_key, schema_slot_digest: plan_ok.schema_slot_digest, schema_surface_digest: plan_ok.schema_surface_digest, receivers_start: 9u64, receivers_len: 1u64, methods_start: 0u64, methods_len: 0u64, rows_start: 0u64, rows_len: 1u64 }];
-    let st_oob_recv: u8 = |sel|::checked_candidate_roster(
+    let st_oob_recv: u8 = run_checked_candidate_roster(
         @plan_oob_recv[..],
         @rows[..],
         @valid_receivers[..],
@@ -1928,7 +2386,7 @@ public machine test_target_providers_fail_closed_guards(
             provider_declaration_id: ID_FIRST_MAP
         }
     ];
-    let admit_dup: |tp|::TargetProviderAdmitResult = |tp|::admit_checked_roster(
+    let admit_dup: |tp|::TargetProviderAdmitResult = run_admit_checked_roster(
         TGT_MACOS_ARM64,
         @empty_plans[..],
         @empty_rows[..],
@@ -1960,7 +2418,7 @@ public machine test_target_providers_fail_closed_guards(
     let bad_callees_machines: [|comp|::MachineCallNode; 1] = [|comp|::MachineCallNode { machine_id: 10u64, callees_start: 5u64, callees_len: 1u64, boundaries_start: 0u64, boundaries_len: 0u64, sync_entries_start: 0u64, sync_entries_len: 0u64, callback_entries_start: 0u64, callback_entries_len: 0u64 }];
     mutable inv_slot_count: u64 = 0u64;
     mutable inv_entry_count: u64 = 0u64;
-    let st_bad_callees: u8 = |comp|::derive_provider_realization_inventory(
+    let st_bad_callees: u8 = run_derive_provider_realization_inventory(
         10u64,
         @bad_callees_machines[..],
         0u64,
@@ -2011,7 +2469,7 @@ public machine test_target_providers_fail_closed_guards(
     ];
     mutable many_callees: [u64; 129];
     fill_u64_val(@mutable many_callees[..], 0u64, 11u64);
-    let st_stack_ov: u8 = |comp|::derive_provider_realization_inventory(
+    let st_stack_ov: u8 = run_derive_provider_realization_inventory(
         10u64,
         @overflow_machines[..],
         0u64,
@@ -2063,7 +2521,7 @@ public machine test_target_providers_fail_closed_guards(
             callback_entries_len: 0u64
         }
     ];
-    let st_partial_inv: u8 = |comp|::derive_provider_realization_inventory(
+    let st_partial_inv: u8 = run_derive_provider_realization_inventory(
         10u64,
         @partial_machines[..],
         0u64,
@@ -2094,7 +2552,7 @@ public machine test_target_providers_fail_closed_guards(
     let empty_facts: [|si|::RowFactsSlice; 0] = [];
     let empty_targets: [|si|::SynchronousBoundaryTarget; 0] = [];
     let empty_entries: [|si|::SynchronousEntryIdentity; 0] = [];
-    let bad_bind_res: |si|::SyncValidationResult = |si|::validate_selected_synchronous_composition(
+    let bad_bind_res: |si|::SyncValidationResult = run_validate_selected_synchronous_composition(
         @sync_plan[..],
         @valid_receivers[..],
         @one_method[..],
@@ -2109,7 +2567,7 @@ public machine test_target_providers_fail_closed_guards(
 
     let one_fact: [|si|::RowFactsSlice; 1] = [|si|::RowFactsSlice { targets_start: 0u64, targets_len: 1u64, entries_start: 0u64, entries_len: 0u64 }];
     let bad_target: [|si|::SynchronousBoundaryTarget; 1] = [|si|::SynchronousBoundaryTarget { kind: 99u8, declaration_id: 0u64, has_package: false, package_key: |si|::digest_zero(), has_application: false, application_id: 0u64, plan_digest: |si|::digest_zero(), has_requirement: false, requirement_id: 0u64, label_id: 0u64 }];
-    let bad_tgt_res: |si|::SyncValidationResult = |si|::validate_selected_synchronous_composition(
+    let bad_tgt_res: |si|::SyncValidationResult = run_validate_selected_synchronous_composition(
         @sync_plan[..],
         @valid_receivers[..],
         @one_method[..],
@@ -2224,7 +2682,7 @@ public machine test_target_providers_fail_closed_guards(
     );
     require_true(svc_oob_rec_len.status == |comp|::COMP_ERR_INVALID_SPAN);
 
-    let st_inv_oob_schemas: u8 = |comp|::derive_provider_realization_inventory(
+    let st_inv_oob_schemas: u8 = run_derive_provider_realization_inventory(
         10u64,
         @bad_callees_machines[..],
         0u64,
@@ -2533,7 +2991,7 @@ public machine test_heapsort_and_buffered_compaction_48(
     let empty_recs: [|si|::ReceiverApplicationSpec; 0] = [];
     mutable slot_count: u64 = 0u64;
     mutable entry_count: u64 = 0u64;
-    let inv_st: u8 = |comp|::derive_provider_realization_inventory(
+    let inv_st: u8 = run_derive_provider_realization_inventory(
         1u64,
         @machines[..],
         0u64,
@@ -3602,7 +4060,7 @@ public machine test_zero_identity_rejection_in_selection_and_catalog(
     // 1. Positive baseline: invocation rows succeed with nonzero identities.
     mutable inv_row_count: u64 = 0u64;
     mutable inv_cand_count: u64 = 0u64;
-    let st_base: u8 = |sel|::selected_checked_invocation_rows(
+    let st_base: u8 = run_selected_checked_invocation_rows(
         @plans[..],
         @rows_ok[..],
         @receivers[..],
@@ -3624,7 +4082,7 @@ public machine test_zero_identity_rejection_in_selection_and_catalog(
     let cands_zero_boundary: [|sel|::ProviderCandidateConformance; 1] = [|sel|::ProviderCandidateConformance { boundary_id: 0u64, requirement_identity: ID_SERVICE_A_RUN, source_requirement_identity: ID_SERVICE_A_RUN, declaration_application_id: 0u64, receiving_application_id: 0u64, provider_identity: ID_PROVIDER_A, provider_declaration_id: ID_MAP_A, candidate_identity: ID_PROVIDER_A_RUN, source_candidate_identity: ID_PROVIDER_A_RUN, has_source_candidate_package: false, source_candidate_package_key: |si|::digest_zero(), candidate_machine_id: 500u64 }];
     inv_row_count = 0u64;
     inv_cand_count = 0u64;
-    let st_zb: u8 = |sel|::selected_checked_invocation_rows(
+    let st_zb: u8 = run_selected_checked_invocation_rows(
         @plans[..],
         @rows_ok[..],
         @receivers[..],
@@ -3663,7 +4121,7 @@ public machine test_zero_identity_rejection_in_selection_and_catalog(
     // 3. Candidate with zero candidate_identity is refused even if header callable_id is also 0.
     let cands_zero_ident: [|sel|::ProviderCandidateConformance; 1] = [|sel|::ProviderCandidateConformance { boundary_id: 901u64, requirement_identity: ID_SERVICE_A_RUN, source_requirement_identity: ID_SERVICE_A_RUN, declaration_application_id: 0u64, receiving_application_id: 0u64, provider_identity: ID_PROVIDER_A, provider_declaration_id: ID_MAP_A, candidate_identity: 0u64, source_candidate_identity: ID_PROVIDER_A_RUN, has_source_candidate_package: false, source_candidate_package_key: |si|::digest_zero(), candidate_machine_id: 500u64 }];
     let headers_zero_ident: [|sel|::ProofCallableHeader; 1] = [|sel|::ProofCallableHeader { declaration_id: 1u32, callable_ok: true, callable_id: 0u64, has_package: false, package_key: |si|::digest_zero(), product_eligible: true, supplies_checked_body: true, type_parameter_count: 0u32 }];
-    let st_zi: u8 = |sel|::selected_checked_invocation_rows(
+    let st_zi: u8 = run_selected_checked_invocation_rows(
         @plans[..],
         @rows_ok[..],
         @receivers[..],
@@ -3684,7 +4142,7 @@ public machine test_zero_identity_rejection_in_selection_and_catalog(
     // 4. Row with zero machine_identity is refused even if candidate source_candidate_identity is 0.
     let rows_zero_machine: [|si|::PlanRowSpec; 1] = [|si|::PlanRowSpec { method_name_id: ID_RUN, requirement_identity: ID_SERVICE_A_RUN, declared_requirement_identity: ID_SERVICE_A_RUN, binding_kind: |si|::BINDING_CHECKED_ADAPTER, machine_identity: 0u64, has_machine_package: false, machine_package_key: |si|::digest_zero() }];
     let cands_zero_src_machine: [|sel|::ProviderCandidateConformance; 1] = [|sel|::ProviderCandidateConformance { boundary_id: 901u64, requirement_identity: ID_SERVICE_A_RUN, source_requirement_identity: ID_SERVICE_A_RUN, declaration_application_id: 0u64, receiving_application_id: 0u64, provider_identity: ID_PROVIDER_A, provider_declaration_id: ID_MAP_A, candidate_identity: ID_PROVIDER_A_RUN, source_candidate_identity: 0u64, has_source_candidate_package: false, source_candidate_package_key: |si|::digest_zero(), candidate_machine_id: 500u64 }];
-    let st_zm: u8 = |sel|::selected_checked_invocation_rows(
+    let st_zm: u8 = run_selected_checked_invocation_rows(
         @plans[..],
         @rows_zero_machine[..],
         @receivers[..],
@@ -3725,7 +4183,7 @@ public machine test_zero_identity_rejection_in_selection_and_catalog(
 
     // 6. Catalog admission refuses supplied installations with zero boundary_id even when a candidate also has boundary_id == 0.
     let supplied_zero_boundary: [|sel|::ProviderInstallationSelection; 1] = [|sel|::ProviderInstallationSelection { boundary_id: 0u64, candidate_machine_id: 500u64, provider_identity: ID_PROVIDER_A, provider_declaration_id: ID_MAP_A }];
-    let cat_zb: |tp|::TargetProviderAdmitResult = |tp|::admit_checked_roster(
+    let cat_zb: |tp|::TargetProviderAdmitResult = run_admit_checked_roster(
         TGT_MACOS_ARM64,
         @plans[..],
         @rows_ok[..],
@@ -3760,7 +4218,7 @@ public machine test_zero_identity_rejection_in_selection_and_catalog(
     ];
     inv_row_count = 0u64;
     inv_cand_count = 0u64;
-    let st_dup_call: u8 = |sel|::selected_checked_invocation_rows(
+    let st_dup_call: u8 = run_selected_checked_invocation_rows(
         @plans[..],
         @rows_ok[..],
         @receivers[..],
