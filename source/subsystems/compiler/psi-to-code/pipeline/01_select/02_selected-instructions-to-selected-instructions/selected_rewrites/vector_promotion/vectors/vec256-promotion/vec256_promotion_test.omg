@@ -1404,4 +1404,307 @@ public machine test_vec256_promotion_entrypoints_wiring()
     let entries: [|vp|::SortedSlotVectorEntry; 1] = [|vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 9u32 }];
     let hit: |vp|::CoveringVectorQwordMatch = |entry|::find_covering_slot_vector_qword(@entries[..], 1u64, 1u32, 8u32, 32u32);
     require_true(hit.matched && (hit.vector_vreg == 9u32) && (hit.qword_index == 1u8));
+    let half_hit: |vp|::CoveringVectorQwordMatch = |entry|::find_covering_slot_vector_half(@entries[..], 1u64, 1u32, 16u32, 32u32);
+    require_true(half_hit.matched && (half_hit.vector_vreg == 9u32) && (half_hit.qword_index == 2u8));
+}
+
+// Mirrors Rust #26366 (`vec256_promotion.rs`): `vec128_half` tracking across
+// PackedLoad128 -> PackedCopy128 -> PackedStore128 forwards 32-byte copies
+// directly in YMM registers without stack round-trips.
+public machine test_vec128_half_copy_forwarding_and_lookup()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap {
+    // 1. Sorted slot-vector 16-byte half lookup (32B YMM and 64B ZMM).
+    let slot_vectors: [|vp|::SortedSlotVectorEntry; 3] = [
+        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 0u32, vector_vreg: 10u32 },
+        |vp|::SortedSlotVectorEntry { slot_id: 1u32, chunk_offset: 32u32, vector_vreg: 11u32 },
+        |vp|::SortedSlotVectorEntry { slot_id: 2u32, chunk_offset: 64u32, vector_vreg: 20u32 }
+    ];
+    let lo_half: |vp|::CoveringVectorQwordMatch = |vp|::find_covering_slot_vector_half(@slot_vectors[..], 3u64, 1u32, 0u32, 32u32);
+    require_true(lo_half.matched && lo_half.vector_vreg == 10u32 && lo_half.qword_index == 0u8);
+    let hi_half: |vp|::CoveringVectorQwordMatch = |vp|::find_covering_slot_vector_half(@slot_vectors[..], 3u64, 1u32, 16u32, 32u32);
+    require_true(hi_half.matched && hi_half.vector_vreg == 10u32 && hi_half.qword_index == 2u8);
+    let zmm_half: |vp|::CoveringVectorQwordMatch = |vp|::find_covering_slot_vector_half(@slot_vectors[..], 3u64, 2u32, 112u32, 64u32);
+    require_true(zmm_half.matched && zmm_half.vector_vreg == 20u32 && zmm_half.qword_index == 6u8);
+    // Negative twins: delta=24 straddles past 32B chunk, delta=4 unaligned, unsorted fails closed.
+    require_true(!|vp|::find_covering_slot_vector_half(@slot_vectors[..], 3u64, 1u32, 24u32, 32u32).matched);
+    require_true(!|vp|::find_covering_slot_vector_half(@slot_vectors[..], 3u64, 1u32, 4u32, 32u32).matched);
+    let unsorted_sv: [|vp|::SortedSlotVectorEntry; 2] = [slot_vectors[1u64], slot_vectors[0u64]];
+    require_true(!|vp|::find_covering_slot_vector_half(@unsorted_sv[..], 2u64, 1u32, 0u32, 32u32).matched);
+
+    // 2. Positive: 32-byte aggregate return copied via two 128-bit halves forwards directly to v10.
+    let chunks: [|vp|::ChunkDesc; 2] = [
+        |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 },
+        |vp|::ChunkDesc { slot_id: 1u32, chunk_offset: 0u32 }
+    ];
+    let pos_insts: [|vp|::InstOp; 7] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE256,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 10u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD128,
+            dst: 11u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 16u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_COPY128,
+            dst: 12u32,
+            src0: 11u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD128,
+            dst: 13u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 16u32,
+            access_bytes: 16u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE128,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 12u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 16u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE128,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 13u32,
+            slot_id: 1u32,
+            offset: 16u32,
+            access_bytes: 16u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 14u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        }
+    ];
+    mutable cv: [u32; 2] = [0u32, 0u32];
+    mutable qv: [u32; 2] = [0u32, 0u32];
+    let blank_out: |vp|::RewriteOutcome = |vp|::RewriteOutcome {
+        action: |vp|::ACTION_KEEP,
+        forwarded_vreg: |vp|::NO_VREG,
+        flushed_before: false
+    };
+    mutable out: [|vp|::RewriteOutcome; 7] = [
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out
+    ];
+    let pos_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(@pos_insts[..], @chunks[..], 3u64, @mutable cv[..], @mutable qv[..], @mutable out[..]);
+    require_true(pos_sum.forwarded_loads == 1u32);
+    require_true(pos_sum.reassembled_loads == 0u32);
+    require_true(out[6u64].action == |vp|::ACTION_FORWARD_COPY256);
+    require_true(out[6u64].forwarded_vreg == 10u32);
+
+    // 3. Negative twin: mismatched source vectors (v10 low half + v20 high half) must NOT forward or reassemble.
+    let chunks3: [|vp|::ChunkDesc; 3] = [
+        |vp|::ChunkDesc { slot_id: 0u32, chunk_offset: 0u32 },
+        |vp|::ChunkDesc { slot_id: 1u32, chunk_offset: 0u32 },
+        |vp|::ChunkDesc { slot_id: 2u32, chunk_offset: 0u32 }
+    ];
+    let mixed_insts: [|vp|::InstOp; 7] = [
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE256,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 10u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE256,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 20u32,
+            slot_id: 2u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD128,
+            dst: 11u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 16u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD128,
+            dst: 13u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 2u32,
+            offset: 16u32,
+            access_bytes: 16u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE128,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 11u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 16u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE128,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 13u32,
+            slot_id: 1u32,
+            offset: 16u32,
+            access_bytes: 16u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_LOAD256,
+            dst: 14u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 32u32
+        }
+    ];
+    mutable cv3: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable qv3: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable out_mixed: [|vp|::RewriteOutcome; 7] = [
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out
+    ];
+    let mixed_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
+        @mixed_insts[..],
+        @chunks3[..],
+        7u64,
+        @mutable cv3[..],
+        @mutable qv3[..],
+        @mutable out_mixed[..]
+    );
+    require_true(mixed_sum.forwarded_loads == 0u32);
+    require_true(mixed_sum.reassembled_loads == 0u32);
+    require_true(out_mixed[6u64].action == |vp|::ACTION_KEEP);
+
+    // 4. Negative twin: swapped half order (high half stored at offset 0) must NOT forward.
+    let swapped_insts: [|vp|::InstOp; 6] = [
+        pos_insts[0u64],
+        pos_insts[1u64],
+        pos_insts[3u64],
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE128,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 13u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 16u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE128,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 11u32,
+            slot_id: 1u32,
+            offset: 16u32,
+            access_bytes: 16u32
+        },
+        pos_insts[6u64]
+    ];
+    mutable out_swap: [|vp|::RewriteOutcome; 6] = [
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out
+    ];
+    let swap_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
+        @swapped_insts[..],
+        @chunks[..],
+        3u64,
+        @mutable cv[..],
+        @mutable qv[..],
+        @mutable out_swap[..]
+    );
+    require_true(swap_sum.forwarded_loads == 0u32);
+    require_true(out_swap[5u64].action == |vp|::ACTION_KEEP);
+
+    // 5. Negative twin: unknown barrier op (99u8) clears vec128_half so subsequent copy does NOT forward.
+    let barrier_insts: [|vp|::InstOp; 7] = [
+        pos_insts[0u64],
+        pos_insts[1u64],
+        pos_insts[3u64],
+        |vp|::InstOp {
+            kind: 99u8,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 0u32,
+            slot_id: 0u32,
+            offset: 0u32,
+            access_bytes: 0u32
+        },
+        |vp|::InstOp {
+            kind: |vp|::OP_PACKED_STORE128,
+            dst: 0u32,
+            src0: 0u32,
+            src1: 11u32,
+            slot_id: 1u32,
+            offset: 0u32,
+            access_bytes: 16u32
+        },
+        pos_insts[5u64],
+        pos_insts[6u64]
+    ];
+    mutable out_bar: [|vp|::RewriteOutcome; 7] = [
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out,
+        blank_out
+    ];
+    let bar_sum: |vp|::BlockPromoSummary = |vp|::promote_vec256_block(
+        @barrier_insts[..],
+        @chunks[..],
+        3u64,
+        @mutable cv[..],
+        @mutable qv[..],
+        @mutable out_bar[..]
+    );
+    require_true(bar_sum.forwarded_loads == 0u32);
+    require_true(out_bar[6u64].action == |vp|::ACTION_KEEP);
 }
