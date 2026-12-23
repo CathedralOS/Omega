@@ -265,15 +265,49 @@ machine find_machine_param_range_loop(
     target_machine: u64
 ) -> u64
     requires machine_index <= machine_count, machine_count <= machines.length
-    ensures result <= machine_count
-    terminates by machine_count - machine_index {
-    transition machine_index < machine_count {
-        false -> machine_count,
+    ensures result <= machine_count {
+    match machine_index == 0u64 && machine_count > 0u64 {
         true ->
-            match machines[machine_index].machine_symbol == target_machine {
-                true -> machine_index,
-                false -> find_machine_param_range_loop(machines, machine_count, machine_index + 1u64, target_machine)
-            }
+            match target_machine > 0u64 && target_machine - 1u64 < machine_count && machines[target_machine - 1u64].machine_symbol == target_machine {
+                true -> target_machine - 1u64,
+                false ->
+                    match target_machine < machine_count && machines[target_machine].machine_symbol == target_machine {
+                        true -> target_machine,
+                        false -> {
+                            let first_sym: u64 = machines[0u64].machine_symbol;
+                            match target_machine >= first_sym {
+                                true -> {
+                                    let delta: u64 = target_machine - first_sym;
+                                    match delta < machine_count && machines[delta].machine_symbol == target_machine {
+                                        true -> delta,
+                                        false -> scan(machines, machine_count, 0u64, target_machine)
+                                    }
+                                },
+                                false -> scan(machines, machine_count, 0u64, target_machine)
+                            }
+                        }
+                    }
+            },
+        false -> scan(machines, machine_count, machine_index, target_machine)
+    }
+
+    machine scan(
+        rows: @[MachineParameterRange],
+        limit: u64,
+        pos: u64,
+        wanted: u64
+    ) -> u64
+        requires pos <= limit, limit <= rows.length
+        ensures result <= limit
+        terminates by limit - pos {
+        transition pos < limit {
+            false -> limit,
+            true ->
+                match rows[pos].machine_symbol == wanted {
+                    true -> pos,
+                    false -> scan(rows, limit, pos + 1u64, wanted)
+                }
+        }
     }
 }
 

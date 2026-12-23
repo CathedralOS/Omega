@@ -53,23 +53,107 @@ public data OverloadSelectionResult [copy] {
     candidates_checked: u64;
 }
 
-machine find_selection_index(
+machine selections_strictly_ascending(
+    selections: @[RequirementSelectionSpec]
+) -> bool8 {
+    match selections.length <= 1u64 {
+        true -> true,
+        false -> walk(selections, 1u64)
+    }
+
+    machine walk(
+        rows: @[RequirementSelectionSpec],
+        idx: u64
+    ) -> bool8
+        requires idx >= 1u64 && idx <= rows.length
+        terminates by rows.length - idx {
+        transition idx < rows.length {
+            false -> true,
+            true ->
+                match rows[idx - 1u64].placeholder_symbol < rows[idx].placeholder_symbol {
+                    true -> walk(rows, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine find_selection_index_sorted(
+    selections: @[RequirementSelectionSpec],
+    target_symbol: u32
+) -> u64
+    ensures result <= selections.length {
+    match target_symbol == 0 || selections.length == 0 {
+        true -> selections.length,
+        false -> {
+            let s64: u64 = target_symbol as u64;
+            let first_sym: u64 = selections[0].placeholder_symbol as u64;
+            match s64 >= first_sym {
+                true -> {
+                    let delta: u64 = s64 - first_sym;
+                    match delta < selections.length && selections[delta].placeholder_symbol == target_symbol {
+                        true -> delta,
+                        false -> bsearch(selections, 0u64, selections.length, target_symbol)
+                    }
+                },
+                false -> selections.length
+            }
+        }
+    }
+
+    machine bsearch(
+        rows: @[RequirementSelectionSpec],
+        lo: u64,
+        span: u64,
+        wanted: u32
+    ) -> u64
+        requires lo <= rows.length && span <= rows.length - lo
+        ensures result <= rows.length
+        terminates by span {
+        transition span == 0u64 {
+            true -> rows.length,
+            false -> {
+                let last: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= last && half < rows.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let sym: u32 = rows[mid].placeholder_symbol;
+                        match sym == wanted {
+                            true -> mid,
+                            false ->
+                                match sym < wanted {
+                                    true -> bsearch(rows, mid + 1u64, last - half, wanted),
+                                    false -> bsearch(rows, lo, half, wanted)
+                                }
+                        }
+                    },
+                    false -> rows.length
+                }
+            }
+        }
+    }
+}
+
+machine find_selection_index_linear(
     selections: @[RequirementSelectionSpec],
     target_symbol: u32,
     selection_index: u64
 ) -> u64
     requires selection_index <= selections.length
+    ensures result <= selections.length
     terminates by selections.length - selection_index {
     transition {
         target_symbol == 0 || selection_index == selections.length -> selections.length,
         selections[selection_index].placeholder_symbol == target_symbol -> selection_index,
-        _ -> find_selection_index(selections, target_symbol, selection_index + 1)
+        _ -> find_selection_index_linear(selections, target_symbol, selection_index + 1)
     }
 }
 
 machine match_requirement_calls_loop(
     calls: @[BodyCallTarget],
     selections: @[RequirementSelectionSpec],
+    sorted_unique: bool8,
     call_index: u64,
     matches_out: @mutable [RequirementDispatchMatch],
     match_count: u64
@@ -81,9 +165,12 @@ machine match_requirement_calls_loop(
         false -> match_count,
         true -> {
             let call: BodyCallTarget = calls[call_index];
-            let selection_index: u64 = find_selection_index(selections, call.target_symbol, 0);
+            let selection_index: u64 = match sorted_unique {
+                true -> find_selection_index_sorted(selections, call.target_symbol),
+                false -> find_selection_index_linear(selections, call.target_symbol, 0)
+            };
             transition selection_index < selections.length {
-                false -> match_requirement_calls_loop(calls, selections, call_index + 1, matches_out, match_count),
+                false -> match_requirement_calls_loop(calls, selections, sorted_unique, call_index + 1, matches_out, match_count),
                 true -> {
                     match match_count < matches_out.length {
                         true -> {
@@ -94,7 +181,7 @@ machine match_requirement_calls_loop(
                         },
                         false -> {}
                     };
-                    match_requirement_calls_loop(calls, selections, call_index + 1, matches_out, match_count + 1)
+                    match_requirement_calls_loop(calls, selections, sorted_unique, call_index + 1, matches_out, match_count + 1)
                 }
             }
         }
@@ -111,7 +198,10 @@ public machine plan_requirement_dispatch_selections(
     requires selections.length <= 4294967295u64 {
     transition selections.length == 0 {
         true -> 0,
-        false -> match_requirement_calls_loop(calls, selections, 0, matches_out, 0)
+        false -> {
+            let sorted_unique: bool8 = selections_strictly_ascending(selections);
+            match_requirement_calls_loop(calls, selections, sorted_unique, 0, matches_out, 0)
+        }
     }
 }
 
@@ -178,12 +268,50 @@ machine lookup_formal_identity(
     symbol: u32,
     formal_index: u64
 ) -> u64
-    requires formal_index <= formals.length
-    terminates by formals.length - formal_index {
-    transition {
-        symbol == 0 || formal_index == formals.length -> 0,
-        formals[formal_index].symbol == symbol -> formals[formal_index].type_identity,
-        _ -> lookup_formal_identity(formals, symbol, formal_index + 1)
+    requires formal_index <= formals.length {
+    match symbol == 0 || formals.length == 0 {
+        true -> 0,
+        false ->
+            match formal_index == 0 {
+                true -> {
+                    let s64: u64 = symbol as u64;
+                    match s64 - 1 < formals.length && formals[s64 - 1].symbol == symbol {
+                        true -> formals[s64 - 1].type_identity,
+                        false ->
+                            match s64 < formals.length && formals[s64].symbol == symbol {
+                                true -> formals[s64].type_identity,
+                                false -> {
+                                    let first_sym: u64 = formals[0].symbol as u64;
+                                    match s64 >= first_sym {
+                                        true -> {
+                                            let delta: u64 = s64 - first_sym;
+                                            match delta < formals.length && formals[delta].symbol == symbol {
+                                                true -> formals[delta].type_identity,
+                                                false -> scan(formals, symbol, 0)
+                                            }
+                                        },
+                                        false -> scan(formals, symbol, 0)
+                                    }
+                                }
+                            }
+                    }
+                },
+                false -> scan(formals, symbol, formal_index)
+            }
+    }
+
+    machine scan(
+        rows: @[FormalParamType],
+        wanted: u32,
+        pos: u64
+    ) -> u64
+        requires pos <= rows.length
+        terminates by rows.length - pos {
+        transition {
+            pos == rows.length -> 0,
+            rows[pos].symbol == wanted -> rows[pos].type_identity,
+            _ -> scan(rows, wanted, pos + 1)
+        }
     }
 }
 

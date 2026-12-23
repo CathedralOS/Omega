@@ -408,15 +408,48 @@ machine lookup_substitution_loop(
     substitution_index: u64,
     target_symbol: u64
 ) -> u64
-    requires substitution_index <= substitution_count, substitution_count <= substitutions.length
-    terminates by substitution_count - substitution_index {
-    transition substitution_index < substitution_count {
-        false -> target_symbol,
-        true -> {
-            let pair: SymbolPair = substitutions[substitution_index];
-            match pair.left_symbol == target_symbol {
-                true -> pair.right_symbol,
-                false -> lookup_substitution_loop(substitutions, substitution_count, substitution_index + 1u64, target_symbol)
+    requires substitution_index <= substitution_count, substitution_count <= substitutions.length {
+    match substitution_index == 0u64 && substitution_count > 0u64 {
+        true ->
+            match target_symbol > 0u64 && target_symbol - 1u64 < substitution_count && substitutions[target_symbol - 1u64].left_symbol == target_symbol {
+                true -> substitutions[target_symbol - 1u64].right_symbol,
+                false ->
+                    match target_symbol < substitution_count && substitutions[target_symbol].left_symbol == target_symbol {
+                        true -> substitutions[target_symbol].right_symbol,
+                        false -> {
+                            let first_sym: u64 = substitutions[0u64].left_symbol;
+                            match target_symbol >= first_sym {
+                                true -> {
+                                    let delta: u64 = target_symbol - first_sym;
+                                    match delta < substitution_count && substitutions[delta].left_symbol == target_symbol {
+                                        true -> substitutions[delta].right_symbol,
+                                        false -> scan(substitutions, substitution_count, 0u64, target_symbol)
+                                    }
+                                },
+                                false -> scan(substitutions, substitution_count, 0u64, target_symbol)
+                            }
+                        }
+                    }
+            },
+        false -> scan(substitutions, substitution_count, substitution_index, target_symbol)
+    }
+
+    machine scan(
+        rows: @[SymbolPair],
+        limit: u64,
+        pos: u64,
+        wanted: u64
+    ) -> u64
+        requires pos <= limit, limit <= rows.length
+        terminates by limit - pos {
+        transition pos < limit {
+            false -> wanted,
+            true -> {
+                let pair: SymbolPair = rows[pos];
+                match pair.left_symbol == wanted {
+                    true -> pair.right_symbol,
+                    false -> scan(rows, limit, pos + 1u64, wanted)
+                }
             }
         }
     }
@@ -429,20 +462,59 @@ machine lookup_correspondence_tag_loop(
     target_symbol: u64,
     is_required_side: bool8
 ) -> u64
-    requires correspondence_index <= correspondence_count, correspondence_count <= corresponding_parameters.length
-    terminates by correspondence_count - correspondence_index {
-    transition correspondence_index < correspondence_count {
-        false -> target_symbol,
+    requires correspondence_index <= correspondence_count, correspondence_count <= corresponding_parameters.length {
+    match correspondence_index == 0u64 && correspondence_count > 0u64 {
         true -> {
-            let pair: SymbolPair = corresponding_parameters[correspondence_index];
-            let candidate_symbol: u64 = match is_required_side {
-                true -> pair.left_symbol,
-                false -> pair.right_symbol
+            let first_pair: SymbolPair = corresponding_parameters[0u64];
+            let first_sym: u64 = match is_required_side {
+                true -> first_pair.left_symbol,
+                false -> first_pair.right_symbol
             };
-            match candidate_symbol == target_symbol && correspondence_index < 1000000u64 {
-                true -> 1000000u64 + correspondence_index,
-                false ->
-                    lookup_correspondence_tag_loop(corresponding_parameters, correspondence_count, correspondence_index + 1u64, target_symbol, is_required_side)
+            match target_symbol >= first_sym {
+                true -> {
+                    let delta: u64 = target_symbol - first_sym;
+                    match delta < correspondence_count && delta < 1000000u64 {
+                        true -> {
+                            let cand_pair: SymbolPair = corresponding_parameters[delta];
+                            let cand_sym: u64 = match is_required_side {
+                                true -> cand_pair.left_symbol,
+                                false -> cand_pair.right_symbol
+                            };
+                            match cand_sym == target_symbol {
+                                true -> 1000000u64 + delta,
+                                false -> scan(corresponding_parameters, correspondence_count, 0u64, target_symbol, is_required_side)
+                            }
+                        },
+                        false -> scan(corresponding_parameters, correspondence_count, 0u64, target_symbol, is_required_side)
+                    }
+                },
+                false -> scan(corresponding_parameters, correspondence_count, 0u64, target_symbol, is_required_side)
+            }
+        },
+        false -> scan(corresponding_parameters, correspondence_count, correspondence_index, target_symbol, is_required_side)
+    }
+
+    machine scan(
+        rows: @[SymbolPair],
+        limit: u64,
+        pos: u64,
+        wanted: u64,
+        required_side: bool8
+    ) -> u64
+        requires pos <= limit, limit <= rows.length
+        terminates by limit - pos {
+        transition pos < limit {
+            false -> wanted,
+            true -> {
+                let pair: SymbolPair = rows[pos];
+                let candidate_symbol: u64 = match required_side {
+                    true -> pair.left_symbol,
+                    false -> pair.right_symbol
+                };
+                match candidate_symbol == wanted && pos < 1000000u64 {
+                    true -> 1000000u64 + pos,
+                    false -> scan(rows, limit, pos + 1u64, wanted, required_side)
+                }
             }
         }
     }
