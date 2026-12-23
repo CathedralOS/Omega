@@ -65,20 +65,49 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         .iter()
         .map(|function| (function.machine, function))
         .collect::<DenseIdMap<_, _>>();
-    let mut scalar_abis = DenseIdMap::new();
-    for function in &plan.functions {
-        let selected = verified_input
-            .and_then(|facts| facts.assembly_call_plan(function.machine))
-            .map(|checked| &checked.call);
-        if let Some(abi) = derive_fixed_scalar_function_abi(
-            function,
-            target,
-            selected,
-            verified_input.is_some_and(|facts| facts.permits_extended_arguments(function.machine)),
-        )? {
-            scalar_abis.insert(function.machine, abi);
+    let use_parallel = worker_budget::current_workers() > 1 && plan.functions.len() >= 2;
+    let scalar_abis = if use_parallel {
+        use worker_budget::prelude::*;
+        let rows = plan
+            .functions
+            .par_iter()
+            .map(|function| {
+                let selected = verified_input
+                    .and_then(|facts| facts.assembly_call_plan(function.machine))
+                    .map(|checked| &checked.call);
+                derive_fixed_scalar_function_abi(
+                    function,
+                    target,
+                    selected,
+                    verified_input
+                        .is_some_and(|facts| facts.permits_extended_arguments(function.machine)),
+                )
+                .map(|abi| abi.map(|abi| (function.machine, abi)))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut map = DenseIdMap::new();
+        for row in rows.into_iter().flatten() {
+            map.insert(row.0, row.1);
         }
-    }
+        map
+    } else {
+        let mut map = DenseIdMap::new();
+        for function in &plan.functions {
+            let selected = verified_input
+                .and_then(|facts| facts.assembly_call_plan(function.machine))
+                .map(|checked| &checked.call);
+            if let Some(abi) = derive_fixed_scalar_function_abi(
+                function,
+                target,
+                selected,
+                verified_input
+                    .is_some_and(|facts| facts.permits_extended_arguments(function.machine)),
+            )? {
+                map.insert(function.machine, abi);
+            }
+        }
+        map
+    };
     let borrowed_layouts = match verified_input {
         Some(facts) => facts.borrowed_storage_layouts(target),
         None => {
@@ -97,14 +126,45 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         borrowed_layouts.layouts(),
     )
     .map_err(LoweringError::NonDenseStructuralTypes)?;
-    let mut mixed_structural_scalar_abis = DenseIdMap::new();
-    for function in &plan.functions {
-        if let Some(abi) =
-            derive_mixed_structural_scalar_function_abi(function, target, &structural_types)?
-        {
-            mixed_structural_scalar_abis.insert(function.machine, abi);
+    let shared_type_facts = structural_types.shared_facts();
+    let mixed_structural_scalar_abis = if use_parallel {
+        use worker_budget::prelude::*;
+        let rows = plan
+            .functions
+            .par_iter()
+            .map_init(
+                || {
+                    StructuralTypeLookup::with_shared_facts(
+                        &plan.structural_types,
+                        target,
+                        verified_input,
+                        borrowed_layouts.layouts(),
+                        &shared_type_facts,
+                    )
+                    .expect("structural types already validated")
+                },
+                |types, function| {
+                    derive_mixed_structural_scalar_function_abi(function, target, types)
+                        .map(|abi| abi.map(|abi| (function.machine, abi)))
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut map = DenseIdMap::new();
+        for row in rows.into_iter().flatten() {
+            map.insert(row.0, row.1);
         }
-    }
+        map
+    } else {
+        let mut map = DenseIdMap::new();
+        for function in &plan.functions {
+            if let Some(abi) =
+                derive_mixed_structural_scalar_function_abi(function, target, &structural_types)?
+            {
+                map.insert(function.machine, abi);
+            }
+        }
+        map
+    };
     let boundary_machines = plan
         .boundary_machines
         .iter()
@@ -200,7 +260,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
                 .get(&function.machine)
                 .cloned()
                 .unwrap_or_default(),
-            stored_reference_effects.clone(),
+            &stored_reference_effects,
             &scalar_abis,
             types,
             &boundary_machines,
@@ -245,11 +305,8 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     // Publication reads only the admitted plan. Report its errors after
     // lowering, regardless of which task finishes first.
     let publish = || crate::preparation::capture_source_publication_from_unit(plan, unit);
-    let (functions, publication) = if worker_budget::current_workers() > 1
-        && plan.functions.len() >= 2
-    {
+    let (functions, publication) = if use_parallel {
         use worker_budget::prelude::*;
-        let shared_type_facts = structural_types.shared_facts();
         let lower = || {
             let mut order: Vec<(usize, usize)> = unit
                 .functions

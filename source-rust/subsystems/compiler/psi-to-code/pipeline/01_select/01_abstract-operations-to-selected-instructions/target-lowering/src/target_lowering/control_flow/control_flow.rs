@@ -378,7 +378,7 @@ impl<'a> LiveStructuralHome<'a> {
 pub(crate) struct LiveDefinitions<'a> {
     // Flow-sensitive reference and access-view state (merged across CFG edges).
     borrowed_reference_sources: references::BorrowedSources, // Arc-shared map of borrowed block-parameter origins.
-    stored_reference_effects: references::StoredEffectCatalog, // Unit-wide precomputed call effects and observations.
+    stored_reference_effects: &'a references::StoredEffectCatalog, // Unit-wide precomputed call effects and observations.
     reference_position: terminal_semantics::descriptor_lifetimes::DescriptorPosition, // Current (block, op_index) for observation lookup.
     access_formals: Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>, // Entry formals bound to access-view plans.
     // Dominator-scoped value and storage maps (checkpointed/rolled back on DFS exit).
@@ -776,7 +776,7 @@ pub(crate) fn lower(
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
     callables: &terminal_psi::TerminalCallableCatalog,
     borrowed_reference_sources: references::BorrowedSources,
-    stored_reference_effects: references::StoredEffectCatalog,
+    stored_reference_effects: &references::StoredEffectCatalog,
     structural_types: &StructuralTypeLookup<'_>,
     boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
