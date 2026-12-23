@@ -53,7 +53,7 @@ use {backend_behavior_exclusions}/closure.omg as behavior_closure;
 use {backend_behavior_exclusions}/receipt.omg as behavior_receipt;
 
 public data VerificationTestBufs {
-    effect_catalog: |system_call|::MachineEffectCatalog;
+    effect_declarations: [|system_call|::MachineEffectDeclaration; 1];
     arrival_scratch: |inst_arrival|::ArrivalComposeScratch;
     target_provider_scratch: |target_providers|::TargetProviderScratch;
     described_component: |comp_records|::ComponentDescription;
@@ -191,13 +191,13 @@ machine build_valid_macho64_header(
     header
 }
 
-machine init_valid_effect_catalog(
-    catalog: @mutable |system_call|::MachineEffectCatalog,
+machine init_valid_effect_declarations(
+    declarations: @mutable [|system_call|::MachineEffectDeclaration],
     architecture: u8
-) {
+)
+    requires declarations.length >= 1u64 {
     let clobbers: |isa_conformance|::RegisterViewList = |system_call|::canonical_linux_syscall_clobbers(architecture);
-    catalog.declaration_count = 1u64;
-    catalog.declarations[0u64] = |system_call|::MachineEffectDeclaration {
+    declarations[0u64] = |system_call|::MachineEffectDeclaration {
         constraint_family: |isa_conformance|::CONSTRAINT_FAMILY_SYSTEM_CALL,
         constraint_variant: 0u16,
         semantic_kind: |isa_conformance|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL,
@@ -212,8 +212,6 @@ machine init_valid_effect_catalog(
         },
         expected_clobbers: clobbers
     };
-    catalog.normalized_foreign_count = 1u64;
-    catalog.normalized_foreign_families[0u64] = |isa_conformance|::CONSTRAINT_FAMILY_SYSTEM_CALL;
 }
 
 machine make_valid_object_input(
@@ -583,7 +581,7 @@ public machine test_published_container_object_and_runtime_custody(
     require_true(!bad_macho_res.passed && bad_macho_res.status_code == |published_verifier|::CONTAINER_ERR_INVALID_ALIGNMENT);
 
     // Full Boundary 1 positive twin (ELF64 + published-objects + isa-conformance + runtime-publication).
-    init_valid_effect_catalog(@mutable bufs.effect_catalog, |isa_conformance|::ARCH_X86_64);
+    init_valid_effect_declarations(@mutable bufs.effect_declarations[..], |isa_conformance|::ARCH_X86_64);
     let emitted_abis: [|published_objects|::EmittedFunctionAbi; 1] = [|published_objects|::EmittedFunctionAbi { machine: 0u32, has_scalar_abi: true, scalar_abi_hash: 101u64, has_mixed_abi: false, mixed_abi_hash: 0u64, has_parameter_abi: true, call_plan_hash: 202u64, scalar_params_hash: 303u64 }];
     let lowered_abis: [|published_objects|::LoweredFunctionAbi; 1] = [|published_objects|::LoweredFunctionAbi { machine: 0u32, has_scalar_abi: true, scalar_abi_hash: 101u64, has_mixed_abi: false, mixed_abi_hash: 0u64, publishes_parameter_abi: true, call_plan_hash: 202u64, scalar_params_hash: 303u64 }];
     let resident_plans: [|backing_geometry|::ResidentPlanRow; 1] = [|backing_geometry|::ResidentPlanRow { carrier: 10u32, schema_id: 20u32, placement_commitment: 300u64 }];
@@ -658,7 +656,7 @@ public machine test_published_container_object_and_runtime_custody(
         @mutable upstream_invalid[..],
         make_valid_isa_input_linux_x64(),
         @syscall_accesses[..],
-        @bufs.effect_catalog,
+        @bufs.effect_declarations[..],
         make_valid_runtime_input(),
         @root_calls[..],
         @components[..],
@@ -692,7 +690,7 @@ public machine test_published_container_object_and_runtime_custody(
         @mutable upstream_invalid[..],
         make_valid_isa_input_linux_x64(),
         @syscall_accesses[..],
-        @bufs.effect_catalog,
+        @bufs.effect_declarations[..],
         make_valid_runtime_input(),
         @root_calls[..],
         @components[..],
@@ -727,7 +725,7 @@ public machine test_published_container_object_and_runtime_custody(
         @mutable upstream_invalid[..],
         make_valid_isa_input_linux_x64(),
         @syscall_accesses[..],
-        @bufs.effect_catalog,
+        @bufs.effect_declarations[..],
         tampered_runtime,
         @root_calls[..],
         @components[..],
@@ -749,13 +747,13 @@ public machine test_isa_conformance_positive_and_negative(
 )
     satisfies PsiToNativeVerificationTests::run
     crashes? Trap {
-    init_valid_effect_catalog(@mutable bufs.effect_catalog, |isa_conformance|::ARCH_X86_64);
+    init_valid_effect_declarations(@mutable bufs.effect_declarations[..], |isa_conformance|::ARCH_X86_64);
     let syscall_accesses: [u8; 2] = [
         |isa_conformance|::OPERAND_ACCESS_WRITE,
         |isa_conformance|::OPERAND_ACCESS_READ
     ];
     let valid_x64: |published_verifier|::IsaConformanceInput = make_valid_isa_input_linux_x64();
-    require_true(|published_verifier|::verify_isa_conformance_descriptors(valid_x64, @syscall_accesses[..], @bufs.effect_catalog).passed);
+    require_true(|published_verifier|::verify_isa_conformance_descriptors(valid_x64, @syscall_accesses[..], @bufs.effect_declarations[..]).passed);
 
     // Negative twin 1: bit-flipped narrow_load instruction stream refused.
     mutable bad_narrow_x64: |published_verifier|::IsaConformanceInput = valid_x64;
@@ -763,7 +761,7 @@ public machine test_isa_conformance_positive_and_negative(
     let bad_narrow_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         bad_narrow_x64,
         @syscall_accesses[..],
-        @bufs.effect_catalog
+        @bufs.effect_declarations[..]
     );
     require_true(!bad_narrow_res.passed && bad_narrow_res.status_code == |published_verifier|::ISA_ERR_NARROW_LOAD_INVALID);
 
@@ -773,7 +771,7 @@ public machine test_isa_conformance_positive_and_negative(
     let bad_float_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         bad_float_x64,
         @syscall_accesses[..],
-        @bufs.effect_catalog
+        @bufs.effect_declarations[..]
     );
     require_true(!bad_float_res.passed && bad_float_res.status_code == |published_verifier|::ISA_ERR_FLOAT_POLICY_STREAM);
 
@@ -783,16 +781,16 @@ public machine test_isa_conformance_positive_and_negative(
     let wrong_os_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         wrong_os_syscall,
         @syscall_accesses[..],
-        @bufs.effect_catalog
+        @bufs.effect_declarations[..]
     );
     require_true(!wrong_os_res.passed && wrong_os_res.status_code == |published_verifier|::ISA_ERR_SYSCALL_INVALID);
 
     // Negative twin 4: corrupted machine effect catalog refused.
-    bufs.effect_catalog.declarations[0u64].encoded.control = |isa_conformance|::CONTROL_EFFECT_FALLTHROUGH_V1;
+    bufs.effect_declarations[0u64].encoded.control = |isa_conformance|::CONTROL_EFFECT_FALLTHROUGH_V1;
     let bad_catalog_res: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
         valid_x64,
         @syscall_accesses[..],
-        @bufs.effect_catalog
+        @bufs.effect_declarations[..]
     );
     require_true(!bad_catalog_res.passed && bad_catalog_res.status_code == |published_verifier|::ISA_ERR_EFFECT_CATALOG_INVALID);
 }
@@ -1757,7 +1755,7 @@ public machine test_combined_native_trust_boundary_verdict(
         && combined_refused.subpackages_verified == 11u64);
 
     // Touch bufs to keep signature uniform.
-    bufs.effect_catalog.declaration_count = 0u64;
+    bufs.effect_declarations[0u64].constraint_variant = 0u16;
 }
 
 public machine test_wired_published_objects_and_provider_correspondence_facades(
@@ -1791,7 +1789,7 @@ public machine test_wired_published_objects_and_provider_correspondence_facades(
     require_true(|ver_ep|::verify_provider_correspondence_direct_source(0u8) != |ver_ep|::verify_provider_correspondence_direct_source(255u8));
     require_true(|ver_ep|::verify_provider_correspondence_nominees(@one_nom[..], @ok_m[..]) == 0u8);
 
-    bufs.effect_catalog.declaration_count = 0u64;
+    bufs.effect_declarations[0u64].constraint_variant = 0u16;
 }
 
 public machine test_published_text_extent(

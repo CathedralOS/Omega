@@ -5,7 +5,6 @@
 use harness/conformance_harness.omg as harness;
 
 public const MAX_SYSCALL_ROWS: u64 = 8u64;
-public const MAX_CATALOG_DECLARATIONS: u64 = 16u64;
 public const REPRESENTATIVE_SYSCALL_COUNT: u64 = 4u64;
 
 public const SYSCALL_ERR_ENCODE_FAILED: u32 = 3001u32;
@@ -49,13 +48,6 @@ public data MachineEffectDeclaration [copy] {
     pre_call_stack_alignment: u16;
     encoded: |harness|::MachineEncodedEffects;
     expected_clobbers: |harness|::RegisterViewList;
-}
-
-public data MachineEffectCatalog {
-    declaration_count: u64;
-    declarations: [MachineEffectDeclaration; 16];
-    normalized_foreign_count: u64;
-    normalized_foreign_families: [u8; 16];
 }
 
 public machine representative_syscall_number(
@@ -776,18 +768,6 @@ public machine validate_machine_effect_catalog_slice(
     }
 }
 
-// Validate a MachineEffectCatalog against supervisor-call invariants.
-public machine validate_machine_effect_catalog(
-    catalog: @MachineEffectCatalog
-) -> bool8
-    reaches none {
-    let count: u64 = catalog.declaration_count;
-    match count <= MAX_CATALOG_DECLARATIONS {
-        false -> false,
-        true -> validate_machine_effect_catalog_slice(catalog.declarations[0u64..count])
-    }
-}
-
 // Unbounded 1:1 port of `system_call::effects_conformance`: checks all syscall
 // effect declarations over caller-owned slices, verifies all 4 single-row
 // corruptions are rejected without cloning the catalog, and checks that the
@@ -1014,51 +994,5 @@ public machine run_system_call_effects_conformance_slice(
                     true -> check_other_has_no_syscall(families, key_index + 1u64)
                 }
         }
-    }
-}
-
-// 1:1 port of `system_call::effects_conformance`: delegates to
-// `run_system_call_effects_conformance_slice` over the fixed-capacity catalog.
-public machine run_system_call_effects_conformance(
-    catalog: @MachineEffectCatalog,
-    key_variants: @[u16],
-    stack_pointer: u16,
-    other_catalog: @MachineEffectCatalog
-) -> |harness|::ConformanceVerdict
-    reaches none {
-    let count: u64 = catalog.declaration_count;
-    let other_count: u64 = other_catalog.normalized_foreign_count;
-    match count <= MAX_CATALOG_DECLARATIONS {
-        false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_ROW_MISSING, 0u64, 0u64, 0u8, 0u64, 0u64),
-        true ->
-            match other_count <= MAX_CATALOG_DECLARATIONS {
-                true ->
-                    run_system_call_effects_conformance_slice(
-                        catalog.declarations[0u64..count],
-                        key_variants,
-                        stack_pointer,
-                        other_catalog.normalized_foreign_families[0u64..other_count]
-                    ),
-                false -> {
-                    let keys_only: |harness|::ConformanceVerdict = run_system_call_effects_conformance_slice(
-                        catalog.declarations[0u64..count],
-                        key_variants,
-                        stack_pointer,
-                        other_catalog.normalized_foreign_families[0u64..0u64]
-                    );
-                    match keys_only.passed {
-                        false -> keys_only,
-                        true ->
-                            |harness|::verdict_fail(
-                                SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL,
-                                0u64,
-                                0u64,
-                                0u8,
-                                keys_only.checked_cases,
-                                keys_only.checked_mutations
-                            )
-                    }
-                }
-            }
     }
 }

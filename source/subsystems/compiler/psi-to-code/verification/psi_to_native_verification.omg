@@ -137,7 +137,7 @@ public machine verify_published_object_and_runtime_boundary(
     upstream_invalid: @mutable [bool8],
     isa_input: |published_verifier|::IsaConformanceInput,
     syscall_accesses: @[u8],
-    effect_catalog: @|system_call|::MachineEffectCatalog,
+    effect_declarations: @[|system_call|::MachineEffectDeclaration],
     runtime_input: |published_verifier|::RuntimePublicationCustodyInput,
     root_calls: @[|runtime_pub|::ComponentCallProvision],
     components: @[|runtime_pub|::RuntimeComponentView],
@@ -183,7 +183,7 @@ public machine verify_published_object_and_runtime_boundary(
                     let isa_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
                         isa_input,
                         syscall_accesses,
-                        effect_catalog
+                        effect_declarations
                     );
                     transition !isa_result.passed {
                         true -> verdict_refused(VER_ERR_ISA_CONFORMANCE_FAILED, DOMAIN_ISA_CONFORMANCE, isa_result.status_code, 1u64),
