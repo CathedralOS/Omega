@@ -5,7 +5,7 @@
 
 use {compiler_foundation}/graphs/reach.omg;
 
-const U64_MAX: u64 = 18446744073709551615;
+const U32_MAX: u64 = 4294967295u64;
 
 public data InstallationRowSpec [copy] {
     requirement_id: u32;
@@ -16,21 +16,22 @@ public data InstallationRowSpec [copy] {
     deps_len: u64;
 }
 
-// The workspace admits 64 rows. Store just the first row position for each
-// (requirement, plan) pair in key order, with all keys owned by the input.
+// Store just the first row position for each (requirement, plan) pair in key
+// order, with all keys owned by the input.
 machine publisher_position(
-    publishers: @[u8],
-    slot: u64
+    publishers: @[u32],
+    slot: u64,
+    sentinel: u64
 ) -> u64 {
     match slot < publishers.length {
         true -> publishers[slot] as u64,
-        _ -> |reach|::REACH_MAX_ROWS
+        _ -> sentinel
     }
 }
 
 machine lower_bound(
     rows: @[InstallationRowSpec],
-    publishers: @[u8],
+    publishers: @[u32],
     requirement: u32,
     plan: u64,
     start: u64,
@@ -39,10 +40,10 @@ machine lower_bound(
     requires start <= publishers.length && remaining <= publishers.length - start
     ensures result <= publishers.length
     terminates by remaining {
-    match remaining == 0 {
+    match remaining == 0u64 {
         true -> start,
         _ -> {
-            let last: u64 = remaining - 1;
+            let last: u64 = remaining - 1u64;
             let half: u64 = remaining / 2u64;
             match half <= last && half < publishers.length - start {
                 true -> {
@@ -51,7 +52,7 @@ machine lower_bound(
                     match position < rows.length {
                         true -> {
                             transition rows[position].requirement_id < requirement || (rows[position].requirement_id == requirement && rows[position].plan_id < plan) {
-                                true -> lower_bound(rows, publishers, requirement, plan, middle + 1, last - half),
+                                true -> lower_bound(rows, publishers, requirement, plan, middle + 1u64, last - half),
                                 _ -> lower_bound(rows, publishers, requirement, plan, start, half)
                             }
                         },
@@ -66,8 +67,8 @@ machine lower_bound(
 
 machine pub_key_lt(
     rows: @[InstallationRowSpec],
-    a: u8,
-    b: u8
+    a: u32,
+    b: u32
 ) -> bool8 {
     let ai: u64 = a as u64;
     let bi: u64 = b as u64;
@@ -95,8 +96,8 @@ machine pub_strict_lt(
 
 machine pub_same_key(
     rows: @[InstallationRowSpec],
-    a: u8,
-    b: u8
+    a: u32,
+    b: u32
 ) -> bool8 {
     let ai: u64 = a as u64;
     let bi: u64 = b as u64;
@@ -108,15 +109,15 @@ machine pub_same_key(
 
 machine fill_publishers_and_check_sorted(
     rows: @[InstallationRowSpec],
-    publishers: @mutable [u8],
+    publishers: @mutable [u32],
     row_index: u64,
     strictly_sorted: bool8
 ) -> bool8
-    requires row_index <= rows.length && rows.length <= publishers.length && rows.length <= 256u64
+    requires row_index <= rows.length && rows.length <= publishers.length && rows.length < U32_MAX
     terminates by rows.length - row_index {
     transition row_index < rows.length {
         true -> {
-            publishers[row_index] = row_index as u8;
+            publishers[row_index] = row_index as u32;
             let next_sorted: bool8 = strictly_sorted && (row_index == 0u64 || pub_strict_lt(rows, row_index - 1u64, row_index));
             fill_publishers_and_check_sorted(rows, publishers, row_index + 1u64, next_sorted)
         },
@@ -126,7 +127,7 @@ machine fill_publishers_and_check_sorted(
 
 machine sift_down_publishers(
     rows: @[InstallationRowSpec],
-    publishers: @mutable [u8],
+    publishers: @mutable [u32],
     root_index: u64,
     heap_size: u64
 )
@@ -149,7 +150,7 @@ machine sift_down_publishers(
             };
             transition heap_size - largest_child < heap_size - root_index && pub_key_lt(rows, publishers[root_index], publishers[largest_child]) {
                 true -> {
-                    let saved_root: u8 = publishers[root_index];
+                    let saved_root: u32 = publishers[root_index];
                     publishers[root_index] = publishers[largest_child];
                     publishers[largest_child] = saved_root;
                     sift_down_publishers(rows, publishers, largest_child, heap_size)
@@ -163,7 +164,7 @@ machine sift_down_publishers(
 
 machine build_publishers_heap(
     rows: @[InstallationRowSpec],
-    publishers: @mutable [u8],
+    publishers: @mutable [u32],
     heap_size: u64,
     remaining_roots: u64
 )
@@ -181,7 +182,7 @@ machine build_publishers_heap(
 
 machine drain_publishers_heap(
     rows: @[InstallationRowSpec],
-    publishers: @mutable [u8],
+    publishers: @mutable [u32],
     heap_size: u64
 )
     requires heap_size <= publishers.length
@@ -189,7 +190,7 @@ machine drain_publishers_heap(
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let saved_root: u8 = publishers[0u64];
+            let saved_root: u32 = publishers[0u64];
             publishers[0u64] = publishers[last_index];
             publishers[last_index] = saved_root;
             sift_down_publishers(rows, publishers, 0u64, last_index);
@@ -201,7 +202,7 @@ machine drain_publishers_heap(
 
 machine dedup_publishers(
     rows: @[InstallationRowSpec],
-    publishers: @mutable [u8],
+    publishers: @mutable [u32],
     len: u64,
     read: u64,
     write: u64
@@ -211,7 +212,7 @@ machine dedup_publishers(
     terminates by len - read {
     transition read < len {
         true -> {
-            let cur: u8 = publishers[read];
+            let cur: u32 = publishers[read];
             match pub_same_key(rows, publishers[write - 1u64], cur) {
                 true -> dedup_publishers(rows, publishers, len, read + 1u64, write),
                 _ -> {
@@ -226,9 +227,9 @@ machine dedup_publishers(
 
 machine index_publishers(
     rows: @[InstallationRowSpec],
-    publishers: @mutable [u8]
+    publishers: @mutable [u32]
 ) -> u64
-    requires rows.length <= publishers.length && rows.length <= 256u64
+    requires rows.length <= publishers.length && rows.length < U32_MAX
     ensures result <= publishers.length {
     let n: u64 = rows.length;
     match n == 0u64 {
@@ -251,22 +252,22 @@ machine index_publishers(
 // competing plan requires a second search for the exact owner.
 machine dependency_target(
     rows: @[InstallationRowSpec],
-    publishers: @[u8],
+    publishers: @[u32],
     requirement: u32,
     owner_plan: u64
 ) -> u32
-    requires rows.length <= |reach|::REACH_MAX_ROWS {
-    let first: u64 = lower_bound(rows, publishers, requirement, 0, 0, publishers.length);
-    let position: u64 = publisher_position(publishers, first);
+    requires rows.length < U32_MAX {
+    let first: u64 = lower_bound(rows, publishers, requirement, 0u64, 0u64, publishers.length);
+    let position: u64 = publisher_position(publishers, first, rows.length);
     match first < publishers.length && position < rows.length && rows[position].requirement_id == requirement {
         true -> {
-            let next: u64 = first + 1;
-            let other: u64 = publisher_position(publishers, next);
+            let next: u64 = first + 1u64;
+            let other: u64 = publisher_position(publishers, next, rows.length);
             match rows[position].plan_id == owner_plan || other >= rows.length || rows[other].requirement_id != requirement {
                 true -> position as u32,
                 _ -> {
                     let slot: u64 = lower_bound(rows, publishers, requirement, owner_plan, next, publishers.length - next);
-                    let owner: u64 = publisher_position(publishers, slot);
+                    let owner: u64 = publisher_position(publishers, slot, rows.length);
                     match owner < rows.length && rows[owner].requirement_id == requirement && rows[owner].plan_id == owner_plan {
                         true -> owner as u32,
                         _ -> |reach|::REACH_DEP_NONE
@@ -286,101 +287,184 @@ machine has_dependencies(
     terminates by rows.length - row_index {
     transition row_index < rows.length {
         true ->
-            match rows[row_index].deps_len != 0 {
+            match rows[row_index].deps_len != 0u64 {
                 true -> true,
-                _ -> has_dependencies(rows, row_index + 1)
+                _ -> has_dependencies(rows, row_index + 1u64)
             },
         _ -> false
     }
 }
 
+data LoadRowsResult [copy] {
+    ok: bool8;
+    err_row: u64;
+}
+
 public machine resolve_installation_reach(
-    workspace: @mutable |reach|::ReachWorkspace,
     rows: @[InstallationRowSpec],
     fixed_pool: @[u32],
     requirements: @[u32],
-    scratch: @mutable [u32]
-) -> |reach|::ReachResult {
-    |reach|::reach_init(workspace);
-    match rows.length > |reach|::REACH_MAX_ROWS {
-        true -> |reach|::ReachResult {
-                status: |reach|::REACH_ERR_CAPACITY,
-                err_row: 0,
-                err_dep: 0,
-                unresolved_count: 0
+    row_fixed_start: @mutable [u32],
+    row_fixed_end: @mutable [u32],
+    in_deps: @mutable [u32],
+    row_dep_start: @mutable [u32],
+    row_dep_end: @mutable [u32],
+    parent_offsets: @mutable [u32],
+    parent_edges: @mutable [u32],
+    remaining: @mutable [u32],
+    ready: @mutable [u32],
+    row_acc: @mutable [u32],
+    out_items: @mutable [u32],
+    out_start: @mutable [u32],
+    out_end: @mutable [u32],
+    unresolved_rows: @mutable [u32],
+    unresolved_rem: @mutable [u32]
+) -> |reach|::ReachCsrResult {
+    transition rows.length == 0u64 {
+        true -> |reach|::ReachCsrResult {
+                status: |reach|::REACH_OK,
+                err_row: 0u64,
+                err_dep: 0u64,
+                unresolved_count: 0u64,
+                out_items_len: 0u64
             },
         _ -> {
-            mutable publishers: [u8; 64];
-            let used: u64 = match has_dependencies(rows, 0) {
-                true -> index_publishers(rows, @mutable publishers[..]),
-                _ -> 0
-            };
-            load_rows(workspace, rows, @publishers[0..used], fixed_pool, requirements, scratch, 0)
+            transition rows.length < U32_MAX && fixed_pool.length <= U32_MAX && in_deps.length <= U32_MAX && rows.length <= row_fixed_start.length
+                    && rows.length <= row_fixed_end.length && rows.length <= row_dep_start.length && rows.length <= row_dep_end.length && rows.length <= remaining.length {
+                false ->
+                    |reach|::ReachCsrResult {
+                        status: |reach|::REACH_ERR_CAPACITY,
+                        err_row: rows.length,
+                        err_dep: 0u64,
+                        unresolved_count: 0u64,
+                        out_items_len: 0u64
+                    },
+                true -> {
+                    // Reuse `remaining` as the temporary sorted publisher index before
+                    // `reach_resolve_csr` overwrites `remaining` with per-row degrees.
+                    let used: u64 = match has_dependencies(rows, 0u64) {
+                        true -> index_publishers(rows, remaining),
+                        _ -> 0u64
+                    };
+                    let loaded: LoadRowsResult = load_rows(
+                        rows,
+                        @remaining[0u64..used],
+                        fixed_pool,
+                        requirements,
+                        row_fixed_start,
+                        row_fixed_end,
+                        in_deps,
+                        row_dep_start,
+                        row_dep_end,
+                        0u64,
+                        0u64
+                    );
+                    transition loaded.ok {
+                        false ->
+                            |reach|::ReachCsrResult {
+                                status: |reach|::REACH_ERR_CAPACITY,
+                                err_row: loaded.err_row,
+                                err_dep: 0u64,
+                                unresolved_count: 0u64,
+                                out_items_len: 0u64
+                            },
+                        true ->
+                            |reach|::reach_resolve_csr(
+                                rows.length,
+                                fixed_pool,
+                                @row_fixed_start[..],
+                                @row_fixed_end[..],
+                                in_deps,
+                                @row_dep_start[..],
+                                row_dep_end,
+                                parent_offsets,
+                                parent_edges,
+                                remaining,
+                                ready,
+                                row_acc,
+                                out_items,
+                                out_start,
+                                out_end,
+                                unresolved_rows,
+                                unresolved_rem
+                            )
+                    }
+                }
+            }
         }
     }
 
     machine load_rows(
-        workspace: @mutable |reach|::ReachWorkspace,
         rows: @[InstallationRowSpec],
-        publishers: @[u8],
+        publishers: @[u32],
         fixed_pool: @[u32],
         requirements: @[u32],
-        scratch: @mutable [u32],
-        row_index: u64
-    ) -> |reach|::ReachResult
-        requires row_index <= rows.length && rows.length <= |reach|::REACH_MAX_ROWS
+        row_fixed_start: @mutable [u32],
+        row_fixed_end: @mutable [u32],
+        in_deps: @mutable [u32],
+        row_dep_start: @mutable [u32],
+        row_dep_end: @mutable [u32],
+        row_index: u64,
+        dep_cursor: u64
+    ) -> LoadRowsResult
+        requires row_index <= rows.length && rows.length < U32_MAX
+        requires fixed_pool.length <= U32_MAX && in_deps.length <= U32_MAX && dep_cursor <= in_deps.length
+        requires rows.length <= row_fixed_start.length && rows.length <= row_fixed_end.length
+        requires rows.length <= row_dep_start.length && rows.length <= row_dep_end.length
         terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 let row: InstallationRowSpec = rows[row_index];
-                match row.fixed_start <= fixed_pool.length && row.fixed_len <= fixed_pool.length - row.fixed_start && row.fixed_start <= U64_MAX - row.fixed_len
-                        && row.deps_start <= requirements.length && row.deps_len <= requirements.length - row.deps_start && row.deps_start <= U64_MAX - row.deps_len
-                        && row.deps_len <= scratch.length {
+                match row.fixed_start <= fixed_pool.length && row.fixed_len <= fixed_pool.length - row.fixed_start && row.deps_start <= requirements.length
+                        && row.deps_len <= requirements.length - row.deps_start && row.deps_len <= in_deps.length - dep_cursor {
                     true -> {
-                        resolve_row_deps(rows, publishers, requirements, row.deps_start, row.deps_len, row.plan_id, scratch, 0);
-                        match |reach|::reach_add_row(workspace, @fixed_pool[row.fixed_start..row.fixed_start + row.fixed_len], @scratch[0..row.deps_len]) {
-                            true -> load_rows(workspace, rows, publishers, fixed_pool, requirements, scratch, row_index + 1),
-                            _ -> |reach|::ReachResult {
-                                    status: |reach|::REACH_ERR_CAPACITY,
-                                    err_row: row_index,
-                                    err_dep: 0,
-                                    unresolved_count: 0
-                                }
-                        }
+                        let f_end: u64 = row.fixed_start + row.fixed_len;
+                        row_fixed_start[row_index] = row.fixed_start as u32;
+                        row_fixed_end[row_index] = f_end as u32;
+                        resolve_row_deps(rows, publishers, requirements, row.deps_start, row.deps_len, row.plan_id, in_deps, dep_cursor, 0u64);
+                        let d_end: u64 = dep_cursor + row.deps_len;
+                        row_dep_start[row_index] = dep_cursor as u32;
+                        row_dep_end[row_index] = d_end as u32;
+                        load_rows(
+                            rows,
+                            publishers,
+                            fixed_pool,
+                            requirements,
+                            row_fixed_start,
+                            row_fixed_end,
+                            in_deps,
+                            row_dep_start,
+                            row_dep_end,
+                            row_index + 1u64,
+                            d_end
+                        )
                     },
-                    _ -> |reach|::ReachResult {
-                            status: |reach|::REACH_ERR_CAPACITY,
-                            err_row: row_index,
-                            err_dep: 0,
-                            unresolved_count: 0
-                        }
+                    _ -> LoadRowsResult { ok: false, err_row: row_index }
                 }
             },
-            _ -> |reach|::reach_resolve(workspace)
+            _ -> LoadRowsResult { ok: true, err_row: 0u64 }
         }
     }
 
     machine resolve_row_deps(
         rows: @[InstallationRowSpec],
-        publishers: @[u8],
+        publishers: @[u32],
         requirements: @[u32],
         start: u64,
         count: u64,
         owner_plan: u64,
-        targets: @mutable [u32],
-        dependency_index: u64
+        in_deps: @mutable [u32],
+        dst_base: u64,
+        offset: u64
     )
-        requires rows.length <= |reach|::REACH_MAX_ROWS
-        requires start <= requirements.length
-        requires count <= requirements.length - start
-        requires start <= U64_MAX - count
-        requires count <= targets.length
-        requires dependency_index <= count
-        terminates by count - dependency_index {
-        transition dependency_index < count {
+        requires rows.length < U32_MAX
+        requires start <= requirements.length && count <= requirements.length - start
+        requires dst_base <= in_deps.length && count <= in_deps.length - dst_base && offset <= count
+        terminates by count - offset {
+        transition offset < count {
             true -> {
-                targets[dependency_index] = dependency_target(rows, publishers, requirements[start + dependency_index], owner_plan);
-                resolve_row_deps(rows, publishers, requirements, start, count, owner_plan, targets, dependency_index + 1)
+                in_deps[dst_base + offset] = dependency_target(rows, publishers, requirements[start + offset], owner_plan);
+                resolve_row_deps(rows, publishers, requirements, start, count, owner_plan, in_deps, dst_base, offset + 1u64)
             },
             _ -> {}
         }
