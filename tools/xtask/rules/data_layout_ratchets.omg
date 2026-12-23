@@ -1,0 +1,656 @@
+// Single-pass Arena-Graph + PerfAware source ratchets over comment- and
+// literal-stripped Rust bytes (`product_text`).
+//
+// Each production file in `source-rust/subsystems/` is scanned once in pure
+// register/stack state (`reaches none`) to count all seven banned patterns:
+// 11: `vec_insert` (`Vec::insert(` or `.insert(0,`)
+// 12: `bare_vec_fields` (`Vec<` inside `struct` / `enum` definitions)
+// 13: `box_recursive_trees` (`Box<` inside `struct` / `enum` definitions)
+// 14: `ir_owned_strings` (`String` or `PathBuf` inside `struct` / `enum` definitions)
+// 15: `hash_and_btree_sets` (`HashSet`/`BTreeMap`/`BTreeSet`/`FxHashSet`/`IndexSet` uses)
+// 16: `lock_and_atomic_ledgers` (`RwLock`/`Mutex` uses and `Atomic*::fetch_` / `.fetch_*(`)
+// 17: `hot_dyn_dispatch` (`dyn Trait` trait-object syntax in hot pipeline crates)
+
+use bootstrap_subset.omg as subset;
+use bytes_core.omg as byte_helpers;
+
+public data DataLayoutCounts [copy] {
+    vec_insert: u64;
+    bare_vec_fields: u64;
+    box_recursive_trees: u64;
+    ir_owned_strings: u64;
+    hash_and_btree_sets: u64;
+    lock_and_atomic_ledgers: u64;
+    hot_dyn_dispatch: u64;
+}
+
+public machine empty_counts(
+) -> DataLayoutCounts
+    reaches none {
+    DataLayoutCounts {
+        vec_insert: 0,
+        bare_vec_fields: 0,
+        box_recursive_trees: 0,
+        ir_owned_strings: 0,
+        hash_and_btree_sets: 0,
+        lock_and_atomic_ledgers: 0,
+        hot_dyn_dispatch: 0
+    }
+}
+
+public machine count_for_index(
+    counts: DataLayoutCounts,
+    ratchet_index: u64
+) -> u64
+    reaches none {
+    transition ratchet_index {
+        11 -> counts.vec_insert,
+        12 -> counts.bare_vec_fields,
+        13 -> counts.box_recursive_trees,
+        14 -> counts.ir_owned_strings,
+        15 -> counts.hash_and_btree_sets,
+        16 -> counts.lock_and_atomic_ledgers,
+        17 -> counts.hot_dyn_dispatch,
+        _ -> 0
+    }
+}
+
+public machine path_under_dir(
+    rel: @[u8],
+    dir: @[u8]
+) -> bool8
+    reaches none {
+    |byte_helpers|::slice_equal(rel, dir) || (|byte_helpers|::starts_with(rel, dir) && rel.length > dir.length && rel[dir.length] == 47)
+}
+
+public machine in_subsystems_scope(
+    rel: @[u8]
+) -> bool8
+    reaches none {
+    path_under_dir(rel, "source-rust/subsystems") && !path_under_dir(rel, "source-rust/foundation/arena")
+}
+
+public machine in_compiler_or_interp_scope(
+    rel: @[u8]
+) -> bool8
+    reaches none {
+    path_under_dir(rel, "source-rust/subsystems/compiler") || path_under_dir(rel, "source-rust/subsystems/interpreter")
+}
+
+public machine in_hot_dyn_scope(
+    rel: @[u8]
+) -> bool8
+    reaches none {
+    path_under_dir(rel, "source-rust/subsystems/compiler/source-to-psi/pipeline") || path_under_dir(rel, "source-rust/subsystems/compiler/psi")
+        || path_under_dir(rel, "source-rust/subsystems/compiler/psi-to-code/pipeline") || path_under_dir(rel, "source-rust/subsystems/interpreter")
+}
+
+data ScanState [copy] {
+    brace_depth: u64;
+    paren_depth: u64;
+    type_state: u64; // 0 = outside, 1 = header after struct/enum, 2 = brace body, 3 = tuple body.
+    type_depth: u64;
+    in_where_clause: bool8;
+    vec_insert: u64;
+    bare_vec_fields: u64;
+    box_recursive_trees: u64;
+    ir_owned_strings: u64;
+    hash_and_btree_sets: u64;
+    lock_and_atomic_ledgers: u64;
+    hot_dyn_dispatch: u64;
+}
+
+machine initial_state(
+) -> ScanState
+    reaches none {
+    ScanState {
+        brace_depth: 0,
+        paren_depth: 0,
+        type_state: 0,
+        type_depth: 0,
+        in_where_clause: false,
+        vec_insert: 0,
+        bare_vec_fields: 0,
+        box_recursive_trees: 0,
+        ir_owned_strings: 0,
+        hash_and_btree_sets: 0,
+        lock_and_atomic_ledgers: 0,
+        hot_dyn_dispatch: 0
+    }
+}
+
+machine skip_ws(
+    text: @[u8],
+    position: u64
+) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    reaches none
+    terminates by text.length - position {
+    transition position < text.length {
+        false -> position,
+        true ->
+            match |byte_helpers|::is_ascii_whitespace(text[position]) {
+                true -> skip_ws(text, position + 1),
+                false -> position
+            }
+    }
+}
+
+machine skip_ident(
+    text: @[u8],
+    position: u64
+) -> u64
+    requires position <= text.length
+    ensures result >= position && result <= text.length
+    reaches none
+    terminates by text.length - position {
+    transition position < text.length {
+        false -> position,
+        true ->
+            match |subset|::is_ident_byte(text[position]) {
+                true -> skip_ident(text, position + 1),
+                false -> position
+            }
+    }
+}
+
+machine is_ident_start(
+    byte: u8
+) -> bool8
+    reaches none {
+    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
+}
+
+machine next_is_byte(
+    text: @[u8],
+    position: u64,
+    target: u8
+) -> bool8
+    reaches none {
+    transition position <= text.length {
+        false -> false,
+        true -> {
+            let after: u64 = skip_ws(text, position);
+            after < text.length && text[after] == target
+        }
+    }
+}
+
+machine next_is_generic_or_path(
+    text: @[u8],
+    position: u64
+) -> bool8
+    reaches none {
+    transition position <= text.length {
+        false -> false,
+        true -> {
+            let after: u64 = skip_ws(text, position);
+            match after < text.length {
+                false -> false,
+                true ->
+                    match text[after] == 60 {
+                        true -> true,
+                        false -> |byte_helpers|::starts_with(@text[after..text.length], "::")
+                    }
+            }
+        }
+    }
+}
+
+machine is_dot_insert_zero(
+    text: @[u8],
+    dot_position: u64
+) -> bool8
+    reaches none {
+    transition dot_position < text.length && text[dot_position] == 46 {
+        false -> false,
+        true -> {
+            let name_start: u64 = skip_ws(text, dot_position + 1);
+            let name_end: u64 = skip_ident(text, name_start);
+            match |byte_helpers|::slice_equal(@text[name_start..name_end], "insert") {
+                false -> false,
+                true -> {
+                    let open_pos: u64 = skip_ws(text, name_end);
+                    match open_pos < text.length && text[open_pos] == 40 {
+                        false -> false,
+                        true -> {
+                            let arg_pos: u64 = skip_ws(text, open_pos + 1);
+                            match arg_pos < text.length && text[arg_pos] == 48 {
+                                false -> false,
+                                true -> {
+                                    let comma_pos: u64 = skip_ws(text, arg_pos + 1);
+                                    comma_pos < text.length && text[comma_pos] == 44
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_dot_fetch_call(
+    text: @[u8],
+    dot_position: u64
+) -> bool8
+    reaches none {
+    transition dot_position < text.length && text[dot_position] == 46 {
+        false -> false,
+        true -> {
+            let name_start: u64 = skip_ws(text, dot_position + 1);
+            let name_end: u64 = skip_ident(text, name_start);
+            let name: @[u8] = @text[name_start..name_end];
+            let matched: bool8 = |byte_helpers|::slice_equal(name, "fetch_add") || |byte_helpers|::slice_equal(name, "fetch_sub") || |byte_helpers|::slice_equal(
+                name,
+                "fetch_or"
+            ) || |byte_helpers|::slice_equal(name, "fetch_and") || |byte_helpers|::slice_equal(name, "fetch_max") || |byte_helpers|::slice_equal(
+                name,
+                "fetch_min"
+            );
+            matched && next_is_byte(text, name_end, 40)
+        }
+    }
+}
+
+machine is_vec_path_insert(
+    text: @[u8],
+    word_end: u64
+) -> bool8
+    reaches none {
+    transition word_end <= text.length {
+        false -> false,
+        true -> {
+            let sep_pos: u64 = skip_ws(text, word_end);
+            match text.length >= 2 && sep_pos <= text.length - 2 && |byte_helpers|::starts_with(@text[sep_pos..text.length], "::") {
+                false -> false,
+                true -> {
+                    let member_start: u64 = skip_ws(text, sep_pos + 2);
+                    let member_end: u64 = skip_ident(text, member_start);
+                    |byte_helpers|::slice_equal(@text[member_start..member_end], "insert") && next_is_byte(text, member_end, 40)
+                }
+            }
+        }
+    }
+}
+
+machine is_atomic_path_fetch(
+    text: @[u8],
+    word_end: u64
+) -> bool8
+    reaches none {
+    transition word_end <= text.length {
+        false -> false,
+        true -> {
+            let sep_pos: u64 = skip_ws(text, word_end);
+            match text.length >= 2 && sep_pos <= text.length - 2 && |byte_helpers|::starts_with(@text[sep_pos..text.length], "::") {
+                false -> false,
+                true -> {
+                    let member_start: u64 = skip_ws(text, sep_pos + 2);
+                    let member_end: u64 = skip_ident(text, member_start);
+                    |byte_helpers|::starts_with(@text[member_start..member_end], "fetch_")
+                }
+            }
+        }
+    }
+}
+
+machine is_dyn_trait_object(
+    text: @[u8],
+    word_end: u64
+) -> bool8
+    reaches none {
+    transition word_end < text.length && |byte_helpers|::is_ascii_whitespace(text[word_end]) {
+        false -> false,
+        true -> {
+            let trait_pos: u64 = skip_ws(text, word_end);
+            trait_pos < text.length && is_ident_start(text[trait_pos])
+        }
+    }
+}
+
+machine is_hash_or_btree_type(
+    word: @[u8]
+) -> bool8
+    reaches none {
+    |byte_helpers|::slice_equal(word, "HashSet") || |byte_helpers|::slice_equal(word, "BTreeMap") || |byte_helpers|::slice_equal(word, "BTreeSet")
+        || |byte_helpers|::slice_equal(word, "FxHashSet") || |byte_helpers|::slice_equal(word, "IndexSet")
+}
+
+machine is_lock_type(
+    word: @[u8]
+) -> bool8
+    reaches none {
+    |byte_helpers|::slice_equal(word, "RwLock") || |byte_helpers|::slice_equal(word, "Mutex")
+}
+
+machine is_owned_string_type(
+    word: @[u8]
+) -> bool8
+    reaches none {
+    |byte_helpers|::slice_equal(word, "String") || |byte_helpers|::slice_equal(word, "PathBuf")
+}
+
+machine followed_by_path_sep(
+    text: @[u8],
+    position: u64
+) -> bool8
+    reaches none {
+    transition position <= text.length {
+        false -> false,
+        true -> {
+            let after: u64 = skip_ws(text, position);
+            after < text.length && |byte_helpers|::starts_with(@text[after..text.length], "::")
+        }
+    }
+}
+
+machine preceded_by_type_def_ignore_word(
+    text: @[u8],
+    word_start: u64
+) -> bool8
+    requires word_start <= text.length
+    reaches none {
+    // Skip `struct` / `enum` inside `extern` or after `::` (e.g. `foo::enum` unlikely, `mod::struct`).
+    transition word_start == 0 {
+        true -> false,
+        false -> text[word_start - 1] == 58 || text[word_start - 1] == 46
+    }
+}
+
+machine apply_word(
+    text: @[u8],
+    word_start: u64,
+    word_end: u64,
+    state: ScanState,
+    in_subsystems: bool8,
+    in_compiler_or_interp: bool8,
+    in_hot_dyn_scope: bool8
+) -> ScanState
+    requires word_start <= word_end && word_end <= text.length
+    reaches none {
+    let word: @[u8] = @text[word_start..word_end];
+    let in_type_body: bool8 = state.type_state == 2 || state.type_state == 3;
+    let is_struct_or_enum: bool8 = (|byte_helpers|::slice_equal(word, "struct") || |byte_helpers|::slice_equal(word, "enum")) && !preceded_by_type_def_ignore_word(
+        text,
+        word_start
+    );
+    let next_type_state: u64 = match is_struct_or_enum &&
+    state.type_state == 0 {
+        true -> 1, false -> state.type_state
+    }
+    ;
+    let next_in_where: bool8 = match
+    state.type_state == 1 && |byte_helpers|::slice_equal(word, "where") {
+        true -> true, false -> state.in_where_clause
+    }
+    ;
+    let vec_insert_inc: u64 = match in_subsystems && |byte_helpers|::slice_equal(word, "Vec") && is_vec_path_insert(text, word_end) {
+        true -> 1,
+        false -> 0
+    };
+    let bare_vec_inc: u64 = match in_subsystems && in_type_body && |byte_helpers|::slice_equal(word, "Vec") && next_is_byte(text, word_end, 60) {
+        true -> 1,
+        false -> 0
+    };
+    let box_inc: u64 = match in_compiler_or_interp && in_type_body && |byte_helpers|::slice_equal(word, "Box") && next_is_byte(text, word_end, 60) {
+        true -> 1,
+        false -> 0
+    };
+    let owned_str_inc: u64 = match in_compiler_or_interp && in_type_body && is_owned_string_type(word) && !followed_by_path_sep(text, word_end) {
+        true -> 1,
+        false -> 0
+    };
+    let hash_set_inc: u64 = match in_subsystems && is_hash_or_btree_type(word) && next_is_generic_or_path(text, word_end) {
+        true -> 1,
+        false -> 0
+    };
+    let lock_inc: u64 = match in_compiler_or_interp && ((is_lock_type(word) && next_is_generic_or_path(text, word_end)) || (|byte_helpers|::starts_with(
+            word,
+            "Atomic"
+        ) && is_atomic_path_fetch(text, word_end))) {
+        true -> 1,
+        false -> 0
+    };
+    let dyn_inc: u64 = match in_hot_dyn_scope && |byte_helpers|::slice_equal(word, "dyn") && is_dyn_trait_object(text, word_end) {
+        true -> 1,
+        false -> 0
+    };
+    ScanState {
+        brace_depth: state.brace_depth,
+        paren_depth: state.paren_depth,
+        type_state: next_type_state,
+        type_depth: state.type_depth,
+        in_where_clause: next_in_where,
+        vec_insert: state.vec_insert +| vec_insert_inc,
+        bare_vec_fields: state.bare_vec_fields +| bare_vec_inc,
+        box_recursive_trees: state.box_recursive_trees +| box_inc,
+        ir_owned_strings: state.ir_owned_strings +| owned_str_inc,
+        hash_and_btree_sets: state.hash_and_btree_sets +| hash_set_inc,
+        lock_and_atomic_ledgers: state.lock_and_atomic_ledgers +| lock_inc,
+        hot_dyn_dispatch: state.hot_dyn_dispatch +| dyn_inc
+    }
+}
+
+machine apply_punctuation(
+    byte: u8,
+    state: ScanState
+) -> ScanState
+    reaches none {
+    transition byte {
+        123 -> {
+            // `{`
+            let next_depth: u64 = state.brace_depth +| 1;
+            let entering: bool8 = state.type_state == 1;
+            ScanState {
+                brace_depth: next_depth,
+                paren_depth: state.paren_depth,
+                type_state: match entering {
+                    true -> 2,
+                    false -> state.type_state
+                },
+                type_depth: match entering {
+                    true -> next_depth,
+                    false -> state.type_depth
+                },
+                in_where_clause: match entering {
+                    true -> false,
+                    false -> state.in_where_clause
+                },
+                vec_insert: state.vec_insert,
+                bare_vec_fields: state.bare_vec_fields,
+                box_recursive_trees: state.box_recursive_trees,
+                ir_owned_strings: state.ir_owned_strings,
+                hash_and_btree_sets: state.hash_and_btree_sets,
+                lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
+                hot_dyn_dispatch: state.hot_dyn_dispatch
+            }
+        },
+        125 -> {
+            // `}`
+            let exiting: bool8 = state.type_state == 2 && state.brace_depth == state.type_depth;
+            let next_depth: u64 = match
+            state.brace_depth > 0 {
+                true -> state.brace_depth - 1, false -> 0
+            }
+            ;
+            ScanState {
+                brace_depth: next_depth,
+                paren_depth: state.paren_depth,
+                type_state: match exiting {
+                    true -> 0,
+                    false -> state.type_state
+                },
+                type_depth: match exiting {
+                    true -> 0,
+                    false -> state.type_depth
+                },
+                in_where_clause: state.in_where_clause,
+                vec_insert: state.vec_insert,
+                bare_vec_fields: state.bare_vec_fields,
+                box_recursive_trees: state.box_recursive_trees,
+                ir_owned_strings: state.ir_owned_strings,
+                hash_and_btree_sets: state.hash_and_btree_sets,
+                lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
+                hot_dyn_dispatch: state.hot_dyn_dispatch
+            }
+        },
+        40 -> {
+            // `(`
+            let next_paren: u64 = state.paren_depth +| 1;
+            let entering: bool8 = state.type_state == 1 && !state.in_where_clause;
+            ScanState {
+                brace_depth: state.brace_depth,
+                paren_depth: next_paren,
+                type_state: match entering {
+                    true -> 3,
+                    false -> state.type_state
+                },
+                type_depth: match entering {
+                    true -> next_paren,
+                    false -> state.type_depth
+                },
+                in_where_clause: state.in_where_clause,
+                vec_insert: state.vec_insert,
+                bare_vec_fields: state.bare_vec_fields,
+                box_recursive_trees: state.box_recursive_trees,
+                ir_owned_strings: state.ir_owned_strings,
+                hash_and_btree_sets: state.hash_and_btree_sets,
+                lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
+                hot_dyn_dispatch: state.hot_dyn_dispatch
+            }
+        },
+        41 -> {
+            // `)`
+            let exiting: bool8 = state.type_state == 3 && state.paren_depth == state.type_depth;
+            let next_paren: u64 = match
+            state.paren_depth > 0 {
+                true -> state.paren_depth - 1, false -> 0
+            }
+            ;
+            ScanState {
+                brace_depth: state.brace_depth,
+                paren_depth: next_paren,
+                type_state: match exiting {
+                    true -> 0,
+                    false -> state.type_state
+                },
+                type_depth: match exiting {
+                    true -> 0,
+                    false -> state.type_depth
+                },
+                in_where_clause: state.in_where_clause,
+                vec_insert: state.vec_insert,
+                bare_vec_fields: state.bare_vec_fields,
+                box_recursive_trees: state.box_recursive_trees,
+                ir_owned_strings: state.ir_owned_strings,
+                hash_and_btree_sets: state.hash_and_btree_sets,
+                lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
+                hot_dyn_dispatch: state.hot_dyn_dispatch
+            }
+        },
+        59 -> {
+            // `;` ends unit struct headers (not fields inside `{ ... }`).
+            let clearing: bool8 = state.type_state == 1;
+            ScanState {
+                brace_depth: state.brace_depth,
+                paren_depth: state.paren_depth,
+                type_state: match clearing {
+                    true -> 0,
+                    false -> state.type_state
+                },
+                type_depth: match clearing {
+                    true -> 0,
+                    false -> state.type_depth
+                },
+                in_where_clause: match clearing {
+                    true -> false,
+                    false -> state.in_where_clause
+                },
+                vec_insert: state.vec_insert,
+                bare_vec_fields: state.bare_vec_fields,
+                box_recursive_trees: state.box_recursive_trees,
+                ir_owned_strings: state.ir_owned_strings,
+                hash_and_btree_sets: state.hash_and_btree_sets,
+                lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
+                hot_dyn_dispatch: state.hot_dyn_dispatch
+            }
+        },
+        _ -> state
+    }
+}
+
+public machine count_data_layout_clean(
+    clean: @[u8],
+    in_subsystems: bool8,
+    in_compiler_or_interp: bool8,
+    in_hot_dyn_scope: bool8
+) -> DataLayoutCounts
+    reaches none
+    terminates? {
+    transition !in_subsystems && !in_compiler_or_interp && !in_hot_dyn_scope {
+        true -> empty_counts(),
+        false -> scan(clean, 0, initial_state(), in_subsystems, in_compiler_or_interp, in_hot_dyn_scope)
+    }
+
+    machine scan(
+        clean: @[u8],
+        offset: u64,
+        state: ScanState,
+        in_subsystems: bool8,
+        in_compiler_or_interp: bool8,
+        in_hot_dyn_scope: bool8
+    ) -> DataLayoutCounts
+        reaches none
+        terminates? {
+        transition offset < clean.length {
+            false ->
+                DataLayoutCounts {
+                    vec_insert: state.vec_insert,
+                    bare_vec_fields: state.bare_vec_fields,
+                    box_recursive_trees: state.box_recursive_trees,
+                    ir_owned_strings: state.ir_owned_strings,
+                    hash_and_btree_sets: state.hash_and_btree_sets,
+                    lock_and_atomic_ledgers: state.lock_and_atomic_ledgers,
+                    hot_dyn_dispatch: state.hot_dyn_dispatch
+                },
+            true -> {
+                let current_byte: u8 = clean[offset];
+                match |subset|::is_ident_byte(current_byte) {
+                    true -> {
+                        let word_end: u64 = skip_ident(clean, offset);
+                        let next_state: ScanState = apply_word(clean, offset, word_end, state, in_subsystems, in_compiler_or_interp, in_hot_dyn_scope);
+                        scan(clean, word_end, next_state, in_subsystems, in_compiler_or_interp, in_hot_dyn_scope)
+                    },
+                    false -> {
+                        let dot_vec_inc: u64 = match in_subsystems && current_byte == 46 && is_dot_insert_zero(clean, offset) {
+                            true -> 1,
+                            false -> 0
+                        };
+                        let dot_fetch_inc: u64 = match in_compiler_or_interp && current_byte == 46 && is_dot_fetch_call(clean, offset) {
+                            true -> 1,
+                            false -> 0
+                        };
+                        let after_punct: ScanState = apply_punctuation(current_byte, state);
+                        let next_state: ScanState = ScanState {
+                            brace_depth: after_punct.brace_depth,
+                            paren_depth: after_punct.paren_depth,
+                            type_state: after_punct.type_state,
+                            type_depth: after_punct.type_depth,
+                            in_where_clause: after_punct.in_where_clause,
+                            vec_insert: after_punct.vec_insert +| dot_vec_inc,
+                            bare_vec_fields: after_punct.bare_vec_fields,
+                            box_recursive_trees: after_punct.box_recursive_trees,
+                            ir_owned_strings: after_punct.ir_owned_strings,
+                            hash_and_btree_sets: after_punct.hash_and_btree_sets,
+                            lock_and_atomic_ledgers: after_punct.lock_and_atomic_ledgers +| dot_fetch_inc,
+                            hot_dyn_dispatch: after_punct.hot_dyn_dispatch
+                        };
+                        scan(clean, offset + 1, next_state, in_subsystems, in_compiler_or_interp, in_hot_dyn_scope)
+                    }
+                }
+            }
+        }
+    }
+}
