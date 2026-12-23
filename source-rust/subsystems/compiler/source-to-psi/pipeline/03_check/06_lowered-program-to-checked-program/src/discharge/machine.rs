@@ -430,6 +430,26 @@ fn check_prepared_machine(
             );
             continue;
         }
+        if matches!(row.kind, ObligationKind::RankComparison { .. })
+            && let Some(super::MachineProofHints::Reuse {
+                hints,
+                allow_collection_seal_reuse: true,
+                use_settled_joins: true,
+                ..
+            }) = proof_hints
+            && hints
+                .settled_preserving
+                .as_deref()
+                .is_some_and(|ids| ids.binary_search(&obligation).is_ok())
+        {
+            decided[index] = Some(Err(refusal(
+                RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
+                id,
+                Construct::Obligation(obligation),
+                "prior pass settled this rank edge to preserving",
+            )));
+            continue;
+        }
         if layout_conditions
             .peek()
             .is_some_and(|(target, _)| *target == obligation)
@@ -1209,6 +1229,21 @@ fn check_prepared_machine(
             ))));
         }
     }
+    let prior_rank_failures: Vec<(usize, ObligationId)> =
+        if matches!(proof_hints, Some(super::MachineProofHints::Capture(_))) {
+            tables
+                .obligations
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (obligation, row))| {
+                    (matches!(row.kind, ObligationKind::RankComparison { .. })
+                        && matches!(&decided[index], Some(Err(_))))
+                    .then_some((index, obligation))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     rankings::settle_comparisons(
         lowered,
         ranking_bindings,
@@ -1236,6 +1271,24 @@ fn check_prepared_machine(
             )
         },
     )?;
+    if !prior_rank_failures.is_empty()
+        && let Some(super::MachineProofHints::Capture(sink)) = proof_hints
+    {
+        let mut settled: Vec<ObligationId> = prior_rank_failures
+            .into_iter()
+            .filter_map(|(index, obligation)| {
+                matches!(&decided[index], Some(Ok(Discharged::ProofEvidence(_))))
+                    .then_some(obligation)
+            })
+            .collect();
+        if !settled.is_empty() {
+            settled.sort_unstable();
+            settled.dedup();
+            if let Ok(mut guard) = sink.lock() {
+                guard.settled_preserving = Some(std::sync::Arc::from(settled));
+            }
+        }
+    }
     monitor.set_subphase("storage_checks", tables.knowledge.len());
     for (created_at, captured, operation_id, maybe_goal) in
         storage.proof_gated_boolean_view_goals(references, tables)?
