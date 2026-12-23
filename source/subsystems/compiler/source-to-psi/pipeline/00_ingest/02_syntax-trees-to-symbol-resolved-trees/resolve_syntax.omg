@@ -4939,10 +4939,12 @@ machine drain_worklist(
                                             false -> NS_TYPE
                                         };
                                         let symbol: u32 = |declarations|::resolve_static_name(source, tables, base_name, scope_symbol, base_ns, resolved);
-                                        let atomic_name: u32 = lookup_name_id(@resolved.names, "Atomic");
                                         let is_builtin_atomic: bool8 = symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE
-                                            && atomic_name != 0 && resolved.symbol_name[(symbol - 1) as u64] == atomic_name && arguments.count == 1
-                                            && lifetime_arguments.count == 0;
+                                            && arguments.count == 1 && lifetime_arguments.count == 0 && |rside|::name_equals(
+                                            @resolved.names,
+                                            resolved.symbol_name[(symbol - 1) as u64],
+                                            "Atomic"
+                                        );
                                         match {
                                             lifetime_arguments.count == 0 && resolve_named_width(source, tables, symbol, arguments, scope_symbol, resolved) -> {
                                                 resolved.type_syms[slot] = symbol;

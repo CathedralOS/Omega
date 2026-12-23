@@ -226,11 +226,9 @@ public machine same_value(
         left == 0 || left > tables.expressions.nodes.length || left > tables.expressions.count || right == 0 || right > tables.expressions.nodes.length || right > tables.expressions.count ->
             false,
         _ -> {
-            let other: |exprs|::ExpressionNode = tables.expressions.nodes[right - 1];
-            let initial: |exprs|::ExpressionNode = tables.expressions.nodes[left - 1];
-            match initial {
+            match tables.expressions.nodes[left - 1] {
                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
-                    match other {
+                    match tables.expressions.nodes[right - 1] {
                         |exprs|::ExpressionNode::ArrayLiteral { elements as actual } ->
                             match |types|::array_length(@typed.pool, carrier) {
                                 |types|::FixedArrayLength::Literal { value } ->
@@ -248,7 +246,7 @@ public machine same_value(
                         _ -> false
                     },
                 |exprs|::ExpressionNode::StructLiteral { value } ->
-                    match other {
+                    match tables.expressions.nodes[right - 1] {
                         |exprs|::ExpressionNode::StructLiteral { value as actual } -> {
                             let owner: u32 = |types|::type_data_a(@typed.pool, carrier);
                             |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_DATA && owner != 0 && left <= resolved.expr_syms.length
@@ -455,11 +453,9 @@ machine scalar(
                     left == 0 || left > tables.expressions.nodes.length || left > tables.expressions.count || right == 0 || right > tables.expressions.nodes.length || right > tables.expressions.count ->
                         ScalarMatch::Different,
                     _ -> {
-                        let other: |exprs|::ExpressionNode = tables.expressions.nodes[right - 1];
-                        let initial: |exprs|::ExpressionNode = tables.expressions.nodes[left - 1];
-                        let next: u64 = match initial {
+                        let next: u64 = match tables.expressions.nodes[left - 1] {
                             |exprs|::ExpressionNode::Name { .. } -> {
-                                match left <= resolved.expr_syms.length && right <= resolved.expr_syms.length && other in |exprs|::ExpressionNode::Name {
+                                match left <= resolved.expr_syms.length && right <= resolved.expr_syms.length && tables.expressions.nodes[right - 1] in |exprs|::ExpressionNode::Name {
                                     false -> count,
                                     true -> {
                                         let symbol: u32 = resolved.expr_syms[left - 1];
@@ -473,7 +469,7 @@ machine scalar(
                                 }
                             },
                             |exprs|::ExpressionNode::Integer { value,.. } ->
-                                match other {
+                                match tables.expressions.nodes[right - 1] {
                                     |exprs|::ExpressionNode::Integer { value as actual,.. } ->
                                         match |types|::is_int_type(@typed.pool, carrier) && !value.is_large && !actual.is_large && !value.has_landing
                                                 && !actual.has_landing && value.negative == actual.negative && value.magnitude == actual.magnitude {
@@ -483,7 +479,7 @@ machine scalar(
                                     _ -> count
                                 },
                             |exprs|::ExpressionNode::Binary { expression } ->
-                                match other {
+                                match tables.expressions.nodes[right - 1] {
                                     |exprs|::ExpressionNode::Binary { expression as actual } -> {
                                         let same: bool8 = (expression.operator in |exprs|::BinaryOperator::Add && actual.operator in |exprs|::BinaryOperator::Add)
                                             || (expression.operator in |exprs|::BinaryOperator::Subtract && actual.operator in |exprs|::BinaryOperator::Subtract)

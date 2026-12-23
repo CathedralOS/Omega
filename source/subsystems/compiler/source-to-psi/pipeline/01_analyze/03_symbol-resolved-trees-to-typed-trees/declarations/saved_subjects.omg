@@ -403,11 +403,19 @@ machine guarded_read(
     let last: u64 = slot(root, 0);
     transition last < table.count && last < |exprs|::EXPRESSION_CAPACITY {
         false -> false,
-        true -> {
-            mutable rows: [Guard; |exprs|::EXPRESSION_CAPACITY];
-            collect(table, resolved, typed, read, subject, variant, @mutable rows[..], 0, last);
-            rows[last].guarded && !rows[last].unguarded
-        }
+        true ->
+            match last < 64u64 {
+                true -> {
+                    mutable small_rows: [Guard; 64];
+                    collect(table, resolved, typed, read, subject, variant, @mutable small_rows[..], 0, last);
+                    small_rows[last].guarded && !small_rows[last].unguarded
+                },
+                false -> {
+                    mutable rows: [Guard; |exprs|::EXPRESSION_CAPACITY];
+                    collect(table, resolved, typed, read, subject, variant, @mutable rows[..], 0, last);
+                    rows[last].guarded && !rows[last].unguarded
+                }
+            }
     }
 
     machine collect(
