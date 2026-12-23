@@ -1133,6 +1133,17 @@ impl Lowering<'_> {
         let result_root = machine.result.structural().map(|result| result.place);
         let root_may_have_defaults =
             collect_roots_with_possible_defaults(machine, types, type_tree_has_requires);
+        #[derive(Clone, Copy)]
+        enum CarrierStep {
+            None,
+            Structural(StructuralTypeId),
+            Case {
+                sum_type: StructuralTypeId,
+                case_id: semantic_vocabulary::StructuralCaseId,
+            },
+        }
+        let mut place_roots: Vec<Option<PlaceId>> = Vec::new();
+        let mut place_carriers: Vec<CarrierStep> = Vec::new();
         let mut segments_buf: Vec<Segment> = Vec::new();
         let mut structural_path_buf: Vec<StructuralPathSegment> = Vec::new();
         let mut next_place = 1usize;
@@ -1142,8 +1153,130 @@ impl Lowering<'_> {
             while next_place <= self.tables.places.len() {
                 let exact = ExactPlaceId::new(next_place as u64)
                     .ok_or_else(|| self.internal("a storage observation identity overflow"))?;
+                let place_slot = next_place - 1;
                 next_place += 1;
-                let root = self.root_of(exact)?;
+                if place_roots.len() <= place_slot {
+                    place_roots.resize(place_slot + 1, None);
+                    place_carriers.resize(place_slot + 1, CarrierStep::None);
+                }
+                let origin = self
+                    .tables
+                    .places
+                    .get(exact)
+                    .ok_or_else(|| self.internal("an exact place has no row"))?
+                    .origin;
+                let (root, carrier_step) = match origin {
+                    PlaceOrigin::Root(root) => {
+                        let step = match self.roots.get(root) {
+                            Some(&(_, ty)) => CarrierStep::Structural(ty),
+                            None => CarrierStep::None,
+                        };
+                        (root, step)
+                    }
+                    PlaceOrigin::Projection { parent, segment } => {
+                        let parent_slot = (parent.get() - 1) as usize;
+                        if parent_slot < place_slot
+                            && let Some(root) = place_roots[parent_slot]
+                        {
+                            let may_default_root = root_may_have_defaults
+                                .get((root.get() - 1) as usize)
+                                != Some(&false);
+                            let step = if may_default_root {
+                                match place_carriers[parent_slot] {
+                                    CarrierStep::None => CarrierStep::None,
+                                    CarrierStep::Structural(current) => match segment {
+                                        Segment::Field(field_id) => {
+                                            if let Some(StructuralTypeShape::Record {
+                                                fields, ..
+                                            }) = find_type(types, current).map(|t| &t.shape)
+                                                && let Some(field) = fields.iter().find(|c| {
+                                                    c.id == field_id && !c.relevance.is_erased()
+                                                })
+                                                && let StructuralFieldType::Structural(nested) =
+                                                    field.field_type
+                                            {
+                                                CarrierStep::Structural(nested)
+                                            } else {
+                                                CarrierStep::None
+                                            }
+                                        }
+                                        Segment::Case(case_id) => {
+                                            if let Some(StructuralTypeShape::Sum { cases }) =
+                                                find_type(types, current).map(|t| &t.shape)
+                                                && cases.iter().any(|c| c.id == case_id)
+                                            {
+                                                CarrierStep::Case {
+                                                    sum_type: current,
+                                                    case_id,
+                                                }
+                                            } else {
+                                                CarrierStep::None
+                                            }
+                                        }
+                                        Segment::FixedIndex(_)
+                                        | Segment::RuntimeIndex { .. }
+                                        | Segment::AnyElement => {
+                                            if let Some(
+                                                StructuralTypeShape::FixedArray { element, .. }
+                                                | StructuralTypeShape::ElementView {
+                                                    element, ..
+                                                },
+                                            ) = find_type(types, current).map(|t| &t.shape)
+                                            {
+                                                CarrierStep::Structural(*element)
+                                            } else {
+                                                CarrierStep::None
+                                            }
+                                        }
+                                        Segment::Referent
+                                        | Segment::Extent
+                                        | Segment::RepresentationView { .. }
+                                        | Segment::FixedRange { .. }
+                                        | Segment::UnknownContents => CarrierStep::None,
+                                    },
+                                    CarrierStep::Case { sum_type, case_id } => {
+                                        if let Segment::Field(field_id) = segment
+                                            && let Some(StructuralTypeShape::Sum { cases }) =
+                                                find_type(types, sum_type).map(|t| &t.shape)
+                                            && let Some(case) =
+                                                cases.iter().find(|c| c.id == case_id)
+                                            && let Some(field) = case.fields.iter().find(|c| {
+                                                c.id == field_id && !c.relevance.is_erased()
+                                            })
+                                            && let StructuralFieldType::Structural(nested) =
+                                                field.field_type
+                                        {
+                                            CarrierStep::Structural(nested)
+                                        } else {
+                                            CarrierStep::None
+                                        }
+                                    }
+                                }
+                            } else {
+                                CarrierStep::None
+                            };
+                            (root, step)
+                        } else {
+                            let root = self.root_of(exact)?;
+                            let step = match self.roots.get(root) {
+                                Some(&(_, root_type)) => {
+                                    let _ = self.lineage_into(exact, &mut segments_buf)?;
+                                    segment_path_to_structural_carrier_into(
+                                        types,
+                                        root_type,
+                                        &segments_buf,
+                                        &mut structural_path_buf,
+                                    )
+                                    .map_or(CarrierStep::None, CarrierStep::Structural)
+                                }
+                                None => CarrierStep::None,
+                            };
+                            (root, step)
+                        }
+                    }
+                };
+                place_roots[place_slot] = Some(root);
+                place_carriers[place_slot] = carrier_step;
                 if Some(root) == result_root {
                     continue;
                 }
@@ -1153,7 +1286,13 @@ impl Lowering<'_> {
                 if root_edges.is_empty() && !may_default {
                     continue;
                 }
-                let _ = self.lineage_into(exact, &mut segments_buf)?;
+                let need_lineage = !root_edges.is_empty()
+                    || (may_default
+                        && matches!(carrier_step, CarrierStep::Structural(_))
+                        && requirements.root_has_declared_memberships(root));
+                if need_lineage {
+                    let _ = self.lineage_into(exact, &mut segments_buf)?;
+                }
                 if !root_edges.is_empty() {
                     let demanded = self
                         .demanded_contents
@@ -1184,19 +1323,28 @@ impl Lowering<'_> {
                 if !may_default {
                     continue;
                 }
-                let Some(&(_, root_type)) = self.roots.get(root) else {
+                let CarrierStep::Structural(carrier) = carrier_step else {
                     continue;
                 };
-                let Some(carrier) = segment_path_to_structural_carrier_into(
-                    types,
-                    root_type,
-                    &segments_buf,
-                    &mut structural_path_buf,
-                ) else {
-                    continue;
+                let root_has_memberships = requirements.root_has_declared_memberships(root);
+                let has_memberships = if root_has_memberships {
+                    let Some(&(_, root_type)) = self.roots.get(root) else {
+                        continue;
+                    };
+                    if segment_path_to_structural_carrier_into(
+                        types,
+                        root_type,
+                        &segments_buf,
+                        &mut structural_path_buf,
+                    )
+                    .is_none()
+                    {
+                        continue;
+                    }
+                    requirements.has_declared_memberships(root, &structural_path_buf)
+                } else {
+                    false
                 };
-                let has_memberships =
-                    requirements.has_declared_memberships(root, &structural_path_buf);
                 if !has_memberships
                     && let Some(obs) = default_observations.type_observations(carrier)
                 {
