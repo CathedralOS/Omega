@@ -121,16 +121,28 @@ pub(crate) fn structural_actual_matches(
     actual: (StructuralTypeId, StructuralAccess),
     formal: (StructuralTypeId, StructuralAccess),
 ) -> bool {
+    structural_actual_matches_indexed(types, None, actual, formal)
+}
+
+pub(crate) fn structural_actual_matches_indexed(
+    types: &[StructuralTypeDeclaration],
+    type_index: Option<&crate::descriptor_lifetimes::StructuralTypeIndex<'_>>,
+    actual: (StructuralTypeId, StructuralAccess),
+    formal: (StructuralTypeId, StructuralAccess),
+) -> bool {
     if actual == formal {
         return true;
     }
     if actual.1 != formal.1 || formal.1 == StructuralAccess::Owned {
         return false;
     }
-    let (Some(actual_type), Some(formal_type)) = (
-        terminal_psi::find_structural_type(types, actual.0),
-        terminal_psi::find_structural_type(types, formal.0),
-    ) else {
+    let (Some(actual_type), Some(formal_type)) = (match type_index {
+        Some(index) => (index.find(actual.0), index.find(formal.0)),
+        None => (
+            terminal_psi::find_structural_type(types, actual.0),
+            terminal_psi::find_structural_type(types, formal.0),
+        ),
+    }) else {
         return false;
     };
     // Allow borrow access to sit on either the descriptor or parameter without

@@ -584,19 +584,24 @@ impl ReachedSolver<'_, '_> {
         }
     }
 
-    fn selected_machines(
+    fn collect_selected_machines(
         &self,
         caller: MachineId,
         invocation: &CallableInvocation,
         target: &ReachedCallableTarget,
-    ) -> CallableValueResult<Vec<MachineId>> {
+        out: &mut Vec<MachineId>,
+    ) -> CallableValueResult<()> {
+        out.clear();
         match target {
-            ReachedCallableTarget::Declaration(machine) => Ok(vec![*machine]),
+            ReachedCallableTarget::Declaration(machine) => {
+                out.push(*machine);
+                Ok(())
+            }
             ReachedCallableTarget::Callable(values) => {
                 let CallableInvocationTarget::Value(_, contract) = invocation.target else {
                     return Err("reached callable selection lost its evaluated callee contract");
                 };
-                let mut machines = Vec::with_capacity(values.descriptors.len());
+                out.reserve(values.descriptors.len());
                 for id in &values.descriptors {
                     let descriptor = self
                         .program
@@ -618,11 +623,11 @@ impl ReachedSolver<'_, '_> {
                     }
                     self.program
                         .validate_actuals(caller, descriptor.machine, invocation)?;
-                    insert_ordered(&mut machines, descriptor.machine);
+                    insert_ordered(out, descriptor.machine);
                 }
-                Ok(machines)
+                Ok(())
             }
-            ReachedCallableTarget::Opaque => Ok(Vec::new()),
+            ReachedCallableTarget::Opaque => Ok(()),
         }
     }
 
@@ -652,6 +657,7 @@ impl ReachedSolver<'_, '_> {
         known_position: Option<usize>,
         invocation: CallableInvocation,
         target: ReachedCallableTarget,
+        selected_scratch: &mut Vec<MachineId>,
     ) -> CallableValueResult<(usize, bool)> {
         let existing_position = match known_position {
             Some(position) => Some(position),
@@ -693,9 +699,13 @@ impl ReachedSolver<'_, '_> {
         if !is_new && !changed {
             return Ok((position, false));
         }
-        let machines =
-            self.selected_machines(caller, &invocation, &self.invocations[position].target)?;
-        for callee in machines {
+        self.collect_selected_machines(
+            caller,
+            &invocation,
+            &self.invocations[position].target,
+            selected_scratch,
+        )?;
+        for &callee in &*selected_scratch {
             if insert_ordered(&mut self.invocations[position].selected_machines, callee) {
                 let callee_idx = self.machine_index(callee)?;
                 self.push_incoming_edge(callee_idx, position);
@@ -863,19 +873,29 @@ fn machine_call_sites(
     };
     let mut sites = Vec::with_capacity(indices.len());
     let mut operations = Vec::new();
+    let mut operations_sorted = true;
     for &occurrence_index in indices {
         let stored = body.invocations[occurrence_index]
             .value
             .as_ref()
             .map_err(|reason| *reason)?;
         let invocation = program.bound(stored)?.into_owned();
-        if let Some(operation) = invocation.operation
-            && !insert_ordered(&mut operations, operation)
-        {
+        if let Some(operation) = invocation.operation {
+            if let Some(&last) = operations.last()
+                && operation <= last
+            {
+                operations_sorted = false;
+            }
+            operations.push(operation);
+        }
+        program.validate_occurrence_fields(machine, body, &invocation)?;
+        sites.push(invocation);
+    }
+    if !operations_sorted {
+        operations.sort_unstable();
+        if operations.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("reached callable invocations have ambiguous operation identities");
         }
-        program.validate_occurrence(machine, &invocation)?;
-        sites.push(invocation);
     }
     Ok(sites)
 }
@@ -894,7 +914,13 @@ pub fn reachable_callable_invocations_with_roots<'p>(
     roots: impl IntoIterator<Item = MachineId>,
     bound_roots: &CallableInvocationRoots,
 ) -> CallableValueResult<ReachableCallableInvocations> {
-    let program = program.into();
+    let raw_program = program.into();
+    let dense_bodies = bodies_are_dense(raw_program.bodies);
+    let graph_order = match raw_program.graph_order {
+        GraphOrder::Unchecked => classify_graph_order(raw_program.graph),
+        existing => existing,
+    };
+    let program = raw_program.with_index_orders(dense_bodies, graph_order);
     let mut roots = roots.into_iter().collect::<Vec<_>>();
     if roots.windows(2).any(|pair| pair[0] >= pair[1]) {
         roots.sort_unstable();
@@ -938,11 +964,6 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         }
     }
     let body_count = program.bodies.len();
-    let dense_bodies = program
-        .bodies
-        .iter()
-        .enumerate()
-        .all(|(index, (id, _))| id.get() == (index as u64) + 1);
     let mut solver = ReachedSolver {
         program,
         dense_bodies,
@@ -970,6 +991,7 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         solver.mark_reached(root)?;
     }
     let mut dependency_scratch = Vec::new();
+    let mut selected_scratch = Vec::new();
     loop {
         while !solver.machine_queue.is_empty() {
             let wave: Vec<MachineId> = solver.machine_queue.drain(..).collect();
@@ -994,8 +1016,13 @@ pub fn reachable_callable_invocations_with_roots<'p>(
                     dependency_scratch.clear();
                     let (target, saw_fresh_non_bottom) =
                         solver.evaluate_site(machine, &invocation, &mut dependency_scratch)?;
-                    let (invocation_index, _) =
-                        solver.retain_site(machine, None, invocation, target)?;
+                    let (invocation_index, _) = solver.retain_site(
+                        machine,
+                        None,
+                        invocation,
+                        target,
+                        &mut selected_scratch,
+                    )?;
                     if is_dynamic {
                         solver.register_site_dependencies(invocation_index, &dependency_scratch);
                         if saw_fresh_non_bottom {
@@ -1013,7 +1040,13 @@ pub fn reachable_callable_invocations_with_roots<'p>(
             dependency_scratch.clear();
             let (target, saw_fresh_non_bottom) =
                 solver.evaluate_site(caller, &invocation, &mut dependency_scratch)?;
-            solver.retain_site(caller, Some(invocation_index), invocation, target)?;
+            solver.retain_site(
+                caller,
+                Some(invocation_index),
+                invocation,
+                target,
+                &mut selected_scratch,
+            )?;
             solver.register_site_dependencies(invocation_index, &dependency_scratch);
             if saw_fresh_non_bottom {
                 solver.enqueue_dirty_site(invocation_index);
