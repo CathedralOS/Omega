@@ -1003,6 +1003,42 @@ public machine rv_select_trailing_zeros_into(
     push_selected(out, c11, make_selected(|bnd|::OP_ADD_IMM, dest, second, zero, 0i64, 0u64, 0u8, 0u8))
 }
 
+// 1:1 port of `ScalarBitOperation::CountOnes` in `isa-riscv64/selection/integer.rs`.
+public machine rv_select_count_ones_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    operand: |bnd|::RvRegSpec,
+    bits: u8,
+    label_base: u64
+) -> u64
+    requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551610u64
+    ensures result <= out.length {
+    let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
+    let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
+    let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
+    let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
+    let loop_head: u64 = label_base;
+    let done: u64 = label_base + 1u64;
+    let c1: u64 = match bits < 64u8 {
+        true -> {
+            let shift: u8 = 64u8 - bits;
+            let s1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_LEFT, temp, operand, zero, 0i64, 0u64, shift, 0u8));
+            push_selected(out, s1, make_selected(|prog|::OP_SHIFT_RIGHT, temp, temp, zero, 0i64, 0u64, shift, 0u8))
+        },
+        false -> push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, temp, operand, zero, 0i64, 0u64, 0u8, 0u8))
+    };
+    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, 0i64, 0u64, 0u8, 0u8));
+    let c3: u64 = push_selected(out, c2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, loop_head, 0u8, 0u8));
+    let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_BRANCH, zero, temp, zero, 0i64, done, |enc|::COND_EQ, 0u8));
+    let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_ADD_IMM, third, temp, zero, -1i64, 0u64, 0u8, 0u8));
+    let c6: u64 = push_selected(out, c5, make_selected(OP_BINARY, temp, temp, third, 0i64, 0u64, |enc|::ALU_AND, 0u8));
+    let c7: u64 = push_selected(out, c6, make_selected(|bnd|::OP_ADD_IMM, second, second, zero, 1i64, 0u64, 0u8, 0u8));
+    let c8: u64 = push_selected(out, c7, make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, loop_head, |prog|::LABEL_LOCAL, 0u8));
+    let c9: u64 = push_selected(out, c8, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done, 0u8, 0u8));
+    push_selected(out, c9, make_selected(|bnd|::OP_ADD_IMM, dest, second, zero, 0i64, 0u64, 0u8, 0u8))
+}
+
 // Non-integer lowered operations explicitly excluded in `selection/integer.rs:289-349`.
 public const RV_INT_OP_CORE_RESIDENT_STORE: u8 = 0u8;
 public const RV_INT_OP_CORE_RESIDENT_LOAD: u8 = 1u8;

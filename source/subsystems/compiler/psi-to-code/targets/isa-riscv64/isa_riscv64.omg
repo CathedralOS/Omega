@@ -935,6 +935,19 @@ public machine riscv64_select_trailing_zeros_into(
     |isel|::rv_select_trailing_zeros_into(out, count, dest, operand, bits, label_base)
 }
 
+public machine riscv64_select_count_ones_into(
+    out: @mutable [|bnd|::RvSelectedInst],
+    count: u64,
+    dest: |bnd|::RvRegSpec,
+    operand: |bnd|::RvRegSpec,
+    bits: u8,
+    label_base: u64
+) -> u64
+    requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551610u64
+    ensures result <= out.length {
+    |isel|::rv_select_count_ones_into(out, count, dest, operand, bits, label_base)
+}
+
 public machine riscv64_select_structural_parameter_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,

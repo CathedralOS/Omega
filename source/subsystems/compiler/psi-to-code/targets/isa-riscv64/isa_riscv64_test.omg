@@ -1442,6 +1442,19 @@ public machine test_rv64_saturating_trapping_and_log_bit_ops()
     require_true(clz64 == 33u64 && out[4u64].op == |prog|::OP_SHIFT_RIGHT && out[4u64].aux0 == 32u8);
     let ctz8: u64 = |entry|::riscv64_select_trailing_zeros_into(@mutable out[..], 0u64, v2, v1, 8u8, 80u64);
     require_true(ctz8 == 20u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[1u64].op == |prog|::OP_SHIFT_RIGHT && out[1u64].aux0 == 56u8);
+
+    // 4. CountOnes (popcnt): u8 masks via slli+srli by 56 (11 insts); u32 masks by 32 (11 insts); u64 copies directly (10 insts).
+    let pop8: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, v2, v1, 8u8, 90u64);
+    require_true(pop8 == 11u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 56u8 && out[1u64].op == |prog|::OP_SHIFT_RIGHT && out[1u64].aux0 == 56u8);
+    require_true(out[2u64].op == |bnd|::OP_CONSTANT && out[2u64].imm == 0i64 && out[3u64].op == |fsel|::OP_LABEL && out[3u64].slot_index == 90u64);
+    require_true(out[4u64].op == |fsel|::OP_BRANCH && out[4u64].slot_index == 91u64 && out[4u64].aux0 == |enc|::COND_EQ);
+    require_true(out[5u64].op == |bnd|::OP_ADD_IMM && out[5u64].imm == -1i64 && out[6u64].op == |isel|::OP_BINARY && out[6u64].aux0 == |enc|::ALU_AND);
+    require_true(out[7u64].op == |bnd|::OP_ADD_IMM && out[7u64].imm == 1i64 && out[8u64].op == |prog|::OP_JUMP && out[8u64].slot_index == 90u64);
+    require_true(out[9u64].op == |fsel|::OP_LABEL && out[9u64].slot_index == 91u64 && out[10u64].op == |bnd|::OP_ADD_IMM && out[10u64].dest.value_id == 2u64);
+    let pop32: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, v2, v1, 32u8, 100u64);
+    require_true(pop32 == 11u64 && out[0u64].op == |prog|::OP_SHIFT_LEFT && out[0u64].aux0 == 32u8 && out[1u64].aux0 == 32u8);
+    let pop64: u64 = |entry|::riscv64_select_count_ones_into(@mutable out[..], 0u64, v2, v1, 64u8, 110u64);
+    require_true(pop64 == 10u64 && out[0u64].op == |bnd|::OP_ADD_IMM && out[0u64].imm == 0i64 && out[5u64].op == |isel|::OP_BINARY && out[5u64].aux0 == |enc|::ALU_AND);
 }
 
 public machine test_rv64_float_classify_policy_minmax_and_truncate()
