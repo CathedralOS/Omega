@@ -146,6 +146,16 @@ machine tighten_param_ranges_from_comparisons(
     machine_idx: u32,
     states: @mutable |check_workspace|::LocalStateTable
 ) {
+    tighten_immutable_param_comparisons(program, facts, machine_idx, states);
+    tighten_from_linear_guards(program, machine_idx, states, 0u64)
+}
+
+machine tighten_immutable_param_comparisons(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    states: @mutable |check_workspace|::LocalStateTable
+) {
     match machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> {},
         false -> {
@@ -155,8 +165,7 @@ machine tighten_param_ranges_from_comparisons(
                 false -> walk_linear(program, facts, owner, states, program.comparison_count)
             }
         }
-    };
-    tighten_from_linear_guards(program, machine_idx, states, 0u64)
+    }
 
     machine apply_pair(
         program: @|lpir|::LoweredProgram,
@@ -172,10 +181,12 @@ machine tighten_param_ranges_from_comparisons(
         match width > 0u32 && width <= 64u32 && carrier.known {
             false -> {},
             true -> {
-                let left_valid: bool8 = left_slot > 0u64 && left_slot <= program.locals.length && left_slot <= states.ranges.length && program.locals[left_slot - 1u64].is_param;
-                let right_valid: bool8 = right_slot > 0u64 && right_slot <= program.locals.length && right_slot <= states.ranges.length && program.locals[right_slot - 1u64].is_param;
-                let left_scalar: bool8 = !pair.left_length && left_valid && program.locals[left_slot - 1u64].type_id == pair.carrier;
-                let right_scalar: bool8 = !pair.right_length && right_valid && program.locals[right_slot - 1u64].type_id == pair.carrier;
+                let left_valid: bool8 = left_slot > 0u64 && left_slot <= program.locals.length && left_slot <= states.ranges.length && program.locals[left_slot - 1u64].is_param
+                    && (pair.left_length || !program.locals[left_slot - 1u64].is_mutable);
+                let right_valid: bool8 = right_slot > 0u64 && right_slot <= program.locals.length && right_slot <= states.ranges.length && program.locals[right_slot - 1u64].is_param
+                    && (pair.right_length || !program.locals[right_slot - 1u64].is_mutable);
+                let left_scalar: bool8 = !pair.left_length && left_valid && right_valid && program.locals[left_slot - 1u64].type_id == pair.carrier;
+                let right_scalar: bool8 = !pair.right_length && left_valid && right_valid && program.locals[right_slot - 1u64].type_id == pair.carrier;
                 let left_cur: |cverdict|::Interval = match left_valid && states.ranges[left_slot - 1u64].known {
                     true -> states.ranges[left_slot - 1u64],
                     false -> carrier
