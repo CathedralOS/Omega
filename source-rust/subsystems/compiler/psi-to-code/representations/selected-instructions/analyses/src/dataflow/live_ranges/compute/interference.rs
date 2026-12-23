@@ -156,6 +156,7 @@ pub(super) struct InterferenceScratch {
     ineligible: Vec<bool>,
     param_write_pairs: Vec<(u32, LiveRangePoint)>,
     copy_parent: Vec<u32>,
+    copy_root: Vec<u32>,
     param_write_offsets: Vec<u32>,
     param_write_points: Vec<LiveRangePoint>,
     param_cursors: Vec<u32>,
@@ -659,36 +660,9 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
     scratch: &mut InterferenceScratch,
 ) -> VirtualInterferences {
     const NO_ROW: u32 = u32::MAX;
+    const MULTI_COPY: u32 = u32::MAX - 1;
     let row_count = virtual_rows.len();
     if interference.is_empty() || row_count <= 1 {
-        return interference;
-    }
-    let mut has_pure_copy = false;
-    'copy_scan: for (block_index, block) in selected.blocks.iter().enumerate() {
-        if let Some((affinities, false)) = selected.blocks.block_copy_affinities(block_index)
-            && affinities.is_empty()
-        {
-            continue;
-        }
-        for instruction in &block.instructions {
-            if !is_pure_same_class_copy(instruction.kind) {
-                continue;
-            }
-            let [source_op, dest_op] = instruction.operands.as_slice() else {
-                continue;
-            };
-            if source_op.access == RegisterOperandAccess::Use
-                && dest_op.access == RegisterOperandAccess::Def
-                && !source_op.early_clobber
-                && !dest_op.early_clobber
-                && source_op.virtual_register != dest_op.virtual_register
-            {
-                has_pure_copy = true;
-                break 'copy_scan;
-            }
-        }
-    }
-    if !has_pure_copy {
         return interference;
     }
 
@@ -727,83 +701,9 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
         }
     };
 
-    let max_block_id = block_domains
-        .iter()
-        .map(|domain| domain.block.0 as usize)
-        .max()
-        .unwrap_or(0);
-    scratch.block_starts.clear();
-    scratch
-        .block_starts
-        .resize(max_block_id + 1, LiveRangePoint(u32::MAX));
-    let block_starts = &mut scratch.block_starts;
-    for domain in block_domains {
-        block_starts[domain.block.0 as usize] = domain.start;
-    }
-    let block_start_of = |block: SelectedBlockId| -> Option<LiveRangePoint> {
-        block_starts
-            .get(block.0 as usize)
-            .copied()
-            .filter(|point| point.0 != u32::MAX)
-    };
-    let entry_block_start = block_start_of(selected.entry_block);
-
-    scratch.ineligible.clear();
-    scratch.ineligible.resize(row_count, false);
-    let ineligible = &mut scratch.ineligible;
-    for (row_index, range) in virtual_rows.iter().enumerate() {
-        let mut def_count = 0u32;
-        let mut has_use_def = false;
-        for occurrence in &range.occurrences {
-            match occurrence.access {
-                RegisterOperandAccess::Use => {}
-                RegisterOperandAccess::Def => def_count += 1,
-                RegisterOperandAccess::UseDef => has_use_def = true,
-            }
-        }
-        let has_entry_constraint = range
-            .fixed_constraints
-            .iter()
-            .any(|constraint| matches!(constraint.site, VirtualFixedConstraintSite::Entry));
-        let live_at_entry = entry_block_start
-            .is_some_and(|entry_start| register_live_at(&range.fragments, entry_start));
-        if def_count != 1 || has_use_def || has_entry_constraint || live_at_entry {
-            ineligible[row_index] = true;
-        }
-    }
-
-    scratch.param_write_pairs.clear();
-    let param_write_pairs = &mut scratch.param_write_pairs;
-    let mut record_param_write = |parameter: VirtualRegisterId, target_block: SelectedBlockId| {
-        if let Some(param_row) = lookup_row(parameter) {
-            ineligible[param_row] = true;
-            if let Some(start_point) = block_start_of(target_block) {
-                param_write_pairs.push((param_row as u32, start_point));
-            }
-        }
-    };
-    for transfer in edge_transfers {
-        record_param_write(transfer.parameter, transfer.target);
-    }
-    for block in &selected.blocks {
-        for successor in terminator_successors(&block.terminator) {
-            for binding in &successor.bindings {
-                if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
-                    record_param_write(parameter, successor.block);
-                }
-            }
-            if let Some(case) = &successor.structural_case {
-                for payload in &case.payloads {
-                    if let SelectedCasePayloadTransport::Registers { parameter, .. } =
-                        payload.transport
-                    {
-                        record_param_write(parameter, successor.block);
-                    }
-                }
-            }
-        }
-    }
-
+    // Collect candidate pure same-class copies first so eligibility checks and
+    // parameter-write collection only touch registers that actually participate
+    // in a copy chain.
     scratch.copy_parent.clear();
     scratch.copy_parent.resize(row_count, NO_ROW);
     let copy_parent = &mut scratch.copy_parent;
@@ -835,17 +735,115 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
             ) else {
                 continue;
             };
-            if ineligible[dest_row]
-                || virtual_rows[source_row].class != virtual_rows[dest_row].class
-            {
+            if virtual_rows[source_row].class != virtual_rows[dest_row].class {
                 continue;
             }
-            if copy_parent[dest_row] == NO_ROW {
+            let existing_parent = copy_parent[dest_row];
+            if existing_parent == NO_ROW {
                 copy_parent[dest_row] = source_row as u32;
                 candidate_copy_count += 1;
-            } else {
-                copy_parent[dest_row] = NO_ROW;
-                ineligible[dest_row] = true;
+            } else if existing_parent != MULTI_COPY {
+                copy_parent[dest_row] = MULTI_COPY;
+                candidate_copy_count -= 1;
+            }
+        }
+    }
+    if candidate_copy_count == 0 {
+        return interference;
+    }
+
+    let max_block_id = block_domains
+        .iter()
+        .map(|domain| domain.block.0 as usize)
+        .max()
+        .unwrap_or(0);
+    scratch.block_starts.clear();
+    scratch
+        .block_starts
+        .resize(max_block_id + 1, LiveRangePoint(u32::MAX));
+    let block_starts = &mut scratch.block_starts;
+    for domain in block_domains {
+        block_starts[domain.block.0 as usize] = domain.start;
+    }
+    let block_start_of = |block: SelectedBlockId| -> Option<LiveRangePoint> {
+        block_starts
+            .get(block.0 as usize)
+            .copied()
+            .filter(|point| point.0 != u32::MAX)
+    };
+    let entry_block_start = block_start_of(selected.entry_block);
+
+    for (row_index, parent_slot) in copy_parent.iter_mut().enumerate() {
+        if *parent_slot >= MULTI_COPY {
+            continue;
+        }
+        let range = &virtual_rows[row_index];
+        let mut def_count = 0u32;
+        let mut has_use_def = false;
+        for occurrence in &range.occurrences {
+            match occurrence.access {
+                RegisterOperandAccess::Use => {}
+                RegisterOperandAccess::Def => def_count += 1,
+                RegisterOperandAccess::UseDef => has_use_def = true,
+            }
+        }
+        let has_entry_constraint = range
+            .fixed_constraints
+            .iter()
+            .any(|constraint| matches!(constraint.site, VirtualFixedConstraintSite::Entry));
+        let live_at_entry = entry_block_start
+            .is_some_and(|entry_start| register_live_at(&range.fragments, entry_start));
+        if def_count != 1 || has_use_def || has_entry_constraint || live_at_entry {
+            *parent_slot = NO_ROW;
+            candidate_copy_count -= 1;
+        }
+    }
+    if candidate_copy_count == 0 {
+        return interference;
+    }
+
+    scratch.ineligible.clear();
+    scratch.ineligible.resize(row_count, false);
+    let is_copy_source = &mut scratch.ineligible;
+    for &parent in copy_parent.iter() {
+        if parent < MULTI_COPY {
+            is_copy_source[parent as usize] = true;
+        }
+    }
+
+    scratch.param_write_pairs.clear();
+    let param_write_pairs = &mut scratch.param_write_pairs;
+    let mut record_param_write = |parameter: VirtualRegisterId, target_block: SelectedBlockId| {
+        if let Some(param_row) = lookup_row(parameter) {
+            if copy_parent[param_row] < MULTI_COPY {
+                copy_parent[param_row] = NO_ROW;
+                candidate_copy_count -= 1;
+            }
+            if is_copy_source[param_row]
+                && let Some(start_point) = block_start_of(target_block)
+            {
+                param_write_pairs.push((param_row as u32, start_point));
+            }
+        }
+    };
+    for transfer in edge_transfers {
+        record_param_write(transfer.parameter, transfer.target);
+    }
+    for block in &selected.blocks {
+        for successor in terminator_successors(&block.terminator) {
+            for binding in &successor.bindings {
+                if let SelectedValueTransport::Registers { parameter, .. } = binding.transport {
+                    record_param_write(parameter, successor.block);
+                }
+            }
+            if let Some(case) = &successor.structural_case {
+                for payload in &case.payloads {
+                    if let SelectedCasePayloadTransport::Registers { parameter, .. } =
+                        payload.transport
+                    {
+                        record_param_write(parameter, successor.block);
+                    }
+                }
             }
         }
     }
@@ -909,7 +907,7 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
     let mut any_valid_copy = false;
     for (dest_row, parent_slot) in copy_parent.iter_mut().enumerate() {
         let source_row = *parent_slot;
-        if source_row == NO_ROW {
+        if source_row >= MULTI_COPY {
             continue;
         }
         if source_written_while_dest_live(source_row as usize, dest_row) {
@@ -922,17 +920,19 @@ pub(super) fn filter_copy_equivalent_interference_scratch(
         return interference;
     }
 
-    let mut copy_root: Vec<u32> = (0..row_count as u32).collect();
+    scratch.copy_root.clear();
+    scratch.copy_root.extend(0..row_count as u32);
+    let copy_root = &mut scratch.copy_root;
     for row_index in 0..row_count {
         let direct_parent = copy_parent[row_index];
-        if direct_parent == NO_ROW {
+        if direct_parent >= MULTI_COPY {
             continue;
         }
         let mut root = direct_parent as usize;
         let mut steps = 0usize;
         while steps < row_count {
             let next = copy_parent[root];
-            if next == NO_ROW {
+            if next >= MULTI_COPY {
                 break;
             }
             let next_row = next as usize;

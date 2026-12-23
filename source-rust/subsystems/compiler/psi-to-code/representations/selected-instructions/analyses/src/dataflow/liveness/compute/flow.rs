@@ -11,12 +11,12 @@ pub(crate) struct BlockFlow {
     pub(crate) virtual_exit: Vec<VirtualRegisterId>, // Empty in compact mode; computed on demand via `for_each_virtual_exit`.
     pub(crate) unit_entry: Vec<RegisterUnitId>,
     pub(crate) unit_exit: Vec<RegisterUnitId>,
-    pub(super) unit_entry_mask: RegisterMask, // Valid when all architectural units in the function have ID < RegisterMask::CAPACITY.
-    pub(super) unit_exit_mask: RegisterMask,
+    pub(crate) unit_entry_mask: RegisterMask, // Valid when all architectural units in the function have ID < RegisterMask::CAPACITY.
+    pub(crate) unit_exit_mask: RegisterMask,
 }
 
 pub(crate) struct FunctionFlow {
-    pub(in crate::dataflow::liveness) can_use_unit_masks: bool,
+    pub(crate) can_use_unit_masks: bool,
     pub(crate) blocks: Vec<BlockFlow>,
     edge_offsets: Vec<u32>, // CSR offsets into `edge_targets` / `edge_sub_offsets` per block.
     edge_targets: Vec<u32>, // Target block ordinal for each outgoing edge.
@@ -997,8 +997,12 @@ impl FunctionFlow {
                 }
             }
             if can_use_unit_masks {
-                state.unit_entry = mask_to_units(state.unit_entry_mask);
-                state.unit_exit = mask_to_units(state.unit_exit_mask);
+                // Compact virtual-flow mode (`include_virtual && !materialize_virtual`) reads
+                // `unit_entry_mask` and `unit_exit_mask` directly without per-block `Vec`s.
+                if materialize_virtual || !include_virtual {
+                    state.unit_entry = mask_to_units(state.unit_entry_mask);
+                    state.unit_exit = mask_to_units(state.unit_exit_mask);
+                }
             } else if let Some(units) = fallback_units.as_mut() {
                 let e_start = flow.edge_offsets[block_index] as usize;
                 let e_end = flow.edge_offsets[block_index + 1] as usize;

@@ -112,7 +112,7 @@ impl PartialLegalityRecoveryFacts {
                     allocation_legality::compute::EvexVl::new(next_plan),
                 )
             };
-        let analyze = |index: usize| {
+        let analyze = |index: usize, scratch: &mut ReanalysisScratch| {
             let function = &next_plan.functions[index];
             let abi = next_plan.contracts.function_abi(function.machine);
             let function_unchanged = (prev_plan
@@ -134,11 +134,20 @@ impl PartialLegalityRecoveryFacts {
                     Arc::clone(&base_range_functions[index]),
                 )
             } else {
-                let flow = liveness::compute::compute_function_flow_compact(index, function)
-                    .map_err(RecoveryReanalysisError::Liveness)?;
-                let ranges =
-                    live_ranges::compute::compute_function_from_flow(index, function, &flow, abi)
-                        .map_err(RecoveryReanalysisError::Ranges)?;
+                let flow = liveness::compute::compute_function_flow_compact_with_scratch(
+                    index,
+                    function,
+                    &mut scratch.flow,
+                )
+                .map_err(RecoveryReanalysisError::Liveness)?;
+                let ranges = live_ranges::compute::compute_function_from_flow_with_scratch(
+                    index,
+                    function,
+                    &flow,
+                    abi,
+                    &mut scratch.from_flow,
+                )
+                .map_err(RecoveryReanalysisError::Ranges)?;
                 let placeholder = selected_instructions::FunctionLiveness {
                     machine: function.machine,
                     entry_definitions: Vec::new(),
@@ -220,12 +229,17 @@ impl PartialLegalityRecoveryFacts {
             let mut indexed: Vec<_> = order
                 .into_par_iter()
                 .with_max_len(1)
-                .map(|index| (index, analyze(index)))
+                .map_init(ReanalysisScratch::default, |scratch, index| {
+                    (index, analyze(index, scratch))
+                })
                 .collect();
             indexed.sort_unstable_by_key(|(index, _)| *index);
             indexed.into_iter().map(|(_, result)| result).collect()
         } else {
-            (0..count).map(analyze).collect()
+            let mut scratch = ReanalysisScratch::default();
+            (0..count)
+                .map(|index| analyze(index, &mut scratch))
+                .collect()
         };
         let mut liveness_functions = Vec::with_capacity(count);
         let mut liveness_materialized = Vec::with_capacity(count);
