@@ -53,11 +53,6 @@ public data FamilyTermNode [copy] {
     right: u64;
 }
 
-public data FamilyTermArena [copy] {
-    nodes: [FamilyTermNode; 16];
-    count: u64;
-}
-
 public data NameSubstitution [copy] {
     symbol: u64;
     replacement_node: u64;
@@ -69,11 +64,6 @@ public data EvidenceTermNode [copy] {
     op: u64;
     left: u64;
     right: u64;
-}
-
-public data EvidenceArena [copy] {
-    nodes: [EvidenceTermNode; 16];
-    count: u64;
 }
 
 public data LowerResult [copy] {
@@ -202,39 +192,6 @@ public machine evidence_witness(
     WitnessType { scalar_kind: 1u64, qualification: 0u64 }
 }
 
-public machine empty_term_arena(
-) -> FamilyTermArena {
-    let n: FamilyTermNode = FamilyTermNode { kind: 2u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 };
-    FamilyTermArena {
-        nodes: [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n],
-        count: 0u64
-    }
-}
-
-public machine empty_evidence_arena(
-) -> EvidenceArena {
-    let n: EvidenceTermNode = EvidenceTermNode { kind: 1u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 };
-    EvidenceArena {
-        nodes: [n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n],
-        count: 0u64
-    }
-}
-
-public machine push_term(
-    arena: @mutable FamilyTermArena,
-    node: FamilyTermNode
-) -> u64 {
-    let idx: u64 = arena.count;
-    match idx < 16u64 {
-        false -> 16u64,
-        true -> {
-            arena.nodes[idx] = node;
-            arena.count = idx + 1u64;
-            idx
-        }
-    }
-}
-
 data SubLookup [copy] {
     found: bool8;
     replacement_node: u64;
@@ -353,34 +310,6 @@ public machine map_names_slices(
     }
 }
 
-public machine map_names(
-    src: @FamilyTermArena,
-    dst: @mutable FamilyTermArena,
-    subs: @[NameSubstitution],
-    sub_count: u64,
-    root: u64
-) -> LowerResult {
-    match (src.count <= 16u64) && (root < src.count) {
-        false -> LowerResult { status: 2u64, root: 0u64 },
-        true -> {
-            mutable mapped: [u64; 16];
-            mutable dst_count: u64 = dst.count;
-            let res: LowerResult = map_names_slices(
-                @src.nodes[..],
-                src.count,
-                @mutable dst.nodes[..],
-                @mutable dst_count,
-                @mutable mapped[..],
-                subs,
-                sub_count,
-                root
-            );
-            dst.count = dst_count;
-            res
-        }
-    }
-}
-
 // Lowers a topological FamilyTerm slice to an EvidenceTermNode slice:
 // Index(i) -> Scalar(i + 1), Payload(p) -> Scalar(100 + p), Literal(v) -> Literal(v), Name -> error 4.
 machine try_to_evidence_slices_pass(
@@ -493,23 +422,6 @@ public machine try_to_evidence_slices(
                 true -> LowerResult { status: st, root: 0u64 },
                 false -> LowerResult { status: 0u64, root: mapped[root] }
             }
-        }
-    }
-}
-
-public machine try_to_evidence(
-    src: @FamilyTermArena,
-    dst: @mutable EvidenceArena,
-    root: u64
-) -> LowerResult {
-    match (src.count <= 16u64) && (root < src.count) {
-        false -> LowerResult { status: 2u64, root: 0u64 },
-        true -> {
-            mutable mapped: [u64; 16];
-            mutable dst_count: u64 = dst.count;
-            let res: LowerResult = try_to_evidence_slices(@src.nodes[..], src.count, @mutable dst.nodes[..], @mutable dst_count, @mutable mapped[..], root);
-            dst.count = dst_count;
-            res
         }
     }
 }
