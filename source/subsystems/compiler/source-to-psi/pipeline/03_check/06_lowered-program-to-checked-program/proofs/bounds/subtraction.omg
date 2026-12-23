@@ -22,6 +22,7 @@ machine order(
     is_signed: bool8,
     left: |bounds|::Operand,
     right: |bounds|::Operand,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators,
     history: @|projection|::History
@@ -49,14 +50,26 @@ machine order(
                     let lhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_a);
                     let a: Subject = subject(program, facts, lhs, left.local);
                     let b: Subject = subject(program, facts, rhs, right.local);
-                    let returned: bool8 = edge.less && inst.type_id == |types|::TYPE_U64 && |collection_bounds|::result_order(
+                    let returned: bool8 = edge.less && ((inst.type_id == |types|::TYPE_U64 && |collection_bounds|::result_order(
                         program,
                         facts,
                         machine_idx,
                         rhs,
                         lhs,
                         0
-                    ).ordered;
+                    ).ordered) || value_at_most_upper(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        machine_idx,
+                        inst.type_id,
+                        inst.arg_b,
+                        inst.arg_a,
+                        lhs,
+                        |bounds|::stable_local(program, inst.arg_a),
+                        a
+                    ));
                     let bounded: bool8 = a.length && inst.type_id == |types|::TYPE_U64 && |order_proof|::at_most(
                         program,
                         machine_idx,
@@ -137,5 +150,339 @@ machine subject(
                 length: true
             },
         false -> Subject { local: local, length: false }
+    }
+}
+
+machine is_zero_const(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> bool8 {
+    let id: u64 = value as u64;
+    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        true -> false,
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            (row.op == |ir|::OP_CONST_UINT || row.op == |ir|::OP_CONST_INT) && row.imm_u64 == 0u64
+        }
+    }
+}
+
+machine matches_scalar_upper(
+    program: @|ir|::LoweredProgram,
+    candidate: u32,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32
+) -> bool8 {
+    let cand_init: u32 = |bounds|::unique_immutable_init(program, candidate);
+    let cand_local: u32 = |bounds|::stable_local(program, candidate);
+    candidate != 0u32 && (candidate == upper_raw || (upper_init != 0u32 && cand_init == upper_init) || (upper_local != 0u32 && cand_local == upper_local))
+}
+
+machine matches_upper_arg(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    arg_val: u32,
+    is_length: bool8,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    upper_subject: Subject
+) -> bool8 {
+    match is_length {
+        true -> upper_subject.length && upper_subject.local != 0u32 && |bounds|::stable_collection_local(program, facts, arg_val) == upper_subject.local,
+        false -> matches_scalar_upper(program, arg_val, upper_raw, upper_init, upper_local)
+    }
+}
+
+machine call_upper_param_matches(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    callee: |ir|::LoweredMachine,
+    call: |ir|::LoweredInst,
+    param_local: u32,
+    is_length: bool8,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    upper_subject: Subject
+) -> bool8 {
+    let up_local: u64 = param_local as u64;
+    let pstart: u64 = callee.param_start as u64;
+    let param_off: u64 = (up_local -| pstart) -| 1u64;
+    let arg_pos: u64 = (call.arg_b as u64) +| param_off;
+    transition up_local <= pstart || param_off >= (callee.param_count as u64) || arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+        true -> false,
+        false -> matches_upper_arg(program, facts, program.args[arg_pos], is_length, upper_raw, upper_init, upper_local, upper_subject)
+    }
+}
+
+machine scan_result_upper_bounds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    callee_slot: u64,
+    callee: |ir|::LoweredMachine,
+    call: |ir|::LoweredInst,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    upper_subject: Subject,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= program.result_upper_bounds.length
+    terminates by limit - index {
+    transition index >= limit {
+        true -> false,
+        false -> {
+            let row: |ir|::ResultUpperBound = program.result_upper_bounds[index];
+            let matched: bool8 = row.owner == callee_slot && row.offset == 0u64 && call_upper_param_matches(
+                program,
+                facts,
+                callee,
+                call,
+                row.param_local,
+                row.is_length,
+                upper_raw,
+                upper_init,
+                upper_local,
+                upper_subject
+            );
+            transition matched {
+                true -> true,
+                false ->
+                    scan_result_upper_bounds(program, facts, callee_slot, callee, call, upper_raw, upper_init, upper_local, upper_subject, index + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine call_result_at_most_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    carrier: u32,
+    call_val: u32,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    upper_subject: Subject
+) -> bool8 {
+    let id: u64 = call_val as u64;
+    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        true -> false,
+        false -> {
+            let call: |ir|::LoweredInst = program.insts[id - 1u64];
+            let cid: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
+            transition call.op != |ir|::OP_CALL || call.type_id != carrier || cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length
+                    || cid > program.residual_ensures.length || program.residual_ensures[cid - 1u64] {
+                true -> false,
+                false -> {
+                    let callee_slot: u64 = cid - 1u64;
+                    let callee: |ir|::LoweredMachine = program.machines[callee_slot];
+                    transition callee.return_type != carrier {
+                        true -> false,
+                        false -> {
+                            let via_primary: bool8 = callee_slot < program.result_upper_param.length && callee_slot < program.result_upper_param_is_length.length
+                                && program.result_upper_param[callee_slot] != 0u32 && call_upper_param_matches(
+                                program,
+                                facts,
+                                callee,
+                                call,
+                                program.result_upper_param[callee_slot],
+                                program.result_upper_param_is_length[callee_slot],
+                                upper_raw,
+                                upper_init,
+                                upper_local,
+                                upper_subject
+                            );
+                            let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
+                                true -> program.result_upper_bound_count,
+                                false -> program.result_upper_bounds.length
+                            };
+                            via_primary || scan_result_upper_bounds(
+                                program,
+                                facts,
+                                callee_slot,
+                                callee,
+                                call,
+                                upper_raw,
+                                upper_init,
+                                upper_local,
+                                upper_subject,
+                                0u64,
+                                limit
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine direct_value_at_most_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    carrier: u32,
+    value: u32,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    upper_subject: Subject
+) -> bool8 {
+    let id: u64 = value as u64;
+    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        true -> false,
+        false -> {
+            let init: u32 = |bounds|::unique_immutable_init(program, value);
+            let slot: u64 = id - 1u64;
+            let zero_range: bool8 = slot < verdict.ranges.length && verdict.ranges[slot].known && verdict.ranges[slot].minimum == 0i128 && verdict.ranges[slot].maximum == 0i128;
+            let zero_val: bool8 = zero_range || is_zero_const(program, value) || is_zero_const(program, init);
+            let exact_match: bool8 = matches_scalar_upper(program, value, upper_raw, upper_init, upper_local);
+            zero_val || exact_match || call_result_at_most_upper(program, facts, carrier, init, upper_raw, upper_init, upper_local, upper_subject)
+        }
+    }
+}
+
+machine all_arrivals_at_most_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    sources: @[u64],
+    verdict: @|checks|::CheckedProgramVerdict,
+    row: |ir|::LoweredMachine,
+    carrier: u32,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    upper_subject: Subject,
+    edge: u64,
+    end: u64
+) -> bool8
+    requires edge <= end && end <= sources.length
+    terminates by end - edge {
+    transition edge == end {
+        true -> true,
+        false -> {
+            let source: u64 = sources[edge];
+            let slot: u64 = (row.block_start as u64) +| source;
+            transition source >= (row.block_count as u64) || slot >= program.blocks.length {
+                true -> false,
+                false -> {
+                    let jump: |ir|::LoweredBlock = program.blocks[slot];
+                    let val_id: u64 = jump.term_val_a as u64;
+                    transition jump.terminator_kind != |ir|::TERM_JUMP || val_id == 0u64 || val_id > program.insts.length || val_id >(program.inst_count as u64)
+                            || program.insts[val_id - 1u64].type_id != carrier {
+                        true -> false,
+                        false ->
+                            match direct_value_at_most_upper(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    carrier,
+                                    jump.term_val_a,
+                                    upper_raw,
+                                    upper_init,
+                                    upper_local,
+                                    upper_subject
+                                ) {
+                                false -> false,
+                                true ->
+                                    all_arrivals_at_most_upper(
+                                        program,
+                                        facts,
+                                        sources,
+                                        verdict,
+                                        row,
+                                        carrier,
+                                        upper_raw,
+                                        upper_init,
+                                        upper_local,
+                                        upper_subject,
+                                        edge + 1u64,
+                                        end
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine block_param_at_most_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    carrier: u32,
+    param_val: u32,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    upper_subject: Subject
+) -> bool8 {
+    let owner: u64 = (machine_idx as u64) -| 1u64;
+    let id: u64 = param_val as u64;
+    transition machine_idx == 0u32 || machine_idx > program.machine_count || owner >= program.machines.length || id == 0u64 || id > program.insts.length
+            || id > workspace.val_def_block.length || id >(program.inst_count as u64) || program.insts[id - 1u64].op != |ir|::OP_BLOCK_PARAM || program.insts[id - 1u64].type_id != carrier {
+        true -> false,
+        false -> {
+            let id_slot: u64 = id - 1u64;
+            let row: |ir|::LoweredMachine = program.machines[owner];
+            let tag: u64 = workspace.val_def_block[id_slot] as u64;
+            let join: u64 = (row.block_start as u64) +| tag;
+            let join_slot: u64 = join -| 1u64;
+            let previous: u64 = tag -| 1u64;
+            transition tag == 0u64 || tag >(row.block_count as u64) || tag >= workspace.pred_offsets.length || previous >= workspace.pred_offsets.length
+                    || join == 0u64 || join > program.blocks.length || join == (row.entry_block as u64) || (program.blocks[join_slot].inst_start as u64) != id_slot {
+                true -> false,
+                false -> {
+                    let start: u64 = workspace.pred_offsets[previous];
+                    let end: u64 = workspace.pred_offsets[tag];
+                    start < end && end <= workspace.pred_sources.length && all_arrivals_at_most_upper(
+                        program,
+                        facts,
+                        @workspace.pred_sources[..],
+                        verdict,
+                        row,
+                        carrier,
+                        upper_raw,
+                        upper_init,
+                        upper_local,
+                        upper_subject,
+                        start,
+                        end
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Prove unsigned `value <= upper` from zero constants, exact identity, callee
+// `ensures result <= param` postconditions, or `OP_BLOCK_PARAM` joins whose
+// every incoming jump value satisfies `<= upper`.
+machine value_at_most_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    carrier: u32,
+    value: u32,
+    upper_raw: u32,
+    upper_init: u32,
+    upper_local: u32,
+    upper_subject: Subject
+) -> bool8 {
+    let direct: bool8 = direct_value_at_most_upper(program, facts, verdict, carrier, value, upper_raw, upper_init, upper_local, upper_subject);
+    transition direct {
+        true -> true,
+        false -> {
+            let init: u32 = |bounds|::unique_immutable_init(program, value);
+            block_param_at_most_upper(program, facts, workspace, verdict, machine_idx, carrier, init, upper_raw, upper_init, upper_local, upper_subject)
+        }
     }
 }

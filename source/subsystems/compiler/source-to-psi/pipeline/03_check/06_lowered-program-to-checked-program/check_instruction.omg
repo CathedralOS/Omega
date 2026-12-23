@@ -672,6 +672,7 @@ machine check_instruction(
                                         is_signed,
                                         left,
                                         right,
+                                        workspace,
                                         @workspace.branches[..],
                                         @workspace.dominators[block_local_slot],
                                         @workspace.history
