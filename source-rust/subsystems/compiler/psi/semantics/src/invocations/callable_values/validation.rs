@@ -9,7 +9,25 @@ impl<'p> CallableValueView<'p> {
         Self { bindings, ..self }
     }
 
+    pub(crate) fn with_index_orders(self, dense_bodies: bool, graph_order: GraphOrder) -> Self {
+        Self {
+            dense_bodies,
+            graph_order,
+            ..self
+        }
+    }
+
     pub fn body(&self, machine: MachineId) -> CallableValueResult<&'p CallableValueBody> {
+        if self.dense_bodies
+            && let Some(slot) = machine
+                .get()
+                .checked_sub(1)
+                .and_then(|raw| usize::try_from(raw).ok())
+            && let Some((id, body)) = self.bodies.get(slot)
+            && *id == machine
+        {
+            return Ok(body);
+        }
         self.bodies
             .binary_search_by_key(&machine, |(id, _)| *id)
             .ok()
@@ -51,13 +69,31 @@ impl<'p> CallableValueView<'p> {
             return Ok(Vec::new());
         }
         let bindings = self.checked_bindings(implementations)?;
-        for (_, body) in self.bodies {
+        let Some((first_binding, last_binding)) = bindings.first().zip(bindings.last()) else {
+            return Ok(bindings);
+        };
+        let (min_boundary, max_boundary) = (first_binding.boundary, last_binding.boundary);
+        let check_body = |(_, body): &(MachineId, CallableValueBody)| {
             for invocation in body
                 .invocations
                 .iter()
                 .filter_map(|row| row.value.as_ref().ok())
             {
-                bound_machine(&bindings, invocation)?;
+                if invocation
+                    .boundary
+                    .is_some_and(|boundary| boundary >= min_boundary && boundary <= max_boundary)
+                {
+                    bound_machine(&bindings, invocation)?;
+                }
+            }
+            Ok(())
+        };
+        if self.bodies.len() >= 256 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            self.bodies.par_iter().try_for_each(check_body)?;
+        } else {
+            for row in self.bodies {
+                check_body(row)?;
             }
         }
         Ok(bindings)
@@ -84,8 +120,9 @@ impl<'p> CallableValueView<'p> {
         actual: (StructuralTypeId, StructuralAccess),
         formal: (StructuralTypeId, StructuralAccess),
     ) -> bool {
-        crate::references::reference_views::structural_actual_matches(
+        crate::references::reference_views::structural_actual_matches_indexed(
             self.structural_types,
+            self.type_index,
             actual,
             formal,
         )
@@ -97,9 +134,20 @@ impl<'p> CallableValueView<'p> {
         invocation: &CallableInvocation,
     ) -> CallableValueResult<()> {
         let body = self.body(caller)?;
+        if *self.bound(body.invocation(invocation.site)?)? != *invocation {
+            return Err("callable invocation no longer matches its exact source occurrence");
+        }
+        self.validate_occurrence_fields(caller, body, invocation)
+    }
+
+    pub(super) fn validate_occurrence_fields(
+        &self,
+        caller: MachineId,
+        body: &CallableValueBody,
+        invocation: &CallableInvocation,
+    ) -> CallableValueResult<()> {
         if invocation.operation != invocation.site.operation()
             || invocation.structural_actual_types.len() != invocation.structural_arguments.len()
-            || *self.bound(body.invocation(invocation.site)?)? != *invocation
             || invocation
                 .scalar_arguments
                 .iter()
@@ -498,11 +546,34 @@ impl<'p> CallableValueView<'p> {
     }
 
     pub(super) fn flow(&self, machine: MachineId) -> CallableValueResult<&'p DescriptorMachine> {
-        let mut rows = self.graph.iter().filter(|row| row.id == machine);
-        let row = rows.next().ok_or("callable provenance flow is absent")?;
-        if rows.next().is_some() {
-            return Err("callable provenance flow is ambiguous");
+        match self.graph_order {
+            GraphOrder::Dense => {
+                let slot = machine
+                    .get()
+                    .checked_sub(1)
+                    .and_then(|raw| usize::try_from(raw).ok())
+                    .ok_or("callable provenance flow is absent")?;
+                let row = self
+                    .graph
+                    .get(slot)
+                    .filter(|row| row.id == machine)
+                    .ok_or("callable provenance flow is absent")?;
+                Ok(row)
+            }
+            GraphOrder::Sorted => self
+                .graph
+                .binary_search_by_key(&machine, |row| row.id)
+                .ok()
+                .map(|slot| &self.graph[slot])
+                .ok_or("callable provenance flow is absent"),
+            GraphOrder::Unchecked => {
+                let mut rows = self.graph.iter().filter(|row| row.id == machine);
+                let row = rows.next().ok_or("callable provenance flow is absent")?;
+                if rows.next().is_some() {
+                    return Err("callable provenance flow is ambiguous");
+                }
+                Ok(row)
+            }
         }
-        Ok(row)
     }
 }

@@ -38,7 +38,7 @@ fn project<'a, 'f>(
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
     functions: &'f [PsiOptimizationFunction],
 ) -> CallableValueResult<CallableValueProgram<'a>> {
-    let graph = crate::descriptor_results::optimized_reference_catalog_graph(
+    let mut graph = crate::descriptor_results::optimized_reference_catalog_graph(
         functions,
         boundaries,
         structural_types,
@@ -870,6 +870,9 @@ fn project<'a, 'f>(
     bodies.sort_unstable_by_key(|(id, _)| *id);
     if bodies.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("callable provenance has duplicate Abstract machine identities");
+    }
+    if graph.len() > 1 && !graph.is_sorted_by_key(|row| row.id) {
+        graph.sort_unstable_by_key(|row| row.id);
     }
     let mut program = CallableValueProgram {
         catalog,

@@ -118,6 +118,7 @@ pub fn boundary_call_reach(
 pub struct BoundaryCallReach<'a, 'm> {
     analyses: &'a ModuleAnalyses<'m>,
     implementations: &'a [CallableBoundaryImplementation],
+    callbacks: Option<&'a terminal_semantics::callable_values::CallableInvocationRoots>,
     graph: OnceCell<Result<SynchronousCallGraph<'a>, String>>,
     values: OnceCell<Result<BoundCallableValues<'a>, String>>,
 }
@@ -130,6 +131,21 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
         Self {
             analyses,
             implementations,
+            callbacks: None,
+            graph: OnceCell::new(),
+            values: OnceCell::new(),
+        }
+    }
+
+    fn with_callbacks(
+        analyses: &'a ModuleAnalyses<'m>,
+        implementations: &'a [CallableBoundaryImplementation],
+        callbacks: Option<&'a terminal_semantics::callable_values::CallableInvocationRoots>,
+    ) -> Self {
+        Self {
+            analyses,
+            implementations,
+            callbacks,
             graph: OnceCell::new(),
             values: OnceCell::new(),
         }
@@ -186,11 +202,18 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
             .get_or_init(|| self.analyses.bound_callable_values(implementations))
             .as_ref()
             .map_err(|error| defect(error.clone()))?;
+        let reach_root = |root| match self.callbacks {
+            Some(callbacks) => {
+                terminal_semantics::callable_values::boundary_call_reach_in_with_callbacks(
+                    module, values, root, callbacks,
+                )
+            }
+            None => {
+                terminal_semantics::callable_values::boundary_call_reach_in(module, values, root)
+            }
+        };
         if roots.len() == 1 && boundaries.is_empty() {
-            let mut reached = terminal_semantics::callable_values::boundary_call_reach_in(
-                module, values, roots[0],
-            )
-            .map_err(defect)?;
+            let mut reached = reach_root(roots[0]).map_err(defect)?;
             if reached.boundaries.len() > 1 {
                 if !reached.boundaries.is_sorted() {
                     reached.boundaries.sort_unstable();
@@ -207,9 +230,7 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
         }
         let mut reached_machines = Vec::new();
         for root in roots {
-            let reached =
-                terminal_semantics::callable_values::boundary_call_reach_in(module, values, root)
-                    .map_err(defect)?;
+            let reached = reach_root(root).map_err(defect)?;
             boundaries.extend(reached.boundaries);
             reached_machines.extend(reached.reached_machines);
         }
@@ -438,9 +459,14 @@ fn close_roots_with_analyses(
         .map_or(0, |max_id| max_id.saturating_add(1))
         .min(module.machines.len().saturating_mul(4).saturating_add(64));
     let mut invoked_machines = InvokedMachineSet::with_dense_bound(machine_id_bound);
+    let callbacks = analyses
+        .ok()
+        .and_then(|_| terminal_semantics::callable_values::callback_roots(module).ok());
     loop {
         let reach = analyses
-            .map(|analyses| BoundaryCallReach::new(analyses, &bindings))
+            .map(|analyses| {
+                BoundaryCallReach::with_callbacks(analyses, &bindings, callbacks.as_ref())
+            })
             .map_err(|error| vec![defect(error.clone())]);
         let reach_from = |entry| {
             reach
