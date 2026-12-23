@@ -558,23 +558,10 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     context: ExpressionContext,
 ) -> Result<Option<(UnaryPrefix, Input<'tokens, 'source>)>, crate::ParseError> {
-    use tokens::CompactTokenKind;
-    const AT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::At);
-    const BANG: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Exclamation);
-    const TILDE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Tilde);
-    const DOLLAR: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dollar);
-    const MINUS: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Minus);
-
     let Some(code) = input.first_compact_kind() else {
         return Ok(None);
     };
-    if code.0 == CompactTokenKind::IDENTIFIER {
-        let bytes = input.first_spelling_bytes().unwrap_or_default();
-        match (bytes.len(), bytes.first().copied()) {
-            (4, Some(b'm')) | (5 | 6, Some(b'b')) | (7 | 8, Some(b's')) => {}
-            _ => return Ok(None),
-        }
-    } else if !matches!(code.0, AT | BANG | TILDE | DOLLAR | MINUS) {
+    if !may_start_unary_prefix(code, &input) {
         return Ok(None);
     }
     let Some(token) = input.first_token() else {
