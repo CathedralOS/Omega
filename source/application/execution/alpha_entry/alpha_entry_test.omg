@@ -216,10 +216,10 @@ machine put_named_workspace_identity(
             let digest_start: u64 = after_lin_len + 1u64;
             let after_lin_digest: u64 = put_zeroes_checked(buffer, digest_start, 32u64);
             let after_lineage: u64 = put_len_bytes(buffer, after_lin_digest, package_name);
-            let after_rev: u64 = put_len_bytes(buffer, after_lineage, "rev1");
-            let after_tree: u64 = put_len_bytes(buffer, after_rev, "tree1");
-            let after_content: u64 = put_len_bytes(buffer, after_tree, "content1");
-            put_len_bytes(buffer, after_content, "extra1")
+            let after_rev: u64 = put_len_bytes(buffer, after_lineage, "");
+            let after_tree: u64 = put_len_bytes(buffer, after_rev, "");
+            let after_content: u64 = put_len_bytes(buffer, after_tree, "0123456789abcdef0123456789abcdef");
+            put_len_bytes(buffer, after_content, "")
         }
     }
 }
@@ -533,6 +533,43 @@ machine check_framing_and_single_file(
     require_ok(compiled.encoded && compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE && compiled.response_length > 31u64 && compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[21u64] == 31u8 && response[29u64] == 0u8 && response[30u64] == 0u8);
     require_ok(response[compiled.response_length - 1u64] == 20u8 && contains_byte(@response[31u64..compiled.response_length], 42u8, 0u64));
+
+    // Independent canonical owner vectors include installed semantic revisions.
+    let single_owner: [u8; 32] = [
+        69,
+        174,
+        140,
+        24,
+        124,
+        189,
+        160,
+        95,
+        99,
+        102,
+        142,
+        97,
+        202,
+        108,
+        7,
+        12,
+        248,
+        155,
+        227,
+        19,
+        107,
+        63,
+        127,
+        54,
+        33,
+        82,
+        148,
+        252,
+        131,
+        222,
+        215,
+        69
+    ];
+    require_ok(|entry|::equal_bytes(@workspace.builds.owners[0].key[..], @single_owner[..]));
 
     // A changed commitment must prevent even a well-formed subject from compiling.
     require_ok(valid_length > 32 && valid_length <= request_buffer.length);
@@ -971,6 +1008,78 @@ machine check_cross_package_and_refusals(
     let xp_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..xp_len], false, workspace, response);
     require_ok(xp_out.encoded && xp_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && xp_out.response_length > 31u64);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[xp_out.response_length - 1u64] == 20u8);
+
+    // Both scopes contribute edges even though the supplier key is shared.
+    let workspace_key: [u8; 32] = [
+        55,
+        233,
+        9,
+        154,
+        215,
+        245,
+        175,
+        240,
+        12,
+        41,
+        141,
+        207,
+        70,
+        38,
+        168,
+        92,
+        35,
+        226,
+        238,
+        222,
+        199,
+        106,
+        66,
+        124,
+        71,
+        173,
+        19,
+        39,
+        100,
+        69,
+        128,
+        239
+    ];
+    require_ok(|entry|::equal_bytes(@workspace.builds.owners[0].key[..], @workspace_key[..]));
+    let anonymous_key: [u8; 32] = [
+        121,
+        89,
+        76,
+        9,
+        138,
+        179,
+        136,
+        253,
+        63,
+        129,
+        242,
+        186,
+        246,
+        91,
+        96,
+        18,
+        217,
+        114,
+        33,
+        29,
+        25,
+        107,
+        10,
+        225,
+        2,
+        198,
+        200,
+        126,
+        50,
+        88,
+        140,
+        247
+    ];
+    require_ok(|entry|::equal_bytes(@workspace.builds.owners[1].key[..], @anonymous_key[..]));
 
     let supplier: |compiler|::Supplier = |compiler|::supplier(workspace.builds.build_edges[0u64]);
     require_ok(supplier.requester_package == 1u32 && supplier.target_package == 0u32);

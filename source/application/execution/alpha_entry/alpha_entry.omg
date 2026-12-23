@@ -12,6 +12,7 @@ use {pm_bundled_build_store}/member.omg;
 use {pm_dependency_declarations_edit}/identity.omg;
 use {omega}/language/core/cryptography/blake3.omg;
 use installed_core.omg as installed;
+use ownership.omg;
 use {standalone_request}/standalone_request.omg as standalone;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
@@ -58,6 +59,7 @@ public data BuildRange [copy] {
     product: EdgeRange;
     build: EdgeRange;
     origin: |standalone|::PackageOrigin;
+    resolution: |standalone|::Resolution;
     key: [u8; 32];
     first: u64;
     end: u64;
@@ -282,6 +284,7 @@ machine collect_package_snapshots(
     remaining_rows: u64,
     catalog_files: @mutable [|compiler|::SourceFile],
     members: @mutable [|member|::Entry],
+    snapshot: @mutable |ownership|::Snapshot,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
     requires limit <= bytes.length && current.cursor <= limit
@@ -292,10 +295,32 @@ machine collect_package_snapshots(
     transition remaining_rows == 0u64 {
         true -> current,
         false -> {
-            let next: SnapshotCollectResult = collect_snapshot(bytes, package_index, is_root_package, authored, limit, catalog_files, members, current);
+            let next: SnapshotCollectResult = collect_snapshot(
+                bytes,
+                package_index,
+                is_root_package,
+                authored,
+                limit,
+                catalog_files,
+                members,
+                snapshot,
+                current
+            );
             transition next.status == EXTRACT_OK {
                 false -> next,
-                true -> collect_package_snapshots(bytes, package_index, is_root_package, authored, limit, remaining_rows - 1u64, catalog_files, members, next)
+                true ->
+                    collect_package_snapshots(
+                        bytes,
+                        package_index,
+                        is_root_package,
+                        authored,
+                        limit,
+                        remaining_rows - 1u64,
+                        catalog_files,
+                        members,
+                        snapshot,
+                        next
+                    )
             }
         }
     }
@@ -309,6 +334,7 @@ machine collect_snapshot(
     limit: u64,
     catalog_files: @mutable [|compiler|::SourceFile],
     members: @mutable [|member|::Entry],
+    snapshot: @mutable |ownership|::Snapshot,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
     requires limit <= bytes.length && current.cursor <= limit
@@ -327,6 +353,7 @@ machine collect_snapshot(
         // The Build store accepts directories and regular files only.
         // Never follow a link or give its target text to the evaluator.
         authored && row.kind == |standalone|::SNAPSHOT_SYMBOLIC_LINK -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, row.path_start),
+        !|ownership|::retain(snapshot, row) -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, row.path_start),
         authored && current.member_count >= members.length -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, row.path_start),
         _ -> {
             let file: |member|::Entry = |member|::Entry {
@@ -396,6 +423,7 @@ machine collect_all_packages(
     keys: @[[u8; 32]],
     owners: @mutable [BuildRange],
     members: @mutable [|member|::Entry],
+    snapshot: @mutable |ownership|::Snapshot,
     current: SnapshotCollectResult
 ) -> SnapshotCollectResult
     requires package_index <= package_count
@@ -421,6 +449,13 @@ machine collect_all_packages(
                 !revision.current -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, revision.offset),
                 header.role != expected_role -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, header.role_offset),
                 _ -> {
+                    match header.origin {
+                        |standalone|::PackageOrigin::Anonymous -> {
+                            snapshot.start = current.cursor;
+                            snapshot.end = header.role_offset;
+                        },
+                        |standalone|::PackageOrigin::Named { .. } -> {}
+                    };
                     mutable initial: SnapshotCollectResult = current;
                     initial.cursor = header.snapshots_start;
                     initial.previous = |standalone|::SnapshotRow { .. };
@@ -434,6 +469,7 @@ machine collect_all_packages(
                         header.snapshot_count as u64,
                         catalog_files,
                         members,
+                        snapshot,
                         initial
                     );
                     transition {
@@ -447,6 +483,7 @@ machine collect_all_packages(
                                 product: graph[package_index as u64].product,
                                 build: graph[package_index as u64].build,
                                 origin: header.origin,
+                                resolution: header.resolution,
                                 key: keys[package_index as u64],
                                 first: current.member_count,
                                 end: collected.member_count,
@@ -464,6 +501,7 @@ machine collect_all_packages(
                                 keys,
                                 owners,
                                 members,
+                                snapshot,
                                 collected
                             )
                         }
@@ -740,7 +778,7 @@ machine collect_dependency_edges(
 machine extract_ocreq_subject(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
-    keys: @[[u8; 32]],
+    keys: @mutable [[u8; 32]],
     catalog_files: @mutable [|compiler|::SourceFile],
     builds: @mutable BuildSources,
     activation_order: @mutable [u32]
@@ -784,6 +822,10 @@ machine extract_ocreq_subject(
                 owners[root].incoming != 0u64 || !order_dependencies(builds, @mutable owners[..count], @mutable activation_order[..count], 0u64, 1u64) ->
                     extraction_failure(EXTRACT_REJECT_SUBJECT, structure.edges_end),
                 _ -> {
+                    mutable snapshot: |ownership|::Snapshot;
+                    snapshot.start = 0;
+                    snapshot.end = 0;
+                    snapshot.count = 0;
                     let snapshots: SnapshotCollectResult = collect_all_packages(
                         request_bytes,
                         0u32,
@@ -796,6 +838,7 @@ machine extract_ocreq_subject(
                         keys,
                         @mutable builds.owners[..],
                         @mutable builds.members[..],
+                        @mutable snapshot,
                         SnapshotCollectResult {
                             status: EXTRACT_OK,
                             cursor: structure.packages_start,
@@ -823,6 +866,7 @@ machine extract_ocreq_subject(
                     transition {
                         snapshots.status != EXTRACT_OK -> extraction_failure(snapshots.status, snapshots.error_offset),
                         snapshots.cursor != structure.packages_end -> extraction_failure(EXTRACT_MALFORMED, snapshots.cursor),
+                        !|ownership|::bind(request_bytes, @snapshot, builds, keys, root) -> extraction_failure(EXTRACT_REJECT_SUBJECT, snapshot.start),
                         !structure.complete -> extraction_failure(EXTRACT_MALFORMED, structure.malformed_offset),
                         !supports_invocation(request_bytes, structure) -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
                         !needs_activation && snapshots.root_file_count == 0u64 -> extraction_failure(EXTRACT_EMPTY_SUBJECT, 0u64),
@@ -870,6 +914,7 @@ machine extract_ocreq_subject(
 
 machine compile_extracted_subject_to_alpha(
     request_bytes: @[u8],
+    keys: @[[u8; 32]],
     file_count: u64,
     edge_count: u64,
     entry_file_index: u64,
@@ -884,6 +929,7 @@ machine compile_extracted_subject_to_alpha(
     let outcome: |compiler|::Outcome = |compiler|::compile(
         request_bytes,
         @workspace.catalog_files[..file_count],
+        keys,
         @workspace.builds.product_edges[..edge_count],
         entry_file_index,
         @mutable workspace.compilation,
@@ -1149,7 +1195,7 @@ public machine dispatch(
                             let extracted: SubjectExtraction = extract_ocreq_subject(
                                 request_bytes,
                                 structure,
-                                @identities[..],
+                                @mutable identities[..],
                                 @mutable workspace.catalog_files[..],
                                 @mutable workspace.builds,
                                 @mutable workspace.activation_order[..]
@@ -1159,6 +1205,7 @@ public machine dispatch(
                                     Dispatch::Respond {
                                         outcome: compile_extracted_subject_to_alpha(
                                             request_bytes,
+                                            @identities[..structure.package_count as u64],
                                             extracted.file_count,
                                             extracted.edge_count,
                                             extracted.entry_file_index,
