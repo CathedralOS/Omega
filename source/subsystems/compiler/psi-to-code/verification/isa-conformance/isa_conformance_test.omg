@@ -245,9 +245,7 @@ public machine test_system_call_and_effect_catalog_conformance()
     );
     require_true(arm64_syscall_verdict.passed && arm64_syscall_verdict.checked_cases == 28u64 && arm64_syscall_verdict.checked_mutations >= 250u64);
 
-    // 3. MachineEffectCatalog conformance + 4-way corruption rejection + non-Linux catalog check
-    mutable linux_catalog: |syscall|::MachineEffectCatalog;
-    linux_catalog.declaration_count = 2u64;
+    // 3. Machine-effect catalog conformance + 4-way corruption rejection + non-Linux catalog check
     let x64_clobbers: |harness|::RegisterViewList = |syscall|::canonical_linux_syscall_clobbers(|harness|::ARCH_X86_64);
     let syscall_effects: |harness|::MachineEncodedEffects = |harness|::MachineEncodedEffects {
         control: |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1,
@@ -256,39 +254,33 @@ public machine test_system_call_and_effect_catalog_conformance()
         trap: |harness|::TRAP_BEHAVIOR_NONE_V1,
         implicit_unit_clobbers: x64_clobbers
     };
-    linux_catalog.declarations[0u64] = |syscall|::MachineEffectDeclaration {
-        constraint_family: |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL,
-        constraint_variant: 0u16,
-        semantic_kind: |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL,
-        call_effect_kind: |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1,
-        pre_call_stack_alignment: 0u16,
-        encoded: syscall_effects,
-        expected_clobbers: x64_clobbers
-    };
-    linux_catalog.declarations[1u64] = |syscall|::MachineEffectDeclaration {
-        constraint_family: |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL,
-        constraint_variant: 6u16,
-        semantic_kind: |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL,
-        call_effect_kind: |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1,
-        pre_call_stack_alignment: 0u16,
-        encoded: syscall_effects,
-        expected_clobbers: x64_clobbers
-    };
-    linux_catalog.normalized_foreign_count = 2u64;
-    linux_catalog.normalized_foreign_families[0u64] = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
-    linux_catalog.normalized_foreign_families[1u64] = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
-
-    mutable windows_catalog: |syscall|::MachineEffectCatalog;
-    windows_catalog.declaration_count = 0u64;
-    windows_catalog.normalized_foreign_count = 1u64;
-    windows_catalog.normalized_foreign_families[0u64] = |harness|::CONSTRAINT_FAMILY_GENERAL;
-
+    let linux_declarations: [|syscall|::MachineEffectDeclaration; 2] = [
+        |syscall|::MachineEffectDeclaration {
+            constraint_family: |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL,
+            constraint_variant: 0u16,
+            semantic_kind: |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL,
+            call_effect_kind: |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1,
+            pre_call_stack_alignment: 0u16,
+            encoded: syscall_effects,
+            expected_clobbers: x64_clobbers
+        },
+        |syscall|::MachineEffectDeclaration {
+            constraint_family: |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL,
+            constraint_variant: 6u16,
+            semantic_kind: |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL,
+            call_effect_kind: |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1,
+            pre_call_stack_alignment: 0u16,
+            encoded: syscall_effects,
+            expected_clobbers: x64_clobbers
+        }
+    ];
+    let windows_foreign_families: [u8; 1] = [|harness|::CONSTRAINT_FAMILY_GENERAL];
     let key_variants: [u16; 2] = [0u16, 6u16];
-    let effects_verdict: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance(
-        @linux_catalog,
-        key_variants[0u64..2u64],
+    let effects_verdict: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance_slice(
+        @linux_declarations[..],
+        @key_variants[..],
         4u16,
-        @windows_catalog
+        @windows_foreign_families[..]
     );
     require_true(effects_verdict.passed && effects_verdict.checked_cases == 2u64 && effects_verdict.checked_mutations == 8u64);
 
@@ -572,18 +564,7 @@ public machine test_system_call_effects_unbounded_slices()
     );
     require_true(!missing_v.passed && missing_v.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ROW_MISSING && missing_v.failing_case_index == 1u64);
 
-    // Fail-closed twin 4: legacy fixed-capacity wrapper still rejects over-capacity counts (> 16),
-    // including when key_variants is empty.
-    mutable over_cat: |syscall|::MachineEffectCatalog;
-    over_cat.declaration_count = 17u64;
-    mutable ok_other: |syscall|::MachineEffectCatalog;
-    require_true(!|syscall|::validate_machine_effect_catalog(@over_cat));
-    let over_v: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance(@over_cat, @key_variants[0u64..1u64], 4u16, @ok_other);
-    require_true(!over_v.passed && over_v.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ROW_MISSING);
-    let over_empty_keys: |harness|::ConformanceVerdict = |syscall|::run_system_call_effects_conformance(@over_cat, @key_variants[0u64..0u64], 4u16, @ok_other);
-    require_true(!over_empty_keys.passed && over_empty_keys.failure_code == |syscall|::SYSCALL_ERR_CATALOG_ROW_MISSING);
-
-    // Fail-closed twin 5: nonzero pre-call stack alignment, non-none trap, memory/stack metadata,
+    // Fail-closed twin 4: nonzero pre-call stack alignment, non-none trap, memory/stack metadata,
     // clobber mismatch, unknown constraint family, and unknown other-catalog family fail closed.
     declarations[23u64].pre_call_stack_alignment = 16u16;
     require_true(!|entry|::isa_conformance_validate_machine_effect_catalog_slice(@declarations[..]));
