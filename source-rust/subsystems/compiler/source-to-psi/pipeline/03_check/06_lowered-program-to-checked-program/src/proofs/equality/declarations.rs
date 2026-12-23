@@ -1967,7 +1967,8 @@ impl<'a> Declarations<'a> {
                     budget,
                 )
                 .map_err(|mut unproved| {
-                    unproved.field.insert(0, field.identity);
+                    unproved.field.push(field.identity);
+                    unproved.field.rotate_right(1);
                     unproved
                 })?;
             let component_type = self
