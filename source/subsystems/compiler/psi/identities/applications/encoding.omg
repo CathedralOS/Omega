@@ -1,6 +1,8 @@
 // The same grammar is used for symbol identities and the callable paths
 // consumed by Psi. Only atom payloads escape syntax. A child coordinate
 // embedded in a compound keeps its framing.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/numeric/numeric_policy.omg;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg as digest;
 
@@ -55,6 +57,16 @@ public machine atom(
     escape(output, writer, value, 0);
     put(output, writer, 41);
 
+    machine has_zero_byte(
+        word: u64
+    ) -> u64 {
+        let wrapped: u64 in |numeric_policy|::Wrapping = word as + |numeric_policy|::Wrapping;
+        let ones: u64 in |numeric_policy|::Wrapping = 72340172838076673u64 as + |numeric_policy|::Wrapping;
+        let diff: u64 in |numeric_policy|::Wrapping = wrapped - ones;
+        let plain_diff: u64 = diff as - |numeric_policy|::Wrapping;
+        plain_diff & (~word) & 9259542123273814144u64
+    }
+
     machine escape(
         output: @mutable [u8],
         writer: @mutable Writer,
@@ -63,16 +75,40 @@ public machine atom(
     )
         requires offset <= value.length
         terminates by value.length - offset {
+        let out_pos: u64 = writer.length;
         transition offset < value.length && writer.ok {
-            true -> {
-                let byte: u8 = value[offset];
-                match byte == 92 || byte == 40 || byte == 41 || byte == 44 {
-                    true -> put(output, writer, 92),
-                    _ -> {}
-                };
-                put(output, writer, byte);
-                escape(output, writer, value, offset + 1)
-            },
+            true ->
+                match value.length >= 8u64 && offset <= value.length - 8u64 && out_pos <= output.length && output.length - out_pos >= 8u64 {
+                    true -> {
+                        let word: u64 = |byte_obs|::load_u64_le(value, offset);
+                        let hit: u64 = has_zero_byte(word ^ 6655295901103053916u64) | has_zero_byte(word ^ 2893606913523066920u64) | has_zero_byte(word ^ 2965947086361143593u64) | has_zero_byte(word ^ 3182967604875373612u64);
+                        transition hit == 0u64 {
+                            true -> {
+                                |byte_obs|::store_u64_le(output, out_pos, word);
+                                writer.length = out_pos + 8u64;
+                                escape(output, writer, value, offset + 8u64)
+                            },
+                            _ -> {
+                                let byte: u8 = value[offset];
+                                match byte == 92 || byte == 40 || byte == 41 || byte == 44 {
+                                    true -> put(output, writer, 92),
+                                    _ -> {}
+                                };
+                                put(output, writer, byte);
+                                escape(output, writer, value, offset + 1u64)
+                            }
+                        }
+                    },
+                    _ -> {
+                        let byte: u8 = value[offset];
+                        match byte == 92 || byte == 40 || byte == 41 || byte == 44 {
+                            true -> put(output, writer, 92),
+                            _ -> {}
+                        };
+                        put(output, writer, byte);
+                        escape(output, writer, value, offset + 1u64)
+                    }
+                },
             _ -> {}
         }
     }

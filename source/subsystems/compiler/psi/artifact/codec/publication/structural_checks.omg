@@ -447,14 +447,14 @@ machine validate_blocks_structural(
             };
             let fop: u64 = row.first_op;
             let nop: u64 = row.op_count;
-            transition res_return_ok && fop <= input.op_count && nop <= input.op_count - fop && |operation_checks|::validate_ops_in_block(
+            transition res_return_ok && fop <= input.op_count && nop <= input.op_count - fop && (nop == 0u64 || |operation_checks|::validate_ops_in_block(
                     input,
                     scratch,
                     m_idx,
                     fop,
                     nop,
                     0u64
-                ) {
+                )) {
                 true -> validate_blocks_structural(input, scratch, m_idx, spec, idx + 1u64),
                 false -> false
             }
