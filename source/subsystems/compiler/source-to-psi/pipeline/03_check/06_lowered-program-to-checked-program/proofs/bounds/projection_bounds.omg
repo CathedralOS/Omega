@@ -66,13 +66,23 @@ public machine call_only_non_exclusive_params(
 }
 
 // With no protected parameter, every exclusive argument is a barrier.
-// Otherwise only a direct load of a different exclusive input proves
-// separation. A local copy or projection may alias the protected root.
+// Otherwise a disjoint root or a disjoint non-reference sibling field of the
+// protected root proves separation.
 public machine call_preserves_parameter(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     call: |ir|::LoweredInst,
     protected_local: u32
+) -> bool8 {
+    call_preserves_field(program, facts, call, protected_local, 0u64)
+}
+
+public machine call_preserves_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    call: |ir|::LoweredInst,
+    protected_local: u32,
+    protected_field: u64
 ) -> bool8 {
     let callee: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
     transition call.op == |ir|::OP_CALL && callee > 0u64 && callee <= (program.machine_count as u64) && callee <= program.machines.length {
@@ -85,7 +95,7 @@ public machine call_preserves_parameter(
             transition start <= program.locals.length && count <= program.locals.length - start && call.imm_u64 == count && live <= program.locals.length
                     && start <= live && count <= live - start && (count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count)) {
                 false -> false,
-                true -> check_params(program, facts, call, protected_local, start, 0u64, count)
+                true -> check_params(program, facts, call, protected_local, protected_field, start, 0u64, count)
             }
         }
     }
@@ -95,6 +105,7 @@ public machine call_preserves_parameter(
         facts: @|types|::LoweredTypes,
         call: |ir|::LoweredInst,
         protected_local: u32,
+        protected_field: u64,
         start: u64,
         offset: u64,
         count: u64
@@ -119,10 +130,10 @@ public machine call_preserves_parameter(
                 let separate: bool8 = !shared_or_value && protected_local != 0 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
                     @facts.pool,
                     parameter.type_id
-                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, parameter.type_id, protected_local);
+                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, parameter.type_id, protected_local, protected_field);
                 transition !parameter.is_param || !(shared_or_value || separate) {
                     true -> false,
-                    false -> check_params(program, facts, call, protected_local, start, offset + 1u64, count)
+                    false -> check_params(program, facts, call, protected_local, protected_field, start, offset + 1u64, count)
                 }
             }
         }
@@ -134,15 +145,21 @@ public machine call_preserves_parameter(
         call: |ir|::LoweredInst,
         offset: u64,
         formal_type: u32,
-        protected_local: u32
+        protected_local: u32,
+        protected_field: u64
     ) -> bool8 {
         let index: u64 = (call.arg_b as u64) +| offset;
         transition {
             index >= program.args.length || index >= program.arg_count as u64 -> false,
             _ -> {
-                let root: u64 = |bounds|::loaded_local(program, program.args[index]) as u64;
-                root > 0 && root <= program.locals.length && program.locals[root - 1].is_param && program.locals[root - 1].type_id == formal_type
-                    && is_disjoint_write_root(program, facts, root as u32, protected_local)
+                let arg_val: u32 = program.args[index];
+                let root: u64 = |bounds|::loaded_local(program, arg_val) as u64;
+                let direct_disjoint: bool8 = root > 0 && root <= program.locals.length && program.locals[root - 1].is_param && program.locals[root - 1].type_id == formal_type
+                    && is_disjoint_write_root(program, facts, root as u32, protected_local);
+                let target_root: u32 = write_target_local(program, arg_val);
+                let nested_disjoint: bool8 = is_disjoint_write_root(program, facts, target_root, protected_local);
+                let sibling_disjoint: bool8 = protected_field != 0u64 && write_target_sibling_field(program, facts, arg_val, protected_local, protected_field);
+                direct_disjoint || nested_disjoint || sibling_disjoint
             }
         }
     }
@@ -192,11 +209,52 @@ public machine write_target_local(
                     true -> {
                         let row: |ir|::LoweredInst = program.insts[id - 1u64];
                         match (row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64) || row.op == |ir|::OP_INDEX_READ || row.op == |ir|::OP_BORROW
-                                || row.op == |ir|::OP_DEREF {
+                                || row.op == |ir|::OP_DEREF || row.op == |ir|::OP_COLLECTION_WINDOW {
                             true -> unwrap(program, row.arg_a, depth - 1u64),
                             false -> 0u32
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// True when `target_val` projects into a non-reference sibling field of
+// `protected_local` distinct from 1-based `protected_field`.
+public machine write_target_sibling_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    target_val: u32,
+    protected_local: u32,
+    protected_field: u64
+) -> bool8 {
+    transition protected_local == 0u32 || protected_field == 0u64 {
+        true -> false,
+        false -> unwrap_sibling(program, facts, target_val, protected_local, protected_field - 1u64, 8u64)
+    }
+
+    machine unwrap_sibling(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        val_id: u32,
+        protected_local: u32,
+        protected_offset: u64,
+        depth: u64
+    ) -> bool8
+        terminates by depth {
+        let id: u64 = val_id as u64;
+        transition depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                let non_ref_field: bool8 = row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && |types|::type_kind(@facts.pool, row.type_id) != |types|::TY_KIND_REFERENCE;
+                transition {
+                    non_ref_field && local_subject(program, row.arg_a) == protected_local -> (row.arg_b as u64) != protected_offset,
+                    non_ref_field -> unwrap_sibling(program, facts, row.arg_a, protected_local, protected_offset, depth - 1u64),
+                    row.op == |ir|::OP_COLLECTION_WINDOW || row.op == |ir|::OP_BORROW || row.op == |ir|::OP_DEREF || row.op == |ir|::OP_INDEX_READ ->
+                        unwrap_sibling(program, facts, row.arg_a, protected_local, protected_offset, depth - 1u64),
+                    _ -> false
                 }
             }
         }
@@ -221,16 +279,22 @@ public machine unchanged_with_types(
         _ -> {
             let write: |ir|::LoweredInst = program.insts[id - 1];
             let target_local: u32 = write_target_local(program, write.arg_a);
+            let shared_window: bool8 = write.op == |ir|::OP_COLLECTION_WINDOW && |types|::type_kind(@facts.pool, write.type_id) == |types|::TY_KIND_REFERENCE
+                && |types|::type_data_b(@facts.pool, write.type_id) == |types|::REF_ACCESS_SHARED;
+            let sibling_target: bool8 = field != 0u64 && write_target_sibling_field(program, facts, write.arg_a, local, field);
+            let disjoint_target: bool8 = is_disjoint_write_root(program, facts, target_local, local) || sibling_target;
             transition {
                 write.op == |ir|::OP_STRUCT_INIT || write.op == |ir|::OP_CAST || write.op == |ir|::OP_CASE_INIT || write.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
                     unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
-                write.op == |ir|::OP_BORROW && write.arg_b == |types|::REF_ACCESS_SHARED ->
+                write.op == |ir|::OP_BORROW && (write.arg_b == |types|::REF_ACCESS_SHARED || disjoint_target) ->
                     unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
-                write.op == |ir|::OP_CALL && call_preserves_parameter(program, facts, write, local) ->
+                write.op == |ir|::OP_COLLECTION_WINDOW && (shared_window || disjoint_target) ->
+                    unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
+                write.op == |ir|::OP_CALL && call_preserves_field(program, facts, write, local, field) ->
                     unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
                 write.op == |ir|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && program.locals[(write.arg_a as u64) -| 1u64].type_id == write.type_id ->
                     unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
-                (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && is_disjoint_write_root(program, facts, target_local, local) ->
+                (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && disjoint_target ->
                     unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
                 field == 0 || write.op != |ir|::OP_FIELD_WRITE || write.imm_u64 == field - 1 -> false,
                 |bounds|::loaded_local(program, write.arg_a) != local -> false,
