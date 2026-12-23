@@ -120,7 +120,7 @@ fn finish_storage_inner(
         parallel,
     )?;
     elaboration.data_requires_origins = data_requires_origins;
-    let (carried, displaced_dirty) = expand_displaced_stores(
+    let (carried, displaced_dirty, type_has_borrowed_storage) = expand_displaced_stores(
         module,
         &elaboration.nominal_calls,
         tables,
@@ -181,17 +181,7 @@ fn finish_storage_inner(
         body.operations()
             .any(|operation| matches!(operation.kind, terminal_psi::OperationKind::BorrowAt { .. }))
     });
-    let type_has_borrowed_storage: Vec<bool> = {
-        let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-            &module.types.structural_types,
-        );
-        module
-            .types
-            .structural_types
-            .iter()
-            .map(|decl| type_index.has_borrowed_storage(decl.id))
-            .collect()
-    };
+
     let structural_types_dense = module
         .types
         .structural_types
@@ -1221,6 +1211,7 @@ fn expand_displaced_stores(
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     Vec<usize>,
+    Vec<bool>,
 )> {
     use semantic_vocabulary::{OperationId, PlaceId, StructuralFieldId, StructuralPlaceKind};
     use terminal_check_tables::ProgramPoint;
@@ -1236,8 +1227,17 @@ fn expand_displaced_stores(
         .structural_types
         .iter()
         .any(|ty| !ty.no_code_affine_cleanup && !ty.descriptor_cleanup);
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let type_has_borrowed_storage: Vec<bool> = module
+        .types
+        .structural_types
+        .iter()
+        .map(|decl| type_index.has_borrowed_storage(decl.id))
+        .collect();
     if !has_non_discardable_type {
-        return Ok((carried, Vec::new()));
+        return Ok((carried, Vec::new(), type_has_borrowed_storage));
     }
 
     type Displacement = (
@@ -1254,9 +1254,6 @@ fn expand_displaced_stores(
     // slot (`ReplaceDiscardable`) is static. Filter each machine's stores up
     // front so machines whose stores are all discardable or local never run an
     // ownership walk here.
-    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
     let mut candidate_machines: Vec<(usize, Vec<Displacement>)> = Vec::new();
     for (machine_index, machine) in module.machines.iter().enumerate() {
         if finished_slots.get(machine_index).copied().unwrap_or(false) {
@@ -1339,7 +1336,7 @@ fn expand_displaced_stores(
         }
     }
     if candidate_machines.is_empty() {
-        return Ok((carried, Vec::new()));
+        return Ok((carried, Vec::new(), type_has_borrowed_storage));
     }
 
     let (per_machine, carried) = {
@@ -1537,7 +1534,7 @@ fn expand_displaced_stores(
             dirty.push(machine_index);
         }
     }
-    Ok((carried, dirty))
+    Ok((carried, dirty, type_has_borrowed_storage))
 }
 
 // Installation retains unscheduled actions in order, then appends the plan.

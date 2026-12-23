@@ -1174,6 +1174,16 @@ impl<'m> ModuleAnalyses<'m> {
             .is_some_and(|descriptor_summaries| descriptor_summaries.get(machine).is_some())
     }
 
+    /// Returns `true` only when this bundle already holds a complete published
+    /// borrowed-storage summary for `machine` proving zero stored reference
+    /// effects. Missing or incomplete summaries fail closed (`false`).
+    pub fn callee_has_no_stored_effects(&self, machine: MachineId) -> bool {
+        self.descriptor_summaries
+            .get()
+            .and_then(|descriptor_summaries| descriptor_summaries.get(machine))
+            .is_some_and(|entry| entry.summary.effects.observed().is_some_and(Vec::is_empty))
+    }
+
     /// The module's callable values, built on first use, with a failure's
     /// structured context kept.
     pub fn callable_values(&self) -> Result<CallableValueView<'_>, &CallableValuePreparationError> {
