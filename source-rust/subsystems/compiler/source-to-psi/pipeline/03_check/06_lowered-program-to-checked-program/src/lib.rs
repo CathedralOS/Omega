@@ -258,7 +258,7 @@ use terminal_check_tables::{
 // Internal crate-root re-exports for sibling modules inside Stage 06.
 #[cfg(test)]
 pub(crate) use discharge::formed_observation_axioms;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use discharge::goal;
 pub(crate) use discharge::{
     ArrivalDisposition, ArrivalOutcome, Bindings, CaseAnswer, ElaborationView, FormedMachine,
