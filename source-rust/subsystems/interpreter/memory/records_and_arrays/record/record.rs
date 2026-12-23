@@ -235,11 +235,8 @@ impl TerminalExecution<'_> {
                             self.structural_declaration(child.structural_type())?.shape,
                             StructuralTypeShape::Record { .. }
                         )
-                        && !storage.package_owner_storage.contains_key(&home)
                     {
-                        storage
-                            .package_owner_storage
-                            .insert(home, child.structural_type())?;
+                        storage.stage_package_owner(home, child.structural_type())?;
                     }
                 }
             }
@@ -275,6 +272,12 @@ impl TerminalExecution<'_> {
         values: &mut RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
         cursor: &mut Option<u64>,
     ) -> Result<ConstructorStorage, TerminalInterpretError> {
+        if !parameters.iter().any(|parameter| {
+            parameter.access == StructuralAccess::Owned
+                && parameter.multiplicity == StructuralMultiplicity::Unrestricted
+        }) {
+            return Ok(ConstructorStorage::new(None));
+        }
         let mut payload = ConstructorStorage::new(self.account.as_ref());
         let types = self.structural_types();
         for parameter in parameters {

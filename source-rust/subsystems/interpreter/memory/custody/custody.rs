@@ -1113,6 +1113,13 @@ pub(crate) fn transfer_claims(
     if caller_arguments.len() != callee_parameters.len() {
         return Err(TerminalInterpretError::ClaimTransferMismatch);
     }
+    if caller_claims.is_empty()
+        && transfers.is_empty()
+        && callee_entry_claims.is_empty()
+        && callee_content_entry_claims.is_empty()
+    {
+        return Ok((crate::SortedIdMap::new(), crate::SortedIdMap::new()));
+    }
     if transfers.len() > 1 {
         // Avoid allocating a `SortedIdSet` for the common small-arity call case.
         if transfers.len() <= 16 {
@@ -1412,6 +1419,12 @@ pub(crate) fn complete_claims(
     caller_arguments: &[StructuralArgument],
     receipts: &[CompletionReceipt],
 ) -> Result<crate::SortedIdMap<ClaimId, LiveClaim>, TerminalInterpretError> {
+    if caller_claims.is_empty()
+        && receipts.is_empty()
+        && u32::try_from(caller_arguments.len()).is_ok()
+    {
+        return Ok(crate::SortedIdMap::new());
+    }
     let held = caller_claims
         .iter()
         .filter_map(|(&claim, live)| Some((claim, live.place?, live.path.as_slice())));

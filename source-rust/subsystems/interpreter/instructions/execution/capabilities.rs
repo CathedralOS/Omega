@@ -552,6 +552,16 @@ fn check_reach(
         Ok::<_, TerminalInterpretError>(callee)
     };
     let mut scalar_applications: Vec<semantic_vocabulary::ScalarApplicationId> = Vec::new();
+    let track_storage_extents = program.is_fixture()
+        || program.structural_types().values().any(|declaration| {
+            matches!(
+                declaration.shape,
+                terminal_psi::StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Application(_),
+                    ..
+                }
+            )
+        });
     let mut declarations = None;
     let build_declarations = || {
         program
@@ -563,26 +573,38 @@ fn check_reach(
     let mut storage_roots: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
     // Refuse in the order a fresh projection fails: the module
     // projection, this installation's providers, then their application
-    // to the projection.
-    let values = match analyses {
-        CheckAnalyses::Borrowed(analyses) => {
-            let analyses = analyses.map_err(Clone::clone)?;
-            project_callable_values(analyses)?
-        }
-        CheckAnalyses::Program => {
-            let module = program.catalogs.as_ref().as_ref();
-            let rows = program
-                .callable_values_rows()
-                .map_err(|error| projection_error(module, error.clone()))?;
-            rows.view(module, None)
-        }
+    // to the projection. Closed programs with no callable contracts or
+    // descriptors defer projection until a reachable `CallMachine` demands it.
+    let eager_callable_values = !matches!(analyses, CheckAnalyses::Program)
+        || program.is_fixture()
+        || !program.catalogs.execution.callables.contracts.is_empty()
+        || !program.catalogs.execution.callables.descriptors.is_empty();
+    let prepare_bound_callables = |implementations: &[terminal_semantics::callable_values::CallableBoundaryImplementation]|
+     -> Result<BoundCallableValues<'_>, TerminalInterpretError> {
+        let values = match analyses {
+            CheckAnalyses::Borrowed(analyses) => {
+                let analyses = analyses.map_err(Clone::clone)?;
+                project_callable_values(analyses)?
+            }
+            CheckAnalyses::Program => {
+                let module = program.catalogs.as_ref().as_ref();
+                let rows = program
+                    .callable_values_rows()
+                    .map_err(|error| projection_error(module, error.clone()))?;
+                rows.view(module, None)
+            }
+        };
+        select_implementations(values, implementations)
     };
     let implementations = boundary_implementations(program, installation)?;
     if prepared.is_some_and(|prepared| prepared.as_ref() != Some(&implementations)) {
         return Err(malformed());
     }
-    let bound = select_implementations(values, &implementations)?;
-    let callable_values = bound.view();
+    let mut bound_callables = if eager_callable_values {
+        Some(prepare_bound_callables(&implementations)?)
+    } else {
+        None
+    };
     let callable_roots = [entry];
     let mut callable_invocations = None;
     let mut pending = vec![entry];
@@ -630,12 +652,14 @@ fn check_reach(
             "execution reaches an authored body outside the completed scalar application closure".into(),
         ));
         }
-        storage_roots.extend(
-            machine
-                .structural_parameters
-                .iter()
-                .map(|parameter| parameter.structural_type),
-        );
+        if track_storage_extents {
+            storage_roots.extend(
+                machine
+                    .structural_parameters
+                    .iter()
+                    .map(|parameter| parameter.structural_type),
+            );
+        }
         let requirement = machine.assembly_target_requirement;
         if requirement != terminal_psi::RegisterTargetApplicability::Any
             && (selected_target
@@ -688,29 +712,33 @@ fn check_reach(
             {
                 check_assembly_return(program, machine, view, target)?;
             }
-            storage_roots.extend(
-                block
-                    .structural_parameters
-                    .iter()
-                    .map(|parameter| parameter.structural_type),
-            );
-            for (operation_index, operation) in block.operations.iter().enumerate() {
+            if track_storage_extents {
                 storage_roots.extend(
-                    operation
-                        .result
-                        .structural()
-                        .map(|result| result.structural_type),
+                    block
+                        .structural_parameters
+                        .iter()
+                        .map(|parameter| parameter.structural_type),
                 );
-                for (storage, _) in operation.kind.storage_uses() {
-                    let declarations = declarations.get_or_insert_with(build_declarations);
-                    terminal_semantics::storage_operand_dependencies(
-                        machine,
-                        declarations,
-                        storage,
-                        &mut storage_roots,
-                        |_| true,
-                    )
-                    .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
+            }
+            for (operation_index, operation) in block.operations.iter().enumerate() {
+                if track_storage_extents {
+                    storage_roots.extend(
+                        operation
+                            .result
+                            .structural()
+                            .map(|result| result.structural_type),
+                    );
+                    for (storage, _) in operation.kind.storage_uses() {
+                        let declarations = declarations.get_or_insert_with(build_declarations);
+                        terminal_semantics::storage_operand_dependencies(
+                            machine,
+                            declarations,
+                            storage,
+                            &mut storage_roots,
+                            |_| true,
+                        )
+                        .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
+                    }
                 }
                 if let OperationKind::ReadScalarApplication { application } = operation.kind {
                     scalar_applications.push(application);
@@ -908,6 +936,11 @@ fn check_reach(
                         ));
                     }
                     OperationKind::CallMachine { .. } => {
+                        let bound = match bound_callables.as_ref() {
+                            Some(bound) => bound,
+                            None => bound_callables.insert(prepare_bound_callables(&implementations)?),
+                        };
+                        let callable_values = bound.view();
                         if callable_invocations.is_none() {
                             callable_invocations = Some(
                                 terminal_semantics::callable_values::reachable_callable_invocations(
@@ -1015,16 +1048,18 @@ fn check_reach(
                     pending.push(callee);
                 }
             }
-            for storage in block.terminator.storage_uses() {
-                let declarations = declarations.get_or_insert_with(build_declarations);
-                terminal_semantics::storage_operand_dependencies(
-                    machine,
-                    declarations,
-                    storage.into(),
-                    &mut storage_roots,
-                    |_| true,
-                )
-                .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
+            if track_storage_extents {
+                for storage in block.terminator.storage_uses() {
+                    let declarations = declarations.get_or_insert_with(build_declarations);
+                    terminal_semantics::storage_operand_dependencies(
+                        machine,
+                        declarations,
+                        storage.into(),
+                        &mut storage_roots,
+                        |_| true,
+                    )
+                    .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
+                }
             }
             match &block.terminator {
                 Terminator::InvokeNoNormal { callee, .. } => pending.push(*callee),
