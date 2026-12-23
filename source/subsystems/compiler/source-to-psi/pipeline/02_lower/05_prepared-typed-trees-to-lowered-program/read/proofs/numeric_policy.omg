@@ -1,7 +1,3 @@
-use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
-use {syntax_trees_text}/types/types.omg as references;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
@@ -25,41 +21,6 @@ public machine policy_bytes_eq(
             index == left.length -> true,
             left[index] != right[index] -> false,
             _ -> step(left, right, index + 1u64)
-        }
-    }
-}
-
-machine numeric_policy_from_bytes(
-    text: @[u8]
-) -> u8 {
-    match {
-        policy_bytes_eq(text, "Wrapping") -> 1u8,
-        policy_bytes_eq(text, "Saturating") -> 2u8,
-        policy_bytes_eq(text, "Trapping") -> 3u8,
-        _ -> 0u8
-    }
-}
-
-public machine numeric_policy_from_constraint(
-    source: @|spelling_pool|::StringPool,
-    page: @|references|::TypeReferenceTable,
-    constraint: |references|::DomainConstraint
-) -> u8 {
-    let name: |references|::StaticName = constraint.name;
-    let qspan: |rel|::SyntaxSpan = name.qualifier.source_span.span;
-    let count: u64 = name.path.count as u64;
-    let first: u64 = name.path.start.arena_index as u64;
-    transition {
-        name.qualifier.kind != |ids|::IDENT_KIND_SOURCE_BACKED || qspan.start >= qspan.end || qspan.end > source.length -> 0u8,
-        !policy_bytes_eq(|spelling_pool|::spelling(source, qspan.start, qspan.end), "numeric_policy") -> 0u8,
-        count != 1u64 || first == 0u64 || first > page.names.length -> 0u8,
-        _ -> {
-            let leaf: |ids|::Identifier = page.names[first - 1u64];
-            let lspan: |rel|::SyntaxSpan = leaf.source_span.span;
-            match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && lspan.start < lspan.end && lspan.end <= source.length {
-                true -> numeric_policy_from_bytes(|spelling_pool|::spelling(source, lspan.start, lspan.end)),
-                false -> 0u8
-            }
         }
     }
 }
