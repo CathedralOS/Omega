@@ -1342,23 +1342,6 @@ machine append_if_non_empty(
 
 // Coalesces adjacent half-open intervals `[a, b)` + `[b, c)` -> `[a, c)` in `scratch[0..active_count]`
 // until fixpoint (`each_custody.rs::SparseIntoRange` lines 971-997).
-machine shift_left_scratch_step(
-    scratch: @mutable [SparseInterval],
-    active_count: u64,
-    write_index: u64
-)
-    requires write_index < active_count && active_count <= scratch.length
-    terminates by active_count - write_index {
-    let next_index: u64 = write_index + 1u64;
-    match next_index < active_count {
-        false -> {},
-        true -> {
-            scratch[write_index] = scratch[next_index];
-            shift_left_scratch_step(scratch, active_count, next_index)
-        }
-    }
-}
-
 machine find_adjacent_right_step(
     scratch: @[SparseInterval],
     active_count: u64,
@@ -1378,21 +1361,75 @@ machine find_adjacent_right_step(
     }
 }
 
+data CoalescePair [copy] {
+    found: bool8;
+    left_slot: u64;
+    right_slot: u64;
+}
+
 machine find_coalesce_pair_step(
     scratch: @[SparseInterval],
     active_count: u64,
     left_slot: u64,
     facts: @[TermRelationFact]
-) -> u64
+) -> CoalescePair
     requires left_slot <= active_count && active_count <= scratch.length
+    ensures !result.found || (result.left_slot < active_count && result.right_slot < active_count && result.left_slot != result.right_slot)
     terminates by active_count - left_slot {
     match left_slot < active_count {
-        false -> ABSENT_SLOT,
+        false -> CoalescePair {
+                found: false,
+                left_slot: ABSENT_SLOT,
+                right_slot: ABSENT_SLOT
+            },
         true -> {
             let right_slot: u64 = find_adjacent_right_step(scratch, active_count, left_slot, 0u64, facts);
-            match right_slot < active_count {
-                true -> left_slot,
+            match right_slot < active_count && right_slot != left_slot {
+                true -> CoalescePair { found: true, left_slot: left_slot, right_slot: right_slot },
                 false -> find_coalesce_pair_step(scratch, active_count, left_slot + 1u64, facts)
+            }
+        }
+    }
+}
+
+machine coalesce_scratch_step(
+    scratch: @mutable [SparseInterval],
+    active_count: u64,
+    start_left: u64,
+    facts: @[TermRelationFact]
+) -> u64
+    requires active_count <= scratch.length
+    requires start_left <= active_count
+    ensures result <= active_count
+    terminates by active_count {
+    match active_count <= 1u64 || start_left >= active_count {
+        true -> active_count,
+        false -> {
+            let pair: CoalescePair = find_coalesce_pair_step(@scratch[..], active_count, start_left, facts);
+            match pair.found && pair.left_slot < active_count && pair.right_slot < active_count && pair.left_slot != pair.right_slot {
+                false -> active_count,
+                true -> {
+                    let last_idx: u64 = active_count - 1u64;
+                    scratch[pair.left_slot].end = scratch[pair.right_slot].end;
+                    let next_left: u64 = match pair.right_slot == last_idx {
+                        true -> pair.left_slot,
+                        false ->
+                            match pair.left_slot == last_idx {
+                                true -> {
+                                    scratch[pair.right_slot] = scratch[pair.left_slot];
+                                    pair.right_slot
+                                },
+                                false -> {
+                                    scratch[pair.right_slot] = scratch[last_idx];
+                                    match pair.right_slot < pair.left_slot {
+                                        true -> pair.right_slot,
+                                        false -> pair.left_slot
+                                    }
+                                }
+                            }
+                    };
+                    coalesce_scratch_step(scratch, last_idx, next_left, facts)
+                }
             }
         }
     }
@@ -1404,31 +1441,8 @@ machine coalesce_scratch_fixpoint(
     facts: @[TermRelationFact]
 ) -> u64
     requires active_count <= scratch.length
-    ensures result <= active_count
-    terminates by active_count {
-    match active_count <= 1u64 {
-        true -> active_count,
-        false -> {
-            let left_slot: u64 = find_coalesce_pair_step(@scratch[..], active_count, 0u64, facts);
-            match left_slot < active_count {
-                false -> active_count,
-                true -> {
-                    let right_slot: u64 = find_adjacent_right_step(@scratch[..], active_count, left_slot, 0u64, facts);
-                    match right_slot < active_count {
-                        false -> active_count,
-                        true -> {
-                            scratch[left_slot] = SparseInterval {
-                                start: scratch[left_slot].start,
-                                end: scratch[right_slot].end
-                            };
-                            shift_left_scratch_step(scratch, active_count, right_slot);
-                            coalesce_scratch_fixpoint(scratch, active_count - 1u64, facts)
-                        }
-                    }
-                }
-            }
-        }
-    }
+    ensures result <= active_count {
+    coalesce_scratch_step(scratch, active_count, 0u64, facts)
 }
 
 machine copy_non_empty_to_scratch_step(
