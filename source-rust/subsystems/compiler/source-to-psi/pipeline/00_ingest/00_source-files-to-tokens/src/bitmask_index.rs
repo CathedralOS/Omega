@@ -5,15 +5,13 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use source_text::Span;
-use tokens::{
-    CommentKind, IntegerLiteralKind, NumericBase, NumericLiteralKind, PunctuationKind, TokenKind,
-};
+use tokens::{CompactTokenKind, TokenKind};
 
-use crate::compact_prefixes::{FAST_TOKEN_KIND, classify_ident_or_keyword, is_punctuation_pair};
-use crate::{
-    ByteScanner, LexError, all_ascii_digits, is_identifier_continue, resolve_thread_count,
-    scan_multi_punct, simd,
+use crate::compact_prefixes::{
+    SPECIAL_WIDE_FIRST, WIDE_DISPATCH, classify_ident_or_keyword_compact,
+    classify_punct_pair_compact, is_punctuation_pair,
 };
+use crate::{ByteScanner, LexError, is_identifier_continue, resolve_thread_count, simd};
 
 /// Reusable scratch buffer for [`index_unit_bitmask_reusing`].
 #[derive(Default)]
@@ -87,6 +85,7 @@ pub struct BitmaskTokenCursor<'mask_storage, 'source> {
     masks: &'mask_storage [u64],
     next_chunk_index: usize,
     current_mask: u64,
+    current_chunk_base: usize,
     // source.len() is the exclusive end and can never start a token.
     next_token_byte_offset: usize,
 }
@@ -99,39 +98,57 @@ impl<'mask_storage, 'source> BitmaskTokenCursor<'mask_storage, 'source> {
             masks,
             next_chunk_index: 0,
             current_mask: 0,
-            next_token_byte_offset: 0,
+            current_chunk_base: 0,
+            next_token_byte_offset: source.len(),
         };
         cursor.next_token_byte_offset = cursor.pop_next_token_byte_offset();
         cursor
     }
 
     /// Skip empty chunks, then remove the lowest start bit. Padding bits in
-    /// the final chunk are indistinguishable from the end of the source.
+    /// the final chunk are masked off once when the chunk loads.
     #[inline(always)]
     fn pop_next_token_byte_offset(&mut self) -> usize {
         while self.current_mask == 0 {
             let Some(&mask) = self.masks.get(self.next_chunk_index) else {
                 return self.source.len();
             };
-            self.current_mask = mask;
+            let chunk_base = self.next_chunk_index * 64;
             self.next_chunk_index += 1;
+            if chunk_base >= self.source.len() {
+                return self.source.len();
+            }
+            let remaining = self.source.len() - chunk_base;
+            self.current_chunk_base = chunk_base;
+            self.current_mask = if remaining < 64 {
+                mask & ((1u64 << remaining) - 1)
+            } else {
+                mask
+            };
         }
         let bit_offset = self.current_mask.trailing_zeros() as usize;
         self.current_mask &= self.current_mask - 1;
-        let chunk_start = (self.next_chunk_index - 1) * 64;
-        (chunk_start + bit_offset).min(self.source.len())
+        self.current_chunk_base + bit_offset
+    }
+
+    /// Reads the next `(CompactTokenKind, Span)` from the index without allocating.
+    #[inline(always)]
+    pub fn next_compact_token(&mut self) -> Option<(CompactTokenKind, Span)> {
+        let start = self.next_token_byte_offset;
+        if start == self.source.len() {
+            return None;
+        }
+        let end = self.pop_next_token_byte_offset();
+        self.next_token_byte_offset = end;
+        let kind = classify_token_span_compact(self.source, self.source.as_bytes(), start, end);
+        Some((kind, Span::new(start, end)))
     }
 
     /// Reads the next `(TokenKind, Span)` from the index without allocating.
     #[inline(always)]
     pub fn next_token(&mut self) -> Option<(TokenKind, Span)> {
-        let start = self.next_token_byte_offset;
-        if start == self.source.len() {
-            return None;
-        }
-        self.next_token_byte_offset = self.pop_next_token_byte_offset();
-        let span = Span::new(start, self.next_token_byte_offset);
-        Some((classify_token_span(self.source, span), span))
+        let (compact, span) = self.next_compact_token()?;
+        Some((compact.to_token_kind(), span))
     }
 
     /// Decode one complete indexed string literal. Invalid spans and other
@@ -145,8 +162,13 @@ impl<'mask_storage, 'source> BitmaskTokenCursor<'mask_storage, 'source> {
         // The caller can pass a span from anywhere, including a quote in a
         // comment. Seek to its start bit without moving the streaming cursor.
         let chunk_index = span.start / 64;
+        let chunk_base = chunk_index * 64;
         let start_bit = 1u64 << (span.start % 64);
-        let starts = *self.masks.get(chunk_index)?;
+        let mut starts = *self.masks.get(chunk_index)?;
+        let remaining = self.source.len().saturating_sub(chunk_base);
+        if remaining < 64 {
+            starts &= (1u64 << remaining) - 1;
+        }
         if starts & start_bit == 0 {
             return None;
         }
@@ -154,6 +176,7 @@ impl<'mask_storage, 'source> BitmaskTokenCursor<'mask_storage, 'source> {
         let mut probe = Self {
             next_chunk_index: chunk_index + 1,
             current_mask: starts & !through_start,
+            current_chunk_base: chunk_base,
             ..*self
         };
         if probe.pop_next_token_byte_offset() != span.end {
@@ -1310,57 +1333,55 @@ fn is_maybe_multi_byte(b: u8) -> bool {
     )
 }
 
+/// Classify a token span produced by the Stage 00 scanner directly into a 1-byte
+/// [`CompactTokenKind`] using the single-load `WIDE_DISPATCH` filter.
+#[inline(always)]
+pub(crate) fn classify_token_span_compact(
+    source: &str,
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+) -> CompactTokenKind {
+    let first = bytes[start];
+    let width = end - start;
+    let dispatch = WIDE_DISPATCH[first as usize];
+    if ((dispatch >> 8) & (1u32 << width.min(19))) == 0 {
+        return CompactTokenKind(dispatch as u8);
+    }
+    classify_wide_candidate_compact(source, bytes, start, end, first, width)
+}
+
+#[inline(always)]
+fn classify_wide_candidate_compact(
+    source: &str,
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    first: u8,
+    width: usize,
+) -> CompactTokenKind {
+    if first >= b'a' {
+        return CompactTokenKind(classify_ident_or_keyword_compact(bytes, start, width));
+    }
+    if SPECIAL_WIDE_FIRST[first as usize] != 0 {
+        if first.is_ascii_digit() {
+            return CompactTokenKind(crate::classify_number_compact(source, bytes, start, end));
+        }
+        if first == b'"' {
+            return CompactTokenKind(CompactTokenKind::STRING_LITERAL);
+        }
+        return CompactTokenKind(crate::classify_multi_punct_or_comment_compact(
+            source, bytes, start, end, width,
+        ));
+    }
+    let pair = u16::from_le_bytes([first, bytes[start + 1]]);
+    CompactTokenKind(classify_punct_pair_compact(pair))
+}
+
 /// Classify a token span produced by the Stage 00 scanner on demand.
 #[inline(always)]
 pub(crate) fn classify_token_span(source: &str, span: Span) -> TokenKind {
-    let bytes = source.as_bytes();
-    let lexeme = &bytes[span.start..span.end];
-    let first = lexeme[0];
-    let len = lexeme.len();
-
-    if len == 1 {
-        return FAST_TOKEN_KIND[first as usize];
-    }
-
-    match first {
-        b' ' | b'\t' | b'\r' | b'\n' => TokenKind::Whitespace,
-        b'a'..=b'z' | b'A'..=b'Z' | b'_' => classify_ident_or_keyword(lexeme),
-        b'0'..=b'9' => {
-            if all_ascii_digits(lexeme) {
-                TokenKind::NumericLiteral(NumericLiteralKind::Integer(IntegerLiteralKind {
-                    base: NumericBase::Decimal,
-                    empty_digits: false,
-                    has_suffix: false,
-                }))
-            } else {
-                let mut sc = ByteScanner::at(source, span.start + 1);
-                sc.scan_number(first)
-            }
-        }
-        b'"' => TokenKind::StringLiteral,
-        b'/' => match lexeme[1] {
-            b'/' => TokenKind::Comment(CommentKind::Line),
-            b'*' => TokenKind::Comment(CommentKind::Block),
-            b'%' => TokenKind::Punctuation(PunctuationKind::SlashWrapping),
-            b'|' => TokenKind::Punctuation(PunctuationKind::SlashSaturating),
-            b'!' => TokenKind::Punctuation(PunctuationKind::SlashTrapping),
-            b'=' => TokenKind::Punctuation(PunctuationKind::SlashEqual),
-            _ => TokenKind::Punctuation(PunctuationKind::Slash),
-        },
-        b'.' => match lexeme[1] {
-            b'0'..=b'9' => {
-                let mut sc = ByteScanner::at(source, span.start + 1);
-                sc.scan_number(b'.')
-            }
-            b'.' if len == 3 => TokenKind::Punctuation(PunctuationKind::DotDotEqual),
-            b'.' => TokenKind::Punctuation(PunctuationKind::DotDot),
-            _ => TokenKind::Punctuation(PunctuationKind::Dot),
-        },
-        _ => {
-            let (punct, _width) = scan_multi_punct(first, lexeme);
-            TokenKind::Punctuation(punct)
-        }
-    }
+    classify_token_span_compact(source, source.as_bytes(), span.start, span.end).to_token_kind()
 }
 
 #[cfg(test)]

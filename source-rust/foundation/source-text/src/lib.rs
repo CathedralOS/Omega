@@ -90,6 +90,29 @@ pub struct LineCursor<'source> {
     position: SourcePosition,
 }
 
+const SWAR_ONES: u64 = 0x0101_0101_0101_0101;
+const SWAR_HIGHS: u64 = 0x8080_8080_8080_8080;
+const SWAR_NEWLINES: u64 = 0x0A0A_0A0A_0A0A_0A0A;
+
+#[inline(always)]
+const fn newline_mask_u64(word: u64) -> u64 {
+    // Only ASCII bytes (`bit 7 == 0`) can equal `b'\n'` (0x0A).
+    // Setting bit 7 before subtracting `SWAR_ONES` eliminates cross-byte borrow,
+    // so bytes like `0x0b` right after `\n` or non-ASCII `0x8a` never false-match.
+    let low7 = word & !SWAR_HIGHS;
+    let xor = low7 ^ SWAR_NEWLINES;
+    !((xor | SWAR_HIGHS).wrapping_sub(SWAR_ONES)) & !(word & SWAR_HIGHS) & SWAR_HIGHS
+}
+
+#[inline]
+fn count_utf8_leading_bytes(bytes: &[u8]) -> usize {
+    let mut count = 0usize;
+    for &byte in bytes {
+        count += usize::from((byte & 0xc0) != 0x80);
+    }
+    count
+}
+
 impl<'source> LineCursor<'source> {
     pub const fn new(source: &'source str) -> Self {
         Self {
@@ -113,13 +136,65 @@ impl<'source> LineCursor<'source> {
         }
         // Count a scalar when its leading byte enters the prefix. A query can
         // split a scalar, so slicing the str itself would be incorrect.
-        for &byte in &self.source.as_bytes()[self.offset..target] {
-            if byte == b'\n' {
-                self.position.line += 1;
-                self.position.column = 1;
-            } else if byte & 0xc0 != 0x80 {
-                self.position.column += 1;
+        let slice = &self.source.as_bytes()[self.offset..target];
+        let mut newlines = 0usize;
+        let mut high_bits = 0u64;
+
+        let (blocks, remainder) = slice.as_chunks::<32>();
+        for block in blocks {
+            let word0 = u64::from_le_bytes([
+                block[0], block[1], block[2], block[3], block[4], block[5], block[6], block[7],
+            ]);
+            let word1 = u64::from_le_bytes([
+                block[8], block[9], block[10], block[11], block[12], block[13], block[14],
+                block[15],
+            ]);
+            let word2 = u64::from_le_bytes([
+                block[16], block[17], block[18], block[19], block[20], block[21], block[22],
+                block[23],
+            ]);
+            let word3 = u64::from_le_bytes([
+                block[24], block[25], block[26], block[27], block[28], block[29], block[30],
+                block[31],
+            ]);
+            high_bits |= word0 | word1 | word2 | word3;
+            newlines += (newline_mask_u64(word0).count_ones()
+                + newline_mask_u64(word1).count_ones()
+                + newline_mask_u64(word2).count_ones()
+                + newline_mask_u64(word3).count_ones()) as usize;
+        }
+        let (words, tail) = remainder.as_chunks::<8>();
+        for word_bytes in words {
+            let word = u64::from_le_bytes(*word_bytes);
+            high_bits |= word;
+            newlines += newline_mask_u64(word).count_ones() as usize;
+        }
+        let mut tail_non_ascii = 0u8;
+        for &byte in tail {
+            tail_non_ascii |= byte;
+            newlines += usize::from(byte == b'\n');
+        }
+
+        if newlines == 0 {
+            if ((high_bits & SWAR_HIGHS) | u64::from(tail_non_ascii & 0x80)) == 0 {
+                self.position.column += slice.len();
+            } else {
+                self.position.column += count_utf8_leading_bytes(slice);
             }
+        } else {
+            self.position.line += newlines;
+            // Column depends only on the bytes after the final `\n`.
+            let mut non_continuation = 0usize;
+            let mut index = slice.len();
+            while index > 0 {
+                index -= 1;
+                let byte = slice[index];
+                if byte == b'\n' {
+                    break;
+                }
+                non_continuation += usize::from((byte & 0xc0) != 0x80);
+            }
+            self.position.column = 1 + non_continuation;
         }
         self.offset = target;
         self.position
@@ -427,6 +502,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn swar_line_cursor_matches_scalar_across_blocks_controls_and_utf8() {
+        let mut corpus = String::new();
+        // Exercise control bytes (`\x0b`, `\0`, `\x7f`) and UTF-8 bytes (`0x8a` in U+00CA/U+028A)
+        // adjacent to `\n` across 32-byte boundaries.
+        corpus.push_str("0123456789abcdef\n\x0b\x00\x7f\n\nabcdefghijklmnopqrstuvwxyz0123456789\n");
+        corpus.push_str("line without newline spanning more than thirty two ascii bytes cleanly!!");
+        corpus.push_str("\n\u{00e9}\u{028a}\u{20ac}\u{1f600}mixed_utf8_across_32_byte_boundary\n");
+        corpus.push_str("tail\x0b\n\n\x0b\nend");
+
+        let mut cursor = LineCursor::new(&corpus);
+        let mut expected = SourcePosition { line: 1, column: 1 };
+        let bytes = corpus.as_bytes();
+        for offset in 0..=bytes.len() {
+            if offset > 0 {
+                let byte = bytes[offset - 1];
+                if byte == b'\n' {
+                    expected.line += 1;
+                    expected.column = 1;
+                } else if byte & 0xc0 != 0x80 {
+                    expected.column += 1;
+                }
+            }
+            assert_eq!(
+                cursor.advance_to(offset),
+                expected,
+                "incremental offset={offset}"
+            );
+            assert_eq!(
+                SourcePosition::of(&corpus, offset),
+                expected,
+                "oneshot offset={offset}"
+            );
+        }
+        assert_eq!(cursor.advance_to(0), SourcePosition { line: 1, column: 1 });
+        assert_eq!(cursor.advance_to(bytes.len()), expected);
     }
 
     #[test]

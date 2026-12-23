@@ -159,6 +159,42 @@ pub(super) const SPECIAL_WIDE_FIRST: [u8; 256] = {
     table
 };
 
+/// Single-load 1 KiB dispatch table for on-demand token classification:
+/// - Bits `0..=7`: base `CompactTokenKind` (`FAST_TOKEN_KIND_U8[byte]`).
+/// - Bits `8..=27`: bit `8 + w` (`w` in `2..=19`) is set iff a token of clamped width `w`
+///   starting with `byte` may differ from the base kind (exact keyword length, 2-byte
+///   non-special punctuation, or `SPECIAL_WIDE_FIRST`). Bit `8 + 1` is always clear so all
+///   1-byte tokens, wide whitespace, and non-matching identifiers return in one branch.
+pub(super) const WIDE_DISPATCH: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut index = 0;
+    while index < 256 {
+        let mut entry = FAST_TOKEN_KIND_U8[index] as u32;
+        if SPECIAL_WIDE_FIRST[index] != 0 {
+            // Set width bits 2..=19 (`0x000F_FFFC << 8`).
+            entry |= 0x000F_FFFC_u32 << 8;
+        }
+        table[index] = entry;
+        index += 1;
+    }
+    let mut keywords = KeywordKind::IN_CODE_ORDER;
+    while let [keyword, rest @ ..] = keywords {
+        let spelling = keyword.lexeme().as_bytes();
+        assert!(spelling.len() >= 2 && spelling.len() <= 18);
+        table[spelling[0] as usize] |= 1u32 << (8 + spelling.len());
+        keywords = rest;
+    }
+    let mut punctuation = PunctuationKind::IN_CODE_ORDER;
+    while let [kind, rest @ ..] = punctuation {
+        let spelling = kind.lexeme().as_bytes();
+        if spelling.len() == 2 && SPECIAL_WIDE_FIRST[spelling[0] as usize] == 0 {
+            table[spelling[0] as usize] |= 1u32 << (8 + 2);
+        }
+        punctuation = rest;
+    }
+    table
+};
+
 /// Single-load lookup table combining the 7-bit base `CompactTokenKind` (bits 0..=6)
 /// with the `SPECIAL_WIDE_FIRST` flag in bit 7 (`0x80`).
 pub(super) const FAST_TOKEN_KIND_WITH_SPECIAL: [u8; 256] = {
@@ -320,10 +356,11 @@ fn verify_long_keyword(
 
 #[inline(always)]
 pub(super) fn classify_ident_or_keyword_compact(bytes: &[u8], start: usize, width: usize) -> u8 {
-    if width > MAX_KEYWORD_LEN {
+    let first = bytes[start];
+    if first < b'a' || width > MAX_KEYWORD_LEN {
         return CompactTokenKind::IDENTIFIER;
     }
-    let pair = u16::from_le_bytes([bytes[start], bytes[start + 1]]);
+    let pair = u16::from_le_bytes([first, bytes[start + 1]]);
     let candidate = PREFIXES[prefix_slot(pair, width)];
     if candidate.width as usize != width {
         return CompactTokenKind::IDENTIFIER;
