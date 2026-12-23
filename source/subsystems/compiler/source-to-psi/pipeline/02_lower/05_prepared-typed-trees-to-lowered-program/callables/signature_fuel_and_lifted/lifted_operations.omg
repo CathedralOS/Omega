@@ -102,25 +102,6 @@ public data LiftShapeMeta [copy] {
     value_entry: u64;
 }
 
-public data LiftShapeInput [copy] {
-    public_has_ensures: bool8;
-    public_has_structural: bool8;
-    public_has_result: bool8;
-    private_has_result: bool8;
-    private_requires_count: u64;
-    private_has_membership_requires: bool8;
-    is_define: bool8;
-    formal_count: u64;
-    formals: [LiftFormalSpec; 4];
-    param_count: u64;
-    param_entries: [u64; 4];
-    arg_count: u64;
-    args: [LiftArgSpec; 4];
-    result_spec: LiftFormalSpec;
-    result_is_data_set: bool8;
-    value_entry: u64;
-}
-
 public data LiftShapeResult [copy] {
     status: u64;
     bijective: bool8;
@@ -129,16 +110,6 @@ public data LiftShapeResult [copy] {
     result_is_class: bool8;
     has_computed_args: bool8;
     skipped_scope_alloc: bool8;
-}
-
-public data LiftFunctionInput [copy] {
-    shape: LiftShapeInput;
-    congruence_law_count: u64;
-    congruence_pointwise: bool8;
-    congruence_premise_count: u64;
-    has_transport: bool8;
-    transport_law_count: u64;
-    public_requires_count: u64;
 }
 
 public data LiftFunctionResult [copy] {
@@ -428,68 +399,6 @@ public machine analyze_lift_shape_with_slices(
     }
 }
 
-machine lift_meta_from_input(
-    input: @LiftShapeInput
-) -> LiftShapeMeta {
-    LiftShapeMeta {
-        public_has_ensures: input.public_has_ensures,
-        public_has_structural: input.public_has_structural,
-        public_has_result: input.public_has_result,
-        private_has_result: input.private_has_result,
-        private_requires_count: input.private_requires_count,
-        private_has_membership_requires: input.private_has_membership_requires,
-        is_define: input.is_define,
-        result_spec: input.result_spec,
-        result_is_data_set: input.result_is_data_set,
-        value_entry: input.value_entry
-    }
-}
-
-// Mirrors `lift_shape` and `lift_actuals` fast-path detection (skipping `slots`/`aliases`
-// allocation when no argument is `LiftArgument::Computed`).
-public machine analyze_lift_shape(
-    input: @LiftShapeInput
-) -> LiftShapeResult {
-    transition input.arg_count == input.param_count && input.arg_count <= 4u64 && input.formal_count <= 4u64 {
-        false ->
-            match input.public_has_ensures || input.public_has_structural {
-                true ->
-                    LiftShapeResult {
-                        status: lift_err_own_guarantee(),
-                        bijective: false,
-                        class_param_count: 0u64,
-                        distinct_class_formals: 0u64,
-                        result_is_class: false,
-                        has_computed_args: false,
-                        skipped_scope_alloc: true
-                    },
-                false ->
-                    LiftShapeResult {
-                        status: lift_err_arg_arity(),
-                        bijective: false,
-                        class_param_count: 0u64,
-                        distinct_class_formals: 0u64,
-                        result_is_class: false,
-                        has_computed_args: false,
-                        skipped_scope_alloc: true
-                    }
-            },
-        true -> {
-            let meta: LiftShapeMeta = lift_meta_from_input(input);
-            mutable received: [bool8; 4];
-            mutable class_seen: [bool8; 4];
-            analyze_lift_shape_with_slices(
-                @meta,
-                @input.formals[0u64..input.formal_count],
-                @input.param_entries[0u64..input.param_count],
-                @input.args[0u64..input.arg_count],
-                @mutable received[..],
-                @mutable class_seen[..]
-            )
-        }
-    }
-}
-
 // Plans `read_lifted_function` from a pre-analyzed `LiftShapeResult` (works for arbitrary arity).
 public machine plan_lifted_function_from_shape(
     sr: LiftShapeResult,
@@ -576,23 +485,6 @@ public machine plan_lifted_function_from_shape(
     }
 }
 
-// Plans `read_lifted_function` (single-class or pair lift with reused inner sections)
-// and `read_lifted` congruence/transport/direct obligations.
-public machine plan_lifted_function(
-    input: @LiftFunctionInput
-) -> LiftFunctionResult {
-    let sr: LiftShapeResult = analyze_lift_shape(@input.shape);
-    plan_lifted_function_from_shape(
-        sr,
-        input.shape.private_requires_count,
-        input.shape.private_has_membership_requires,
-        input.shape.result_is_data_set,
-        input.congruence_law_count,
-        input.congruence_pointwise,
-        input.congruence_premise_count
-    )
-}
-
 // Plans `read_lifted` congruence/transport/direct obligations from a pre-analyzed
 // `LiftShapeResult` without 1000-clause clamps.
 public machine plan_lifted_obligations_from_shape(
@@ -676,19 +568,4 @@ public machine plan_lifted_obligations_from_shape(
                 }
             }
     }
-}
-
-public machine plan_lifted_obligations(
-    input: @LiftFunctionInput
-) -> LiftFunctionResult {
-    let sr: LiftShapeResult = analyze_lift_shape(@input.shape);
-    plan_lifted_obligations_from_shape(
-        sr,
-        input.shape.private_requires_count,
-        input.shape.is_define,
-        input.congruence_law_count,
-        input.has_transport,
-        input.transport_law_count,
-        input.public_requires_count
-    )
 }

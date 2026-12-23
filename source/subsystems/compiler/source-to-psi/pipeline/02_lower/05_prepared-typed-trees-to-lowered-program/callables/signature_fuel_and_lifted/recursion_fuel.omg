@@ -51,27 +51,10 @@ public machine fuel_err_crashing_arm(
     9u64
 }
 
-public data FuelDataShape [copy] {
-    is_data: bool8;
-    is_mutual: bool8;
-    case_count: u64;
-    case_arities: [u64; 4];
-    case_has_recursive: [bool8; 4];
-}
-
 public data FuelShapeCheck [copy] {
     status: u64;
     zero_case: u64;
     succ_case: u64;
-}
-
-public data FuelPlanInput [copy] {
-    callable_count: u64;
-    formal_count: u64;
-    measure_slot: u64;
-    has_natural_order: bool8;
-    has_inhabitant: bool8;
-    shape: FuelDataShape;
 }
 
 public data FuelPlanResult [copy] {
@@ -90,19 +73,6 @@ public data UnfoldingArmSpec [copy] {
     has_condition: bool8;
     is_crash: bool8;
     has_value_expr: bool8;
-}
-
-public data UnfoldingInput [copy] {
-    has_ranked: bool8;
-    ranked_case: u64;
-    ranked_arity: u64;
-    depth: u64;
-    measure_slot: u64;
-    has_dispatch: bool8;
-    dispatch_subject_slot: u64;
-    dispatch_has_default: bool8;
-    arm_count: u64;
-    arms: [UnfoldingArmSpec; 4];
 }
 
 public data UnfoldingResult [copy] {
@@ -167,16 +137,6 @@ public machine validate_fuel_shape_slice(
                 }
             }
     }
-}
-
-public machine validate_fuel_shape(
-    shape: @FuelDataShape
-) -> FuelShapeCheck {
-    let lim: u64 = match shape.case_count <= 4u64 {
-        true -> shape.case_count,
-        false -> 4u64
-    };
-    validate_fuel_shape_slice(shape.is_data, shape.is_mutual, @shape.case_arities[0u64..lim])
 }
 
 // Plans `by_fuel`, `bound`, and `equation` arities over unbounded case-arity
@@ -262,26 +222,6 @@ public machine plan_by_fuel_with_cases(
             }
         }
     }
-}
-
-// Plans `by_fuel`, `bound`, and `equation` arities and fast paths.
-public machine plan_by_fuel(
-    input: @FuelPlanInput
-) -> FuelPlanResult {
-    let lim: u64 = match input.shape.case_count <= 4u64 {
-        true -> input.shape.case_count,
-        false -> 4u64
-    };
-    plan_by_fuel_with_cases(
-        input.callable_count,
-        input.formal_count,
-        input.measure_slot,
-        input.has_natural_order,
-        input.has_inhabitant,
-        input.shape.is_data,
-        input.shape.is_mutual,
-        @input.shape.case_arities[0u64..lim]
-    )
 }
 
 machine scan_unfolding_arms_loop(
@@ -392,26 +332,4 @@ public machine plan_unfolding_case_slice(
                 }
             }
     }
-}
-
-// Plans `unfolding_case`, skipping slot shifts when `depth == 0` and validating
-// single unconditioned non-crashing arm selection when dispatching on the ranked formal.
-public machine plan_unfolding_case(
-    input: @UnfoldingInput
-) -> UnfoldingResult {
-    let lim: u64 = match input.arm_count <= 4u64 {
-        true -> input.arm_count,
-        false -> 4u64
-    };
-    plan_unfolding_case_slice(
-        input.has_ranked,
-        input.ranked_case,
-        input.ranked_arity,
-        input.depth,
-        input.measure_slot,
-        input.has_dispatch,
-        input.dispatch_subject_slot,
-        input.dispatch_has_default,
-        @input.arms[0u64..lim]
-    )
 }

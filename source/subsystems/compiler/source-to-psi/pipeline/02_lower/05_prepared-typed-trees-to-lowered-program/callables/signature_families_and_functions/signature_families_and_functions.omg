@@ -89,16 +89,6 @@ public machine validate_mutual_laws_slice(
     )
 }
 
-public machine eval_family_term_valid(
-    terms: @[|ifam|::FamilyTermNode],
-    term_count: u64,
-    root: u64,
-    index_count: u64,
-    payload_count: u64
-) -> bool8 {
-    |ifam|::eval_family_term_valid(terms, term_count, root, index_count, payload_count)
-}
-
 public machine eval_family_term_valid_into(
     terms: @[|ifam|::FamilyTermNode],
     term_count: u64,
@@ -114,7 +104,8 @@ public machine declare_indexed_family(
     family: @|ifam|::FamilyRecordSpec,
     terms: @[|ifam|::FamilyTermNode],
     term_count: u64,
-    family_index: u64
+    family_index: u64,
+    term_stack: @mutable [u64]
 ) -> |ifam|::FamilyDeclareResult {
-    |ifam|::declare_indexed_family(family, terms, term_count, family_index)
+    |ifam|::declare_indexed_family(family, terms, term_count, family_index, term_stack)
 }

@@ -304,17 +304,6 @@ public machine eval_family_term_valid_into(
     }
 }
 
-public machine eval_family_term_valid(
-    terms: @[FamilyTermNode],
-    term_count: u64,
-    root: u64,
-    index_count: u64,
-    payload_count: u64
-) -> bool8 {
-    mutable stack: [u64; 16];
-    eval_family_term_valid_into(terms, term_count, root, index_count, payload_count, @mutable stack[..])
-}
-
 machine count_data_values_loop(
     values: @[FamilyValueSpec],
     count: u64,
@@ -357,6 +346,7 @@ machine check_case_children_loop(
     terms: @[FamilyTermNode],
     term_count: u64,
     index_count: u64,
+    term_stack: @mutable [u64],
     rank_valid: @mutable [bool8],
     idx: u64
 ) -> bool8
@@ -365,10 +355,10 @@ machine check_case_children_loop(
     match idx < case_spec.child_count && idx < 4u64 && idx < rank_valid.length {
         true -> {
             let term_id: u64 = case_spec.child_terms[idx];
-            match eval_family_term_valid(terms, term_count, term_id, index_count, case_spec.payload_count) {
+            match eval_family_term_valid_into(terms, term_count, term_id, index_count, case_spec.payload_count, term_stack) {
                 true -> {
                     rank_valid[idx] = true;
-                    check_case_children_loop(case_spec, terms, term_count, index_count, rank_valid, idx + 1u64)
+                    check_case_children_loop(case_spec, terms, term_count, index_count, term_stack, rank_valid, idx + 1u64)
                 },
                 false -> false
             }
@@ -395,6 +385,7 @@ machine step_declare_case(
     terms: @[FamilyTermNode],
     term_count: u64,
     cur: u64,
+    term_stack: @mutable [u64],
     out_cases: @mutable [FamilyDeclaredCase],
     status: @mutable u64,
     total_data_inputs: @mutable u64
@@ -421,7 +412,7 @@ machine step_declare_case(
                                 },
                                 true -> {
                                     mutable rank_valid: [bool8; 4];
-                                    match check_case_children_loop(@c, terms, term_count, family.index_count, @mutable rank_valid[..], 0u64) {
+                                    match check_case_children_loop(@c, terms, term_count, family.index_count, term_stack, @mutable rank_valid[..], 0u64) {
                                         false -> {
                                             $status = fam_err_invalid_child_term();
                                             false
@@ -457,6 +448,7 @@ machine declare_cases_loop(
     family: @FamilyRecordSpec,
     terms: @[FamilyTermNode],
     term_count: u64,
+    term_stack: @mutable [u64],
     out_cases: @mutable [FamilyDeclaredCase],
     status: @mutable u64,
     total_data_inputs: @mutable u64,
@@ -466,8 +458,8 @@ machine declare_cases_loop(
     terminates by 4u64 - idx {
     match idx < family.case_count && idx < 4u64 {
         true ->
-            match step_declare_case(family, terms, term_count, idx, out_cases, status, total_data_inputs) {
-                true -> declare_cases_loop(family, terms, term_count, out_cases, status, total_data_inputs, idx + 1u64),
+            match step_declare_case(family, terms, term_count, idx, term_stack, out_cases, status, total_data_inputs) {
+                true -> declare_cases_loop(family, terms, term_count, term_stack, out_cases, status, total_data_inputs, idx + 1u64),
                 false -> false
             },
         false -> true
@@ -478,7 +470,8 @@ public machine declare_indexed_family(
     family: @FamilyRecordSpec,
     terms: @[FamilyTermNode],
     term_count: u64,
-    family_index: u64
+    family_index: u64,
+    term_stack: @mutable [u64]
 ) -> FamilyDeclareResult {
     let empty: FamilyDeclared = empty_declared_family();
     match family.requires_is_case_disjunction {
@@ -491,7 +484,7 @@ public machine declare_indexed_family(
             mutable out_cases: [FamilyDeclaredCase; 4];
             mutable status: u64 = fam_ok();
             mutable total_data_inputs: u64 = count_data_values_loop(@family.indices[..], family.index_count, 0u64, 0u64);
-            _ = declare_cases_loop(family, terms, term_count, @mutable out_cases[..], @mutable status, @mutable total_data_inputs, 0u64);
+            _ = declare_cases_loop(family, terms, term_count, term_stack, @mutable out_cases[..], @mutable status, @mutable total_data_inputs, 0u64);
             match status == fam_ok() {
                 true ->
                     FamilyDeclareResult {
