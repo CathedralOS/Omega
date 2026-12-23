@@ -7,7 +7,7 @@ use crate::{
     boundary::values::TerminalScalarValue,
     storage::runtime_rows::RuntimeRows,
 };
-use build_model::accounting::EvaluationInvocationAccount;
+use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLease};
 use semantic_vocabulary::ScalarType;
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -269,6 +269,21 @@ impl<Key: Ord> ScalarStorageRows<Key> {
             },
             |value| Ok((ScalarCell::Local(value), None)),
         )
+    }
+    pub(crate) fn insert_funded(
+        &mut self,
+        key: Key,
+        value: TerminalScalarValue,
+        budget: &mut Option<EvaluationStorageLease>,
+    ) -> Result<Option<ScalarCell>, TerminalInterpretError> {
+        self.version = self.version.wrapping_add(1);
+        if let Some(existing) = self.rows.get_mut(&key) {
+            let previous = existing.clone();
+            existing.write(value)?;
+            return Ok(Some(previous));
+        }
+        self.rows
+            .insert_funded(key, ScalarCell::Local(value), budget)
     }
     /// Ordinary stores cannot promote a local cell to resident storage.
     pub(crate) fn write_existing(
