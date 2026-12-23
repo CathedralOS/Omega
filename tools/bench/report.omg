@@ -104,7 +104,7 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "typed-source-preparation:") {
+        transition |text|::bytes_starts_with(raw, "Psi 04:") || |text|::bytes_starts_with(raw, "typed-source-preparation:") {
             true -> push_truncated_left(buf, "Psi 04: prepare (typed -> bodies)", width),
             false -> s5(buf, raw, width)
         }
@@ -140,7 +140,7 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "terminal-production/publication:") {
+        transition |text|::bytes_starts_with(raw, "Psi 07:") || |text|::bytes_starts_with(raw, "terminal-production/publication:") {
             true -> push_truncated_left(buf, "Psi 07: publish (checked -> psi)", width),
             false -> n00(buf, raw, width)
         }
