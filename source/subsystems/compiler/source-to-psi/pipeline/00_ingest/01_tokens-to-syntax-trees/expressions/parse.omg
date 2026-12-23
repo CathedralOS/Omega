@@ -250,6 +250,7 @@ public data Frame [copy] {
     case Match;
     case FieldValue;
     case Arguments;
+    case SimpleCall(callee: |rel|::PageHandle, value_base: u64);
     case StructLiteral;
     case Group;
     case Prefix;
@@ -1082,14 +1083,12 @@ machine fast_match_start_arm_leaf(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
-    m_frame: |arms|::Frame,
     parent_depth: u64,
     arm_pos: u64
 ) -> u8
     requires limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.match_frames.length {
-    transition arm_pos < limit && m_frame.subjects.count > 0u32 {
+    transition arm_pos < limit && stack.match_frames[parent_depth].subjects.count > 0u32 {
         false -> {
-            stack.match_frames[parent_depth] = m_frame;
             stack.fast_pos = arm_pos;
             FAST_LEAF_FALLBACK_MATCH
         },
@@ -1105,7 +1104,6 @@ machine fast_match_start_arm_leaf(
             let pat_end: u64 = stream.starts[arm_pos + 1u64] as u64;
             transition is_bool_arm && arrow_code == ARROW && arrow_pos < limit {
                 false -> {
-                    stack.match_frames[parent_depth] = m_frame;
                     stack.fast_pos = arm_pos;
                     FAST_LEAF_FALLBACK_MATCH
                 },
@@ -1118,7 +1116,6 @@ machine fast_match_start_arm_leaf(
                     let expr_slot: u64 = table.count;
                     transition rhs_pos < limit && rhs_code != |input|::PUNCT_LEFT_BRACE && expr_slot < table.nodes.length && expr_slot < table.spans.length {
                         false -> {
-                            stack.match_frames[parent_depth] = m_frame;
                             stack.fast_pos = arm_pos;
                             FAST_LEAF_FALLBACK_MATCH
                         },
@@ -1132,20 +1129,18 @@ machine fast_match_start_arm_leaf(
                             };
                             table.spans[expr_slot] = pat_loc;
                             table.count = expr_slot + 1u64;
-                            stack.match_frames[parent_depth] = |arms|::Frame {
-                                phase: |arms|::Phase::Value,
-                                match_start_token: m_frame.match_start_token,
-                                subjects: m_frame.subjects,
-                                arm_base: m_frame.arm_base,
-                                arm_start_token: arm_pos,
-                                binding_base: stack.matches.bound,
-                                input_end: limit,
-                                pattern: |rel|::PageHandle {
-                                    arena_index: (expr_slot + 1u64) as u32,
-                                    generation: generation
-                                },
-                                ..
+                            stack.match_frames[parent_depth].phase = |arms|::Phase::Value;
+                            stack.match_frames[parent_depth].arm_start_token = arm_pos;
+                            stack.match_frames[parent_depth].binding_base = stack.matches.bound;
+                            stack.match_frames[parent_depth].input_end = limit;
+                            stack.match_frames[parent_depth].row_start = 0u32;
+                            stack.match_frames[parent_depth].pattern = |rel|::PageHandle {
+                                arena_index: (expr_slot + 1u64) as u32,
+                                generation: generation
                             };
+                            stack.match_frames[parent_depth].decomposition = |values|::TableDestructurePattern { .. };
+                            stack.match_frames[parent_depth].duplicate = |tokens|::TokenSpan { .. };
+                            stack.match_frames[parent_depth].guard = |rel|::PageHandle { .. };
                             stack.fast_pos = rhs_pos;
                             FAST_LEAF_OPERAND_SAME
                         }
@@ -1164,7 +1159,6 @@ machine fast_match_close_leaf(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable ExpressionStack,
-    m_frame: |arms|::Frame,
     parent_depth: u64,
     handle: |rel|::PageHandle,
     code: u8,
@@ -1193,20 +1187,24 @@ machine fast_match_close_leaf(
         _ -> {
             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
             rest_cursor.pos = pos;
-            transition |arms|::push(stream, table, @mutable stack.matches, m_frame, handle, rest_cursor) {
+            transition |arms|::push(stream, table, @mutable stack.matches, @stack.match_frames[parent_depth], handle, rest_cursor) {
                 false -> FAST_LEAF_INCOMPLETE,
                 true -> {
-                    transition after_code == |input|::PUNCT_RIGHT_BRACE && after_pos < limit && m_frame.arm_base != table.pending_arms {
+                    let m_arm_base: u64 = stack.match_frames[parent_depth].arm_base;
+                    transition after_code == |input|::PUNCT_RIGHT_BRACE && after_pos < limit && m_arm_base != table.pending_arms {
                         true -> {
-                            let rows: |rel|::PageHandleSpan = |arms|::publish(table, m_frame.arm_base, generation);
+                            let rows: |rel|::PageHandleSpan = |arms|::publish(table, m_arm_base, generation);
                             let expr_slot: u64 = table.count;
                             transition rows.count > 0u32 && expr_slot < table.nodes.length && expr_slot < table.spans.length {
                                 false -> FAST_LEAF_INCOMPLETE,
                                 true -> {
-                                    let open_start: u64 = |tokens|::stream_span(stream, m_frame.match_start_token).start as u64;
+                                    let open_start: u64 = |tokens|::stream_span(stream, stack.match_frames[parent_depth].match_start_token).start as u64;
                                     let close_end: u64 = stream.starts[after_pos + 1u64] as u64;
                                     table.nodes[expr_slot] = |values|::ExpressionNode::Match {
-                                        value: |values|::TableMatchExpression { subjects: m_frame.subjects, arms: rows }
+                                        value: |values|::TableMatchExpression {
+                                            subjects: stack.match_frames[parent_depth].subjects,
+                                            arms: rows
+                                        }
                                     };
                                     table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
                                         source_id: source_id as u64,
@@ -1222,7 +1220,7 @@ machine fast_match_close_leaf(
                                 }
                             }
                         },
-                        false -> fast_match_start_arm_leaf(source, stream, limit, source_id, generation, table, stack, m_frame, parent_depth, after_pos)
+                        false -> fast_match_start_arm_leaf(source, stream, limit, source_id, generation, table, stack, parent_depth, after_pos)
                     }
                 }
             }
@@ -2101,6 +2099,108 @@ machine fast_binary_frame_leaf(
     }
 }
 
+machine fast_simple_call_frame_leaf(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    limit: u64,
+    source_id: u32,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    callee: |rel|::PageHandle,
+    val_base: u64,
+    handle: |rel|::PageHandle,
+    code: u8,
+    pos: u64,
+    parent_depth: u64
+) -> u8
+    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.starts.length {
+    transition {
+        code == |input|::PUNCT_COMMA -> {
+            let p_idx: u64 = stack.lists.pending_count;
+            transition p_idx < stack.pending.length {
+                false -> FAST_LEAF_INCOMPLETE,
+                true -> {
+                    stack.pending[p_idx] = handle;
+                    stack.lists.pending_count = p_idx + 1u64;
+                    let after: u64 = fast_next_pos(stream, pos, limit);
+                    let after_code: u8 = match after < limit {
+                        true -> stream.kinds[after],
+                        false -> |tokens|::TAG_INVALID
+                    };
+                    stack.fast_pos = after;
+                    match after_code != |input|::PUNCT_RIGHT_PAREN {
+                        true -> FAST_LEAF_OPERAND_SAME,
+                        false -> FAST_LEAF_FALLBACK_ARGS
+                    }
+                }
+            }
+        },
+        code == |input|::PUNCT_RIGHT_PAREN && pos < limit -> {
+            let p_idx: u64 = stack.lists.pending_count;
+            transition p_idx < stack.pending.length {
+                false -> FAST_LEAF_INCOMPLETE,
+                true -> {
+                    stack.pending[p_idx] = handle;
+                    let p_end: u64 = p_idx + 1u64;
+                    stack.lists.pending_count = p_end;
+                    let used_u32: u32 = table.handle_count;
+                    let used: u64 = used_u32 as u64;
+                    let count: u64 = match p_end >= val_base {
+                        true -> p_end - val_base,
+                        false -> 0u64
+                    };
+                    transition val_base <= p_end && p_end <= stack.pending.length && used <= table.expression_handles.length && count <= table.expression_handles.length - used
+                            && count <= 4294967295u64 - used {
+                        false -> FAST_LEAF_INCOMPLETE,
+                        true -> {
+                            fast_copy_handles(@mutable table.expression_handles[..], used, @stack.pending[..], val_base, count, 0u64);
+                            table.handle_count = (used + count) as u32;
+                            stack.lists.page_used = (used + count) as u32;
+                            stack.lists.pending_count = val_base;
+                            let handles: |rel|::PageHandleSpan = match count > 0u64 && used_u32 < 4294967295u32 {
+                                true ->
+                                    |rel|::PageHandleSpan {
+                                        start: |rel|::PageHandle { arena_index: used_u32 + 1u32, generation: callee.generation },
+                                        count: count as u32
+                                    },
+                                false -> |rel|::PageHandleSpan { .. }
+                            };
+                            let call_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                source_id: source_id as u64,
+                                span: |rel|::SyntaxSpan {
+                                    start: stack.starts[parent_depth],
+                                    end: stream.starts[pos + 1u64] as u64
+                                }
+                            };
+                            let built: |rel|::PageHandle = fast_emit_plain_call(source, table, callee, handles, call_loc);
+                            transition {
+                                built.arena_index == 0u32 && |calls|::is_applied_name(table, callee) -> {
+                                    stack.fast_error = ExpressionError::NonCallableDescription { span: call_loc.span };
+                                    stack.fast_pos = pos;
+                                    FAST_LEAF_REFUSED
+                                },
+                                built.arena_index == 0u32 -> FAST_LEAF_INCOMPLETE,
+                                _ -> {
+                                    match stack.matches.bound > 0u64 && !(stack.goal in Goal::ConstInteger) {
+                                        true -> {
+                                            |arms|::rewrite_name(source, @stack.matches, table, callee);
+                                        },
+                                        false -> {}
+                                    };
+                                    stack.fast_handle = built;
+                                    stack.fast_pos = fast_next_pos(stream, pos, limit);
+                                    FAST_LEAF_VALUE_POP
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> FAST_LEAF_FALLBACK
+    }
+}
+
 machine fast_arguments_frame_leaf(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -2310,6 +2410,8 @@ machine fast_enclosed_frame_leaf(
                         }
                     }
                 },
+                Frame::SimpleCall { callee, value_base } ->
+                    fast_simple_call_frame_leaf(source, stream, limit, source_id, table, stack, callee, value_base, handle, code, pos, parent_depth),
                 Frame::Arguments -> fast_arguments_frame_leaf(source, stream, limit, source_id, table, stack, handle, code, pos, parent_depth),
                 Frame::StructLiteral -> {
                     let literal_frame: |constructors|::StructLiteralFrame = stack.struct_frames[parent_depth];
@@ -2350,9 +2452,9 @@ machine fast_enclosed_frame_leaf(
                     }
                 },
                 Frame::Match -> {
-                    let m_frame: |arms|::Frame = stack.match_frames[parent_depth];
+                    let m_phase: |arms|::Phase = stack.match_frames[parent_depth].phase;
                     transition {
-                        (m_frame.phase in |arms|::Phase::Value) && (code == |input|::PUNCT_COMMA || code == |input|::PUNCT_RIGHT_BRACE) -> {
+                        (m_phase in |arms|::Phase::Value) && (code == |input|::PUNCT_COMMA || code == |input|::PUNCT_RIGHT_BRACE) -> {
                             let m_status: u8 = fast_match_close_leaf(
                                 source,
                                 stream,
@@ -2361,7 +2463,6 @@ machine fast_enclosed_frame_leaf(
                                 generation,
                                 table,
                                 stack,
-                                m_frame,
                                 parent_depth,
                                 handle,
                                 code,
@@ -2375,19 +2476,18 @@ machine fast_enclosed_frame_leaf(
                                 _ -> FAST_LEAF_FALLBACK_MATCH
                             }
                         },
-                        (m_frame.phase in |arms|::Phase::Subject) && code == |input|::PUNCT_LEFT_BRACE -> {
+                        (m_phase in |arms|::Phase::Subject) && code == |input|::PUNCT_LEFT_BRACE -> {
                             let subjects: |rel|::PageHandleSpan = |arms|::capture(table, handle);
                             transition subjects.count == 0u32 {
                                 true -> FAST_LEAF_INCOMPLETE,
                                 false -> {
-                                    mutable next_match: |arms|::Frame = m_frame;
-                                    next_match.subjects = subjects;
+                                    stack.match_frames[parent_depth].subjects = subjects;
                                     let arm_pos: u64 = fast_next_pos(stream, pos, limit);
-                                    fast_match_start_arm_leaf(source, stream, limit, source_id, generation, table, stack, next_match, parent_depth, arm_pos)
+                                    fast_match_start_arm_leaf(source, stream, limit, source_id, generation, table, stack, parent_depth, arm_pos)
                                 }
                             }
                         },
-                        (m_frame.phase in |arms|::Phase::Condition) && code == ARROW && m_frame.duplicate.end <= m_frame.duplicate.start -> {
+                        (m_phase in |arms|::Phase::Condition) && code == ARROW && stack.match_frames[parent_depth].duplicate.end <= stack.match_frames[parent_depth].duplicate.start -> {
                             let after_arrow: u64 = fast_next_pos(stream, pos, limit);
                             let after_code: u8 = match after_arrow < limit {
                                 true -> stream.kinds[after_arrow],
@@ -2396,17 +2496,15 @@ machine fast_enclosed_frame_leaf(
                             transition after_code != |input|::PUNCT_LEFT_BRACE && after_arrow < limit {
                                 false -> FAST_LEAF_FALLBACK,
                                 true -> {
-                                    mutable next_match: |arms|::Frame = m_frame;
-                                    match next_match.subjects.count == 0u32 {
+                                    match stack.match_frames[parent_depth].subjects.count == 0u32 {
                                         true -> {
-                                            next_match.guard = handle;
+                                            stack.match_frames[parent_depth].guard = handle;
                                         },
                                         false -> {
-                                            next_match.pattern = handle;
+                                            stack.match_frames[parent_depth].pattern = handle;
                                         }
                                     };
-                                    next_match.phase = |arms|::Phase::Value;
-                                    stack.match_frames[parent_depth] = next_match;
+                                    stack.match_frames[parent_depth].phase = |arms|::Phase::Value;
                                     stack.fast_pos = after_arrow;
                                     FAST_LEAF_OPERAND_SAME
                                 }
@@ -3145,12 +3243,7 @@ machine fast_value(
                             transition depth < stack.frames.length {
                                 false -> FAST_INCOMPLETE,
                                 true -> {
-                                    stack.call_frames[depth] = CallFrame {
-                                        purpose: ArgumentsPurpose::Call { callee: handle },
-                                        items: |generic|::StaticCallArguments { .. },
-                                        value_base: arg_base
-                                    };
-                                    stack.frames[depth] = Frame::Arguments;
+                                    stack.frames[depth] = Frame::SimpleCall { callee: handle, value_base: arg_base };
                                     fast_operand(
                                         source,
                                         stream,
@@ -3497,9 +3590,36 @@ machine fast_value(
                                 enc_status == FAST_LEAF_REFUSED -> FAST_REFUSED,
                                 enc_status == FAST_LEAF_INCOMPLETE -> FAST_INCOMPLETE,
                                 enc_status == FAST_LEAF_FALLBACK_ARGS -> {
-                                    let call_frame: CallFrame = stack.call_frames[depth - 1u64];
                                     mutable after_cursor: |input|::ParserCursor = stack.fast_cursor;
                                     after_cursor.pos = stack.fast_pos;
+                                    let fb_step: Step = match stack.frames[depth - 1u64] {
+                                        Frame::SimpleCall { callee, value_base } ->
+                                            finish_arguments(
+                                                source,
+                                                stream,
+                                                table,
+                                                stack,
+                                                depth - 1u64,
+                                                ArgumentsPurpose::Call { callee: callee },
+                                                |generic|::StaticCallArguments { .. },
+                                                value_base,
+                                                after_cursor
+                                            ),
+                                        _ -> {
+                                            let call_frame: CallFrame = stack.call_frames[depth - 1u64];
+                                            finish_arguments(
+                                                source,
+                                                stream,
+                                                table,
+                                                stack,
+                                                depth - 1u64,
+                                                call_frame.purpose,
+                                                call_frame.items,
+                                                call_frame.value_base,
+                                                after_cursor
+                                            )
+                                        }
+                                    };
                                     fast_dispatch_step(
                                         source,
                                         stream,
@@ -3510,17 +3630,7 @@ machine fast_value(
                                         table,
                                         types,
                                         stack,
-                                        finish_arguments(
-                                            source,
-                                            stream,
-                                            table,
-                                            stack,
-                                            depth - 1u64,
-                                            call_frame.purpose,
-                                            call_frame.items,
-                                            call_frame.value_base,
-                                            after_cursor
-                                        ),
+                                        fb_step,
                                         remaining - 1u64
                                     )
                                 },
@@ -4145,6 +4255,30 @@ machine chain_operand(
                             }
                         },
                         Frame::Match -> match_value(source, stream, generation, table, stack, depth - 1, stack.match_frames[depth - 1], right, rest),
+                        Frame::SimpleCall { callee, value_base } -> {
+                            transition {
+                                code == |input|::PUNCT_COLON_COLON -> Step::Stop { result: ExpressionResult::Incomplete },
+                                !push_value(@mutable stack.lists, @mutable stack.pending[..], right) -> Step::Stop { result: ExpressionResult::Incomplete },
+                                _ -> {
+                                    let after: |input|::ParserCursor = after_comma(stream, rest);
+                                    transition code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, after) != |input|::PUNCT_RIGHT_PAREN {
+                                        true -> Step::Operand { cursor: after, depth: depth },
+                                        false ->
+                                            finish_arguments(
+                                                source,
+                                                stream,
+                                                table,
+                                                stack,
+                                                depth - 1,
+                                                ArgumentsPurpose::Call { callee: callee },
+                                                |generic|::StaticCallArguments { .. },
+                                                value_base,
+                                                after
+                                            )
+                                    }
+                                }
+                            }
+                        },
                         Frame::Arguments -> {
                             let call_frame: CallFrame = stack.call_frames[depth - 1];
                             transition {
@@ -6106,7 +6240,7 @@ public machine resume_match_fast(
                                     stack.fast_pos = after_pos;
                                     FAST_REFUSED
                                 },
-                                !|arms|::push(stream, table, @mutable stack.matches, m_frame, block, rest) -> FAST_INCOMPLETE,
+                                !|arms|::push(stream, table, @mutable stack.matches, @m_frame, block, rest) -> FAST_INCOMPLETE,
                                 after_code == |input|::PUNCT_RIGHT_BRACE && after_pos < limit && m_frame.arm_base != table.pending_arms -> {
                                     let rows: |rel|::PageHandleSpan = |arms|::publish(table, m_frame.arm_base, generation);
                                     let expr_slot: u64 = table.count;
@@ -6262,7 +6396,7 @@ machine match_value(
             transition {
                 code != |input|::PUNCT_COMMA && code != |input|::PUNCT_RIGHT_BRACE -> refuse(ExpressionError::ArmComma, rest),
                 |input|::cursor_code(stream, after) == |input|::PUNCT_COMMA -> refuse(ExpressionError::ExtraArmComma, after),
-                !|arms|::push(stream, table, @mutable stack.matches, frame, value, rest) -> Step::Stop { result: ExpressionResult::Incomplete },
+                !|arms|::push(stream, table, @mutable stack.matches, @frame, value, rest) -> Step::Stop { result: ExpressionResult::Incomplete },
                 _ -> match_arms(source, stream, generation, table, stack, depth, frame, after)
             }
         },

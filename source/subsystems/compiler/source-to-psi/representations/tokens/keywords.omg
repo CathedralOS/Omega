@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Keyword vocabulary with length-dispatched classification and canonical spellings.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/tokens/lexemes/keywords.rs` 1:1.
 
@@ -38,25 +39,45 @@ public data KeywordMatch [copy] {
 
 // Compare a borrowed token spelling with a keyword or contextual word.
 public machine lexeme_equals(
-    lexeme: @[u8],
-    word: @[u8]
+    actual: @[u8],
+    expected: @[u8]
 ) -> bool8 {
-    match lexeme.length == word.length {
-        true -> scan(lexeme, word, 0u64),
-        false -> false
+    let length: u64 = actual.length;
+    transition length == expected.length {
+        false -> false,
+        true -> {
+            transition {
+                length == 0u64 -> true,
+                length == 1u64 -> actual[0u64] == expected[0u64],
+                length == 2u64 -> actual[0u64] == expected[0u64] && actual[1u64] == expected[1u64],
+                length == 3u64 -> actual[0u64] == expected[0u64] && actual[1u64] == expected[1u64] && actual[2u64] == expected[2u64],
+                length < 8u64 ->
+                    |byte_obs|::load_u32_le(actual, 0u64) == |byte_obs|::load_u32_le(expected, 0u64) && |byte_obs|::load_u32_le(actual, length - 4u64) == |byte_obs|::load_u32_le(
+                        expected,
+                        length - 4u64
+                    ),
+                length == 8u64 -> |byte_obs|::load_u64_le(actual, 0u64) == |byte_obs|::load_u64_le(expected, 0u64),
+                _ -> equal_words(actual, expected, 0u64, length)
+            }
+        }
     }
 
-    machine scan(
-        lexeme: @[u8],
-        word: @[u8],
-        index: u64
+    machine equal_words(
+        actual: @[u8],
+        expected: @[u8],
+        index: u64,
+        length: u64
     ) -> bool8
-        requires index <= lexeme.length && lexeme.length == word.length
-        terminates by lexeme.length - index {
-        transition {
-            index == lexeme.length -> true,
-            lexeme[index] != word[index] -> false,
-            _ -> scan(lexeme, word, index + 1u64)
+        requires length >= 8u64 && index <= length && actual.length == length && expected.length == length
+        terminates by length - index {
+        transition length - index >= 8u64 {
+            false -> |byte_obs|::load_u64_le(actual, length - 8u64) == |byte_obs|::load_u64_le(expected, length - 8u64),
+            true -> {
+                transition |byte_obs|::load_u64_le(actual, index) == |byte_obs|::load_u64_le(expected, index) {
+                    false -> false,
+                    true -> equal_words(actual, expected, index + 8u64, length)
+                }
+            }
         }
     }
 }
