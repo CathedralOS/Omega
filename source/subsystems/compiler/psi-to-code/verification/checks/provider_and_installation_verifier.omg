@@ -1,6 +1,8 @@
 // Installation admission, provider admission, provider correspondence,
 // native-binding admission, and target-provider verification.
 
+use {provider_admission_callback_entries}/callback_entries.omg as ce;
+use {provider_admission_callback_entries}/index.omg as entry_index;
 use {provider_admission_static_interrupts}/static_interrupts.omg as si;
 use {installation_admission}/guards/admit_installation_guards.omg as inst_guards;
 use {installation_admission}/resources/ram.omg as inst_ram;
@@ -33,6 +35,7 @@ public const PROV_ADM_ERR_REVIEW_CONTEXT: u32 = 500u32;
 public const PROV_ADM_ERR_STATIC_INTERRUPTS: u32 = 501u32;
 public const PROV_ADM_ERR_CANDIDATE_SELECTION: u32 = 502u32;
 public const PROV_ADM_ERR_SOURCE_IMPORTS: u32 = 503u32;
+public const PROV_ADM_ERR_CALLBACK_ENTRY: u32 = 504u32;
 
 // Provider correspondence domain refusal subcodes.
 public const PROV_CORR_OK: u32 = 0u32;
@@ -222,9 +225,33 @@ public machine verify_installation_admission_gates(
     }
 }
 
-// Fail-closed provider admission composing `native_provider_admission`.
+// Preserve proposal order. A placement number alone does not identify
+// its checked application or authorize a private callback body.
+machine interrupt_requests(
+    proposals: @[|si|::InstalledInterruptProposal],
+    requests: @mutable [|ce|::EntryRequest],
+    i: u64
+)
+    requires i <= proposals.length && proposals.length <= requests.length
+    terminates by proposals.length - i {
+    transition i < proposals.length {
+        false -> {},
+        true -> {
+            let proposal: |si|::InstalledInterruptProposal = proposals[i];
+            requests[i] = |ce|::EntryRequest {
+                registrar_machine: proposal.machine_id,
+                terminal_operation: proposal.operation_id,
+                placement_index: proposal.placement_index,
+                callback_function: proposal.callback_thunk_identity,
+                purpose: |ce|::EntryUse::InstalledInterrupt
+            };
+            interrupt_requests(proposals, requests, i + 1)
+        }
+    }
+}
+
 public machine verify_provider_admission_gates(
-    program_psi: u64,
+    program: |inst_guards|::BoundInstalledEntry,
     review_boundaries: @[|prov_admission|::BoundaryDeclRow],
     mechanism_boundaries: @[u32],
     native_binding_boundaries: @[u32],
@@ -236,7 +263,23 @@ public machine verify_provider_admission_gates(
     interrupt_callbacks: @[|si|::CheckedCallback],
     interrupt_helpers: @[|si|::AdmittedHelperRow],
     interrupt_proposals: @[|si|::InstalledInterruptProposal],
-    interrupt_occurrences: @[|si|::RetainedOccurrence],
+    entry_bodies: @[|ce|::CanonicalBody],
+    entry_formals: @[u64],
+    entry_applications: @[|ce|::CallbackApplication],
+    entry_occurrences: @[|ce|::CallbackOccurrence],
+    entry_thunk_formals: @[u64],
+    entry_parameters: @[|ce|::EntryParameterSpec],
+    entry_calling: @[|ce|::InstalledCalling],
+    entry_expected: @[|ce|::EntryParameterSpec],
+    entry_abis: @[|ce|::BoundaryAbiBinding],
+    entry_requests: @mutable [|ce|::EntryRequest],
+    entry_body_index: @mutable [|entry_index|::Row],
+    entry_placement_index: @mutable [|entry_index|::Row],
+    entry_bindings: @mutable [|entry_index|::Row],
+    entry_plans: @mutable [|entry_index|::Row],
+    entry_scratch: @mutable [|entry_index|::Row],
+    entry_admitted: @mutable [|ce|::AdmittedEntry],
+    entry_ordinals: @mutable [u64],
     interrupt_registrars: @[|si|::SelectedRegistrar],
     interrupt_binders: @[|si|::RegistrarBinder],
     interrupt_boundary_index_scratch: @mutable [|si|::SiKeyIndex],
@@ -261,55 +304,100 @@ public machine verify_provider_admission_gates(
                 detail_code: review_status
             },
         false -> {
-            let interrupts: |si|::AdmitSummary = |si|::admit_static_interrupts(
-                program_psi,
-                interrupt_plan,
-                interrupt_reached,
-                interrupt_boundaries,
-                interrupt_operations,
-                interrupt_registrations,
-                interrupt_callbacks,
-                interrupt_helpers,
-                interrupt_proposals,
-                interrupt_occurrences,
-                interrupt_registrars,
-                interrupt_binders,
-                interrupt_boundary_index_scratch,
-                interrupt_reached_scratch,
-                interrupt_covered_scratch,
-                interrupt_operation_index_scratch,
-                interrupt_registration_index_scratch,
-                interrupt_callback_index_scratch,
-                interrupt_admitted_applications_out,
-                interrupt_admitted_placements_out
-            );
-            transition interrupts.status != |si|::SI_OK {
+            let count: u64 = interrupt_proposals.length;
+            let custody: |ce|::AdmissionResult = match count <= entry_requests.length {
+                false -> |ce|::AdmissionResult {
+                        entry_count: 0,
+                        ordinal_count: 0,
+                        status: |ce|::STATUS_CAPACITY_EXCEEDED
+                    },
+                true -> {
+                    interrupt_requests(interrupt_proposals, entry_requests, 0);
+                    |ce|::admit_callback_entries(
+                        interrupt_plan.plan_psi,
+                        program.target as u64,
+                        interrupt_registrations.length > 0,
+                        entry_bodies,
+                        entry_formals,
+                        entry_applications,
+                        entry_occurrences,
+                        entry_thunk_formals,
+                        entry_parameters,
+                        entry_calling,
+                        entry_expected,
+                        entry_abis,
+                        @entry_requests[..count],
+                        entry_body_index,
+                        entry_placement_index,
+                        entry_bindings,
+                        entry_plans,
+                        entry_scratch,
+                        entry_admitted,
+                        entry_ordinals
+                    )
+                }
+            };
+            transition custody.status != |ce|::STATUS_OK || custody.entry_count != count || count > entry_admitted.length {
                 true -> AdmissionCheckResult {
                         passed: false,
-                        status_code: PROV_ADM_ERR_STATIC_INTERRUPTS,
-                        detail_code: interrupts.status
+                        status_code: PROV_ADM_ERR_CALLBACK_ENTRY,
+                        detail_code: custody.status as u32
                     },
                 false -> {
-                    let select_result: |prov_install|::SelectResult = |prov_install|::select_provider_candidates(
-                        candidates,
-                        selected_adapters,
-                        out_selected_machines
+                    let interrupts: |si|::AdmitSummary = |si|::admit_static_interrupts(
+                        program.psi,
+                        interrupt_plan,
+                        interrupt_reached,
+                        interrupt_boundaries,
+                        interrupt_operations,
+                        interrupt_registrations,
+                        interrupt_callbacks,
+                        interrupt_helpers,
+                        interrupt_proposals,
+                        @entry_admitted[..count],
+                        entry_parameters,
+                        interrupt_registrars,
+                        interrupt_binders,
+                        interrupt_boundary_index_scratch,
+                        interrupt_reached_scratch,
+                        interrupt_covered_scratch,
+                        interrupt_operation_index_scratch,
+                        interrupt_registration_index_scratch,
+                        interrupt_callback_index_scratch,
+                        interrupt_admitted_applications_out,
+                        interrupt_admitted_placements_out
                     );
-                    transition select_result.code != |prov_install|::INST_OK {
+                    transition interrupts.status != |si|::SI_OK {
                         true -> AdmissionCheckResult {
                                 passed: false,
-                                status_code: PROV_ADM_ERR_CANDIDATE_SELECTION,
-                                detail_code: select_result.code as u32
+                                status_code: PROV_ADM_ERR_STATIC_INTERRUPTS,
+                                detail_code: interrupts.status
                             },
                         false -> {
-                            let import_status: u8 = |prov_install|::rejoin_source_evaluated_imports(exact_plans, supplied_imports);
-                            transition import_status != |prov_install|::BIND_OK {
-                                true -> AdmissionCheckResult {
+                            let select_result: |prov_install|::SelectResult = |prov_install|::select_provider_candidates(
+                                candidates,
+                                selected_adapters,
+                                out_selected_machines
+                            );
+                            transition select_result.code != |prov_install|::INST_OK {
+                                true ->
+                                    AdmissionCheckResult {
                                         passed: false,
-                                        status_code: PROV_ADM_ERR_SOURCE_IMPORTS,
-                                        detail_code: import_status as u32
+                                        status_code: PROV_ADM_ERR_CANDIDATE_SELECTION,
+                                        detail_code: select_result.code as u32
                                     },
-                                false -> AdmissionCheckResult { passed: true, status_code: PROV_ADM_OK, detail_code: 0u32 }
+                                false -> {
+                                    let import_status: u8 = |prov_install|::rejoin_source_evaluated_imports(exact_plans, supplied_imports);
+                                    transition import_status != |prov_install|::BIND_OK {
+                                        true ->
+                                            AdmissionCheckResult {
+                                                passed: false,
+                                                status_code: PROV_ADM_ERR_SOURCE_IMPORTS,
+                                                detail_code: import_status as u32
+                                            },
+                                        false -> AdmissionCheckResult { passed: true, status_code: PROV_ADM_OK, detail_code: 0u32 }
+                                    }
+                                }
                             }
                         }
                     }

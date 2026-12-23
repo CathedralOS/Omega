@@ -2,6 +2,8 @@
 // stage-validator driver spanning all 12 verification subpackages.
 
 use psi_to_native_verification.omg as driver;
+use {provider_admission_callback_entries}/callback_entries.omg as ce;
+use {provider_admission_callback_entries}/index.omg as entry_index;
 use {provider_admission_static_interrupts}/static_interrupts.omg as si;
 use {provider_cohorts}/model/cohort_model.omg as cohorts;
 use {native_image}/verification/obj_verify.omg;
@@ -871,10 +873,26 @@ public machine test_installation_provider_and_binding_admission(
     let interrupt_boundaries: [|si|::BoundaryDecl; 1] = [|si|::BoundaryDecl { boundary_id: 1, static_interrupt_op: |si|::SI_OP_INSTALL, policy_allowed: true, in_catalog: true }];
     let interrupt_operations: [|si|::ModuleOperation; 1] = [|si|::ModuleOperation { machine_id: 2, operation_id: 10, kind: |si|::OP_KIND_BOUNDARY_CALL, boundary_id: 1 }];
     let interrupt_registrations: [|si|::CheckedRegistration; 1] = [|si|::CheckedRegistration { machine_id: 2, operation_id: 10, installer_boundary: 1, registrar_boundary: 300, registrar_app_id: 500 }];
-    let interrupt_callbacks: [|si|::CheckedCallback; 1] = [|si|::CheckedCallback { machine_id: 2, operation_id: 10, application_index: 1, entry_admitted: true, registrar_machine: 2, registrar_op: 10, static_machine_ordinal: 11, requirement: 81, body_contract: 901 }];
+    let interrupt_callbacks: [|si|::CheckedCallback; 1] = [|si|::CheckedCallback { machine_id: 2, operation_id: 10, application_index: 0 }];
     let interrupt_helpers: [|si|::AdmittedHelperRow; 0] = [];
-    let interrupt_proposals: [|si|::InstalledInterruptProposal; 1] = [|si|::InstalledInterruptProposal { machine_id: 2, operation_id: 10, placement_index: 0, callback_caller_psi: 500, callback_thunk_placement: 0, callback_thunk_identity: 1001, application_index: 1, static_machine_ordinal: 11, canonical_requirement_overload: 81, contract_commitment: 901, boundary_entry_plan: 2001, entry_parameters_hash: 3001, materialization: |si|::Materialization { present: true, registrar_app_id: 500, registrar_commitment: 600, registrar_plan_id: 700, binder_id: 41, requirement_id: 51, registrar_invokes_callback: false, destination_geometry_hash: 8888 } }];
-    let interrupt_occurrences: [|si|::RetainedOccurrence; 1] = [|si|::RetainedOccurrence { present: true, application_index: 1, terminal_operation: 10, callback_thunk_identity: 1001, boundary_entry_plan: 2001, entry_parameters_hash: 3001, thunk_entry: 99, custody_ok: true }];
+    let interrupt_proposals: [|si|::InstalledInterruptProposal; 1] = [|si|::InstalledInterruptProposal { machine_id: 2, operation_id: 10, placement_index: 0, callback_caller_psi: 500, callback_thunk_placement: 0, callback_thunk_identity: 1001, application_index: 0, static_machine_ordinal: 11, canonical_requirement_overload: 81, contract_commitment: 901, boundary_entry_plan: 2001, entry_param_start: 0, entry_param_count: 1, materialization: |si|::Materialization { present: true, registrar_app_id: 500, registrar_commitment: 600, registrar_plan_id: 700, binder_id: 41, requirement_id: 51, registrar_invokes_callback: false, destination_geometry_hash: 8888 } }];
+    mutable entry_bodies: [|ce|::CanonicalBody; 1] = [|ce|::CanonicalBody { machine_id: 99, has_declaration: true, declaration_id: 44, formal_start: 0, formal_count: 1 }];
+    let entry_formals: [u64; 1] = [17];
+    let entry_applications: [|ce|::CallbackApplication; 1] = [|ce|::CallbackApplication { application_index: 0, entry_admitted: true, registrar_machine: 2, registrar_operation: 10, body_declaration_id: 44, static_machine_ordinal: 11, requirement: 81, body_contract: 901, has_boundary: true, boundary_id: 21, calling_owner_id: 22 }];
+    let entry_occurrences: [|ce|::CallbackOccurrence; 1] = [|ce|::CallbackOccurrence { placement_index: 0, application_index: 0, terminal_operation: 10, callback_thunk_id: 1001, thunk_caller_psi: 500, has_thunk_placement_index: true, thunk_placement_index: 0, thunk_artifact_psi: 500, thunk_entry_machine: 99, boundary_entry_plan_id: 2001, thunk_formal_start: 0, thunk_formal_count: 1, entry_param_start: 0, entry_param_count: 1 }];
+    let entry_thunk_formals: [u64; 1] = [17];
+    let entry_parameters: [|ce|::EntryParameterSpec; 1] = [|ce|::EntryParameterSpec { is_semantic_formal: true, formal_ordinal: 17, parameter_identity: 3001, native_ordinal: 18, placement_id: 19, shape_id: 20 }];
+    let entry_calling: [|ce|::InstalledCalling; 1] = [|ce|::InstalledCalling { abi_id: 25, has_owner: true, owner_id: 22, target_id: 1, commitment: 1234, recomputed_commitment: 1234, plan_id: 2001, param_start: 0, param_count: 1, has_dispatch_only_formal: false }];
+    let entry_expected: [|ce|::EntryParameterSpec; 1] = [entry_parameters[0]];
+    let entry_abis: [|ce|::BoundaryAbiBinding; 1] = [|ce|::BoundaryAbiBinding { boundary_id: 21, abi_id: 25 }];
+    mutable entry_requests: [|ce|::EntryRequest; 1];
+    mutable entry_body_index: [|entry_index|::Row; 1];
+    mutable entry_placement_index: [|entry_index|::Row; 1];
+    mutable entry_bindings: [|entry_index|::Row; 1];
+    mutable entry_plans: [|entry_index|::Row; 1];
+    mutable entry_scratch: [|entry_index|::Row; 1];
+    mutable entry_admitted: [|ce|::AdmittedEntry; 1];
+    mutable entry_ordinals: [u64; 1];
     let interrupt_registrars: [|si|::SelectedRegistrar; 1] = [|si|::SelectedRegistrar { present: true, boundary_id: 300, application_id: 500, commitment: 600, plan_id: 700, expected_geometry_hash: 8888 }];
     let interrupt_binders: [|si|::RegistrarBinder; 1] = [|si|::RegistrarBinder { registrar_boundary: 300, registrar_app_id: 500, static_machine_ordinal: 11, requirement_identity: 81, binder_id: 41, requirement_id: 51, invokes_synchronously: false }];
     mutable scratch_boundary_index: [|si|::SiKeyIndex; 1];
@@ -1082,7 +1100,23 @@ public machine test_installation_provider_and_binding_admission(
         @interrupt_callbacks[..],
         @interrupt_helpers[..],
         @interrupt_proposals[..],
-        @interrupt_occurrences[..],
+        @entry_bodies[..],
+        @entry_formals[..],
+        @entry_applications[..],
+        @entry_occurrences[..],
+        @entry_thunk_formals[..],
+        @entry_parameters[..],
+        @entry_calling[..],
+        @entry_expected[..],
+        @entry_abis[..],
+        @mutable entry_requests[..],
+        @mutable entry_body_index[..],
+        @mutable entry_placement_index[..],
+        @mutable entry_bindings[..],
+        @mutable entry_plans[..],
+        @mutable entry_scratch[..],
+        @mutable entry_admitted[..],
+        @mutable entry_ordinals[..],
         @interrupt_registrars[..],
         @interrupt_binders[..],
         @mutable scratch_boundary_index[..],
@@ -1145,7 +1179,7 @@ public machine test_installation_provider_and_binding_admission(
 
     // A self-consistent plan cannot authorize an installation in another program.
     let wrong_program: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_admission_gates(
-        501u64,
+        |inst_guards|::BoundInstalledEntry { psi: 501, target: 1, machine_id: 2 },
         @review_boundaries[..],
         @mech_boundaries[..],
         @native_bind_boundaries[..],
@@ -1157,7 +1191,23 @@ public machine test_installation_provider_and_binding_admission(
         @interrupt_callbacks[..],
         @interrupt_helpers[..],
         @interrupt_proposals[..],
-        @interrupt_occurrences[..],
+        @entry_bodies[..],
+        @entry_formals[..],
+        @entry_applications[..],
+        @entry_occurrences[..],
+        @entry_thunk_formals[..],
+        @entry_parameters[..],
+        @entry_calling[..],
+        @entry_expected[..],
+        @entry_abis[..],
+        @mutable entry_requests[..],
+        @mutable entry_body_index[..],
+        @mutable entry_placement_index[..],
+        @mutable entry_bindings[..],
+        @mutable entry_plans[..],
+        @mutable entry_scratch[..],
+        @mutable entry_admitted[..],
+        @mutable entry_ordinals[..],
         @interrupt_registrars[..],
         @interrupt_binders[..],
         @mutable scratch_boundary_index[..],
@@ -1175,6 +1225,56 @@ public machine test_installation_provider_and_binding_admission(
         @supplied_imports[..]
     );
     require_true(!wrong_program.passed && wrong_program.status_code == |admission_verifier|::PROV_ADM_ERR_STATIC_INTERRUPTS && wrong_program.detail_code == |si|::SI_ERR_PROGRAM_MISMATCH);
+
+    // Every proposal field still matches. Only the independent canonical body changed.
+    entry_bodies[0].declaration_id = 45;
+    let wrong_body: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_admission_gates(
+        install_input.program,
+        @review_boundaries[..],
+        @mech_boundaries[..],
+        @native_bind_boundaries[..],
+        |si|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
+        @interrupt_reached[..],
+        @interrupt_boundaries[..],
+        @interrupt_operations[..],
+        @interrupt_registrations[..],
+        @interrupt_callbacks[..],
+        @interrupt_helpers[..],
+        @interrupt_proposals[..],
+        @entry_bodies[..],
+        @entry_formals[..],
+        @entry_applications[..],
+        @entry_occurrences[..],
+        @entry_thunk_formals[..],
+        @entry_parameters[..],
+        @entry_calling[..],
+        @entry_expected[..],
+        @entry_abis[..],
+        @mutable entry_requests[..],
+        @mutable entry_body_index[..],
+        @mutable entry_placement_index[..],
+        @mutable entry_bindings[..],
+        @mutable entry_plans[..],
+        @mutable entry_scratch[..],
+        @mutable entry_admitted[..],
+        @mutable entry_ordinals[..],
+        @interrupt_registrars[..],
+        @interrupt_binders[..],
+        @mutable scratch_boundary_index[..],
+        @mutable scratch_reached[..],
+        @mutable scratch_covered[..],
+        @mutable scratch_operation_index[..],
+        @mutable scratch_registration_index[..],
+        @mutable scratch_callback_index[..],
+        @mutable scratch_admitted_applications[..],
+        @mutable scratch_admitted_placements[..],
+        @prov_cands[..],
+        @sel_adapters[..],
+        @mutable out_sel_machines[..],
+        @exact_plans[..],
+        @supplied_imports[..]
+    );
+    require_true(!wrong_body.passed && wrong_body.status_code == |admission_verifier|::PROV_ADM_ERR_CALLBACK_ENTRY && wrong_body.detail_code == |ce|::STATUS_BODY_FORMALS_DRIFT as u32);
 
     // Negative twin 1: masked preemption attempting interrupt enable fails closed.
     mutable bad_preempt_install: |admission_verifier|::InstallationAdmissionInput = install_input;

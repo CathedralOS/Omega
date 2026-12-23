@@ -1,0 +1,231 @@
+// All callback indexes use an exact numeric key. Calling additionally
+// distinguishes a missing owner from every selected owner, including zero.
+public data Row [copy] {
+    key: u64;
+    owner: u64;
+    has_owner: bool8;
+    ordinal: u64;
+    seen: bool8;
+}
+
+public machine plain(
+    key: u64,
+    ordinal: u64
+) -> Row {
+    Row { key: key, ordinal: ordinal, .. }
+}
+
+public machine calling(
+    abi: u64,
+    has_owner: bool8,
+    owner: u64,
+    ordinal: u64
+) -> Row {
+    Row {
+        key: abi,
+        has_owner: has_owner,
+        owner: owner,
+        ordinal: ordinal,
+        ..
+    }
+}
+
+machine before(
+    left: Row,
+    right: Row
+) -> bool8 {
+    transition {
+        left.key != right.key -> left.key < right.key,
+        left.has_owner != right.has_owner -> right.has_owner,
+        _ -> left.has_owner && left.owner < right.owner
+    }
+}
+
+machine same_key(
+    left: Row,
+    right: Row
+) -> bool8 {
+    left.key == right.key && left.has_owner == right.has_owner && (!left.has_owner || left.owner == right.owner)
+}
+
+public machine find(
+    rows: @[Row],
+    target: Row
+) -> u64 {
+    binary_search_key_index(rows, 0, rows.length, target)
+}
+
+public machine ordinal(
+    rows: @[Row],
+    target: Row,
+    missing: u64
+) -> u64 {
+    let slot: u64 = find(rows, target);
+    transition slot < rows.length {
+        true -> rows[slot].ordinal,
+        false -> missing
+    }
+}
+
+machine ordered(
+    rows: @[Row],
+    i: u64
+) -> bool8
+    requires i <= rows.length
+    terminates by rows.length - i {
+    transition i < rows.length {
+        false -> true,
+        true ->
+            match {
+                i > 0 && before(rows[i], rows[i - 1]) -> false,
+                _ -> ordered(rows, i + 1)
+            }
+    }
+}
+
+public machine prepare(
+    rows: @mutable [Row]
+) -> bool8 {
+    match ordered(rows, 0) {
+        false -> heapsort_key_indices(rows, rows.length),
+        true -> {}
+    };
+    !key_indices_have_duplicate(rows, 0, rows.length)
+}
+
+machine sift_down_key_indices(
+    items: @mutable [Row],
+    root_index: u64,
+    heap_end: u64
+)
+    requires root_index <= heap_end && heap_end <= items.length
+    terminates by heap_end - root_index {
+    transition root_index < heap_end {
+        true -> {
+            let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
+            match root_index < remaining_after_root {
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child_index: u64 = heap_end - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child_index: u64 = heap_end - (tail_count - 1u64);
+                            match before(items[left_child_index], items[right_child_index]) {
+                                true -> right_child_index,
+                                _ -> left_child_index
+                            }
+                        },
+                        _ -> left_child_index
+                    };
+                    match largest_child < heap_end && heap_end - largest_child < heap_end - root_index && before(items[root_index], items[largest_child]) {
+                        true -> {
+                            let saved_item: Row = items[root_index];
+                            items[root_index] = items[largest_child];
+                            items[largest_child] = saved_item;
+                            sift_down_key_indices(items, largest_child, heap_end)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine heapify_key_indices(
+    items: @mutable [Row],
+    remaining: u64,
+    item_count: u64
+)
+    requires remaining <= item_count && item_count <= items.length
+    terminates by remaining {
+    transition remaining > 0 {
+        true -> {
+            let root_index: u64 = remaining - 1;
+            sift_down_key_indices(items, root_index, item_count);
+            heapify_key_indices(items, root_index, item_count)
+        },
+        false -> {}
+    }
+}
+
+machine drain_key_indices(
+    items: @mutable [Row],
+    heap_end: u64
+)
+    requires heap_end <= items.length
+    terminates by heap_end {
+    transition heap_end > 1 {
+        true -> {
+            let last_index: u64 = heap_end - 1;
+            let saved_item: Row = items[0];
+            items[0] = items[last_index];
+            items[last_index] = saved_item;
+            sift_down_key_indices(items, 0, last_index);
+            drain_key_indices(items, last_index)
+        },
+        false -> {}
+    }
+}
+
+machine heapsort_key_indices(
+    items: @mutable [Row],
+    item_count: u64
+)
+    requires item_count <= items.length {
+    match item_count > 1 {
+        true -> {
+            heapify_key_indices(items, item_count / 2, item_count);
+            drain_key_indices(items, item_count)
+        },
+        false -> {}
+    }
+}
+
+machine key_indices_have_duplicate(
+    items: @[Row],
+    item_index: u64,
+    item_count: u64
+) -> bool8
+    requires item_index <= item_count && item_count <= items.length
+    terminates by item_count - item_index {
+    transition item_index < item_count {
+        true ->
+            match item_index > 0 && same_key(items[item_index], items[item_index - 1]) {
+                true -> true,
+                _ -> key_indices_have_duplicate(items, item_index + 1, item_count)
+            },
+        _ -> false
+    }
+}
+
+machine binary_search_key_index(
+    items: @[Row],
+    low_index: u64,
+    high_index: u64,
+    target: Row
+) -> u64
+    requires low_index <= high_index && high_index <= items.length
+    ensures result <= items.length
+    terminates by high_index - low_index {
+    transition low_index < high_index {
+        true -> {
+            let mid_index: u64 = low_index + (high_index - low_index) / 2;
+            match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
+                true ->
+                    match same_key(items[mid_index], target) {
+                        true -> mid_index,
+                        _ ->
+                            match before(items[mid_index], target) {
+                                true -> binary_search_key_index(items, mid_index + 1, high_index, target),
+                                _ -> binary_search_key_index(items, low_index, mid_index, target)
+                            }
+                    },
+                _ -> items.length
+            }
+        },
+        _ -> items.length
+    }
+}
