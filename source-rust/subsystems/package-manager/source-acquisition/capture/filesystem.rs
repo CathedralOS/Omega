@@ -67,7 +67,7 @@ fn is_clean_indexable_path(_bytes: &[u8]) -> bool {
     false
 }
 
-#[cfg(unix)]
+#[cfg(all(test, unix))]
 #[inline]
 fn clean_posix_starts_with(path: &[u8], root: &[u8]) -> bool {
     path.starts_with(root)
@@ -686,13 +686,23 @@ impl SourceFileSystem {
         match self.route(path)? {
             SourcePath::Captured { tree, relative, .. } => tree.read_to_string(&relative),
             SourcePath::Physical(path) => {
-                let bytes = std::fs::read(path.as_ref())?;
+                use std::io::Read;
+                let mut file = std::fs::File::open(path.as_ref())?;
+                if let Some(reads) = super::reads::current()
+                    && let Ok(metadata) =
+                        platform_custody::capability::fs::Metadata::from_file(&file)
+                    && let Some(text) = reads.lookup(path.as_ref(), &metadata)
+                {
+                    return Ok(text);
+                }
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
                 super::read_accounting::record_source_file_read(
                     "frontend_load",
                     path.as_ref(),
                     bytes.len() as u64,
                 );
-                let text = std::str::from_utf8(&bytes).map_err(|_| {
+                let text = String::from_utf8(bytes).map_err(|_| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
                         "stream did not contain valid UTF-8",

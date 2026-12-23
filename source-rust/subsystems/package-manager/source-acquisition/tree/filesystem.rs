@@ -113,7 +113,7 @@ pub(crate) fn read_capability_file_bounded(
     remaining: u64,
     limit: u64,
 ) -> Result<(Vec<u8>, bool), SourceResolveError> {
-    let mut chunk = vec![0_u8; FILE_READ_BUFFER_BYTES];
+    let mut chunk = Vec::new();
     let (_, bytes, executable) = read_capability_file_observed(
         directory,
         name,
@@ -138,7 +138,7 @@ pub(crate) fn read_capability_file_observed(
     reads: Option<&crate::source_acquisition::capture::reads::SourceReads>,
     reserve_budget: impl FnOnce(u64) -> Result<u64, SourceResolveError>,
     limit: u64,
-    chunk: &mut [u8],
+    chunk: &mut Vec<u8>,
 ) -> Result<
     (
         platform_custody::capability::fs::Metadata,
@@ -147,6 +147,37 @@ pub(crate) fn read_capability_file_observed(
     ),
     SourceResolveError,
 > {
+    // On Unix, `fstatat(dirfd, name, AT_SYMLINK_NOFOLLOW)` yields full inode
+    // identity, permissions, size, mtime, and ctime without opening an FD.
+    // Probe it only when `SourceReads` already holds an observation for this
+    // path so misses pay zero extra syscalls while hits skip open/fstat/close.
+    #[cfg(unix)]
+    if let Some(active_reads) = reads
+        && active_reads.has_entry(display_path)
+    {
+        let entry_metadata = match directory.symlink_metadata(name) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(local_source_changed(display_path));
+            }
+            Err(error) => return Err(io_error(display_path, error)),
+        };
+        if let Some(opening) = expected_opening {
+            require_unchanged_source_file(opening, &entry_metadata, display_path)?;
+        }
+        if !entry_metadata.is_symlink()
+            && entry_metadata.is_file()
+            && let Some(retained_bytes) = active_reads.lookup_file(display_path, &entry_metadata)
+        {
+            let remaining = reserve_budget(entry_metadata.len())?;
+            if entry_metadata.len() > remaining {
+                return Err(SourceResolveError::TooManyBytes { limit });
+            }
+            let executable = capability_metadata_is_executable(&entry_metadata);
+            return Ok((entry_metadata, retained_bytes, executable));
+        }
+    }
+
     let mut options = CapabilityOpenOptions::new();
     options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let mut file = match directory.open_with(name, &options) {
@@ -178,6 +209,9 @@ pub(crate) fn read_capability_file_observed(
         require_unchanged_source_file(&metadata, &completed, display_path)?;
         retained_bytes
     } else {
+        if chunk.is_empty() {
+            chunk.resize(FILE_READ_BUFFER_BYTES, 0);
+        }
         let bytes =
             read_opened_file_bounded(&mut file, &metadata, display_path, remaining, limit, chunk)?;
         record_source_file_read("tree_capture", display_path, bytes.len() as u64);

@@ -67,6 +67,7 @@ pub(crate) fn capture_exact_materialized(
         limits,
         SourceTreePolicy::ExactMaterialized,
         &SourceCaptureRequest::entire_tree(),
+        true,
     )
 }
 
@@ -82,6 +83,7 @@ pub(crate) fn capture_local_source_from_open_root(
         limits,
         policy,
         &SourceCaptureRequest::entire_tree(),
+        true,
     )
 }
 
@@ -96,7 +98,7 @@ pub(crate) fn capture_selected_local_source(
         return Err(SourceResolveError::NotDirectory { path: root });
     }
     let root_directory = open_canonical_source_root(&root)?;
-    capture_selected_source_from_open_root(root, &root_directory, limits, policy, selected)
+    capture_selected_source_from_open_root(root, &root_directory, limits, policy, selected, false)
 }
 
 fn capture_selected_source_from_open_root(
@@ -105,13 +107,16 @@ fn capture_selected_source_from_open_root(
     limits: LocalSourceLimits,
     policy: SourceTreePolicy,
     selected: &SourceCaptureRequest,
+    verify_opening_path: bool,
 ) -> Result<CapturedLocalTree, SourceResolveError> {
     let mut entries = Vec::new();
     let opening_root = root_directory.dir_metadata().at(&root)?;
-    let named_root = open_canonical_source_root(&root)?
-        .dir_metadata()
-        .at(&root)?;
-    policy.verify_entry(&opening_root, &named_root, &root)?;
+    if verify_opening_path {
+        let named_root = open_canonical_source_root(&root)?
+            .dir_metadata()
+            .at(&root)?;
+        policy.verify_entry(&opening_root, &named_root, &root)?;
+    }
     let mut tree_observations = CapturedTreeObservations::default();
     selection::capture_members(
         root_directory,
@@ -314,6 +319,75 @@ mod tests {
                 &observations,
                 SourceTreePolicy::LocalPackage
             ),
+            Err(SourceResolveError::LocalSourceChanged { .. })
+        ));
+        drop(root_dir);
+        std::fs::remove_dir_all(root).expect("remove fixture");
+    }
+
+    #[test]
+    fn budget_scoped_capture_matches_standalone_identity_and_detects_drift() {
+        let root = crate::source_acquisition::test_support::temp_root("budget-capture-determinism");
+        for dir_index in 0..6 {
+            let dir = root.join(format!("pkg_{dir_index}/sub_{}", dir_index % 2));
+            std::fs::create_dir_all(&dir).expect("create nested dirs");
+            for file_index in 0..8 {
+                std::fs::write(
+                    dir.join(format!("unit_{file_index}.omg")),
+                    format!("const V_{dir_index}_{file_index}: u64 = {};\n", file_index),
+                )
+                .expect("write nested source");
+            }
+        }
+        let limits = LocalSourceLimits::default();
+        let standalone = capture_local_source(&root, limits, SourceTreePolicy::LocalPackage)
+            .expect("standalone capture");
+        let budget = worker_budget::ExecutionBudget::with_workers(4).expect("create budget");
+        let budgeted = budget.run(|| {
+            capture_local_source(&root, limits, SourceTreePolicy::LocalPackage)
+                .expect("budget-scoped capture")
+        });
+        assert_eq!(standalone.normalized, budgeted.normalized);
+        assert_eq!(standalone.entries.len(), budgeted.entries.len());
+
+        let canonical = root.canonicalize().expect("canonicalize root");
+        let root_dir = open_canonical_source_root(&canonical).expect("open root");
+        let mut entries = Vec::new();
+        let mut observations = CapturedTreeObservations::default();
+        budget.run(|| {
+            selection::capture_members(
+                &root_dir,
+                &canonical,
+                limits,
+                SourceTreePolicy::LocalPackage,
+                &SourceCaptureRequest::entire_tree(),
+                &mut entries,
+                &mut observations,
+            )
+            .expect("budget capture members");
+            verify_captured_tree(
+                &root_dir,
+                &canonical,
+                &observations,
+                SourceTreePolicy::LocalPackage,
+            )
+            .expect("budget clean closing sweep");
+        });
+        std::fs::write(
+            root.join("pkg_4/sub_0/unit_3.omg"),
+            "const DRIFT: u64 = 1;\n",
+        )
+        .expect("mutate nested file");
+        let drifted = budget.run(|| {
+            verify_captured_tree(
+                &root_dir,
+                &canonical,
+                &observations,
+                SourceTreePolicy::LocalPackage,
+            )
+        });
+        assert!(matches!(
+            drifted,
             Err(SourceResolveError::LocalSourceChanged { .. })
         ));
         drop(root_dir);

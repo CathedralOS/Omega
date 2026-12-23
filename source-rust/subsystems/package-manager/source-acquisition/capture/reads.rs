@@ -14,7 +14,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
-const SHARD_COUNT: usize = 16;
+const SHARD_COUNT: usize = 64;
 
 enum ObservedPayload {
     Text(Arc<str>),
@@ -173,6 +173,13 @@ impl SourceReads {
         }
     }
 
+    pub(crate) fn has_entry(&self, path: &Path) -> bool {
+        let Ok(shard) = self.0.shards[shard_index_for(path)].read() else {
+            return false;
+        };
+        shard.position(path).is_ok()
+    }
+
     pub(crate) fn lookup_file(&self, path: &Path, metadata: &Metadata) -> Option<FileBytes> {
         let shard = self.0.shards[shard_index_for(path)].read().ok()?;
         let position = shard.position(path).ok()?;
@@ -209,13 +216,6 @@ impl SourceReads {
         metadata: &Metadata,
         bytes: FileBytes,
     ) -> FileBytes {
-        let holds_same_bytes =
-            |first: &FileBytes| std::ptr::eq(&**first, &*bytes) || **first == *bytes;
-        if let Some(first) = self.lookup_file(path, metadata)
-            && holds_same_bytes(&first)
-        {
-            return first;
-        }
         let (payload, content_digest) = match &bytes {
             FileBytes::Text { text, digest } => {
                 (ObservedPayload::Text(Arc::clone(text)), Arc::clone(digest))
@@ -226,10 +226,49 @@ impl SourceReads {
             ),
             FileBytes::Owned(_) => return bytes,
         };
-        self.retain_payload(path, metadata, payload, content_digest);
-        match self.lookup_file(path, metadata) {
-            Some(first) if holds_same_bytes(&first) => first,
-            Some(_) | None => bytes,
+        let shard_slot = shard_index_for(path);
+        let Ok(mut shard) = self.0.shards[shard_slot].write() else {
+            return bytes;
+        };
+        match shard.position(path) {
+            Ok(position) => {
+                let existing = &shard.files[shard.by_path[position] as usize];
+                if require_unchanged_entry(&existing.metadata, metadata, path).is_ok() {
+                    let existing_slice: &[u8] = match &existing.payload {
+                        ObservedPayload::Text(text) => text.as_bytes(),
+                        ObservedPayload::Bytes(existing_bytes) => existing_bytes,
+                    };
+                    if std::ptr::eq(existing_slice, &*bytes) || existing_slice == &*bytes {
+                        let digest = Arc::clone(&existing.content_digest);
+                        return match &existing.payload {
+                            ObservedPayload::Text(text) => FileBytes::Text {
+                                text: Arc::clone(text),
+                                digest,
+                            },
+                            ObservedPayload::Bytes(existing_bytes) => FileBytes::Shared {
+                                bytes: Arc::clone(existing_bytes),
+                                digest,
+                            },
+                        };
+                    }
+                }
+                bytes
+            }
+            Err(position) => {
+                let byte_length = metadata.len();
+                if !self.reserve_budget(byte_length) {
+                    return bytes;
+                }
+                let index = u32::try_from(shard.files.len()).expect("bounded source count");
+                shard.by_path.insert(position, index);
+                shard.files.push(Observation {
+                    path: path.to_owned(),
+                    metadata: metadata.clone(),
+                    payload,
+                    content_digest,
+                });
+                bytes
+            }
         }
     }
 

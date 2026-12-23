@@ -105,49 +105,48 @@ pub fn capture_selected_local_source_input(
         selected,
     )?;
     use crate::source_acquisition::tree::capture::FileBytes;
-    let mut views = Vec::new();
-    let mut shared_digests = Vec::new();
-    let mut entries = Vec::with_capacity(captured.entries.len());
+    let mut observed_entries = Vec::with_capacity(captured.entries.len());
     for entry in captured.entries {
-        let node = match entry.kind {
-            CapturedLocalEntryKind::Directory => {
-                crate::source_acquisition::capture::CapturedSourceNode::Directory
-            }
+        let (node, text_view, shared_digest) = match entry.kind {
+            CapturedLocalEntryKind::Directory => (
+                crate::source_acquisition::capture::CapturedSourceNode::Directory,
+                None,
+                None,
+            ),
             CapturedLocalEntryKind::File { bytes, executable } => {
-                crate::source_acquisition::capture::CapturedSourceNode::File {
-                    bytes: match bytes {
-                        FileBytes::Owned(bytes) => bytes.into(),
-                        FileBytes::Shared { bytes, digest } => {
-                            shared_digests.push((entry.relative_path.clone(), digest));
-                            bytes
-                        }
-                        FileBytes::Text { text, digest } => {
-                            views.push((entry.relative_path.clone(), text.clone()));
-                            shared_digests.push((entry.relative_path.clone(), digest));
-                            text.into()
-                        }
+                let (bytes, text_view, shared_digest) = match bytes {
+                    FileBytes::Owned(bytes) => (bytes.into(), None, None),
+                    FileBytes::Shared { bytes, digest } => (bytes, None, Some(digest)),
+                    FileBytes::Text { text, digest } => {
+                        let shared_text = Arc::clone(&text);
+                        (text.into(), Some(shared_text), Some(digest))
+                    }
+                };
+                (
+                    crate::source_acquisition::capture::CapturedSourceNode::File {
+                        bytes,
+                        executable,
                     },
-                    executable,
-                }
+                    text_view,
+                    shared_digest,
+                )
             }
-            CapturedLocalEntryKind::Symlink { target_bytes } => {
+            CapturedLocalEntryKind::Symlink { target_bytes } => (
                 crate::source_acquisition::capture::CapturedSourceNode::Symlink {
                     target: captured_link_path(target_bytes, &requested_root)?,
-                }
-            }
+                },
+                None,
+                None,
+            ),
         };
-        entries.push((entry.relative_path, node));
+        observed_entries.push((entry.relative_path, node, text_view, shared_digest));
     }
-    let tree =
-        crate::source_acquisition::capture::CapturedSourceTree::new(entries).map_err(|error| {
-            crate::source_acquisition::tree::filesystem::io_error(&requested_root, error)
-        })?;
-    for (path, text) in views {
-        tree.retain_text(&path, text);
-    }
-    for (path, digest) in shared_digests {
-        tree.retain_shared_digest(&path, digest);
-    }
+    let tree = crate::source_acquisition::capture::CapturedSourceTree::from_observed_entries(
+        observed_entries,
+    )
+    .map_err(|error| {
+        crate::source_acquisition::tree::filesystem::io_error(&requested_root, error)
+    })?;
     Ok(CapturedLocalSource {
         requested_root,
         normalized: captured.normalized,

@@ -174,6 +174,82 @@ fn bounded_copy_rejects_named_pipe_without_blocking() {
     ));
 }
 
+#[cfg(unix)]
+#[test]
+fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode_change() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = SourceFixture::new(b"public machine sample() -> i32 { 1 }\n");
+    let path = fixture.root.join("source.bin");
+    let reads = crate::source_acquisition::capture::reads::SourceReads::default();
+    let mut scratch = Vec::new();
+
+    let (first_meta, first_bytes, first_exec) = super::read_capability_file_observed(
+        &fixture.directory,
+        OsStr::new("source.bin"),
+        &path,
+        None,
+        Some(&reads),
+        |_len| Ok(1024),
+        1024,
+        &mut scratch,
+    )
+    .expect("initial read populates SourceReads");
+    assert!(!first_exec);
+    assert!(reads.has_entry(&path));
+
+    let mut untouched_scratch = Vec::new();
+    let (second_meta, second_bytes, second_exec) = super::read_capability_file_observed(
+        &fixture.directory,
+        OsStr::new("source.bin"),
+        &path,
+        None,
+        Some(&reads),
+        |_len| Ok(1024),
+        1024,
+        &mut untouched_scratch,
+    )
+    .expect("unchanged second read hits fast path");
+    assert!(std::ptr::eq(&*first_bytes, &*second_bytes));
+    assert!(
+        untouched_scratch.is_empty(),
+        "hit should not allocate scratch"
+    );
+    assert_eq!(second_meta.len(), first_meta.len());
+    assert!(!second_exec);
+
+    // Mode change invalidates the fast path and falls through to fresh metadata.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (_, third_bytes, third_exec) = super::read_capability_file_observed(
+        &fixture.directory,
+        OsStr::new("source.bin"),
+        &path,
+        None,
+        Some(&reads),
+        |_len| Ok(1024),
+        1024,
+        &mut scratch,
+    )
+    .expect("mode change falls through cleanly");
+    assert!(third_exec);
+    assert_eq!(&*third_bytes, b"public machine sample() -> i32 { 1 }\n");
+
+    // Content edit falls through to read the new bytes.
+    fixture.replace_bytes(b"public machine sample() -> i32 { 2 }\n", &first_meta);
+    let (_, fourth_bytes, _) = super::read_capability_file_observed(
+        &fixture.directory,
+        OsStr::new("source.bin"),
+        &path,
+        None,
+        Some(&reads),
+        |_len| Ok(1024),
+        1024,
+        &mut scratch,
+    )
+    .expect("edited content falls through cleanly");
+    assert_eq!(&*fourth_bytes, b"public machine sample() -> i32 { 2 }\n");
+}
+
 #[cfg(not(unix))]
 #[test]
 fn unix_mutable_copy_drift_legs_recorded_as_unavailable_on_this_host() {
