@@ -9,15 +9,6 @@
 use domain_predicate_forms.omg as dpf;
 use numeric_contracts.omg as nc;
 
-public machine flatten_and_conjuncts(
-    nodes: @[|dpf|::ExprNodeRow],
-    root_idx: u64,
-    out_conjuncts: @mutable [u64]
-) -> |dpf|::FlattenResult
-    ensures result.count <= out_conjuncts.length {
-    |dpf|::flatten_and_conjuncts(nodes, root_idx, out_conjuncts)
-}
-
 public machine flatten_and_conjuncts_into(
     nodes: @[|dpf|::ExprNodeRow],
     root_idx: u64,

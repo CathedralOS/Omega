@@ -380,37 +380,41 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
     ];
     mutable visited: [u64; 8];
     mutable mstack: [u64; 8];
+    mutable seen_exprs: [bool8; 16];
 
-    let ok_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem(
+    let ok_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem_into(
         @bindings[..],
         @exprs[..],
         @fields[..],
         200u64,
         2u64,
         @mutable visited[..],
-        @mutable mstack[..]
+        @mutable mstack[..],
+        @mutable seen_exprs[..]
     );
     assert_true(ok_stored.status == |thm|::THM_OK && ok_stored.source_kind == |thm|::SRC_NAMED && ok_stored.id_or_position == 999u64);
 
-    let cyc_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem(
+    let cyc_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem_into(
         @bindings[..],
         @exprs[..],
         @fields[..],
         300u64,
         2u64,
         @mutable visited[..],
-        @mutable mstack[..]
+        @mutable mstack[..],
+        @mutable seen_exprs[..]
     );
     assert_true(cyc_stored.status == |thm|::THM_FOREIGN);
 
-    let missing_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem(
+    let missing_stored: |thm|::TheoremSourceResult = |thm|::resolve_stored_theorem_into(
         @bindings[..],
         @exprs[..],
         @fields[..],
         404u64,
         2u64,
         @mutable visited[..],
-        @mutable mstack[..]
+        @mutable mstack[..],
+        @mutable seen_exprs[..]
     );
     assert_true(missing_stored.status == |thm|::THM_REJECT);
 
@@ -493,8 +497,13 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
     mutable parena: [u64; 32];
     mutable out_leaves: [|thm|::FlattenedLeaf; 8];
     mutable out_invs: [|thm|::FlattenedInvariant; 8];
+    mutable w_rec: [u64; 8];
+    mutable w_off: [u64; 8];
+    mutable w_acc: [u64; 8];
+    mutable work: [u64; 8];
+    mutable state: [u64; 8];
 
-    let fl_rec: |thm|::FlattenRecordResult = |thm|::flatten_record_subject(
+    let fl_rec: |thm|::FlattenRecordResult = |thm|::flatten_record_subject_into(
         @recs[..],
         @rec_fields[..],
         @invs[..],
@@ -505,7 +514,12 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
         @mutable pref[..],
         @mutable parena[..],
         @mutable out_leaves[..],
-        @mutable out_invs[..]
+        @mutable out_invs[..],
+        @mutable w_rec[..],
+        @mutable w_off[..],
+        @mutable w_acc[..],
+        @mutable work[..],
+        @mutable state [..]
     );
     assert_true(fl_rec.status == |thm|::THM_OK && fl_rec.leaf_count == 3u64 && fl_rec.invariant_count == 2u64);
     // Leaf 0: [10, 20], Leaf 1: [10, 21], Leaf 2: [11]
@@ -853,16 +867,6 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
         @mutable seen_exprs[0u64..128u64]
     );
     assert_true(res_short.status == |thm|::THM_FOREIGN);
-    let res_legacy: |thm|::TheoremSourceResult = |ep|::resolve_stored_theorem(
-        @bindings[..],
-        @exprs[..],
-        @stored_fields[..],
-        10u64,
-        7u64,
-        @mutable visited[..],
-        @mutable member_stack[..]
-    );
-    assert_true(res_legacy.status == |thm|::THM_FOREIGN);
 
     // 2. flatten_record_subject_into across an 80-deep nested record chain (> legacy 64 cap).
     mutable records: [|thm|::FlatRecordDesc; 80];
@@ -902,7 +906,7 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
     );
     assert_true(flat_ok.status == |thm|::THM_OK && flat_ok.leaf_count == 1u64 && flat_ok.path_arena_len == 80u64 && out_leaves[0u64].scalar_type == 42u64);
 
-    // Negative twins: undersized work scratch and legacy 64-record wrapper fail closed.
+    // Negative twin: undersized work scratch fails closed.
     let flat_short: |thm|::FlattenRecordResult = |ep|::flatten_record_subject_into(
         @records[..],
         @rec_fields[..],
@@ -922,20 +926,6 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
         @mutable state [..]
     );
     assert_true(flat_short.status == |thm|::THM_FOREIGN);
-    let flat_legacy: |thm|::FlattenRecordResult = |ep|::flatten_record_subject(
-        @records[..],
-        @rec_fields[..],
-        @empty_invs[..],
-        0u64,
-        @mutable frame_rec[..],
-        @mutable frame_next_field[..],
-        @mutable frame_inv_done[..],
-        @mutable prefix[..],
-        @mutable path_arena[..],
-        @mutable out_leaves[..],
-        @mutable out_invs[..]
-    );
-    assert_true(flat_legacy.status == |thm|::THM_FOREIGN);
 
     // 3. peel_evidence_field_arrows across 70 chained dependent arrows (> legacy 64 step cap).
     mutable nodes: [|thm|::MathTypeNode; 72];

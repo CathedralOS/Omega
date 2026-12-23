@@ -282,18 +282,6 @@ public machine flatten_and_conjuncts_into(
     }
 }
 
-// Mirrors conjunction splitting in form_domain_predicate_for_carrier with a
-// zero-stack fast path for single non-And facts (legacy 16-slot wrapper).
-public machine flatten_and_conjuncts(
-    nodes: @[ExprNodeRow],
-    root_idx: u64,
-    out_conjuncts: @mutable [u64]
-) -> FlattenResult
-    ensures result.count <= out_conjuncts.length {
-    mutable stack: [u64; 16];
-    flatten_and_conjuncts_into(nodes, root_idx, out_conjuncts, @mutable stack[..])
-}
-
 machine contains_param_symbol_loop(
     out_params: @[PredicateParamOut],
     count: u64,

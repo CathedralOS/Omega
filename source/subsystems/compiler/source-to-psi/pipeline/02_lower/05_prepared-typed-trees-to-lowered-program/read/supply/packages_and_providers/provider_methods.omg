@@ -17,14 +17,6 @@ public data SpecializationReceipt [copy] {
     all_bindings_match: bool8;
 }
 
-public data MethodBodiesResult [copy] {
-    status: u64;
-    count: u64;
-    headers: [|pkg|::SymbolKey; 8];
-    bodies: [|pkg|::SymbolKey; 8];
-    recorded_generic_template: bool8;
-}
-
 public data MethodBodiesSliceResult [copy] {
     status: u64;
     count: u64;
@@ -537,51 +529,6 @@ public machine conformance_method_bodies_into(
                 }
             }
         }
-    }
-}
-
-public machine conformance_method_bodies(
-    required_is_generic: bool8,
-    has_prepared_header: bool8,
-    prepared_header: |pkg|::SymbolKey,
-    keeps_declared_signatures: bool8,
-    required_symbol: |pkg|::SymbolKey,
-    supplied_symbol: |pkg|::SymbolKey,
-    receipts: @[SpecializationReceipt],
-    receipt_count: u64
-) -> MethodBodiesResult {
-    let z: |pkg|::SymbolKey = zero_sym();
-    mutable headers: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
-    mutable bodies: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
-    let res: MethodBodiesSliceResult = conformance_method_bodies_into(
-        required_is_generic,
-        has_prepared_header,
-        prepared_header,
-        keeps_declared_signatures,
-        required_symbol,
-        supplied_symbol,
-        receipts,
-        receipt_count,
-        @mutable headers[..],
-        @mutable bodies[..]
-    );
-    match res.status != pm_ok() {
-        true ->
-            MethodBodiesResult {
-                status: res.status,
-                count: 0u64,
-                headers: [z, z, z, z, z, z, z, z],
-                bodies: [z, z, z, z, z, z, z, z],
-                recorded_generic_template: res.recorded_generic_template
-            },
-        false ->
-            MethodBodiesResult {
-                status: pm_ok(),
-                count: res.count,
-                headers: headers,
-                bodies: bodies,
-                recorded_generic_template: res.recorded_generic_template
-            }
     }
 }
 

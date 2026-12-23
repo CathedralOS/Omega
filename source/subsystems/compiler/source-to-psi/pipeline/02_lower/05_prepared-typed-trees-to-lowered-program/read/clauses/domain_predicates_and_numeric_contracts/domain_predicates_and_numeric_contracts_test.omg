@@ -118,13 +118,14 @@ public machine test_flatten_and_conjuncts()
         }
     ];
     mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable stack: [u64; 16];
 
     // Single leaf hits zero-stack fast path.
-    let single: |dpf|::FlattenResult = |dpf|::flatten_and_conjuncts(@nodes[..], 2u64, @mutable out[..]);
+    let single: |dpf|::FlattenResult = |dpf|::flatten_and_conjuncts_into(@nodes[..], 2u64, @mutable out[..], @mutable stack[..]);
     require_ok(single.status == |dpf|::STATUS_OK && single.count == 1u64 && !single.used_stack && out[0u64] == 2u64);
 
     // Nested And flattens left-to-right: 3, 4, 2.
-    let nested: |dpf|::FlattenResult = |dpf|::flatten_and_conjuncts(@nodes[..], 0u64, @mutable out[..]);
+    let nested: |dpf|::FlattenResult = |dpf|::flatten_and_conjuncts_into(@nodes[..], 0u64, @mutable out[..], @mutable stack[..]);
     require_ok(nested.status == |dpf|::STATUS_OK && nested.count == 3u64 && nested.used_stack && out[0u64] == 3u64 && out[1u64] == 4u64 && out[2u64] == 2u64);
 }
 
@@ -235,7 +236,8 @@ public machine test_domain_predicates_and_numeric_contracts_entrypoints_wiring()
     crashes? Trap {
     let nodes: [|dpf|::ExprNodeRow; 1] = [|dpf|::ExprNodeRow { kind: |dpf|::EXPR_OTHER, has_clause_truth: true, left_idx: 0u64, right_idx: 0u64 }];
     mutable out_c: [u64; 2];
-    let fl: |dpf|::FlattenResult = |entry|::flatten_and_conjuncts(@nodes[..], 0u64, @mutable out_c[..]);
+    mutable stack_c: [u64; 4];
+    let fl: |dpf|::FlattenResult = |entry|::flatten_and_conjuncts_into(@nodes[..], 0u64, @mutable out_c[..], @mutable stack_c[..]);
     require_ok((fl.status == |dpf|::STATUS_OK) && (fl.count == 1u64));
 
     mutable num_in: |nc|::NumericSourceInput;
@@ -298,12 +300,10 @@ public machine test_flatten_and_conjuncts_unbounded_stack_twins()
     require_ok(ok_res.status == |dpf|::STATUS_OK && ok_res.count == 21u64 && ok_res.used_stack);
     require_ok(out_32[0u64] == 40u64 && out_32[1u64] == 39u64 && out_32[20u64] == 20u64);
 
-    // Negative twin 1: undersized 16-slot stack and legacy wrapper refuse with STATUS_FOREIGN.
+    // Negative twin 1: undersized 16-slot stack refuses with STATUS_FOREIGN.
     mutable stack_16: [u64; 16];
     let short_res: |dpf|::FlattenResult = |entry|::flatten_and_conjuncts_into(@nodes[..], 0u64, @mutable out_32[..], @mutable stack_16[..]);
     require_ok(short_res.status == |dpf|::STATUS_FOREIGN);
-    let legacy_res: |dpf|::FlattenResult = |dpf|::flatten_and_conjuncts(@nodes[..], 0u64, @mutable out_32[..]);
-    require_ok(legacy_res.status == |dpf|::STATUS_FOREIGN);
 
     // Negative twin 2: stack smaller than 2 slots refuses with STATUS_FOREIGN.
     mutable stack_1: [u64; 1];
