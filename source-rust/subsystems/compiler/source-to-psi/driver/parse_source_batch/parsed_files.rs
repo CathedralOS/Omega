@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 // @Volatile: bump when `SourceSyntax`, `SyntaxTrees`, or `ParsedFile` wire layout changes.
 const SOURCE_SYNTAX_FORMAT: &[u8] = b"OmegaSourceSyntax5";
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RetainedParseSummary {
     pub(crate) imports: Vec<SourceImport>,
     pub(crate) build_machines: Vec<source_text::Span>,
@@ -21,12 +21,6 @@ pub(crate) struct RetainedParseSummary {
     pub(crate) float_literal_spans: Vec<source_text::Span>,
     pub(crate) free_machines: Vec<(String, source_text::Span)>,
     pub(crate) declares_operator_family: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EncodedSyntaxPayload {
-    pub(crate) digest: [u8; 32],
-    pub(crate) bytes: Arc<[u8]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -810,10 +804,8 @@ impl ParsedSourceBatch {
 
 #[derive(Debug)]
 pub struct RetainedSourceParse {
-    source: Arc<str>,
-    summary: OnceLock<RetainedParseSummary>, // Populated eagerly on disk hits or lazily on first summary query.
-    decoded: OnceLock<syntax_trees::ParsedUnit>, // Populated eagerly on fresh parses or lazily from `encoded_syntax` on materialization.
-    encoded_syntax: Option<EncodedSyntaxPayload>, // Digest-verified disk payload kept until `decoded` is demanded.
+    unit: syntax_trees::ParsedUnit,
+    summary: OnceLock<RetainedParseSummary>, // Populated lazily on first summary query for in-process reuse.
 }
 
 impl Clone for RetainedSourceParse {
@@ -822,25 +814,16 @@ impl Clone for RetainedSourceParse {
         if let Some(retained) = self.summary.get() {
             let _ = summary.set(retained.clone());
         }
-        let decoded = OnceLock::new();
-        if let Some(unit) = self.decoded.get() {
-            let _ = decoded.set(unit.clone());
-        }
         Self {
-            source: Arc::clone(&self.source),
+            unit: self.unit.clone(),
             summary,
-            decoded,
-            encoded_syntax: self.encoded_syntax.clone(),
         }
     }
 }
 
 impl PartialEq for RetainedSourceParse {
     fn eq(&self, other: &Self) -> bool {
-        self.source == other.source
-            && self.decoded.get() == other.decoded.get()
-            && self.encoded_syntax == other.encoded_syntax
-            && (self.encoded_syntax.is_none() || self.summary.get() == other.summary.get())
+        self.unit == other.unit
     }
 }
 
@@ -851,10 +834,7 @@ impl record_storage::Record for RetainedSourceParse {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        let unit = self
-            .parsed_unit()
-            .map_err(|_| output.error("retained source parse failed verification"))?;
-        unit.write(output)
+        self.unit.write(output)
     }
 
     fn read<Context>(
@@ -867,34 +847,14 @@ impl record_storage::Record for RetainedSourceParse {
 
 impl RetainedSourceParse {
     pub(crate) fn from_unit(unit: syntax_trees::ParsedUnit) -> Self {
-        let source = Arc::clone(&unit.source);
-        let decoded = OnceLock::new();
-        let _ = decoded.set(unit);
         Self {
-            source,
+            unit,
             summary: OnceLock::new(),
-            decoded,
-            encoded_syntax: None,
-        }
-    }
-
-    pub(crate) fn from_summary_and_encoded(
-        source: Arc<str>,
-        retained_summary: RetainedParseSummary,
-        encoded_syntax: EncodedSyntaxPayload,
-    ) -> Self {
-        let summary = OnceLock::new();
-        let _ = summary.set(retained_summary);
-        Self {
-            source,
-            summary,
-            decoded: OnceLock::new(),
-            encoded_syntax: Some(encoded_syntax),
         }
     }
 
     pub(crate) fn source(&self) -> &Arc<str> {
-        &self.source
+        &self.unit.source
     }
 
     pub(crate) fn summary(&self) -> Option<&RetainedParseSummary> {
@@ -914,7 +874,7 @@ impl RetainedSourceParse {
         if let Some(summary) = self.summary.get() {
             return Some(summary.clone());
         }
-        let unit = self.parsed_unit().ok()?;
+        let unit = &self.unit;
         let syntax = &unit.syntax;
         let imports = project_imports(&unit.root_items, &unit.import_root_range, syntax);
         let mut build_machines = Vec::new();
@@ -993,56 +953,22 @@ impl RetainedSourceParse {
         })
     }
 
-    pub(crate) fn is_decoded(&self) -> bool {
-        self.decoded.get().is_some()
-    }
-
     pub(crate) fn parsed_unit(&self) -> Result<&syntax_trees::ParsedUnit, String> {
-        if let Some(unit) = self.decoded.get() {
-            return Ok(unit);
-        }
-        let payload = self
-            .encoded_syntax
-            .as_ref()
-            .ok_or_else(|| "retained parse has neither decoded nor encoded syntax".to_owned())?;
-        let unit = super::toolchain_store::decode_syntax_payload(payload, self.source.as_ref())
-            .ok_or_else(|| "stored toolchain parse payload failed verification".to_owned())?;
-        let _ = self.decoded.set(unit);
-        Ok(self.decoded.get().expect("just initialized decoded unit"))
+        Ok(&self.unit)
     }
 
     pub(crate) fn into_parsed_unit(self) -> Result<syntax_trees::ParsedUnit, String> {
-        let Self {
-            source,
-            decoded,
-            encoded_syntax,
-            ..
-        } = self;
-        if let Some(unit) = decoded.into_inner() {
-            return Ok(unit);
-        }
-        let payload = encoded_syntax
-            .ok_or_else(|| "retained parse has neither decoded nor encoded syntax".to_owned())?;
-        super::toolchain_store::decode_syntax_payload(&payload, source.as_ref())
-            .ok_or_else(|| "stored toolchain parse payload failed verification".to_owned())
+        Ok(self.unit)
     }
 
     #[cfg(test)]
     pub(super) fn parsed_unit_mut(&mut self) -> &mut syntax_trees::ParsedUnit {
-        self.decoded
-            .get_mut()
-            .expect("test retained parse has decoded unit")
+        &mut self.unit
     }
 
     #[cfg(feature = "test-support")]
     pub(crate) fn root_item_count(&self) -> usize {
-        if let Some(summary) = self.summary.get() {
-            summary.item_identities.len()
-        } else if let Some(unit) = self.decoded.get() {
-            unit.root_items.len()
-        } else {
-            0
-        }
+        self.unit.root_items.len()
     }
 
     /// Name spans of free machines in this file, before source coordinates are assigned.
