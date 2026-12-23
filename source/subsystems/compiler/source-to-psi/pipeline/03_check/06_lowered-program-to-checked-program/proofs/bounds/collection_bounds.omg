@@ -117,43 +117,22 @@ public machine window(
         true
     ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
     let returned: ReturnedOrder = result_order(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32, length.local);
-    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || join_result_bounded(
+    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || scalar_result_bounded(
         program,
         facts,
-        verdict,
         machine_idx,
         stop_unwrapped as u32,
         length.local
-    ) || fits_window(program, machine_idx, stop, length.local, 0) || ordered(order(
+    ) || join_result_bounded(program, facts, verdict, machine_idx, stop_unwrapped as u32, length.local) || fits_window(
         program,
         machine_idx,
         stop,
-        stop_length,
-        length,
-        true,
-        branches,
-        positive,
-        negative
-    )) || (sum_upper.local != 0u32 && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(
-        program,
-        machine_idx,
-        sum_upper.local,
-        sum_upper.is_length,
         length.local,
-        true
-    )))) || branch_diff_ok || peer_length_bound(
-        program,
-        facts,
-        history,
-        verdict,
-        stop_unwrapped as u32,
-        machine_idx,
-        stop,
-        length,
-        branches,
-        positive,
-        negative
-    ) || |projection|::guarded_field_length(
+        0
+    ) || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative)) || (sum_upper.local != 0u32 && ((sum_upper.is_length
+        && sum_upper.local == length.local) || ordered(parameter_order(program, machine_idx, sum_upper.local, sum_upper.is_length, length.local, true))))
+        || branch_diff_ok || peer_length_bound(program, facts, history, verdict, stop_unwrapped as u32, machine_idx, stop, length, branches, positive, negative)
+        || |projection|::guarded_field_length(
         program,
         facts,
         history,
@@ -216,6 +195,118 @@ public machine window(
 data ReturnedOrder [copy] {
     ordered: bool8;
     bounded: bool8;
+}
+
+machine scalar_bound_matches_collection(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    call: |ir|::LoweredInst,
+    callee_row: |ir|::LoweredMachine,
+    param_local: u32,
+    is_length: bool8,
+    collection: u32
+) -> bool8 {
+    let p_start: u64 = callee_row.param_start as u64;
+    let p_loc: u64 = param_local as u64;
+    transition param_local == 0u32 || p_loc <= p_start {
+        true -> false,
+        false -> {
+            let offset: u64 = p_loc - p_start - 1u64;
+            let arg_idx: u64 = (call.arg_b as u64) +| offset;
+            transition offset >= (callee_row.param_count as u64) || offset >= call.imm_u64 || arg_idx >= (program.arg_count as u64) || arg_idx >= program.args.length {
+                true -> false,
+                false -> {
+                    let actual: u32 = program.args[arg_idx];
+                    match is_length {
+                        true -> |bounds|::stable_collection_local(program, facts, actual) == collection,
+                        false -> {
+                            let act_init: u32 = |bounds|::unique_immutable_init(program, actual);
+                            let act_inst: |ir|::LoweredInst = |records|::instruction(program, act_init);
+                            let is_col_len: bool8 = act_inst.op == |ir|::OP_COLLECTION_LENGTH && |bounds|::stable_collection_local(
+                                program,
+                                facts,
+                                act_inst.arg_a
+                            ) == collection;
+                            let act_local: u32 = |bounds|::stable_local(program, actual);
+                            is_col_len || (act_local != 0u32 && ordered(parameter_order(program, machine_idx, act_local, false, collection, true)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_scalar_result_bounds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    owner: u64,
+    call: |ir|::LoweredInst,
+    callee_row: |ir|::LoweredMachine,
+    collection: u32,
+    remaining: u64
+) -> bool8
+    requires remaining <= program.result_upper_bounds.length
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> false,
+        false -> {
+            let row: |ir|::ResultUpperBound = program.result_upper_bounds[remaining - 1u64];
+            let matched: bool8 = row.owner == owner && row.offset == 0u64 && scalar_bound_matches_collection(
+                program,
+                facts,
+                machine_idx,
+                call,
+                callee_row,
+                row.param_local,
+                row.is_length,
+                collection
+            );
+            transition matched {
+                true -> true,
+                false -> scan_scalar_result_bounds(program, facts, machine_idx, owner, call, callee_row, collection, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine scalar_result_bounded(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    stop: u32,
+    collection: u32
+) -> bool8 {
+    let call: |ir|::LoweredInst = |records|::instruction(program, stop);
+    let callee: u32 = match call.op == |ir|::OP_CALL {
+        true -> |ir|::find_machine_by_spec(program, call.arg_a),
+        false -> 0u32
+    };
+    let owner: u64 = (callee as u64) -| 1u64;
+    transition collection == 0u32 || call.op != |ir|::OP_CALL || callee == 0u32 || callee > program.machine_count || owner >= program.machines.length
+            || owner >= program.residual_ensures.length || program.residual_ensures[owner] || program.machines[owner].return_type != call.type_id {
+        true -> false,
+        false -> {
+            let callee_row: |ir|::LoweredMachine = program.machines[owner];
+            let primary: bool8 = owner < program.result_upper_param.length && owner < program.result_upper_param_is_length.length && scalar_bound_matches_collection(
+                program,
+                facts,
+                machine_idx,
+                call,
+                callee_row,
+                program.result_upper_param[owner],
+                program.result_upper_param_is_length[owner],
+                collection
+            );
+            let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
+                true -> program.result_upper_bound_count,
+                false -> program.result_upper_bounds.length
+            };
+            primary || scan_scalar_result_bounds(program, facts, machine_idx, owner, call, callee_row, collection, limit)
+        }
+    }
 }
 
 machine result_order_for_call(
