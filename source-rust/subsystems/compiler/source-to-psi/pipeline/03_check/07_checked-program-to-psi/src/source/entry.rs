@@ -26,7 +26,10 @@ pub(crate) fn issue(
         if contracts.len() > 8 {
             match seen_declarations.binary_search(&declaration) {
                 Ok(_) => continue,
-                Err(insert_pos) => seen_declarations.insert(insert_pos, declaration),
+                Err(insert_pos) => {
+                    seen_declarations.push(declaration);
+                    seen_declarations[insert_pos..].rotate_right(1);
+                }
             }
         } else if entry_custody.iter().any(|(known, _)| *known == declaration) {
             continue;
