@@ -432,7 +432,7 @@ pub(crate) fn check_exits(
                             cause: *cause,
                             instruction: instruction.id,
                             offset: resolved_row.offset,
-                            bytes: resolved_row.bytes.clone(),
+                            bytes: resolved_row.bytes.to_vec(),
                         });
                     }
                 } else if let Control::HostedExitProcess { completion_edge } = control {
@@ -464,7 +464,7 @@ pub(crate) fn check_exits(
                         completion_edge: *completion_edge,
                         instruction: instruction.id,
                         offset: resolved_row.offset,
-                        bytes: resolved_row.bytes.clone(),
+                        bytes: resolved_row.bytes.to_vec(),
                     });
                 } else if let Some(psi_return_edge) = return_edge {
                     let layout_block_end = resolved_block

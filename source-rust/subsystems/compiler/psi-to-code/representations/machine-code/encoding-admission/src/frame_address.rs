@@ -278,6 +278,26 @@ fn unique<T>(entries: &[T], admits: impl Fn(&T) -> bool) -> Result<&T, Error> {
     Ok(only)
 }
 
+#[inline]
+fn unique_by_id<T, K: Ord + Copy>(
+    rows: &[T],
+    key: K,
+    get_key: impl Fn(&T) -> K,
+) -> Result<&T, Error> {
+    if rows.len() > 4 && rows.is_sorted_by_key(&get_key) {
+        let index = rows
+            .binary_search_by_key(&key, &get_key)
+            .map_err(|_| Error::ArtifactMismatch)?;
+        let duplicate = (index > 0 && get_key(&rows[index - 1]) == key)
+            || (index + 1 < rows.len() && get_key(&rows[index + 1]) == key);
+        if duplicate {
+            return Err(Error::ArtifactMismatch);
+        }
+        return Ok(&rows[index]);
+    }
+    unique(rows, |entry| get_key(entry) == key)
+}
+
 fn slot_region(
     function: &PostAllocationMachineFunction,
     geometry: &FunctionTargetFrameLayout,
@@ -288,7 +308,7 @@ fn slot_region(
             Err(Error::ArtifactMismatch)
         }
         FrameStorageSlotId::Outgoing(id) => {
-            let entry = unique(&function.outgoing_arguments, |entry| entry.id == id)?;
+            let entry = unique_by_id(&function.outgoing_arguments, id, |entry| entry.id)?;
             Ok((
                 u64::from(entry.abi_stack_byte_offset),
                 entry.byte_size,
@@ -297,8 +317,8 @@ fn slot_region(
             ))
         }
         FrameStorageSlotId::Local(id) => {
-            let entry = unique(&function.local_storage_slots, |entry| entry.id == id)?;
-            let position = unique(&geometry.local_storage_slots, |entry| entry.id == id)?;
+            let entry = unique_by_id(&function.local_storage_slots, id, |entry| entry.id)?;
+            let position = unique_by_id(&geometry.local_storage_slots, id, |entry| entry.id)?;
             if entry.byte_size != position.size_bytes
                 || entry.alignment != position.alignment_bytes
                 || position.frame_offset_bytes < geometry.outgoing_abi_area.byte_size
@@ -627,6 +647,136 @@ pub fn resolve_with_geometry(
         displacement,
         frame_alignment_bytes,
     }))
+}
+
+/// Resolve a symbolic instruction address and enforce every invariant checked
+/// by [`validate_address_with_geometry`] in a single pass, avoiding duplicate
+/// `slot_region`, `incoming_frame_base_bytes`, and alignment lookups.
+pub fn resolve_and_validate_with_geometry(
+    function: &PostAllocationMachineFunction,
+    geometry: Option<&FunctionTargetFrameLayout>,
+    instruction: &PostAllocationMachineInstruction,
+) -> Result<Option<ResolvedPhysicalAddress>, Error> {
+    let Some(symbolic) = instruction.address() else {
+        return Ok(None);
+    };
+    let candidate = resolve_with_geometry(function, geometry, instruction)?;
+    let Some(resolved) = candidate else {
+        return Err(Error::ArtifactMismatch);
+    };
+    // Verify the non-frame address-shape constraints that `validate_address_with_geometry`
+    // enforces without repeating geometry, loan, or slot-region lookups.
+    match symbolic {
+        Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
+            slot: FrameStorageSlotId::ActivationBase,
+            byte_offset: 0,
+        }) => {
+            if resolved.displacement != 0 || resolved.frame_alignment_bytes != 1 {
+                return Err(Error::ArtifactMismatch);
+            }
+        }
+        Address::Frame(FrameSlotAccess {
+            access: FrameSlotAccessKind::Address,
+            slot: FrameStorageSlotId::Incoming { .. },
+            byte_offset: 0,
+        })
+        | Address::Frame(FrameSlotAccess {
+            access:
+                FrameSlotAccessKind::Load {
+                    byte_width: 1 | 2 | 4 | 8 | 16,
+                },
+            slot: FrameStorageSlotId::Incoming { .. },
+            ..
+        })
+        | Address::SaveFloatingControl { .. }
+        | Address::RestoreFloatingControl { .. }
+        | Address::HostedWriteByteI32 { .. } => {}
+        Address::AccessorScalarAccess {
+            base_operand: 0,
+            form,
+            ..
+        } if form.ordinary_semantic().is_some() => {}
+        Address::Load {
+            base_operand: 0,
+            byte_size: 1 | 2 | 4 | 8,
+            ..
+        }
+        | Address::Store {
+            base_operand: 0,
+            byte_size: 1 | 2 | 4 | 8,
+            ..
+        }
+        | Address::AddressOffset {
+            base_operand: 0, ..
+        }
+        | Address::LoadIndexed {
+            base_operand: 0,
+            index_operand: 1,
+            byte_size: 1 | 2 | 4 | 8,
+            scale: 1 | 2 | 4 | 8,
+            ..
+        }
+        | Address::StoreIndexed {
+            base_operand: 0,
+            index_operand: 1,
+            byte_size: 1 | 2 | 4 | 8,
+            scale: 1 | 2 | 4 | 8,
+            ..
+        }
+        | Address::CompareMemI64 {
+            base_operand: 1, ..
+        }
+        | Address::AddMemI64 {
+            base_operand: 1, ..
+        }
+        | Address::CompareMemI64Immediate {
+            base_operand: 0,
+            byte_size: 1 | 8,
+            ..
+        }
+        | Address::LoadPacked {
+            base_operand: 0, ..
+        }
+        | Address::StorePacked {
+            base_operand: 0, ..
+        } => {}
+        Address::Frame(FrameSlotAccess {
+            byte_offset,
+            access,
+            slot,
+        }) => {
+            let geometry = require_geometry(function, geometry)?;
+            let local = matches!(slot, FrameStorageSlotId::Local(_));
+            let width = u64::from(access.direct_byte_width().unwrap_or(0));
+            let resident = i64::try_from(geometry.red_zone_resident_bytes)
+                .map_err(|_| Error::ArtifactMismatch)?;
+            let frame_offset = resolved
+                .displacement
+                .checked_add(resident)
+                .and_then(|value| u64::try_from(value).ok())
+                .ok_or(Error::ArtifactMismatch)?;
+            let _ = byte_offset;
+            if local && frame_offset < u64::from(geometry.outgoing_abi_area.shadow_bytes) {
+                return Err(Error::ArtifactMismatch);
+            }
+            if width > geometry.frame_size_bytes.saturating_sub(frame_offset) && local {
+                return Err(Error::ArtifactMismatch);
+            }
+        }
+        Address::AccessorScalarAccess { .. }
+        | Address::Load { .. }
+        | Address::Store { .. }
+        | Address::AddressOffset { .. }
+        | Address::LoadIndexed { .. }
+        | Address::StoreIndexed { .. }
+        | Address::CompareMemI64 { .. }
+        | Address::AddMemI64 { .. }
+        | Address::CompareMemI64Immediate { .. }
+        | Address::LoadPacked { .. }
+        | Address::StorePacked { .. } => return Err(Error::ArtifactMismatch),
+    }
+    Ok(Some(resolved))
 }
 
 pub fn validate_address(

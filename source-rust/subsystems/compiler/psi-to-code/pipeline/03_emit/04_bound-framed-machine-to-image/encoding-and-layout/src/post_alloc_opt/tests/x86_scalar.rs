@@ -9,7 +9,7 @@ fn optimize(instructions: &[&[u8]], live: u16) -> Vec<Vec<u8>> {
     let mut fragment = make_x86_single_block_fragment(instructions);
     let rows = &mut fragment.blocks[0].instructions;
     optimize_x86_64_region(rows, false, live);
-    rows.iter().map(|row| row.bytes.clone()).collect()
+    rows.iter().map(|row| row.bytes.to_vec()).collect()
 }
 
 #[test]

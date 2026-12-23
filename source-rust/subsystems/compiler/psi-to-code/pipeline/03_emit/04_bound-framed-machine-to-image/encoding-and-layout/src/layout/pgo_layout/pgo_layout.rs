@@ -519,7 +519,7 @@ pub(crate) fn reorder_function_fragment<'controls>(
         let template = inverted_forms
             .matching(row.alternative, row.bytes.len())
             .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
-        row.bytes = template.bytes.clone();
+        row.bytes = template.bytes.clone().into();
         control_overrides.push((row.instruction, inverted_forms));
     }
 
@@ -554,7 +554,7 @@ pub(crate) fn reorder_function_fragment<'controls>(
             row.bytes.clear();
         } else if row.bytes.is_empty() {
             row.alternative = form.baseline.alternative;
-            row.bytes = form.baseline.bytes.clone();
+            row.bytes = form.baseline.bytes.clone().into();
         }
     }
 

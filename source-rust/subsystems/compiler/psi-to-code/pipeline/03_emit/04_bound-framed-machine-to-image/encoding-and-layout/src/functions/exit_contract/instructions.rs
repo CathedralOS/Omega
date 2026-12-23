@@ -716,7 +716,7 @@ pub(super) fn validate_return(
         psi_return_edge,
         instruction: selected.id,
         offset: layout.offset,
-        bytes: layout.bytes.clone(),
+        bytes: layout.bytes.to_vec(),
         value,
         trap: effects.trap,
         mechanism,

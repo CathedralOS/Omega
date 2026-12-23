@@ -63,7 +63,7 @@ fn encoded_form_and_layout(
             instruction,
             alternative,
             offset: 0,
-            bytes,
+            bytes: bytes.into(),
             branch: None,
             internal_machine_fixup: None,
             normalized_foreign_call_fixup: None,

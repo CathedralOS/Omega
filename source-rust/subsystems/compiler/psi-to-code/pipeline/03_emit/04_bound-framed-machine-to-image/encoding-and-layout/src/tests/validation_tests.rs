@@ -784,7 +784,7 @@ mod tests {
                 instruction: instruction.id,
                 alternative: short_key,
                 offset: 0,
-                bytes: short.bytes().to_vec(),
+                bytes: (short.bytes().to_vec()).into(),
                 branch: Some(Box::new(ResolvedBranchEvidence::Conditional(
                     ResolvedConditionalBranchEvidence {
                         predicate,

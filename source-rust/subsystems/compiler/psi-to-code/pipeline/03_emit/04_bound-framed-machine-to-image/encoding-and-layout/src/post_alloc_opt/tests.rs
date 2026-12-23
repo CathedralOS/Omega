@@ -330,7 +330,7 @@ pub(super) fn make_row(
             variant: 0,
         },
         offset,
-        bytes,
+        bytes: bytes.into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,
@@ -1801,13 +1801,13 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
     let b0_before: Vec<Vec<u8>> = f_neg.blocks[0]
         .instructions
         .iter()
-        .map(|r| r.bytes.clone())
+        .map(|r| r.bytes.to_vec())
         .collect();
     optimize_function_fragment(&mut f_neg, &mut [], Architecture::X86_64, None, None).unwrap();
     let b0_after: Vec<Vec<u8>> = f_neg.blocks[0]
         .instructions
         .iter()
-        .map(|r| r.bytes.clone())
+        .map(|r| r.bytes.to_vec())
         .collect();
     assert_eq!(
         b0_after, b0_before,
@@ -1928,17 +1928,26 @@ fn x86_folds_same_width_loads_into_integer_multiply() {
     let multiply = &[0x4d, 0x0f, 0xaf, 0xee];
     assert_eq!(
         fold(load, multiply, 1 << 13),
-        (vec![], vec![0x4c, 0x0f, 0xaf, 0x6c, 0x24, 0x20])
+        (
+            machine_code::InstructionBytes::empty(),
+            [0x4c, 0x0f, 0xaf, 0x6c, 0x24, 0x20].into()
+        )
     );
     // Immediate IMUL replaces its input, even if the result is live.
     assert_eq!(
         fold(load, &[0x4d, 0x6b, 0xf6, 0xed], 1 << 14),
-        (vec![], vec![0x4c, 0x6b, 0x74, 0x24, 0x20, 0xed])
+        (
+            machine_code::InstructionBytes::empty(),
+            [0x4c, 0x6b, 0x74, 0x24, 0x20, 0xed].into()
+        )
     );
     // Keep both extended address registers and the full 32-bit immediate.
     assert_eq!(
         fold(&[0x43, 0x8b, 0x04, 0x88], &[0x69, 0xd0, 1, 2, 3, 4], 1 << 2),
-        (vec![], vec![0x43, 0x69, 0x14, 0x88, 1, 2, 3, 4])
+        (
+            machine_code::InstructionBytes::empty(),
+            [0x43, 0x69, 0x14, 0x88, 1, 2, 3, 4].into()
+        )
     );
     for (instruction, live) in [
         (multiply.as_slice(), u16::MAX), // loaded value also escapes
@@ -1948,7 +1957,7 @@ fn x86_folds_same_width_loads_into_integer_multiply() {
     ] {
         assert_eq!(
             fold(load, instruction, live),
-            (load.to_vec(), instruction.to_vec())
+            (load.as_slice().into(), instruction.into())
         );
     }
 }
@@ -2038,7 +2047,7 @@ fn x86_peephole_mov_zero_to_xor_sees_through_vex_and_vzeroupper_and_respects_liv
             normalized_foreign_call_fixup: None,
             image_address_fixup: None,
             offset: ret_off,
-            bytes: vec![0xc3],
+            bytes: (vec![0xc3]).into(),
         });
     optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f1.blocks[0].instructions[0].bytes, vec![0x31, 0xc0]);
@@ -2387,7 +2396,7 @@ fn carry_fold_observes_flags_aliases_and_live_temporaries() {
     r[1].bytes[0] = 0x48;
     r[1].bytes[2] = 0xd0;
     assert!(!fuse_carry(r, true, 0));
-    r[1].bytes = vec![0x49, 0x2b, 0xd2];
+    r[1].bytes = (vec![0x49, 0x2b, 0xd2]).into();
     assert!(fuse_carry(r, true, 0));
     assert_eq!(r[1].bytes, [0x4c, 0x19, 0xd2]);
     assert!(r[0].bytes.is_empty() && r[2].bytes.is_empty());
@@ -2447,10 +2456,10 @@ fn carry_survives_independent_spill_traffic_only() {
         vec![0x48, 0x8b, 0x14, 0x24],
         vec![0x0f, 0x0b],
     ] {
-        rows[4].bytes = bad;
+        rows[4].bytes = (bad).into();
         assert!(!fuse_carry(rows, true, 1));
     }
-    rows[4].bytes = vec![0x4c, 0x89, 0x14, 0x24];
+    rows[4].bytes = (vec![0x4c, 0x89, 0x14, 0x24]).into();
     assert!(fuse_carry(rows, true, 1));
     assert_eq!(rows[3].bytes, [0x4c, 0x11, 0xca]);
     assert_eq!(rows[2].bytes, [0x48, 0x8b, 0x14, 0x24]);

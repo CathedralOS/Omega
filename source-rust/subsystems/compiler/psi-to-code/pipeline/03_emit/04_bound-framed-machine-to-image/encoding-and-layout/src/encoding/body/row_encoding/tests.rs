@@ -1021,7 +1021,7 @@ fn cold_emission() {
     let physical = isa_x86_64::validated_x86_64_physical_register_model();
     let (functions, plan) = emission_fixture(FUNCTIONS, ROWS);
     let frame = Arc::new(machine_code::test_support::placeholder_frame_plan(vec![]));
-    (|| {
+    {
         let start = Instant::now();
         let origins: Vec<_> = super::super::frame_protocol::function_origins(&functions);
         let projected = Instant::now();
@@ -1104,5 +1104,5 @@ fn cold_emission() {
             expected.extend((-(expected.len() as i32 + 4)).to_le_bytes());
             assert_eq!(fragment.bytes, expected);
         }
-    })();
+    };
 }
