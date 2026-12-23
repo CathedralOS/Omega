@@ -284,7 +284,18 @@ public machine test_affine_expression_normalization_and_cancellation()
     nodes[17u64] = make_atom_node(999u64, |linear_prover|::CARRIER_UNSIGNED_COMPUTATIONAL, 64u64, false);
     nodes[18u64] = make_binary_node(|linear_prover|::LINEAR_EXPR_MULTIPLY, |linear_prover|::CARRIER_UNSIGNED_COMPUTATIONAL, 0u64, 0u64, true);
 
-    let normalized: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr(@nodes[..], 19u64, 13u64, @mutable atoms[..], 0u64);
+    mutable frames: [|linear_prover|::ExprWorkFrame; 32];
+    mutable scalar_atoms: [|linear_prover|::AtomDescriptor; 16];
+
+    let normalized: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
+        @nodes[..],
+        19u64,
+        13u64,
+        @mutable atoms[..],
+        0u64,
+        @mutable frames[..],
+        1024u64
+    );
     assert_condition(normalized.succeeded);
     assert_condition(normalized.next_atom_count == 2u64);
     // second_var cancelled out completely, leaving `1 * atom[0] + 1`!
@@ -295,38 +306,44 @@ public machine test_affine_expression_normalization_and_cancellation()
     assert_condition(!|linear_prover|::linear_form_get_coefficient(@normalized.form, 1u64).present);
 
     // Existing-atom read-only lookup succeeds on known atoms and fails closed on unseen atom 17.
-    let existing_ok: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_from_existing_expr(
+    let existing_ok: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_from_existing_expr_slice(
         @nodes[..],
         19u64,
         13u64,
         @atoms[..],
-        normalized.next_atom_count
+        normalized.next_atom_count,
+        @mutable frames[..],
+        1024u64
     );
     assert_condition(existing_ok.succeeded);
     assert_condition(|linear_prover|::linear_form_equals(@existing_ok.form, @normalized.form));
 
-    let existing_missing: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_from_existing_expr(
+    let existing_missing: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_from_existing_expr_slice(
         @nodes[..],
         19u64,
         17u64,
         @atoms[..],
-        normalized.next_atom_count
+        normalized.next_atom_count,
+        @mutable frames[..],
+        1024u64
     );
     assert_condition(!existing_missing.succeeded);
 
     // Scalar linearity checks: valid widen+cast is linear; invalid signed->unsigned widen, opaque scalar, and x*x are NOT.
-    assert_condition(|linear_prover|::is_linear_scalar_expr(@nodes[..], 19u64, 2u64));
-    assert_condition(!|linear_prover|::is_linear_scalar_expr(@nodes[..], 19u64, 14u64));
-    assert_condition(!|linear_prover|::is_linear_scalar_expr(@nodes[..], 19u64, 15u64));
-    assert_condition(!|linear_prover|::is_linear_scalar_expr(@nodes[..], 19u64, 18u64));
+    assert_condition(|linear_prover|::is_linear_scalar_expr_slice(@nodes[..], 19u64, 2u64, @mutable scalar_atoms[..], @mutable frames[..], 1024u64));
+    assert_condition(!|linear_prover|::is_linear_scalar_expr_slice(@nodes[..], 19u64, 14u64, @mutable scalar_atoms[..], @mutable frames[..], 1024u64));
+    assert_condition(!|linear_prover|::is_linear_scalar_expr_slice(@nodes[..], 19u64, 15u64, @mutable scalar_atoms[..], @mutable frames[..], 1024u64));
+    assert_condition(!|linear_prover|::is_linear_scalar_expr_slice(@nodes[..], 19u64, 18u64, @mutable scalar_atoms[..], @mutable frames[..], 1024u64));
 
     // Embed of opaque scalar falls back to interning an opaque atom rather than failing.
-    let embedded_opaque: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr(
+    let embedded_opaque: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
         @nodes[..],
         19u64,
         16u64,
         @mutable atoms[..],
-        normalized.next_atom_count
+        normalized.next_atom_count,
+        @mutable frames[..],
+        1024u64
     );
     assert_condition(embedded_opaque.succeeded);
     assert_condition(embedded_opaque.form.term_count == 1u64);
@@ -951,14 +968,34 @@ public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
     equality_definitions[4u64].dep_count = 1u64;
     equality_definitions[4u64].deps[0u64] = 5u64;
 
+    mutable kept_defs_scratch: [u64; 8];
+    mutable worklist_scratch: [u64; 8];
+    mutable seen_scratch: [u64; 8];
+
     mutable kept_all: [u64; 8];
-    let kept_all_count: u64 = |linear_prover|::filter_acyclic_value_equalities(@equality_definitions[..], 5u64, false, @mutable kept_all[..]);
-    assert_condition(kept_all_count == 3u64);
+    let kept_all_res: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+        @equality_definitions[..],
+        5u64,
+        false,
+        @mutable kept_defs_scratch[..],
+        @mutable worklist_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable kept_all[..]
+    );
+    assert_condition(kept_all_res.succeeded && kept_all_res.kept_count == 3u64);
     assert_condition(kept_all[0u64] == 10u64 && kept_all[1u64] == 11u64 && kept_all[2u64] == 13u64);
 
     mutable kept_linear: [u64; 8];
-    let kept_linear_count: u64 = |linear_prover|::filter_acyclic_value_equalities(@equality_definitions[..], 5u64, true, @mutable kept_linear[..]);
-    assert_condition(kept_linear_count == 2u64);
+    let kept_linear_res: |linear_prover|::AcyclicFilterResult = |linear_prover|::filter_acyclic_value_equalities_slice(
+        @equality_definitions[..],
+        5u64,
+        true,
+        @mutable kept_defs_scratch[..],
+        @mutable worklist_scratch[..],
+        @mutable seen_scratch[..],
+        @mutable kept_linear[..]
+    );
+    assert_condition(kept_linear_res.succeeded && kept_linear_res.kept_count == 2u64);
     assert_condition(kept_linear[0u64] == 10u64 && kept_linear[1u64] == 11u64);
 }
 
@@ -1094,24 +1131,25 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     let legacy_x_val: |linear_prover|::OptionalI64 = |linear_prover|::solve_linear_constant(@legacy_swap_basis[..], legacy_built.basis_count, 2u64, @atom_x);
     assert_condition(legacy_x_val.present && legacy_x_val.value == 2i64);
 
-    // 2. Expression normalization beyond the legacy 32-frame depth ceiling.
+    // 2. Expression normalization on a 42-deep chain: fails closed with 32 frames, succeeds with 64.
     mutable deep_nodes: [|linear_prover|::LinearExprNode; 42];
     deep_nodes[0u64] = make_literal_node(1i64, false);
     deep_nodes[1u64] = make_atom_node(77u64, |linear_prover|::CARRIER_MATHEMATICAL, 64u64, false);
     build_deep_add_chain(@mutable deep_nodes[..], 0u64, 42u64, 2u64, false);
 
-    mutable atoms_legacy: [|linear_prover|::AtomDescriptor; 4];
-    let legacy_deep: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr(
+    mutable atoms_slice: [|linear_prover|::AtomDescriptor; 4];
+    mutable deep_frames: [|linear_prover|::ExprWorkFrame; 64];
+    let short_frames_deep: |linear_prover|::ExprNormalizeResult = |linear_prover|::linear_form_from_expr_slice(
         @deep_nodes[..],
         42u64,
         41u64,
-        @mutable atoms_legacy[..],
-        0u64
+        @mutable atoms_slice[..],
+        0u64,
+        @mutable deep_frames[0u64..32u64],
+        512u64
     );
-    assert_condition(!legacy_deep.succeeded);
+    assert_condition(!short_frames_deep.succeeded);
 
-    mutable atoms_slice: [|linear_prover|::AtomDescriptor; 4];
-    mutable deep_frames: [|linear_prover|::ExprWorkFrame; 64];
     let slice_deep: |linear_prover|::ExprNormalizeResult = |arith_ep|::arithmetic_linear_form_from_expr_slice(
         @deep_nodes[..],
         42u64,
@@ -1162,7 +1200,14 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     deep_scalar_nodes[1u64] = make_atom_node(88u64, |linear_prover|::CARRIER_SIGNED_COMPUTATIONAL, 64u64, true);
     build_deep_add_chain(@mutable deep_scalar_nodes[..], 0u64, 42u64, 2u64, true);
     mutable scalar_atoms: [|linear_prover|::AtomDescriptor; 8];
-    assert_condition(!|linear_prover|::is_linear_scalar_expr(@deep_scalar_nodes[..], 42u64, 41u64));
+    assert_condition(!|linear_prover|::is_linear_scalar_expr_slice(
+        @deep_scalar_nodes[..],
+        42u64,
+        41u64,
+        @mutable scalar_atoms[..],
+        @mutable deep_frames[0u64..32u64],
+        512u64
+    ));
     assert_condition(|arith_ep|::arithmetic_is_linear_scalar_expr_slice(
         @deep_scalar_nodes[..],
         42u64,
