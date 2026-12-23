@@ -687,7 +687,7 @@ impl ReachedSolver<'_, '_> {
             let site = invocation.site;
             self.invocations.push(ReachableCallableInvocation {
                 caller,
-                invocation: invocation.clone(),
+                invocation,
                 target,
                 selected_machines: Vec::new(),
             });
@@ -701,7 +701,7 @@ impl ReachedSolver<'_, '_> {
         }
         self.collect_selected_machines(
             caller,
-            &invocation,
+            &self.invocations[position].invocation,
             &self.invocations[position].target,
             selected_scratch,
         )?;
@@ -713,7 +713,8 @@ impl ReachedSolver<'_, '_> {
             }
             changed |= self.mark_reached(callee)?;
         }
-        if let Some(operation) = invocation.operation
+        if !self.bound_roots.is_empty()
+            && let Some(operation) = self.invocations[position].invocation.operation
             && let Ok(index) = self
                 .bound_roots
                 .binary_search_by_key(&(caller, operation), |row| (row.caller, row.operation))
@@ -805,34 +806,81 @@ fn machine_call_sites(
     let body_idx = machine_body_index(program, dense_bodies, machine)?;
     let body = &program.bodies[body_idx].1;
     let flow = program.flow(machine)?;
+    let has_equal_predicate =
+        |position: crate::descriptors::descriptor_results::DescriptorPosition,
+         ordinal: usize|
+         -> bool {
+            matches!(
+                flow.payload_edge_predicates
+                    .get(&position)
+                    .and_then(|edges| edges.get(ordinal)),
+                Some(Some(semantic_vocabulary::Proposition::Equal(_, _)))
+            )
+        };
     let compute_indices = || -> CallableValueResult<Vec<usize>> {
-        let mut indices = Vec::new();
+        if body.invocations.is_empty() {
+            return Ok(Vec::new());
+        }
+        let positions: Vec<_> = flow.flow.keys().copied().collect();
+        let steps: Vec<_> = flow.flow.values().collect();
+        let node_count = positions.len();
+        let mut unpredicated_reachable = vec![false; node_count];
+        if let Ok(entry_index) = positions.binary_search(&flow.entry) {
+            let mut pending = VecDeque::new();
+            unpredicated_reachable[entry_index] = true;
+            pending.push_back(entry_index);
+            while let Some(source_index) = pending.pop_front() {
+                let source_position = positions[source_index];
+                let step = steps[source_index];
+                for (ordinal, edge) in step.successors.iter().enumerate() {
+                    if !flow.payload_edge_predicates.is_empty()
+                        && has_equal_predicate(source_position, ordinal)
+                    {
+                        continue;
+                    }
+                    let target_index = if positions.get(source_index + 1) == Some(&edge.target) {
+                        Ok(source_index + 1)
+                    } else {
+                        positions.binary_search(&edge.target)
+                    };
+                    if let Ok(target_index) = target_index
+                        && !unpredicated_reachable[target_index]
+                    {
+                        unpredicated_reachable[target_index] = true;
+                        pending.push_back(target_index);
+                    }
+                }
+            }
+        }
+        let mut indices = Vec::with_capacity(body.invocations.len());
         let mut incoming = None;
         for (occ_idx, occurrence) in body.invocations.iter().enumerate() {
             let position = occurrence.position;
-            if !flow.flow.contains_key(&position) {
+            let Ok(query_index) = positions.binary_search(&position) else {
                 return Err("reached callable invocation has a stale control-flow position");
-            }
-            let (incoming_flow, known_reaches_entry) = match &mut incoming {
-                Some(built) => built,
-                None => {
-                    let built =
-                        crate::descriptors::descriptor_results::payload_reachability::incoming_flow(
-                            &flow.flow,
-                        )
-                        .ok_or("reached callable invocation has unresolved incoming control flow")?;
-                    let known = vec![false; built.len()];
-                    incoming.insert((built, known))
-                }
             };
-            let reaches =
+            let reaches = if unpredicated_reachable[query_index] {
+                true
+            } else {
+                let incoming_flow = match &mut incoming {
+                    Some(built) => built,
+                    None => {
+                        let built =
+                            crate::descriptors::descriptor_results::payload_reachability::incoming_flow(
+                                &flow.flow,
+                            )
+                            .ok_or("reached callable invocation has unresolved incoming control flow")?;
+                        incoming.insert(built)
+                    }
+                };
                 crate::descriptors::descriptor_results::payload_reachability::reaches_entry_with_incoming(
                     flow,
                     incoming_flow,
                     position,
-                    known_reaches_entry,
+                    &mut unpredicated_reachable,
                 )
-                .ok_or("reached callable invocation has unresolved incoming control flow")?;
+                .ok_or("reached callable invocation has unresolved incoming control flow")?
+            };
             if !reaches {
                 continue;
             }
@@ -844,14 +892,22 @@ fn machine_call_sites(
                     .get(&position)
                     .and_then(|step| step.successors.get(ordinal))
                     .ok_or("callable cleanup lost its exact successor edge")?;
-                let feasible =
+                let feasible = if !flow.payload_edge_predicates.is_empty()
+                    && has_equal_predicate(position, ordinal)
+                {
                     crate::descriptors::descriptor_results::payload_reachability::edge_is_feasible(
                         flow,
                         position,
                         ordinal,
                         successor.target,
                     )
-                    .ok_or("callable cleanup edge has unresolved control flow")?;
+                    .ok_or("callable cleanup edge has unresolved control flow")?
+                } else {
+                    if positions.binary_search(&successor.target).is_err() {
+                        return Err("callable cleanup edge has unresolved control flow");
+                    }
+                    true
+                };
                 if !feasible {
                     continue;
                 }

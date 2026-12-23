@@ -372,16 +372,15 @@ impl CallableValueProgram<'_> {
         let mut changes = Vec::new();
         let mut references =
             DescriptorAnalysis::with_reference_slots_indexed(types, &type_index, &self.graph);
-        for (ordinal, flow) in self.graph.iter().enumerate() {
-            let Ok(initializer_index) = initializers.binary_search_by_key(&flow.id, |row| row.0)
-            else {
-                continue;
-            };
-            let fields = &initializers[initializer_index].1;
+        for (machine, fields) in initializers {
             if fields.is_empty() {
                 continue;
             }
-            let Ok(body) = self.bodies.binary_search_by_key(&flow.id, |row| row.0) else {
+            let Ok(ordinal) = self.graph.binary_search_by_key(machine, |flow| flow.id) else {
+                continue;
+            };
+            let flow = &self.graph[ordinal];
+            let Ok(body) = self.bodies.binary_search_by_key(machine, |row| row.0) else {
                 continue;
             };
             let body = &self.bodies[body].1;
