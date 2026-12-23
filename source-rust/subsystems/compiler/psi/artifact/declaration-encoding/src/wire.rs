@@ -159,6 +159,7 @@ impl Writer {
         self.bytes.reserve_exact(additional);
     }
 
+    #[inline]
     pub fn append_encoded(&mut self, bytes: &[u8], types: crate::EncodedIntegerTypes) {
         self.bytes.extend_from_slice(bytes);
         self.closed_types.merge(types);
@@ -233,7 +234,11 @@ impl Writer {
         self.reserve(payload_bytes);
         self.len(label, values.len())?;
         for value in values {
-            self.string(label, value)?;
+            if value.len() > MAX_CONTENT_IDENTITY_BYTES {
+                return Err(CodecError::StringTooLong(label));
+            }
+            self.len(label, value.len())?;
+            self.bytes(value.as_bytes());
         }
         Ok(())
     }
