@@ -10,18 +10,48 @@ use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg;
 
+// Only the Linux entry links the X11 display-resource and resize calls.
+public machine linux_main()
+    reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    crashes? Trap
+    blocks?
+    terminates? {
+    check_configure();
+    check_buffer_scale();
+    blocks? main();
+    mutable window: |api|::Window;
+    window.minimum_width = 80;
+    window.minimum_height = 60;
+    let bounds: |api|::WindowBounds = |api|::WindowBounds { left: 100, top: 100, width: 128, height: 96 };
+    let opened: bool8 = |api|::WindowHost::open_hidden(@mutable window, "Omega Δ", bounds);
+    mutable pixels: [u32; 12288];
+    let adjusted: bool8 = opened && adjust_hidden(@mutable window) && |api|::WindowHost::show(@mutable window) && !window.hidden && !|linux|::x11_resize_hidden(
+        @mutable window,
+        128,
+        96,
+        80,
+        60
+    ) && |api|::WindowHost::present(@mutable window, @pixels[..]);
+    |api|::WindowHost::close(@mutable window);
+    transition adjusted && window.backend == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine main()
     reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
     blocks?
     terminates? {
     check_keyboard();
-    check_configure();
-    check_buffer_scale();
     mutable window: |api|::Window;
     let woke: bool8 = blocks? |api|::WindowHost::wait(@window);
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
+            let cursors: bool8 = check_cursors(@mutable window);
             let idle: bool8 = !|api|::DragCapture::begin(@mutable window) && !|api|::DragCapture::release(@mutable window);
             mutable pixels: [u32; 12288];
             pixels[0] = 0x118844;
@@ -33,10 +63,15 @@ public machine main()
             _ = |api|::WindowHost::poll(@mutable window, @mutable event);
             let reported: bool8 = (window.display_size.width > 0 && window.display_size.height > 0) || (window.backend == 1 && window.display_size.width == 0
                 && window.display_size.height == 0);
-            let correct: bool8 = resized && !woke && idle && reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
+            let correct: bool8 = cursors && resized && !woke && idle && reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1
+                || !busy);
             |api|::WindowHost::close(@mutable window);
-            transition correct && !|api|::WindowHost::resize_surface(@mutable window, 64, 48) && window.backend == 0 && window.display_size.width == 0
-                    && window.display_size.height == 0 && window.client_width == 0 && window.client_height == 0 && startup(@mutable window) {
+            transition correct && !|api|::PointerCursor::set(@mutable window, |api|::Cursor::Text) && !|api|::WindowHost::resize_surface(
+                    @mutable window,
+                    64,
+                    48
+                ) && window.backend == 0 && window.display_size.width == 0 && window.display_size.height == 0 && window.client_width == 0 && window.client_height == 0
+                    && startup(@mutable window) {
                 true -> {},
                 false -> {
                     crash Trap;
@@ -46,6 +81,23 @@ public machine main()
         false -> {
             |process|::ProcessExit::exit_process(77);
         }
+    }
+}
+
+machine check_cursors(
+    window: @mutable |api|::Window
+) -> bool8 {
+    transition window.backend == 1 && (!window.pointer_inside || window.wayland_cursor.manager_global == 0) {
+        true -> !|api|::PointerCursor::set(window, |api|::Cursor::Text),
+        false ->
+            |api|::PointerCursor::set(window, |api|::Cursor::Text) && |api|::PointerCursor::set(window, |api|::Cursor::Text) && |api|::PointerCursor::set(
+                window,
+                |api|::Cursor::Grab
+            ) && |api|::PointerCursor::set(window, |api|::Cursor::Grabbing) && |api|::PointerCursor::set(window, |api|::Cursor::Move) && |api|::PointerCursor::set(
+                window,
+                |api|::Cursor::NoDrop
+            ) && |api|::PointerCursor::set(window, |api|::Cursor::ResizeHorizontal) && |api|::PointerCursor::set(window, |api|::Cursor::ResizeVertical)
+                && |api|::PointerCursor::set(window, |api|::Cursor::Pointer) && |api|::PointerCursor::set(window, |api|::Cursor::Default)
     }
 }
 
@@ -218,15 +270,10 @@ machine startup(
         !|api|::WindowHost::open_hidden(window, "Omega Δ", bounds) -> false,
         _ -> {
             mutable pixels: [u32; 12288];
-            let prepared: bool8 = window.hidden && window.client_width > 0 && window.client_height > 0 && window.width == 128 && window.height == 96
-                && !|api|::WindowHost::open_hidden(window, "replacement", bounds) && (window.backend != 1 || !|api|::WindowHost::present(window, @pixels[..]));
-            let shown: bool8 = adjust_hidden(window) && |api|::WindowHost::show(window) && !window.hidden && |api|::WindowHost::show(window) && !|linux|::x11_resize_hidden(
-                window,
-                128,
-                96,
-                80,
-                60
-            );
+            let prepared: bool8 = window.hidden && !|api|::PointerCursor::set(window, |api|::Cursor::Grab) && window.client_width > 0 && window.client_height > 0
+                && window.width == 128 && window.height == 96 && !|api|::WindowHost::open_hidden(window, "replacement", bounds) && (window.backend != 1
+                || !|api|::WindowHost::present(window, @pixels[..]));
+            let shown: bool8 = |api|::WindowHost::show(window) && !window.hidden && |api|::WindowHost::show(window);
             let submitted: bool8 = |api|::WindowHost::present(window, @pixels[..]);
             |api|::WindowHost::close(window);
             prepared && shown && submitted && window.backend == 0 && !window.hidden && !|api|::WindowHost::show(window)

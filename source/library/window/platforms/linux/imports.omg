@@ -46,6 +46,9 @@ public data Symbols {
     select_input: Symbol in Entry::Loaded;
     get_default: Symbol in Entry::Loaded;
     resize_window: Symbol in Entry::Loaded;
+    create_font_cursor: Symbol in Entry::Loaded;
+    define_cursor: Symbol in Entry::Loaded;
+    free_cursor: Symbol in Entry::Loaded;
     intern_atom: Symbol in Entry::Loaded;
     set_protocol: Symbol in Entry::Loaded;
     change_property: Symbol in Entry::Loaded;
@@ -115,6 +118,27 @@ machine resolve_resize_window(
     handle: u64
 ) -> Symbol in Entry::Loaded {
     let name: [u8; 14] = "XResizeWindow\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_create_font_cursor(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 18] = "XCreateFontCursor\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_define_cursor(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 14] = "XDefineCursor\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_free_cursor(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 12] = "XFreeCursor\0";
     Loader::lookup(handle, @name[0])
 }
 
@@ -243,6 +267,9 @@ public machine resolve(
         select_input: resolve_select_input(handle),
         get_default: resolve_get_default(handle),
         resize_window: resolve_resize_window(handle),
+        create_font_cursor: resolve_create_font_cursor(handle),
+        define_cursor: resolve_define_cursor(handle),
+        free_cursor: resolve_free_cursor(handle),
         intern_atom: resolve_intern_atom(handle),
         set_protocol: resolve_set_protocol(handle),
         change_property: resolve_change_property(handle),
@@ -475,6 +502,28 @@ public boundary trait Calls {
         window: u64,
         width: u32,
         height: u32,
+        symbols: @Symbols
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine create_font_cursor(
+        display: u64,
+        shape: u32,
+        symbols: @Symbols
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine define_cursor(
+        display: u64,
+        window: u64,
+        cursor: u64,
+        symbols: @Symbols
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine free_cursor(
+        display: u64,
+        cursor: u64,
         symbols: @Symbols
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
@@ -781,6 +830,28 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
+    machine create_font_cursor(
+        display: u64,
+        shape: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine define_cursor(
+        display: u64,
+        window: u64,
+        cursor: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine free_cursor(
+        display: u64,
+        cursor: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine intern_atom(
         display: u64,
         name: @[u8; 32],
@@ -1071,6 +1142,31 @@ X64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         X64Imports::resize_window(display, window, width, height, @symbols.resize_window)
+    }
+
+    machine create_font_cursor(
+        display: u64,
+        shape: u32,
+        symbols: @Symbols
+    ) -> u64 {
+        X64Imports::create_font_cursor(display, shape, @symbols.create_font_cursor)
+    }
+
+    machine define_cursor(
+        display: u64,
+        window: u64,
+        cursor: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::define_cursor(display, window, cursor, @symbols.define_cursor)
+    }
+
+    machine free_cursor(
+        display: u64,
+        cursor: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        X64Imports::free_cursor(display, cursor, @symbols.free_cursor)
     }
 
     machine intern_atom(
@@ -1390,6 +1486,28 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
+    machine create_font_cursor(
+        display: u64,
+        shape: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine define_cursor(
+        display: u64,
+        window: u64,
+        cursor: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine free_cursor(
+        display: u64,
+        cursor: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> i32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine intern_atom(
         display: u64,
         name: @[u8; 32],
@@ -1680,6 +1798,31 @@ Arm64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         Arm64Imports::resize_window(display, window, width, height, @symbols.resize_window)
+    }
+
+    machine create_font_cursor(
+        display: u64,
+        shape: u32,
+        symbols: @Symbols
+    ) -> u64 {
+        Arm64Imports::create_font_cursor(display, shape, @symbols.create_font_cursor)
+    }
+
+    machine define_cursor(
+        display: u64,
+        window: u64,
+        cursor: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::define_cursor(display, window, cursor, @symbols.define_cursor)
+    }
+
+    machine free_cursor(
+        display: u64,
+        cursor: u64,
+        symbols: @Symbols
+    ) -> i32 {
+        Arm64Imports::free_cursor(display, cursor, @symbols.free_cursor)
     }
 
     machine intern_atom(

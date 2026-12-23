@@ -13,6 +13,10 @@ use {system}/input/platforms/windows/input.omg as user_input;
 use {omega}/language/core/float/float_operations.omg as floats;
 use {system}/window/platforms/windows/gui_host.omg as gui;
 boundary trait Test {
+    machine current_cursor(
+    ) -> u64
+        reaches |presentation|::WindowManagement;
+
     machine position(
         handle: u64,
         after: u64,
@@ -61,10 +65,14 @@ public machine main()
     mutable window: |api|::Window;
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
+            let changed: bool8 = |api|::PointerCursor::set(@mutable window, |api|::Cursor::Text);
+            let text_cursor: u64 = Test::current_cursor();
+            let restored: bool8 = |api|::PointerCursor::set(@mutable window, |api|::Cursor::Default) && Test::current_cursor() != 0 && Test::current_cursor() != text_cursor;
             send_test(@window);
             // Waiting twice must leave the first queued message intact.
             let ready: bool8 = blocks? |api|::WindowHost::wait(@window) && blocks? |api|::WindowHost::wait(@window);
-            let correct: bool8 = ready && drain(@mutable window, 0, 256) && resize(@mutable window) && draw_client(window.handle);
+            let correct: bool8 = changed && text_cursor != 0 && restored && ready && drain(@mutable window, 0, 256) && resize(@mutable window)
+                && draw_client(window.handle);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 && window.handle == 0 && custom_client(@mutable window) {
                 true -> {},

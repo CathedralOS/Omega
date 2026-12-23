@@ -5,6 +5,27 @@ use input.omg;
 use {system}/input/platforms/darwin/input.omg as native;
 use platforms/darwin/input.omg as events;
 use window.omg as api;
+use {system}/window/platforms/darwin/gui.omg as cocoa;
+
+public AppKitPointerCursor satisfies |api|::PointerCursor {
+    machine set(
+        window: @mutable |api|::Window,
+        cursor: |api|::Cursor
+    ) -> bool8 {
+        let shape: |cocoa|::SystemCursor = match cursor {
+            |api|::Cursor::Default -> |cocoa|::SystemCursor::Arrow,
+            |api|::Cursor::Text -> |cocoa|::SystemCursor::IBeam,
+            |api|::Cursor::Pointer -> |cocoa|::SystemCursor::PointingHand,
+            |api|::Cursor::Grab -> |cocoa|::SystemCursor::OpenHand,
+            |api|::Cursor::Grabbing -> |cocoa|::SystemCursor::ClosedHand,
+            |api|::Cursor::Move -> |cocoa|::SystemCursor::ClosedHand,
+            |api|::Cursor::NoDrop -> |cocoa|::SystemCursor::OperationNotAllowed,
+            |api|::Cursor::ResizeHorizontal -> |cocoa|::SystemCursor::ResizeLeftRight,
+            |api|::Cursor::ResizeVertical -> |cocoa|::SystemCursor::ResizeUpDown
+        };
+        window.backend == 4 && !window.hidden && window.handle != 0 && |cocoa|::set_cursor(window.mac.cursor_class, shape)
+    }
+}
 
 public AppKitWindowHost satisfies |api|::WindowHost {
     machine open(

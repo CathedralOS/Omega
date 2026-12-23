@@ -154,6 +154,34 @@ machine configure(
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "CreateWindowExW" }
         }
     );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::load_cursor>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "LoadCursorW" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::load_cursor>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "LoadCursorW" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_cursor>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetCursor" }
+        }
+    );
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::set_cursor>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "SetCursor" }
+        }
+    );
     Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::show_window>(
         builder,
         windows_x86_64,

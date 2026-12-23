@@ -57,6 +57,22 @@ boundary trait WindowOrder {
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::WindowEventDispatch;
 }
 
+// NSCursor class methods return borrowed cursors. The instance method
+// -set has a void return, unlike the class method used to obtain it.
+boundary trait CursorMessage {
+    machine shared(
+        cursor_class: u64,
+        selector: u64
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine apply(
+        cursor: u64,
+        selector: u64
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+}
+
 // Objective-C runtime (`libobjc`) calls. Native symbol bindings live in
 // `system/build.omg`.
 public boundary trait ObjectiveC {
@@ -207,6 +223,48 @@ public machine macos_objc_selector(
     transition fits {
         true -> ObjectiveC::register_selector(@terminated),
         _ -> (0)
+    }
+}
+
+public data SystemCursor [copy] {
+    case Arrow;
+    case IBeam;
+    case PointingHand;
+    case OpenHand;
+    case ClosedHand;
+    case OperationNotAllowed;
+    case ResizeLeftRight;
+    case ResizeUpDown;
+}
+
+public machine set_cursor(
+    cursor_class: u64,
+    shape: SystemCursor
+) -> bool8 {
+    let name: @[u8] = match shape {
+        SystemCursor::Arrow -> "arrowCursor",
+        SystemCursor::IBeam -> "IBeamCursor",
+        SystemCursor::PointingHand -> "pointingHandCursor",
+        SystemCursor::OpenHand -> "openHandCursor",
+        SystemCursor::ClosedHand -> "closedHandCursor",
+        SystemCursor::OperationNotAllowed -> "operationNotAllowedCursor",
+        SystemCursor::ResizeLeftRight -> "resizeLeftRightCursor",
+        SystemCursor::ResizeUpDown -> "resizeUpDownCursor"
+    };
+    let selector: u64 = macos_objc_selector(name);
+    let apply: u64 = macos_objc_selector("set");
+    transition cursor_class != 0 && selector != 0 && apply != 0 {
+        true -> {
+            let cursor: u64 = CursorMessage::shared(cursor_class, selector);
+            transition cursor != 0 {
+                true -> {
+                    CursorMessage::apply(cursor, apply);
+                    true
+                },
+                false -> false
+            }
+        },
+        false -> false
     }
 }
 

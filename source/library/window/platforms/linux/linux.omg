@@ -7,6 +7,74 @@ use platforms/linux/imports.omg;
 use platforms/linux/x11.omg;
 use platforms/linux/surface.omg;
 
+public LinuxPointerCursor satisfies |api|::PointerCursor {
+    machine set(
+        window: @mutable |api|::Window,
+        cursor: |api|::Cursor
+    ) -> bool8 {
+        transition {
+            window.hidden -> false,
+            window.backend == 1 -> |wayland|::set_cursor(window, cursor),
+            window.backend == 2 && window.handle != 0 && window.display != 0 -> {
+                // Core cursor font glyphs from X11/cursorfont.h. A zero
+                // resource in XDefineCursor restores the inherited cursor.
+                let shape: u32 = match cursor {
+                    |api|::Cursor::Default -> 0,
+                    |api|::Cursor::Text -> 152,
+                    |api|::Cursor::Pointer -> 60,
+                    |api|::Cursor::Grab -> 58,
+                    |api|::Cursor::Grabbing -> 52,
+                    |api|::Cursor::Move -> 52,
+                    |api|::Cursor::NoDrop -> 24,
+                    |api|::Cursor::ResizeHorizontal -> 108,
+                    |api|::Cursor::ResizeVertical -> 116
+                };
+                let changed: bool8 = match window.cache {
+                    |imports|::Cache::Ready { symbols } -> window.x11_cursor_shape == shape || define_cursor(window.display, window.handle, shape, @symbols),
+                    _ -> false
+                };
+                match changed {
+                    true -> {
+                        window.x11_cursor_shape = shape;
+                    },
+                    false -> {}
+                };
+                changed
+            },
+            _ -> false
+        }
+    }
+}
+
+machine define_cursor(
+    display: u64,
+    window: u64,
+    shape: u32,
+    symbols: @|imports|::Symbols
+) -> bool8 {
+    // Optional on a reduced Xlib. Missing cursor symbols must not block
+    // opening the window or presenting a frame.
+    transition symbols.create_font_cursor.target != (0 as address) && symbols.define_cursor.target != (0 as address) && symbols.free_cursor.target != (0 as address) {
+        false -> false,
+        true -> {
+            let cursor: u64 = match shape == 0 {
+                true -> 0,
+                false -> |imports|::Calls::create_font_cursor(display, shape, symbols)
+            };
+            let applied: bool8 = (shape == 0 || cursor != 0) && |imports|::Calls::define_cursor(display, window, cursor, symbols) != 0;
+            // The server retains the window's reference after XFreeCursor.
+            match cursor != 0 {
+                true -> {
+                    _ = |imports|::Calls::free_cursor(display, cursor, symbols);
+                },
+                false -> {}
+            };
+            _ = |imports|::Calls::flush(display, symbols);
+            applied
+        }
+    }
+}
+
 public LinuxWindowHost satisfies |api|::WindowHost {
     machine open(
         window: @mutable |api|::Window,
@@ -339,6 +407,7 @@ machine setup(
                     window.client_width = width;
                     window.client_height = height;
                     |events|::begin(window);
+                    window.x11_cursor_shape = 0;
                     window.backend = 2;
                     true
                 },

@@ -8,17 +8,17 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 use main.omg as app;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "window_client" };
-    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder);
     let allowed: [BoundaryServiceReference; 19] = [
         Build::service::<|native_exec|::NativeImageLoad>(builder),
-        Build::service::<|trust|::ForeignCodeExecution>(builder),
+        Build::service::<|unsafe|::ForeignCodeExecution>(builder),
         Build::service::<|presentation|::WindowManagement>(builder),
         Build::service::<|presentation|::SurfacePresentation>(builder),
         Build::service::<|presentation|::WindowEventObservation>(builder),
@@ -42,6 +42,56 @@ machine build(
     let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
     _ = |dependency|::add(builder, window, @allowed[..]);
 
+    Build::bind_native::<|app|::CursorWire::socketpair>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "socketpair",
+                version: "GLIBC_2.2.5"
+            }
+        }
+    );
+    Build::bind_native::<|app|::CursorWire::socketpair>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned {
+                object: "libc.so.6",
+                symbol: "socketpair",
+                version: "GLIBC_2.17"
+            }
+        }
+    );
+    Build::bind_native::<|app|::CursorWire::recv>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "recv", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|app|::CursorWire::recv>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "recv", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|app|::CursorWire::close>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "close", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|app|::CursorWire::close>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "close", version: "GLIBC_2.17" }
+        }
+    );
     Build::bind_native::<|app|::Pause::sleep_test>(
         builder,
         linux_x86_64,

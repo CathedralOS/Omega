@@ -28,6 +28,7 @@ public data Window {
     visible_selector: u64;
     bounds_selector: u64;
     key_window_selector: u64;
+    cursor_class: u64;
     pool: u64;
 }
 
@@ -135,6 +136,7 @@ public machine open<const Count: u64>(
         visible_selector: visible_selector,
         bounds_selector: |cocoa|::macos_objc_selector("bounds"),
         key_window_selector: key_window_selector,
+        cursor_class: |cocoa|::macos_objc_class("NSCursor"),
         pool: pool
     }
 }

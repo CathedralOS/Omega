@@ -56,6 +56,12 @@ machine build(
     Build::select_provider::<|window|::WindowHost, |windows|::Win32WindowHost>(builder, windows_x86_64);
     Build::select_provider::<|window|::WindowHost, |darwin|::AppKitWindowHost>(builder, macos_arm64);
     Build::select_provider::<|window|::WindowHost, |darwin|::AppKitWindowHost>(builder, macos_x86_64);
+    Build::select_provider::<|window|::PointerCursor, |linux|::LinuxPointerCursor>(builder, linux_x86_64);
+    Build::select_provider::<|window|::PointerCursor, |linux|::LinuxPointerCursor>(builder, linux_arm64);
+    Build::select_provider::<|window|::PointerCursor, |windows|::Win32PointerCursor>(builder, windows_arm64);
+    Build::select_provider::<|window|::PointerCursor, |windows|::Win32PointerCursor>(builder, windows_x86_64);
+    Build::select_provider::<|window|::PointerCursor, |darwin|::AppKitPointerCursor>(builder, macos_arm64);
+    Build::select_provider::<|window|::PointerCursor, |darwin|::AppKitPointerCursor>(builder, macos_x86_64);
     Build::select_provider::<|window|::DragCapture, |windows|::Win32DragCapture>(builder, windows_arm64);
     Build::select_provider::<|window|::DragCapture, |windows|::Win32DragCapture>(builder, windows_x86_64);
     Build::select_provider::<|window|::DragCapture, |window|::ImplicitDragCapture>(builder, linux_x86_64);

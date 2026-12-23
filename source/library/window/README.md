@@ -36,6 +36,25 @@ Use the reported client size for layout even when it is smaller. The
 hints persist on reuse and do not constrain the submitted pixel buffer.
 Win32 and AppKit do not send these hints.
 
+To change the pointer over the client, call
+`PointerCursor::set(@mutable window, Cursor::Text)` when handling pointer
+motion, including motion during a drag. Request `Cursor::Default` for
+ordinary client space. The window system can reset the cursor between
+events, so repeat the request even if the shape did not change. A false
+result means the host could not apply the request. No cursor handle
+transfers to the caller.
+
+The shapes are `Default`, `Text`, `Pointer`, `Grab`, `Grabbing`, `Move`,
+`NoDrop`, `ResizeHorizontal` and `ResizeVertical`. Shapes are hints.
+For example, Win32 uses its hand for Grab and its move cursor for
+Grabbing. X11 uses core cursor glyphs and inherits the parent cursor
+for Default. AppKit uses the closed hand for Move.
+
+Wayland needs `wp_cursor_shape_manager_v1` and a current pointer enter
+event. The provider binds one cursor device on first use and resends
+the shape after each enter. Older compositors keep their own cursor.
+A successful request does not wait for a compositor acknowledgement.
+
 On X11, use `x11_default` from [linux.omg](platforms/linux/linux.omg)
 to read a resource from the current display. For example, pass `"Xft\0"`
 and `"dpi\0"`. Leave room in the output for a trailing zero. The returned
