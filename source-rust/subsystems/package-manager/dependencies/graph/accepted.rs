@@ -619,7 +619,12 @@ mod tests {
         let local_context = ExternalSourceContext::derive(b"host-a");
         let local_lineage = SourceLineage::ExternalLocal(
             ExternalLocalLineage::from_canonical_path(
-                "/tmp/omega-accepted-test".to_owned(),
+                if cfg!(windows) {
+                    "C:\\omega-accepted-test"
+                } else {
+                    "/tmp/omega-accepted-test"
+                }
+                .to_owned(),
                 local_context.clone(),
             )
             .unwrap(),

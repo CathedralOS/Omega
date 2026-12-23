@@ -410,6 +410,22 @@ impl FilesystemSponsor {
             .is_ok_and(|state| state.live && root != owner.root && root.starts_with(&owner.root))
     }
 
+    /// Whether `path` names a direct child of the private staging root this
+    /// sponsor created. `create_private` already resolved every ancestor of
+    /// that root, so such a path is its own canonical spelling until the child
+    /// itself exists.
+    pub fn is_private_staging_child(&self, path: &Path) -> bool {
+        let Some(owner) = &self.private_staging else {
+            return false;
+        };
+        let mut components = path.components();
+        matches!(
+            components.next_back(),
+            Some(std::path::Component::Normal(_))
+        ) && components.as_path().as_os_str() == owner.root.as_os_str()
+            && owner.state.lock().is_ok_and(|state| state.live)
+    }
+
     pub fn dispose_private_staging(&self) -> io::Result<()> {
         match &self.private_staging {
             Some(owner) => owner.dispose(),
