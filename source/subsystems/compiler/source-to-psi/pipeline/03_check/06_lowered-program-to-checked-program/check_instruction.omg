@@ -1278,7 +1278,16 @@ machine check_instruction(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
                 _ -> {
                     let slot: u64 = base - 1;
-                    let extent: |cverdict|::Interval = |index_bounds|::observed_length(program, facts, machine_idx, workspace, states, block_local_slot, slot);
+                    let extent: |cverdict|::Interval = |index_bounds|::observed_length(
+                        program,
+                        facts,
+                        verdict,
+                        machine_idx,
+                        workspace,
+                        states,
+                        block_local_slot,
+                        slot
+                    );
                     let length: |cverdict|::Interval = |collection_bounds|::window(
                         program,
                         facts,
@@ -2234,7 +2243,9 @@ machine check_instruction(
                     };
                     verdict.ranges[inst_slot] = |projection_bounds|::interval(
                         program,
+                        facts,
                         @workspace.history,
+                        verdict,
                         inst_id,
                         |projection_bounds|::Observation::Value,
                         @workspace.branches[..],
