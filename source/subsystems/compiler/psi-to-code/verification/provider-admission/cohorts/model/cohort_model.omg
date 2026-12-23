@@ -1,12 +1,5 @@
 // Sealed callback and installed-interrupt cohort records and entry-execution guards.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/src/cohorts.rs` 1:1.
-// StaticInterruptOperation codes matching `language_core::static_interrupts::StaticInterruptOperation::code`.
-public const INTERRUPT_OP_INSTALL: u8 = 0u8;
-public const INTERRUPT_OP_CONTEXT: u8 = 1u8;
-public const INTERRUPT_OP_BEGIN_COMPLETION: u8 = 2u8;
-public const INTERRUPT_OP_FINISH_COMPLETION: u8 = 3u8;
-public const INTERRUPT_OP_ARRIVAL_FRAME: u8 = 4u8;
-
 // Architecture tag matching `target::Architecture::X86_64`.
 public const ARCH_X86_64: u8 = 0u8;
 public const ARCH_AARCH64: u8 = 1u8;

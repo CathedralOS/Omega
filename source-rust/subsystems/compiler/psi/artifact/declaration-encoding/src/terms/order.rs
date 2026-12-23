@@ -10,9 +10,51 @@ use crate::terms::scalar::encode_scalar_term;
 use crate::wire::Writer;
 use semantic_vocabulary::Proposition;
 
+/// Reusable checking-identity byte buffers shared across canonical ordering checks.
+pub struct CanonicalOrderScratch {
+    left: Writer,
+    right: Writer,
+}
+
+impl Default for CanonicalOrderScratch {
+    fn default() -> Self {
+        Self {
+            left: Writer::checking_identity(),
+            right: Writer::checking_identity(),
+        }
+    }
+}
+
 pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), CodecError> {
     let mut scratch = None;
     validate_canonical_proposition_with_scratch(proposition, &mut scratch)
+}
+
+pub fn validate_canonical_proposition_with_order_scratch(
+    proposition: &Proposition,
+    scratch: &mut CanonicalOrderScratch,
+) -> Result<(), CodecError> {
+    let mut pair = Some((
+        std::mem::take(&mut scratch.left),
+        std::mem::take(&mut scratch.right),
+    ));
+    let result = validate_canonical_proposition_with_scratch(proposition, &mut pair);
+    if let Some((left, right)) = pair {
+        scratch.left = left;
+        scratch.right = right;
+    }
+    result
+}
+
+pub fn canonical_propositions_strictly_increase_with_order_scratch(
+    propositions: &[Proposition],
+    scratch: &mut CanonicalOrderScratch,
+) -> Result<bool, CodecError> {
+    canonical_propositions_strictly_increase_with_scratch(
+        propositions,
+        &mut scratch.left,
+        &mut scratch.right,
+    )
 }
 
 pub(crate) fn validate_canonical_proposition_with_scratch(

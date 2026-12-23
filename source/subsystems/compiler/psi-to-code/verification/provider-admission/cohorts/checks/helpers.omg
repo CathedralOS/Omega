@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 // Pure cohort-level helper checks shared by provider admission and installation admission.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/src/helpers.rs` 1:1.
 
@@ -784,7 +785,7 @@ machine validate_group(
         false -> {
             let order: u8 = scan_group_kind_and_order(group, kind, helper_site(group[0u64]), 0u64, false);
             match {
-                kind == |co|::INTERRUPT_OP_INSTALL || kind > |co|::INTERRUPT_OP_ARRIVAL_FRAME -> HELPER_ERR_INSTALL_NOT_HELPER,
+                kind == |arch|::STATIC_INT_INSTALL || kind > |arch|::STATIC_INT_ARRIVAL_FRAME -> HELPER_ERR_INSTALL_NOT_HELPER,
                 order == ROOT_SCAN_INVALID -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
                 order == ROOT_SCAN_UNSORTED && !unique_roots(group, root_scratch) -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
                 _ -> check_group_scopes_and_entries(group, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, 0u64)
@@ -815,7 +816,7 @@ public machine require_answer(
     operation: |co|::OperationSite,
     kind: u8
 ) -> u8 {
-    match kind == |co|::INTERRUPT_OP_INSTALL || kind > |co|::INTERRUPT_OP_ARRIVAL_FRAME {
+    match kind == |arch|::STATIC_INT_INSTALL || kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
         true -> HELPER_ERR_INSTALL_NOT_HELPER,
         _ ->
             match answers_strictly_sorted_by_site(answers) {

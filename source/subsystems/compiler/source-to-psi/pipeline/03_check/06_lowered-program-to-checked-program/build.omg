@@ -49,6 +49,7 @@ machine build(
     _ = builder.tests.group::<|result_tests|::ShiftedFieldBoundsTests::run>();
     _ = builder.tests.group::<|result_tests|::LinearRelationGuardTests::run>();
     _ = builder.tests.group::<|result_tests|::CallBorrowedReturnRetirementTests::run>();
+    _ = builder.tests.group::<|result_tests|::CorrelatedBranchDominatorTests::run>();
     _ = builder.tests.group::<|safety_tests|::ArithmeticSafetyTests::run>();
     _ = builder.tests.group::<|capacity_tests|::ProgramCapacityTests::run>();
     _ = builder.tests.group::<|observation_tests|::EntryObservationTests::run>();

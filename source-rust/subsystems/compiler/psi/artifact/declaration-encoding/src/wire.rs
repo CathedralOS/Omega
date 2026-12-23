@@ -13,13 +13,63 @@ enum EncodingRole {
     CheckingIdentity,
 }
 
+enum ClosedTypeSink {
+    Inline(crate::EncodedIntegerTypes),
+    // Lazily allocated only when `Writer::nested()` is called so normal writers
+    // pay zero heap allocation, refcount, or RefCell borrow overhead.
+    Shared(std::rc::Rc<std::cell::RefCell<crate::EncodedIntegerTypes>>),
+}
+
+impl Default for ClosedTypeSink {
+    fn default() -> Self {
+        Self::Inline(crate::EncodedIntegerTypes::default())
+    }
+}
+
+impl ClosedTypeSink {
+    #[inline]
+    fn record(&mut self, integer: semantic_vocabulary::IntegerType) -> Result<(), CodecError> {
+        match self {
+            Self::Inline(types) => types.record(integer),
+            Self::Shared(types) => types.borrow_mut().record(integer),
+        }
+    }
+
+    #[inline]
+    fn merge(&mut self, incoming: crate::EncodedIntegerTypes) {
+        match self {
+            Self::Inline(types) => types.merge(incoming),
+            Self::Shared(types) => types.borrow_mut().merge(incoming),
+        }
+    }
+
+    fn share(&mut self) -> std::rc::Rc<std::cell::RefCell<crate::EncodedIntegerTypes>> {
+        match self {
+            Self::Shared(shared) => std::rc::Rc::clone(shared),
+            Self::Inline(types) => {
+                let shared = std::rc::Rc::new(std::cell::RefCell::new(std::mem::take(types)));
+                let clone = std::rc::Rc::clone(&shared);
+                *self = Self::Shared(shared);
+                clone
+            }
+        }
+    }
+
+    fn into_inner(self) -> crate::EncodedIntegerTypes {
+        match self {
+            Self::Inline(types) => types,
+            Self::Shared(shared) => std::rc::Rc::try_unwrap(shared)
+                .map(std::cell::RefCell::into_inner)
+                .unwrap_or_else(|shared| shared.borrow().clone()),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Writer {
     bytes: Vec<u8>,
     role: EncodingRole, // Distinguishes closed artifact publication from internal checking keys.
-    // Shared across `nested()` writers so sub-encodings accumulate fixed integer
-    // widths into the enclosing module's closure set without manual merging.
-    closed_types: std::rc::Rc<std::cell::RefCell<crate::EncodedIntegerTypes>>,
+    closed_types: ClosedTypeSink,
 }
 
 impl Writer {
@@ -31,6 +81,14 @@ impl Writer {
         }
     }
 
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(capacity),
+            role: EncodingRole::ClosedPublication,
+            closed_types: ClosedTypeSink::default(),
+        }
+    }
+
     pub fn with_bytes(bytes: Vec<u8>) -> Self {
         Self {
             bytes,
@@ -38,20 +96,22 @@ impl Writer {
         }
     }
 
+    #[inline]
     pub(crate) fn is_checking_identity(&self) -> bool {
         matches!(self.role, EncodingRole::CheckingIdentity)
     }
 
     /// Local canonical keys keep their real bytes and share the closure
     /// traversal with the enclosing module or record.
-    pub fn nested(&self) -> Self {
+    pub fn nested(&mut self) -> Self {
         Self {
             bytes: Vec::new(),
             role: self.role,
-            closed_types: std::rc::Rc::clone(&self.closed_types),
+            closed_types: ClosedTypeSink::Shared(self.closed_types.share()),
         }
     }
 
+    #[inline]
     pub fn require_integer_width(
         &mut self,
         integer: semantic_vocabulary::IntegerType,
@@ -64,15 +124,12 @@ impl Writer {
         {
             return Ok(());
         }
-        self.closed_types.borrow_mut().record(integer)
+        self.closed_types.record(integer)
     }
 
     /// Returns the bytes and the fixed integer types recorded while writing them.
     pub fn finish_with_integer_types(self) -> (Vec<u8>, crate::EncodedIntegerTypes) {
-        let types = std::rc::Rc::try_unwrap(self.closed_types)
-            .map(std::cell::RefCell::into_inner)
-            .unwrap_or_else(|types| types.borrow().clone());
-        (self.bytes, types)
+        (self.bytes, self.closed_types.into_inner())
     }
 
     pub fn finish(self) -> Vec<u8> {
@@ -97,9 +154,14 @@ impl Writer {
         self.bytes.reserve(additional);
     }
 
+    #[inline]
+    pub fn reserve_exact(&mut self, additional: usize) {
+        self.bytes.reserve_exact(additional);
+    }
+
     pub fn append_encoded(&mut self, bytes: &[u8], types: crate::EncodedIntegerTypes) {
         self.bytes.extend_from_slice(bytes);
-        self.closed_types.borrow_mut().merge(types);
+        self.closed_types.merge(types);
     }
 
     #[inline]

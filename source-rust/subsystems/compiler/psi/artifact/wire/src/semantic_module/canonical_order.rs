@@ -4,7 +4,8 @@ use psi_declaration_encoding::crash_routes::{
     crash_routes_are_canonical, validate_crash_route_predicates,
 };
 use psi_declaration_encoding::terms::order::{
-    canonical_propositions_strictly_increase, validate_canonical_proposition,
+    CanonicalOrderScratch, canonical_propositions_strictly_increase_with_order_scratch,
+    validate_canonical_proposition_with_order_scratch,
 };
 
 use semantic_vocabulary::Proposition;
@@ -37,14 +38,17 @@ fn check_crash_routes(routes: &[CrashRouteBucket], reason: &'static str) -> Resu
 fn check_propositions(
     propositions: &[Proposition],
     reason: &'static str,
+    scratch: &mut CanonicalOrderScratch,
 ) -> Result<(), CodecError> {
     if propositions.is_empty() {
         return Ok(());
     }
     for proposition in propositions {
-        validate_canonical_proposition(proposition)?;
+        validate_canonical_proposition_with_order_scratch(proposition, scratch)?;
     }
-    if propositions.len() > 1 && !canonical_propositions_strictly_increase(propositions)? {
+    if propositions.len() > 1
+        && !canonical_propositions_strictly_increase_with_order_scratch(propositions, scratch)?
+    {
         return Err(noncanonical!(reason));
     }
     Ok(())
@@ -54,8 +58,8 @@ macro_rules! check_order {
     (routes $routes:expr, $reason:expr) => {
         check_crash_routes($routes, $reason)?
     };
-    (props $props:expr, $reason:expr) => {
-        check_propositions($props, $reason)?
+    (props $props:expr, $reason:expr, $scratch:expr) => {
+        check_propositions($props, $reason, $scratch)?
     };
     (all $slice:expr, |$item:ident| $iter:expr, $reason:expr) => {
         $slice
@@ -68,6 +72,7 @@ macro_rules! check_order {
 }
 
 pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), CodecError> {
+    let mut scratch = CanonicalOrderScratch::default();
     check_order!(
         module.types.structural_referents.iter().map(|r| r.id),
         "structural referent identities"
@@ -231,7 +236,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         "logical supplies by machine, site and header position"
     );
     for invariant in &module.proofs.scalar_block_invariants {
-        validate_canonical_proposition(&invariant.predicate)?;
+        validate_canonical_proposition_with_order_scratch(&invariant.predicate, &mut scratch)?;
         check_order!(
             invariant.arrivals.iter().map(|a| a.edge),
             "scalar block invariant arrivals by EdgeId"
@@ -361,17 +366,23 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         if let Some(StructuralFieldType::RefinedScalar(refinement)) =
             &declaration.scalar_restriction
         {
-            validate_canonical_proposition(refinement.predicate())?;
+            validate_canonical_proposition_with_order_scratch(
+                refinement.predicate(),
+                &mut scratch,
+            )?;
         }
         // Authored order is the clauses' identity (a `DataDomain`
         // obligation names its clause by position), so only each
         // clause's own form is canonical, not their order.
         for clause in &declaration.requires {
-            validate_canonical_proposition(clause)?;
+            validate_canonical_proposition_with_order_scratch(clause, &mut scratch)?;
         }
         for field in declaration.shape.fields() {
             if let StructuralFieldType::RefinedScalar(refinement) = &field.field_type {
-                validate_canonical_proposition(refinement.predicate())?;
+                validate_canonical_proposition_with_order_scratch(
+                    refinement.predicate(),
+                    &mut scratch,
+                )?;
             }
         }
         match &declaration.shape {
@@ -509,11 +520,13 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         );
         check_order!(
             props & declaration.scalar_requires,
-            "boundary scalar requires propositions"
+            "boundary scalar requires propositions",
+            &mut scratch
         );
         check_order!(
             props & declaration.scalar_ensures,
-            "boundary scalar ensures propositions"
+            "boundary scalar ensures propositions",
+            &mut scratch
         );
         check_order!(
             declaration.published_service_ceiling.iter().copied(),
@@ -611,7 +624,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .clause_body()
             .map_err(CodecError::MalformedStructuralFoundation)?
         {
-            validate_canonical_proposition(body)?;
+            validate_canonical_proposition_with_order_scratch(body, &mut scratch)?;
         }
     }
     check_order!(
@@ -665,7 +678,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         "declaration contracts by ContractId"
     );
     for contract in &module.execution.declaration_contracts {
-        validate_contract_order(contract)?;
+        validate_contract_order(contract, &mut scratch)?;
     }
     check_order!(
         module.machines.iter().map(|m| m.id),
@@ -679,8 +692,9 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .machines
             .par_chunks(chunk_size)
             .map(|chunk| {
+                let mut local_scratch = CanonicalOrderScratch::default();
                 for machine in chunk {
-                    if let Err(error) = validate_machine_order(machine) {
+                    if let Err(error) = validate_machine_order(machine, &mut local_scratch) {
                         return Some(error);
                     }
                 }
@@ -692,14 +706,17 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         }
     } else {
         for machine in &module.machines {
-            validate_machine_order(machine)?;
+            validate_machine_order(machine, &mut scratch)?;
         }
     }
     Ok(())
 }
 
-fn validate_machine_order(machine: &terminal_psi::TerminalMachine) -> Result<(), CodecError> {
-    validate_contract_order(&machine.contract)?;
+fn validate_machine_order(
+    machine: &terminal_psi::TerminalMachine,
+    scratch: &mut CanonicalOrderScratch,
+) -> Result<(), CodecError> {
+    validate_contract_order(&machine.contract, scratch)?;
     check_order!(
         machine.call_formations.iter().map(|r| r.site),
         "call acknowledgements by canonical call site"
@@ -846,7 +863,10 @@ fn validate_machine_order(machine: &terminal_psi::TerminalMachine) -> Result<(),
     for block in &machine.blocks {
         if let Terminator::Crash { site_guard, .. } = &block.terminator {
             for predicate in site_guard {
-                validate_canonical_proposition(predicate.proposition())?;
+                validate_canonical_proposition_with_order_scratch(
+                    predicate.proposition(),
+                    scratch,
+                )?;
             }
         }
         for (_, cleanup_actions) in block.terminator.cleanup_rosters() {
@@ -912,7 +932,10 @@ fn validate_machine_order(machine: &terminal_psi::TerminalMachine) -> Result<(),
 
 // A requirement and a body publish the same formal and obligation
 // language. Canonical ordering must not depend on whether code exists.
-fn validate_contract_order(contract: &terminal_psi::MachineContract) -> Result<(), CodecError> {
+fn validate_contract_order(
+    contract: &terminal_psi::MachineContract,
+    scratch: &mut CanonicalOrderScratch,
+) -> Result<(), CodecError> {
     validate_parameter_order(&contract.structural_parameters)?;
     for row in [
         contract.declared_service_reach.as_deref(),
@@ -949,12 +972,13 @@ fn validate_contract_order(contract: &terminal_psi::MachineContract) -> Result<(
         "ensures by ObligationId"
     );
     for clause in &contract.ensures {
-        validate_canonical_proposition(&clause.proposition)?;
+        validate_canonical_proposition_with_order_scratch(&clause.proposition, scratch)?;
     }
-    check_order!(props & contract.requires, "requires propositions");
+    check_order!(props & contract.requires, "requires propositions", scratch);
     check_order!(
         props & contract.source_checked_requires,
-        "source-checked requires propositions"
+        "source-checked requires propositions",
+        scratch
     );
     Ok(())
 }
@@ -970,9 +994,15 @@ fn validate_input_observation_order(
     if !strictly_increasing(observations.iter())
         || observations.iter().any(|row| {
             if row.path.is_empty() {
-                !whole.contains(&row.domain)
-            } else {
+                if whole.len() <= 8 {
+                    !whole.contains(&row.domain)
+                } else {
+                    whole.binary_search(&row.domain).is_err()
+                }
+            } else if projected.len() <= 8 {
                 !projected.contains(row)
+            } else {
+                projected.binary_search(row).is_err()
             }
         })
     {

@@ -1,11 +1,10 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 // Port of `source-rust/subsystems/compiler/psi/interfaces/boundary_machines.rs`.
 
-public const INTERRUPT_OP_NONE: u8 = 0u8;
-public const INTERRUPT_OP_INSTALL: u8 = 1u8;
-public const INTERRUPT_OP_CONTEXT: u8 = 2u8;
-public const INTERRUPT_OP_BEGIN_COMPLETION: u8 = 3u8;
-public const INTERRUPT_OP_FINISH_COMPLETION: u8 = 4u8;
-public const INTERRUPT_OP_ARRIVAL_FRAME: u8 = 5u8;
+public data InterruptOperation [copy] {
+    case Absent;
+    case Present(code: u8);
+}
 
 public const PLACEMENT_OP_NONE: u8 = 0u8;
 public const PLACEMENT_OP_VIEW: u8 = 4u8;
@@ -212,22 +211,22 @@ public machine result_matches_structural(
 
 public machine static_interrupt_operation(
     exec: CheckedBoundaryExecution
-) -> u8 {
+) -> InterruptOperation {
     match exec {
-        CheckedBoundaryExecution::StaticInterruptInstall -> INTERRUPT_OP_INSTALL,
-        CheckedBoundaryExecution::StaticInterruptContext -> INTERRUPT_OP_CONTEXT,
-        CheckedBoundaryExecution::StaticInterruptBeginCompletion -> INTERRUPT_OP_BEGIN_COMPLETION,
-        CheckedBoundaryExecution::StaticInterruptFinishCompletion -> INTERRUPT_OP_FINISH_COMPLETION,
-        CheckedBoundaryExecution::StaticInterruptArrivalFrame -> INTERRUPT_OP_ARRIVAL_FRAME,
-        CheckedBoundaryExecution::Provider -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::NumericPrimitive -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::LayoutTargetFacts -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::OwnedActivation { op as _op } -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::AccessView -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::CoreResident { op as _op } -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner as _owner, field as _field } -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::CoreEach { op as _op } -> INTERRUPT_OP_NONE
+        CheckedBoundaryExecution::StaticInterruptInstall -> InterruptOperation::Present { code: |arch|::STATIC_INT_INSTALL },
+        CheckedBoundaryExecution::StaticInterruptContext -> InterruptOperation::Present { code: |arch|::STATIC_INT_CONTEXT },
+        CheckedBoundaryExecution::StaticInterruptBeginCompletion -> InterruptOperation::Present { code: |arch|::STATIC_INT_BEGIN_COMPLETION },
+        CheckedBoundaryExecution::StaticInterruptFinishCompletion -> InterruptOperation::Present { code: |arch|::STATIC_INT_FINISH_COMPLETION },
+        CheckedBoundaryExecution::StaticInterruptArrivalFrame -> InterruptOperation::Present { code: |arch|::STATIC_INT_ARRIVAL_FRAME },
+        CheckedBoundaryExecution::Provider -> InterruptOperation::Absent,
+        CheckedBoundaryExecution::NumericPrimitive -> InterruptOperation::Absent,
+        CheckedBoundaryExecution::LayoutTargetFacts -> InterruptOperation::Absent,
+        CheckedBoundaryExecution::OwnedActivation { op as _op } -> InterruptOperation::Absent,
+        CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> InterruptOperation::Absent,
+        CheckedBoundaryExecution::AccessView -> InterruptOperation::Absent,
+        CheckedBoundaryExecution::CoreResident { op as _op } -> InterruptOperation::Absent,
+        CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner as _owner, field as _field } -> InterruptOperation::Absent,
+        CheckedBoundaryExecution::CoreEach { op as _op } -> InterruptOperation::Absent
     }
 }
 

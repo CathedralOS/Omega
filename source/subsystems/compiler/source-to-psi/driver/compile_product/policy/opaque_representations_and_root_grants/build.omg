@@ -1,3 +1,4 @@
+use {omega}/build/dependency.omg;
 use opaque_representations_and_root_grants_test.omg as opaque_grant_tests;
 
 machine build(
@@ -6,5 +7,9 @@ machine build(
     builder.product = BuildProduct::Package {
         name: "compiler_driver_opaque_representations_and_root_grants"
     };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/provider-choice-inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
     _ = builder.tests.group::<|opaque_grant_tests|::CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run>();
 }

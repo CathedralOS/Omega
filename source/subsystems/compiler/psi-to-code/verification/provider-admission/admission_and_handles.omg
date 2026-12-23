@@ -1,3 +1,5 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {provider_admission_static_interrupts}/static_interrupts.omg as si;
 // 1:1 port of verification/provider-admission core routines:
 // 1. authority/terminal_authority_policy/file_handle_release.rs (sorted two-pointer BlockState join)
 // 2. authority/terminal_authority_review/context.rs (boundary/mechanism/settlement table validation)
@@ -344,11 +346,6 @@ public machine validate_review_context_tables(
 public const ENGINE_NATIVE: u8 = 0u8;
 public const ENGINE_PSI: u8 = 1u8;
 
-public const STATIC_INTERRUPT_OP_INSTALL: u8 = 0u8;
-public const STATIC_INTERRUPT_OP_CONTEXT: u8 = 1u8;
-public const STATIC_INTERRUPT_OP_ARRIVAL_FRAME: u8 = 2u8;
-public const STATIC_INTERRUPT_OP_MAX: u8 = 2u8;
-
 public const BUILTIN_FIXED_ACTIVATION: u8 = 0u8;
 public const BUILTIN_STATIC_INTERRUPT: u8 = 1u8;
 public const BUILTIN_WASM_ATOMIC_WAIT32: u8 = 2u8;
@@ -372,11 +369,6 @@ public const REALIZATION_CHECKED_COMPONENT: u8 = 1u8;
 public const REALIZATION_STATIC_INTERRUPT_BUILTIN: u8 = 2u8;
 public const REALIZATION_OTHER_BUILTIN: u8 = 3u8;
 
-public data AdmittedInterruptMechanismRow [copy] {
-    boundary_id: u32;
-    operation: u8;
-}
-
 public data BuiltinSyncAdmissionRequest [copy] {
     engine: u8;
     builtin_kind: u8;
@@ -392,18 +384,18 @@ public data BuiltinSyncAdmissionRequest [copy] {
 // Mirrors `admit_providers.rs::admitted_interrupt`: fail-closed binary search
 // over strictly sorted, valid boundary rows issued by `static_interrupts::settle`.
 public machine is_admitted_interrupt_mechanism(
-    mechanisms: @[AdmittedInterruptMechanismRow],
-    boundary_id: u32,
+    mechanisms: @[|si|::ExecutionPair],
+    boundary_id: u64,
     operation: u8
 ) -> bool8
     reaches none {
-    match boundary_id == 0u32 || operation > STATIC_INTERRUPT_OP_MAX || !mechanisms_valid_and_strictly_sorted(mechanisms, 0u64) {
+    match boundary_id == 0u64 || operation > |arch|::STATIC_INT_ARRIVAL_FRAME || !mechanisms_valid_and_strictly_sorted(mechanisms, 0u64) {
         true -> false,
         false -> search_mechanism(mechanisms, 0u64, mechanisms.length, boundary_id, operation)
     }
 
     machine mechanisms_valid_and_strictly_sorted(
-        rows: @[AdmittedInterruptMechanismRow],
+        rows: @[|si|::ExecutionPair],
         idx: u64
     ) -> bool8
         requires idx <= rows.length
@@ -411,8 +403,8 @@ public machine is_admitted_interrupt_mechanism(
         transition idx < rows.length {
             false -> true,
             true -> {
-                let row: AdmittedInterruptMechanismRow = rows[idx];
-                match row.boundary_id == 0u32 || row.operation > STATIC_INTERRUPT_OP_MAX {
+                let row: |si|::ExecutionPair = rows[idx];
+                match row.boundary_id == 0u64 || row.operation_kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
                     true -> false,
                     false ->
                         match idx > 0u64 && rows[idx - 1u64].boundary_id >= row.boundary_id {
@@ -425,10 +417,10 @@ public machine is_admitted_interrupt_mechanism(
     }
 
     machine search_mechanism(
-        rows: @[AdmittedInterruptMechanismRow],
+        rows: @[|si|::ExecutionPair],
         low_index: u64,
         high_index: u64,
-        target_boundary: u32,
+        target_boundary: u64,
         target_operation: u8
     ) -> bool8
         requires low_index <= high_index && high_index <= rows.length
@@ -437,9 +429,9 @@ public machine is_admitted_interrupt_mechanism(
             false -> false,
             true -> {
                 let mid: u64 = low_index + (high_index - low_index) / 2u64;
-                let row: AdmittedInterruptMechanismRow = rows[mid];
+                let row: |si|::ExecutionPair = rows[mid];
                 match row.boundary_id == target_boundary {
-                    true -> row.operation == target_operation,
+                    true -> row.operation_kind == target_operation,
                     false ->
                         match row.boundary_id < target_boundary {
                             true -> {
@@ -478,7 +470,7 @@ public machine is_serial_compiler_builtin(
 // builtins (lines 366-409). Unknown execution engine tags fail closed.
 public machine admit_compiler_builtin_synchronization(
     request: BuiltinSyncAdmissionRequest,
-    interrupt_mechanisms: @[AdmittedInterruptMechanismRow]
+    interrupt_mechanisms: @[|si|::ExecutionPair]
 ) -> bool8
     reaches none {
     match request.engine != ENGINE_NATIVE && request.engine != ENGINE_PSI {
@@ -492,7 +484,7 @@ public machine admit_compiler_builtin_synchronization(
                             request.engine == ENGINE_NATIVE && request.builtin_boundary_id == request.settlement_boundary_id && request.declared_has_operation
                                 && request.declared_operation == request.builtin_operation && is_admitted_interrupt_mechanism(
                                 interrupt_mechanisms,
-                                request.builtin_boundary_id,
+                                request.builtin_boundary_id as u64,
                                 request.builtin_operation
                             ),
                         false ->
@@ -523,7 +515,7 @@ public machine settlement_allows_qualified_result(
     interrupt_operation: u8
 ) -> bool8
     reaches none {
-    realization_kind == REALIZATION_CHECKED_COMPONENT || (realization_kind == REALIZATION_STATIC_INTERRUPT_BUILTIN && interrupt_operation == STATIC_INTERRUPT_OP_CONTEXT)
+    realization_kind == REALIZATION_CHECKED_COMPONENT || (realization_kind == REALIZATION_STATIC_INTERRUPT_BUILTIN && interrupt_operation == |arch|::STATIC_INT_CONTEXT)
 }
 
 // Wired facade over `terminal_authority_receipts::review_closure_leaves`.

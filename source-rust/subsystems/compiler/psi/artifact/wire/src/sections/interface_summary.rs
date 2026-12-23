@@ -7,7 +7,7 @@ use terminal_psi::{
 
 use crate::loading::{LoadAccount, PsiLoadLimits};
 use crate::sections::semantic_module::wire::{Reader, Writer, bounded_count, strictly_increasing};
-use crate::{CodecError, encode_module, terminal_psi_identity};
+use crate::{CodecError, encode_module, encoded_fingerprint};
 
 // @Volatile: magic headers, format markers, and digest domains are part of the
 // Section 6 (`PSISUM\0\0`), modular (`PSIMOD\0\0`), and aligned (`PSIALN\0\0`) wire formats.
@@ -386,9 +386,22 @@ pub fn compute_interface_abi_hash(
 pub fn derive_interface_summary(
     module: &TerminalModule,
 ) -> Result<InterfaceSummarySection, InterfaceSummaryError> {
-    let semantic = terminal_psi_identity(module)?;
     let module_bytes = encode_module(module)?;
-    let content_sha256 = hash_content(CONTENT_DIGEST_DOMAIN, &module_bytes);
+    let semantic = TerminalPsiIdentity {
+        vocabulary_marker: module.vocabulary_marker,
+        program_fingerprint: encoded_fingerprint(module, &module_bytes),
+    };
+    derive_interface_summary_from_encoded(module, semantic, &module_bytes)
+}
+
+/// Derives a canonical Section 6 `InterfaceSummarySection` reusing already-encoded
+/// canonical semantic bytes and identity so callers never re-encode the module.
+pub fn derive_interface_summary_from_encoded(
+    module: &TerminalModule,
+    semantic: TerminalPsiIdentity,
+    module_bytes: &[u8],
+) -> Result<InterfaceSummarySection, InterfaceSummaryError> {
+    let content_sha256 = hash_content(CONTENT_DIGEST_DOMAIN, module_bytes);
 
     let mut identities = module.identities.entries().to_vec();
     if identities.is_empty() {
@@ -516,10 +529,11 @@ pub fn derive_interface_summary(
     let mut machine_summaries = Vec::with_capacity(module.machines.len());
     let mut machine_content_digests = Vec::with_capacity(module.machines.len());
 
-    // Ensure machine decl IDs do not collide with structural type IDs in `public_decls` by
-    // tracking which IDs already appeared, keeping `machine_summaries` keyed by `MachineId`.
+    // Keep a sorted snapshot of type decl IDs so machine decls can check collisions
+    // in O(log T) and sort `public_decls` once after the loop instead of per machine.
     public_decls.sort_unstable_by_key(|decl| decl.decl_id);
     public_types.sort_unstable_by_key(|ty| ty.type_id);
+    let type_decl_count = public_decls.len();
 
     for machine in &module.machines {
         let decl_id = machine.id.get();
@@ -593,12 +607,12 @@ pub fn derive_interface_summary(
             .iter()
             .map(|block| block.operations.len() as u64)
             .sum();
-        let mut machine_digest_input = Vec::with_capacity(64);
-        machine_digest_input.extend_from_slice(&decl_id.to_le_bytes());
-        machine_digest_input.extend_from_slice(&machine_abi_hash.to_le_bytes());
-        machine_digest_input.extend_from_slice(&block_count.to_le_bytes());
-        machine_digest_input.extend_from_slice(&op_count.to_le_bytes());
-        machine_digest_input.extend_from_slice(semantic.program_fingerprint.as_bytes());
+        let mut machine_digest_input = [0u8; 64];
+        machine_digest_input[0..8].copy_from_slice(&decl_id.to_le_bytes());
+        machine_digest_input[8..16].copy_from_slice(&machine_abi_hash.to_le_bytes());
+        machine_digest_input[16..24].copy_from_slice(&block_count.to_le_bytes());
+        machine_digest_input[24..32].copy_from_slice(&op_count.to_le_bytes());
+        machine_digest_input[32..64].copy_from_slice(semantic.program_fingerprint.as_bytes());
         let machine_content_sha256 = hash_content(MACHINE_CONTENT_DOMAIN, &machine_digest_input);
 
         let summary = MachineSummary {
@@ -621,7 +635,7 @@ pub fn derive_interface_summary(
             .as_ref()
             .map_or(0, |declaration| declaration.machine.identity().0);
         let machine_name_index = ensure_identity(&mut identities, raw_name);
-        if public_decls
+        if public_decls[..type_decl_count]
             .binary_search_by_key(&decl_id, |decl| decl.decl_id)
             .is_err()
         {
@@ -634,18 +648,27 @@ pub fn derive_interface_summary(
                 member_count: 0,
                 abi_hash: machine_abi_hash,
             });
-            public_decls.sort_unstable_by_key(|decl| decl.decl_id);
         }
     }
+    if public_decls.len() > type_decl_count {
+        public_decls.sort_unstable_by_key(|decl| decl.decl_id);
+        public_decls.dedup_by_key(|decl| decl.decl_id);
+    }
 
-    // Sort machines and their parallel digests together by `decl_id`.
-    let mut machine_pairs: Vec<(MachineSummary, InterfaceContentDigest)> = machine_summaries
-        .into_iter()
-        .zip(machine_content_digests)
-        .collect();
-    machine_pairs.sort_unstable_by_key(|(summary, _)| summary.decl_id);
-    let (machine_summaries, machine_content_digests): (Vec<_>, Vec<_>) =
-        machine_pairs.into_iter().unzip();
+    // Sort machines and their parallel digests together by `decl_id` only if needed.
+    let (machine_summaries, machine_content_digests) = if machine_summaries
+        .windows(2)
+        .all(|pair| pair[0].decl_id < pair[1].decl_id)
+    {
+        (machine_summaries, machine_content_digests)
+    } else {
+        let mut machine_pairs: Vec<(MachineSummary, InterfaceContentDigest)> = machine_summaries
+            .into_iter()
+            .zip(machine_content_digests)
+            .collect();
+        machine_pairs.sort_unstable_by_key(|(summary, _)| summary.decl_id);
+        machine_pairs.into_iter().unzip()
+    };
 
     let abi_hash = compute_interface_abi_hash(
         &identities,
@@ -666,7 +689,16 @@ pub fn derive_interface_summary(
         machine_summaries,
         machine_content_digests,
     };
-    validate_interface_summary(&section)?;
+    validate_identities(&section.identities)?;
+    if section.semantic.program_fingerprint == SemanticFingerprint::from_bytes([0u8; 32]) {
+        return Err(InterfaceSummaryError::ZeroCommitment("program_fingerprint"));
+    }
+    if section.abi_hash.is_zero() {
+        return Err(InterfaceSummaryError::ZeroCommitment("abi_hash"));
+    }
+    if section.content_sha256.is_zero() {
+        return Err(InterfaceSummaryError::ZeroCommitment("content_sha256"));
+    }
     Ok(section)
 }
 
@@ -1723,8 +1755,8 @@ fn validate_identities(identities: &[String]) -> Result<(), InterfaceSummaryErro
             ));
         }
     }
-    // Check uniqueness without HashMap/BTreeMap using a flat sorted index slice.
-    if non_empty.len() > 1 {
+    // Check uniqueness without HashMap/BTreeMap; skip allocating when already sorted.
+    if non_empty.len() > 1 && !non_empty.windows(2).all(|pair| pair[0] < pair[1]) {
         let mut sorted_refs: Vec<&[u8]> = non_empty.iter().map(String::as_bytes).collect();
         sorted_refs.sort_unstable();
         for pair in sorted_refs.windows(2) {

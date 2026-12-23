@@ -1,10 +1,20 @@
-// Extracts `BuildPlan.product`, `package_root`, and `directories` from the Build receiver and enforces artifact-only rules.
-use build_model::values::BuildTimeValue;
+// Extracts `BuildPlan.product`, `package_root`, and `directories` directly
+// from the Build receiver using a shared observation cursor/walker and
+// enforces artifact-only rules without intermediate `BuildTimeValue` trees.
+
 use package_compilation::build_declarations::{
     ApplicationDeclaration, BuildDeclaration, BuildEntryPath, BuildRequest, PackageDeclaration,
     ProjectName, SharedLibraryDeclaration, WorkspaceDeclaration,
 };
-use terminal_interpreter::{TerminalInstance, TerminalObservationRoot};
+use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
+use terminal_interpreter::{
+    TerminalInstance, TerminalObservationRoot, TerminalStorageContents, TerminalStorageCursor,
+    TerminalStorageObservationValue, TerminalStorageWalker,
+};
+use terminal_psi::{
+    StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
+    StructuralTypeDeclaration, StructuralTypeShape,
+};
 
 use crate::build_execution::host::requests::IssuedBuildRequest;
 
@@ -33,41 +43,83 @@ pub(super) fn destination(
     let plan = program
         .structural_type(receiver.structural_type)
         .ok_or("BuildPlan receiver has no structural declaration")?;
+    let cursor = instance
+        .observation_cursor(root)
+        .map_err(|error| format!("Terminal result contents: {error:?}"))?;
+    let mut walker = cursor.direct_walker(receiver.structural_type);
+    destination_with_cursor(
+        instance,
+        plan,
+        &cursor,
+        walker.as_mut(),
+        root,
+        requests,
+        host,
+    )
+}
+
+pub(super) fn destination_with_cursor(
+    instance: &TerminalInstance<'_, '_>,
+    plan: &StructuralTypeDeclaration,
+    cursor: &TerminalStorageCursor<'_, '_>,
+    walker: Option<&mut TerminalStorageWalker<'_, '_>>,
+    root: TerminalObservationRoot,
+    requests: &[IssuedBuildRequest],
+    host: &crate::build_execution::host::requests::TerminalBuildRequestHost,
+) -> Result<Option<Destination>, String> {
+    let program = instance.program();
+    let identities = &program.module().identities;
     let mut fields = plan
         .shape
         .fields()
-        .filter(|field| program.module().identities.text(field.identity) == Some("product"));
+        .filter(|field| identities.text(field.identity) == Some("product"));
     let (Some(field), None) = (fields.next(), fields.next()) else {
         return Err("BuildPlan must contain exactly one product field".into());
     };
-    let selected = build_time_evaluation::projection::field_value(instance, root, field)?;
-    let BuildTimeValue::Case { variant, payload } = selected else {
+    if field.relevance.is_erased() {
+        return Err("cannot project an erased field".into());
+    }
+    let StructuralFieldType::Structural(product_type) = field.field_type else {
         return Err("BuildPlan.product did not produce a BuildProduct".into());
     };
-    let mut product = match variant.as_str() {
-        "Unselected" if payload.is_empty() => return Ok(None),
+    let product_decl = program
+        .structural_type(product_type)
+        .ok_or("Terminal result lost its structural declaration")?;
+    let StructuralTypeShape::Sum { cases } = &product_decl.shape else {
+        return Err("BuildPlan.product did not produce a BuildProduct".into());
+    };
+    let selected = observe_sum_case_at_field(cursor, walker, field, product_type)?;
+    let case = cases
+        .iter()
+        .find(|case| case.id == selected)
+        .ok_or("Terminal result case is outside its declaration")?;
+    let variant = identities
+        .text(case.identity)
+        .ok_or("Terminal vocabulary lost its declaration label")?;
+    let mut product = match variant {
+        "Unselected" if case.fields.is_empty() => return Ok(None),
         "Package" => Destination::Project(BuildDeclaration::Package(PackageDeclaration {
-            name: ProjectName::parse(text(field_value(payload, "name")?)?)?,
+            name: ProjectName::parse(read_case_text(instance, cursor, field, case, "name")?)?,
         })),
         "Application" => {
             Destination::Project(BuildDeclaration::Application(ApplicationDeclaration {
-                name: ProjectName::parse(text(field_value(payload, "name")?)?)?,
+                name: ProjectName::parse(read_case_text(instance, cursor, field, case, "name")?)?,
                 artifact_only: false,
             }))
         }
         "SharedLibrary" => {
             Destination::Project(BuildDeclaration::SharedLibrary(SharedLibraryDeclaration {
-                name: ProjectName::parse(text(field_value(payload, "name")?)?)?,
+                name: ProjectName::parse(read_case_text(instance, cursor, field, case, "name")?)?,
             }))
         }
-        "InterpretedBuild" => Destination::Successor(BuildEntryPath::parse(text(field_value(
-            payload, "entry",
-        )?)?)?),
+        "InterpretedBuild" => Destination::Successor(BuildEntryPath::parse(read_case_text(
+            instance, cursor, field, case, "entry",
+        )?)?),
         "Workspace" => {
             if !matches!(root, TerminalObservationRoot::ReturnedArgument(0)) {
                 return Err("a workspace has no named Product declaration".into());
             }
-            let marker = returned_case_handle(instance, field, &variant, "members")?;
+            let marker = returned_case_handle(instance, field, case, "members")?;
             let members = host.workspace_members(&marker)?;
             Destination::Project(BuildDeclaration::Workspace(WorkspaceDeclaration {
                 members,
@@ -83,6 +135,73 @@ pub(super) fn destination(
             .count(),
     )?;
     Ok(Some(product))
+}
+
+fn observe_sum_case_at_field(
+    cursor: &TerminalStorageCursor<'_, '_>,
+    walker: Option<&mut TerminalStorageWalker<'_, '_>>,
+    field: &StructuralFieldDeclaration,
+    sum_type: semantic_vocabulary::StructuralTypeId,
+) -> Result<semantic_vocabulary::StructuralCaseId, String> {
+    if let Some(walker) = walker {
+        walker.push_field(field.identity);
+        let selected = walker
+            .observe_sum_case(sum_type)
+            .map_err(|error| format!("Terminal result tag: {error:?}"));
+        walker.pop();
+        return selected;
+    }
+    let observed = cursor
+        .observe(&[Path::Field(field.id)])
+        .map_err(|error| format!("Terminal result tag: {error:?}"))?;
+    match observed {
+        TerminalStorageObservationValue::Storage(TerminalStorageContents::Case(selected)) => {
+            Ok(selected)
+        }
+        TerminalStorageObservationValue::Storage(_)
+        | TerminalStorageObservationValue::Bytes(_)
+        | TerminalStorageObservationValue::Opaque(_) => {
+            Err("Terminal result has no active case".into())
+        }
+    }
+}
+
+fn read_case_text(
+    instance: &TerminalInstance<'_, '_>,
+    cursor: &TerminalStorageCursor<'_, '_>,
+    product_field: &StructuralFieldDeclaration,
+    case: &StructuralCaseDeclaration,
+    expected: &str,
+) -> Result<String, String> {
+    let identities = &instance.program().module().identities;
+    let [only_field] = case.fields.as_slice() else {
+        return Err(format!(
+            "Build product requires exactly one `{expected}` field"
+        ));
+    };
+    if only_field.relevance.is_erased() {
+        return Err("cannot project an erased field".into());
+    }
+    if identities.text(only_field.identity) != Some(expected) {
+        return Err(format!(
+            "Build product requires exactly one `{expected}` field"
+        ));
+    }
+    let observed = cursor
+        .observe(&[
+            Path::Field(product_field.id),
+            Path::Case(case.id),
+            Path::Field(only_field.id),
+        ])
+        .map_err(|error| format!("Terminal result contents: {error:?}"))?;
+    let TerminalStorageObservationValue::Bytes(bytes) = observed else {
+        return Err("Build product name or path must be a byte view".into());
+    };
+    let mut copied = vec![0u8; bytes.len()];
+    bytes
+        .copy_to(&mut copied)
+        .map_err(|error| format!("Terminal result byte view: {error:?}"))?;
+    String::from_utf8(copied).map_err(|_| "Build product name or path must be UTF-8".into())
 }
 
 fn apply_artifact_only_requests(
@@ -105,88 +224,85 @@ fn apply_artifact_only_requests(
 /// Read the selected opaque handle only after normal return. Its issuing host authenticates it.
 fn returned_case_handle(
     instance: &TerminalInstance<'_, '_>,
-    field: &terminal_psi::StructuralFieldDeclaration,
-    variant: &str,
+    field: &StructuralFieldDeclaration,
+    case: &StructuralCaseDeclaration,
     member: &str,
 ) -> Result<terminal_interpreter::TerminalStructuralValue, String> {
-    let program = instance.program();
-    let terminal_psi::StructuralFieldType::Structural(product) = field.field_type else {
-        return Err("internal compiler error: returned selection has no composite type".into());
-    };
-    let product = program
-        .structural_type(product)
-        .ok_or("returned selection has no structural declaration")?;
-    let case = product
-        .shape
-        .cases()
-        .iter()
-        .find(|case| program.module().identities.text(case.identity) == Some(variant))
-        .ok_or("returned selection has no active case declaration")?;
+    let identities = &instance.program().module().identities;
     let [members] = case.fields.as_slice() else {
         return Err("returned selection must contain exactly one handle".into());
     };
-    if program.module().identities.text(members.identity) != Some(member) {
+    if identities.text(members.identity) != Some(member) {
         return Err(format!("returned selection requires its {member} field"));
     }
-    use terminal_psi::StructuralPathSegment as Path;
+    use terminal_psi::StructuralPathSegment as RuntimePath;
     instance
         .borrowed_entry_host_atom(
             0,
             &[
-                Path::Field(field.identity),
-                Path::Case(case.id),
-                Path::Field(members.identity),
+                RuntimePath::Field(field.identity),
+                RuntimePath::Case(case.id),
+                RuntimePath::Field(members.identity),
             ],
         )
         .map_err(|reason| format!("cannot read returned {member} handle: {reason:?}"))?
         .ok_or_else(|| format!("returned {member} requires an issued handle"))
 }
 
-pub(super) fn successor_directory(
+pub(super) fn successor_directory_with_cursor(
     instance: &TerminalInstance<'_, '_>,
+    plan: &StructuralTypeDeclaration,
+    cursor: &TerminalStorageCursor<'_, '_>,
+    walker: Option<&mut TerminalStorageWalker<'_, '_>>,
     host: &crate::build_execution::host::filesystem::TerminalBuildFilesystemHost,
 ) -> Result<Option<package_compilation::build_execution::SuccessorDirectory>, String> {
     let program = instance.program();
-    let receiver = super::summary_receiver_for(program.module())?;
-    let plan = program
-        .structural_type(receiver.structural_type)
-        .ok_or("BuildPlan has no declaration")?;
+    let identities = &program.module().identities;
     let field = plan
         .shape
         .fields()
-        .find(|field| program.module().identities.text(field.identity) == Some("package_root"))
+        .find(|field| identities.text(field.identity) == Some("package_root"))
         .ok_or("BuildPlan has no package_root field")?;
-    let selected = build_time_evaluation::projection::field_value(
-        instance,
-        TerminalObservationRoot::ReturnedArgument(0),
-        field,
-    )?;
-    let BuildTimeValue::Case { variant, .. } = selected else {
+    if field.relevance.is_erased() {
+        return Err("cannot project an erased field".into());
+    }
+    let StructuralFieldType::Structural(root_type) = field.field_type else {
         return Err("BuildPlan.package_root requires a BuildPackageRoot".into());
     };
-    match variant.as_str() {
+    let root_decl = program
+        .structural_type(root_type)
+        .ok_or("Terminal result lost its structural declaration")?;
+    let StructuralTypeShape::Sum { cases } = &root_decl.shape else {
+        return Err("BuildPlan.package_root requires a BuildPackageRoot".into());
+    };
+    let selected = observe_sum_case_at_field(cursor, walker, field, root_type)?;
+    let case = cases
+        .iter()
+        .find(|case| case.id == selected)
+        .ok_or("Terminal result case is outside its declaration")?;
+    let variant = identities
+        .text(case.identity)
+        .ok_or("Terminal vocabulary lost its declaration label")?;
+    match variant {
         "Current" => Ok(None),
         "Directory" => {
-            let handle = returned_case_handle(instance, field, &variant, "path")?;
+            let handle = returned_case_handle(instance, field, case, "path")?;
             host.successor_directory(&handle).map(Some)
         }
         _ => Err(format!("unknown Build package root {variant}")),
     }
 }
 
-pub(super) fn successor_directories(
+pub(super) fn successor_directories_with_plan(
     instance: &TerminalInstance<'_, '_>,
+    plan: &StructuralTypeDeclaration,
     host: &crate::build_execution::host::filesystem::TerminalBuildFilesystemHost,
 ) -> Result<package_compilation::build_execution::BuildDirectoryMappings, String> {
-    let program = instance.program();
-    let receiver = super::summary_receiver_for(program.module())?;
-    let plan = program
-        .structural_type(receiver.structural_type)
-        .ok_or("BuildPlan has no declaration")?;
+    let identities = &instance.program().module().identities;
     let field = plan
         .shape
         .fields()
-        .find(|field| program.module().identities.text(field.identity) == Some("directories"))
+        .find(|field| identities.text(field.identity) == Some("directories"))
         .ok_or("BuildPlan has no directories field")?;
     let marker = instance
         .borrowed_entry_host_atom(
@@ -195,26 +311,6 @@ pub(super) fn successor_directories(
         )
         .map_err(|reason| format!("cannot read returned directory list: {reason:?}"))?;
     host.successor_directories(marker.as_ref())
-}
-
-fn field_value(
-    fields: Vec<(String, BuildTimeValue)>,
-    expected: &str,
-) -> Result<BuildTimeValue, String> {
-    let mut fields = fields.into_iter();
-    match (fields.next(), fields.next()) {
-        (Some((name, value)), None) if name == expected => Ok(value),
-        _ => Err(format!(
-            "Build product requires exactly one `{expected}` field"
-        )),
-    }
-}
-
-fn text(value: BuildTimeValue) -> Result<String, String> {
-    let BuildTimeValue::Text(bytes) = value else {
-        return Err("Build product name or path must be a byte view".into());
-    };
-    String::from_utf8(bytes).map_err(|_| "Build product name or path must be UTF-8".into())
 }
 
 pub(super) fn named_identity(

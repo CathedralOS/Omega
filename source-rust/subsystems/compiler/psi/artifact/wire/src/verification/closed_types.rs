@@ -223,7 +223,8 @@ mod tests {
         assert_eq!(bytes, expected);
         checking.bytes(&bytes);
         assert_eq!(checking.finish(), expected);
-        let mut runtime = Writer::default().nested();
+        let mut runtime_parent = Writer::default();
+        let mut runtime = runtime_parent.nested();
         assert!(matches!(
             encode_integer_type(&mut runtime, parameterized()),
             Err(CodecError::IntegerWidthClosure(_))

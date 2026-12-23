@@ -1317,6 +1317,8 @@ machine guarded(
     };
     transition {
         direct -> true,
+        block < workspace.dominators.length && |argument_order|::guarded(program, workspace, @workspace.dominators[block], left, left_length, right, right_length, strict) ->
+            true,
         strict || left_length || block >= workspace.dominators.length || b.local == 0u32 -> false,
         _ -> {
             let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, left);

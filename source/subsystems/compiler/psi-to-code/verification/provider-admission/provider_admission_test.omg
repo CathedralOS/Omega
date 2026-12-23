@@ -1,3 +1,5 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
+use {provider_admission_static_interrupts}/static_interrupts.omg as si;
 use {wire}/hashes/digest_encoder.omg as de;
 use {compiler_foundation}/semantic-records/source/authority.omg as auth;
 use {backend_target}/target_profile.omg as tp;
@@ -514,17 +516,17 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(bufs.visit_state.length == 8u64);
 
     // Mirrors `static_interrupts_require_the_settled_boundary_and_operation`.
-    let verified: [|ah|::AdmittedInterruptMechanismRow; 2] = [
-        |ah|::AdmittedInterruptMechanismRow {
-            boundary_id: 1u32,
-            operation: |ah|::STATIC_INTERRUPT_OP_INSTALL
+    let verified: [|si|::ExecutionPair; 2] = [
+        |si|::ExecutionPair {
+            boundary_id: 1u64,
+            operation_kind: |arch|::STATIC_INT_INSTALL
         },
-        |ah|::AdmittedInterruptMechanismRow {
-            boundary_id: 4u32,
-            operation: |ah|::STATIC_INTERRUPT_OP_CONTEXT
+        |si|::ExecutionPair {
+            boundary_id: 4u64,
+            operation_kind: |arch|::STATIC_INT_CONTEXT
         }
     ];
-    let empty: [|ah|::AdmittedInterruptMechanismRow; 0] = [];
+    let empty: [|si|::ExecutionPair; 0] = [];
 
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_STATIC_INTERRUPT));
     require_ok(!|ah|::is_serial_compiler_builtin(|ah|::BUILTIN_FIXED_ACTIVATION));
@@ -542,24 +544,43 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(!|ah|::is_serial_compiler_builtin(23u8));
     require_ok(!|ah|::is_serial_compiler_builtin(255u8));
 
-    require_ok(|ah|::is_admitted_interrupt_mechanism(@verified[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
-    require_ok(|ah|::is_admitted_interrupt_mechanism(@verified[..], 4u32, |ah|::STATIC_INTERRUPT_OP_CONTEXT));
-    require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 2u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
-    require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 1u32, |ah|::STATIC_INTERRUPT_OP_CONTEXT));
-    require_ok(!|ah|::is_admitted_interrupt_mechanism(@empty[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
-    require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 0u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
-    require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 1u32, 9u8));
+    require_ok(|ah|::is_admitted_interrupt_mechanism(@verified[..], 1u64, |arch|::STATIC_INT_INSTALL));
+    require_ok(|ah|::is_admitted_interrupt_mechanism(@verified[..], 4u64, |arch|::STATIC_INT_CONTEXT));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 2u64, |arch|::STATIC_INT_INSTALL));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 1u64, |arch|::STATIC_INT_CONTEXT));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@empty[..], 1u64, |arch|::STATIC_INT_INSTALL));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 0u64, |arch|::STATIC_INT_INSTALL));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@verified[..], 1u64, 9u8));
 
     // Unsorted, duplicate-boundary, or corrupted interrupt mechanism tables fail closed.
-    let unsorted_verified: [|ah|::AdmittedInterruptMechanismRow; 2] = [verified[1u64], verified[0u64]];
-    let dup_verified: [|ah|::AdmittedInterruptMechanismRow; 2] = [verified[0u64], verified[0u64]];
-    let bad_op_verified: [|ah|::AdmittedInterruptMechanismRow; 2] = [
+    let unsorted_verified: [|si|::ExecutionPair; 2] = [verified[1u64], verified[0u64]];
+    let dup_verified: [|si|::ExecutionPair; 2] = [verified[0u64], verified[0u64]];
+    let bad_op_verified: [|si|::ExecutionPair; 2] = [
         verified[0u64],
-        |ah|::AdmittedInterruptMechanismRow { boundary_id: 4u32, operation: 9u8 }
+        |si|::ExecutionPair { boundary_id: 4u64, operation_kind: 9u8 }
     ];
-    require_ok(!|ah|::is_admitted_interrupt_mechanism(@unsorted_verified[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
-    require_ok(!|ah|::is_admitted_interrupt_mechanism(@dup_verified[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
-    require_ok(!|ah|::is_admitted_interrupt_mechanism(@bad_op_verified[..], 1u32, |ah|::STATIC_INTERRUPT_OP_INSTALL));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@unsorted_verified[..], 1u64, |arch|::STATIC_INT_INSTALL));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@dup_verified[..], 1u64, |arch|::STATIC_INT_INSTALL));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@bad_op_verified[..], 1u64, |arch|::STATIC_INT_INSTALL));
+
+    let completion: [|si|::ExecutionPair; 3] = [
+        |si|::ExecutionPair {
+            boundary_id: 5,
+            operation_kind: |arch|::STATIC_INT_BEGIN_COMPLETION
+        },
+        |si|::ExecutionPair {
+            boundary_id: 6,
+            operation_kind: |arch|::STATIC_INT_FINISH_COMPLETION
+        },
+        |si|::ExecutionPair {
+            boundary_id: 7,
+            operation_kind: |arch|::STATIC_INT_ARRIVAL_FRAME
+        }
+    ];
+    require_ok(|ah|::is_admitted_interrupt_mechanism(@completion[..], 5, 2u8));
+    require_ok(|ah|::is_admitted_interrupt_mechanism(@completion[..], 6, 3u8));
+    require_ok(|ah|::is_admitted_interrupt_mechanism(@completion[..], 7, 4u8));
+    require_ok(!|ah|::is_admitted_interrupt_mechanism(@completion[..], 5, |arch|::STATIC_INT_ARRIVAL_FRAME));
 
     // Native StaticInterrupt builtin passes only when engine, boundary,
     // canonical declaration operation, and admitted mechanism all agree.
@@ -569,8 +590,8 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
         settlement_boundary_id: 1u32,
         builtin_boundary_id: 1u32,
         declared_has_operation: true,
-        declared_operation: |ah|::STATIC_INTERRUPT_OP_INSTALL,
-        builtin_operation: |ah|::STATIC_INTERRUPT_OP_INSTALL,
+        declared_operation: |arch|::STATIC_INT_INSTALL,
+        builtin_operation: |arch|::STATIC_INT_INSTALL,
         caller_owned_transfers: false,
         wait_is_immediate: false
     };
@@ -587,7 +608,7 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     require_ok(!|ah|::admit_compiler_builtin_synchronization(wrong_boundary, @verified[..]));
 
     mutable wrong_decl_op: |ah|::BuiltinSyncAdmissionRequest = valid_interrupt;
-    wrong_decl_op.declared_operation = |ah|::STATIC_INTERRUPT_OP_CONTEXT;
+    wrong_decl_op.declared_operation = |arch|::STATIC_INT_CONTEXT;
     require_ok(!|ah|::admit_compiler_builtin_synchronization(wrong_decl_op, @verified[..]));
 
     mutable missing_decl: |ah|::BuiltinSyncAdmissionRequest = valid_interrupt;
@@ -656,11 +677,11 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
 
     // Mirrors `qualified_result_tests`.
     require_ok(|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_CHECKED_COMPONENT, 0u8));
-    require_ok(|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_STATIC_INTERRUPT_BUILTIN, |ah|::STATIC_INTERRUPT_OP_CONTEXT));
-    require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_STATIC_INTERRUPT_BUILTIN, |ah|::STATIC_INTERRUPT_OP_INSTALL));
-    require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_STATIC_INTERRUPT_BUILTIN, |ah|::STATIC_INTERRUPT_OP_ARRIVAL_FRAME));
-    require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_OPAQUE_FOREIGN, |ah|::STATIC_INTERRUPT_OP_CONTEXT));
-    require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_OTHER_BUILTIN, |ah|::STATIC_INTERRUPT_OP_CONTEXT));
+    require_ok(|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_STATIC_INTERRUPT_BUILTIN, |arch|::STATIC_INT_CONTEXT));
+    require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_STATIC_INTERRUPT_BUILTIN, |arch|::STATIC_INT_INSTALL));
+    require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_STATIC_INTERRUPT_BUILTIN, |arch|::STATIC_INT_ARRIVAL_FRAME));
+    require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_OPAQUE_FOREIGN, |arch|::STATIC_INT_CONTEXT));
+    require_ok(!|ah|::settlement_allows_qualified_result(|ah|::REALIZATION_OTHER_BUILTIN, |arch|::STATIC_INT_CONTEXT));
 }
 
 machine pa_fill32(

@@ -1044,7 +1044,6 @@
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/entry_contracts.omg
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/entry_shapes.omg
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/authored_requests/authored_requests.omg
-76 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/opaque_representations_and_root_grants/root_grants.omg
 60 source/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/provider_form_and_record.omg
 52 source/subsystems/compiler/source-to-psi/driver/core_store/interface_summary_store.omg
 60 source/subsystems/compiler/source-to-psi/driver/declaration_usage_and_native_exports/declaration_usage.omg
@@ -1066,7 +1065,6 @@
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings/clauses/clauses.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings/machines_and_math_bindings.omg
-52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/types/references.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_classification/initializer_evaluation_and_dependencies.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_classification/scalar_and_literal_classification.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_normalization/custody/custody_reconciliation_and_payload.omg

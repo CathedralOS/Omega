@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {wire}/codec_bytes.omg as cb;
 use bound_installations.omg as bi;
 
@@ -141,33 +142,33 @@ public machine test_helper_require_kind_and_refusal()
     satisfies BoundInstallationsTests::run
     crashes? Trap {
     let empty: [|bi|::BoundInterruptHelper; 0] = [];
-    require_true(|bi|::require_helper(@empty[..], 1u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_ERR_NO_ASSOCIATION);
+    require_true(|bi|::require_helper(@empty[..], 1u64, 3u64, |arch|::STATIC_INT_CONTEXT) == |bi|::REQUIRE_ERR_NO_ASSOCIATION);
 
     mutable helpers: [|bi|::BoundInterruptHelper; 2] = [
         |bi|::BoundInterruptHelper {
             machine_id: 1u64,
             operation_id: 3u64,
-            kind: |bi|::INTERRUPT_OP_CONTEXT,
+            kind: |arch|::STATIC_INT_CONTEXT,
             refusal_code: |bi|::REQUIRE_OK
         },
         |bi|::BoundInterruptHelper {
             machine_id: 2u64,
             operation_id: 3u64,
-            kind: |bi|::INTERRUPT_OP_BEGIN_COMPLETION,
+            kind: |arch|::STATIC_INT_BEGIN_COMPLETION,
             refusal_code: |bi|::REQUIRE_OK
         }
     ];
-    require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_OK);
-    require_true(|bi|::require_helper(@helpers[..], 2u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT);
-    require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |bi|::INTERRUPT_OP_INSTALL) == |bi|::REQUIRE_ERR_INSTALL_NOT_HELPER);
+    require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |arch|::STATIC_INT_CONTEXT) == |bi|::REQUIRE_OK);
+    require_true(|bi|::require_helper(@helpers[..], 2u64, 3u64, |arch|::STATIC_INT_CONTEXT) == |bi|::REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT);
+    require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |arch|::STATIC_INT_INSTALL) == |bi|::REQUIRE_ERR_INSTALL_NOT_HELPER);
 
     // Unknown helper kind tag must be refused even if a malformed row carries the same tag.
     helpers[0u64].kind = 99u8;
     require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, 99u8) == |bi|::REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT);
-    helpers[0u64].kind = |bi|::INTERRUPT_OP_CONTEXT;
+    helpers[0u64].kind = |arch|::STATIC_INT_CONTEXT;
 
     helpers[0u64].refusal_code = |bi|::REQUIRE_ERR_REFUSED_BY_ADMISSION;
-    require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_ERR_REFUSED_BY_ADMISSION);
+    require_true(|bi|::require_helper(@helpers[..], 1u64, 3u64, |arch|::STATIC_INT_CONTEXT) == |bi|::REQUIRE_ERR_REFUSED_BY_ADMISSION);
 }
 
 machine fill_reversed_paired_48_entries(

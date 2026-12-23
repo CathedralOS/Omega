@@ -269,6 +269,7 @@ data Dominators [copy] {
     positive: |branch_bounds|::BlockSet;
     negative: |branch_bounds|::BlockSet;
     effect: u32;
+    correlated: bool8;
 }
 
 machine record_discharged_obligation(

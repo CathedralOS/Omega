@@ -274,7 +274,9 @@ fn write_operation_evidence_seal_parts(
 /// The fingerprints bind recorded parts; they grant no truth or execution
 /// authority. This record does not change the semantic module's bytes.
 pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, CodecError> {
-    let mut writer = Writer::default();
+    let header_bytes = OPERATION_EVIDENCE_MAGIC.len() + 2 + 2 + 32 + 4;
+    let estimated_bytes = header_bytes.saturating_add(evidence.seals.len().saturating_mul(128));
+    let mut writer = Writer::with_capacity(estimated_bytes);
     encode_operation_evidence_into(evidence, &mut writer)?;
     Ok(writer.finish())
 }
@@ -286,7 +288,7 @@ fn weighted_seal_ranges(
     seals: &[ObligationEvidenceSeal],
     workers: usize,
 ) -> Vec<std::ops::Range<usize>> {
-    const MAX_SEALS_PER_CHUNK: usize = 64;
+    const MAX_SEALS_PER_CHUNK: usize = 512;
     if seals.is_empty() {
         return Vec::new();
     }
@@ -342,10 +344,15 @@ fn encode_operation_evidence_into(
     evidence: &EvidenceSeals,
     writer: &mut Writer,
 ) -> Result<(), CodecError> {
-    const BATCH_SEALS: usize = 4096;
     let encode_and_verify_chunk =
         |seals: &[ObligationEvidenceSeal]| -> Result<Vec<u8>, CodecError> {
-            let mut out = Writer::default();
+            let estimated_bytes = seals.iter().fold(0usize, |total, seal| {
+                let hypotheses = seal.assumptions.len().saturating_add(seal.axioms.len());
+                total
+                    .saturating_add(160)
+                    .saturating_add(hypotheses.saturating_mul(96))
+            });
+            let mut out = Writer::with_capacity(estimated_bytes);
             for seal in seals {
                 encode_and_verify_seal(&mut out, seal)?;
             }
@@ -359,17 +366,15 @@ fn encode_operation_evidence_into(
     let workers = worker_budget::current_workers();
     if workers > 1 && evidence.seals.len() >= 16 {
         use worker_budget::prelude::*;
-        for batch in evidence.seals.chunks(BATCH_SEALS) {
-            let ranges = weighted_seal_ranges(batch, workers);
-            let chunks: Vec<Vec<u8>> = ranges
-                .into_par_iter()
-                .map(|range| encode_and_verify_chunk(&batch[range]))
-                .collect::<Result<Vec<_>, _>>()?;
-            let batch_bytes: usize = chunks.iter().map(Vec::len).sum();
-            writer.reserve(batch_bytes);
-            for chunk in chunks {
-                writer.bytes(&chunk);
-            }
+        let ranges = weighted_seal_ranges(evidence.seals.as_slice(), workers);
+        let chunks: Vec<Vec<u8>> = ranges
+            .into_par_iter()
+            .map(|range| encode_and_verify_chunk(&evidence.seals[range]))
+            .collect::<Result<Vec<_>, _>>()?;
+        let total_bytes: usize = chunks.iter().map(Vec::len).sum();
+        writer.reserve_exact(total_bytes);
+        for chunk in chunks {
+            writer.bytes(&chunk);
         }
     } else {
         for seal in evidence.seals.as_slice() {
