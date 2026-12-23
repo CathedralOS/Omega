@@ -1,6 +1,6 @@
 // Opens a single-use `PreparedBuildExecution` with its invocation work account and freezes `ReturnedBuild` into `ComputedBuildConfig`.
 
-use crate::build_execution::{BuildConfig, ComputedBuildConfig, ReturnedBuild};
+use crate::build_execution::{ComputedBuildConfig, ReturnedBuild};
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::BuildEvaluationSponsorLimits;
 use diagnostics::Diagnostic;
@@ -205,11 +205,6 @@ impl PreparedBuildExecution {
                 .map_err(|reason| self.refuse(&reason))?,
             ))
         };
-        let config = BuildConfig {
-            settings: completed.settings,
-            native_binding_evaluation,
-            ..Default::default()
-        };
         let entry_span = self.entry_span;
         let source_file = self
             .accepted
@@ -240,7 +235,8 @@ impl PreparedBuildExecution {
             entry_schema,
             dependency_preparations: preparations,
             accepted_builds: vec![self.produced.retain_code()],
-            config,
+            settings: completed.settings,
+            native_binding_evaluation,
             root_binding_requests: completed.root_bindings,
             declared_product_selections: completed.declared_product_selections,
             product_selection_requests: completed.product_selections,

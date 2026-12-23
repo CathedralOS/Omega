@@ -1331,10 +1331,6 @@ pub(super) fn project(
         ),
         (has_unprojected_active_providers, "providers"),
         (
-            !build.config.wire_compatibility_demands.is_empty(),
-            "wire compatibility demands",
-        ),
-        (
             inputs.accepted_semantic_bindings().next().is_some(),
             "semantic bindings",
         ),
@@ -1556,7 +1552,6 @@ pub(super) fn project(
         classify_reviewed_service_authorities(&reviewed_services, &unsafe_service_atoms);
     policy.apply_service_classes(&service_classes);
     let audited_services = reviewed_service_audits(
-        &build.config.service_audits,
         checked,
         declarations,
         files,
@@ -1736,7 +1731,6 @@ fn classify_reviewed_service_authorities(
 }
 
 fn reviewed_service_audits(
-    registrations: &[source_declarations::source_selections::ServiceAuditRegistration],
     checked: &ReviewedProduct,
     declarations: &PackageDeclarations,
     files: &source_compiler::representations::source_inputs::SourceMap,
@@ -1745,7 +1739,7 @@ fn reviewed_service_audits(
     let syntax = &declarations.syntax;
     let ast = &syntax.ast;
     let admitted_symbols = &checked.prepared.policy.declarations.service_audits;
-    let mut audited = Vec::with_capacity(registrations.len() + admitted_symbols.len());
+    let mut audited = Vec::with_capacity(admitted_symbols.len());
     for &symbol in admitted_symbols {
         let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
             syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
@@ -1771,39 +1765,6 @@ fn reviewed_service_audits(
         };
         let declaration =
             declarations::nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
-        audited.push(PackageReviewServiceIdentity {
-            declaration,
-            application: None,
-        });
-    }
-    for registration in registrations {
-        let retained = &registration.declaration;
-        let span = retained.span();
-        let source = retained.source();
-        let Some(name) = source.source.get(span.start..span.end) else {
-            return Err(unavailable("a registered service audit declaration"));
-        };
-        let matched_file = files
-            .files()
-            .find(|file| {
-                files.source_is_selected(file.source_id)
-                    && (file.continues_capture_of(source)
-                        || (file.origin.is_toolchain()
-                            && source.origin.is_toolchain()
-                            && file.path == source.path
-                            && file.source == source.source))
-            })
-            .unwrap_or(source);
-        let path = match matched_file.logical_filename() {
-            Ok(logical) => format!("{logical}::{name}"),
-            Err(_) if matched_file.origin.is_toolchain() => name.to_owned(),
-            Err(reason) => return Err(unavailable(reason)),
-        };
-        let declaration = declarations::nominal_identity_from_parts(
-            matched_file,
-            &path,
-            exact_toolchain_sources,
-        )?;
         audited.push(PackageReviewServiceIdentity {
             declaration,
             application: None,

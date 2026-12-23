@@ -14,7 +14,7 @@ pub mod host;
 pub use catalog_declaration::SourceBuildDeclaration;
 
 pub use crate::build_evaluation_result::{
-    BuildConfig, BuildConstants, BuildSubjectValidation, CompileFailure, ComputedBuildConfig,
+    BuildConstants, BuildSubjectValidation, CompileFailure, ComputedBuildConfig,
     DependencyValidationSubject, EvaluatedBuild,
 };
 pub use activation::preparation::PreparedBuildExecution;

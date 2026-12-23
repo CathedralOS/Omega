@@ -23,7 +23,7 @@
 pub mod bundled_record;
 mod configuration;
 mod failure;
-pub use configuration::{BuildConfig, ComputedBuildConfig, ExecutedBuildEntry};
+pub use configuration::{ComputedBuildConfig, ExecutedBuildEntry};
 pub use failure::CompileFailure;
 
 // One frozen package occurrence that an executed registration asks the driver

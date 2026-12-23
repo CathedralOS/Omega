@@ -132,7 +132,6 @@ impl ProductStage<'_> {
             .product
             .evaluated()
             .configuration
-            .config
             .settings
             .tests_disabled;
         let mut plan = RegisteredTestPlan {

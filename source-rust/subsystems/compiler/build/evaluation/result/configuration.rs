@@ -1,28 +1,5 @@
 // Normalized Build configuration, executed entry identity, and observation-based equality for `evaluation::result`.
-use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
 use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
-use provider_choice_inputs::{NativeBuildSupply, ProviderSelection};
-use source_declarations::source_selections::{
-    RootBinding, ServiceAuditRegistration, TestGroupRegistration, WireCompatibilityDemand,
-};
-use symbols::root_grants::AuthoredRootGrant;
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct BuildConfig {
-    pub settings: EvaluatedBuildSettings,
-    pub grants: Vec<AuthoredRootGrant>,
-    pub provider_selections: Vec<ProviderSelection>,
-    pub default_provider_selections: Vec<ProviderSelection>,
-    pub native_bindings: Vec<NativeBuildSupply>,
-    pub native_binding_evaluation:
-        Option<std::sync::Arc<build_model::receipts::NativeBuildEvaluation>>,
-    pub wire_compatibility_demands: Vec<WireCompatibilityDemand>,
-    pub root_bindings: Vec<RootBinding>,
-    pub behavior_exclusions: Vec<AuthoredBehaviorExclusion>,
-    pub service_audits: Vec<ServiceAuditRegistration>,
-    pub test_groups: Vec<TestGroupRegistration>, // Select test roots beside the application; never become application roots.
-}
-
 // The Build declaration and its callable identity in the program that ran;
 // after acquisition the same source can have a package-qualified name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +86,9 @@ pub struct ComputedBuildConfig {
     pub enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
     pub accepted_builds: Vec<terminal_codec::RetainedTerminalCode>, // Published programs in execution order; lets review inspect checked contracts without retaining source trees.
     pub dependency_preparations: std::sync::Arc<build_model::receipts::DependencyPreparations>, // Dependencies this checked Build activation waited for, in execution order.
-    pub config: BuildConfig,
+    pub settings: EvaluatedBuildSettings,
+    pub native_binding_evaluation:
+        Option<std::sync::Arc<build_model::receipts::NativeBuildEvaluation>>,
     pub root_binding_requests: Vec<source_declarations::declaration_selection::ProductEntryBinding>,
     pub declared_product_selections:
         Vec<std::sync::Arc<source_declarations::declaration_selection::ProductDeclarationRequest>>,
@@ -145,7 +124,8 @@ impl ComputedBuildConfig {
             enabled_unsafe_atoms,
             accepted_builds: _,
             dependency_preparations,
-            config,
+            settings,
+            native_binding_evaluation,
             root_binding_requests,
             declared_product_selections,
             product_selection_requests,
@@ -164,7 +144,8 @@ impl ComputedBuildConfig {
             && enabled_unsafe_atoms == &other.enabled_unsafe_atoms
             && (std::sync::Arc::ptr_eq(dependency_preparations, &other.dependency_preparations)
                 || dependency_preparations == &other.dependency_preparations)
-            && config == &other.config
+            && settings == &other.settings
+            && native_binding_evaluation == &other.native_binding_evaluation
             && root_binding_requests == &other.root_binding_requests
             && declared_product_selections == &other.declared_product_selections
             && product_selection_requests == &other.product_selection_requests
@@ -197,7 +178,8 @@ impl std::fmt::Debug for ComputedBuildConfig {
             .field("enabled_unsafe_atoms", &self.enabled_unsafe_atoms)
             .field("accepted_builds", &self.accepted_builds.len())
             .field("dependency_preparations", &self.dependency_preparations)
-            .field("config", &self.config)
+            .field("settings", &self.settings)
+            .field("native_binding_evaluation", &self.native_binding_evaluation)
             .field("entry_schema", &self.entry_schema)
             .field("root_binding_requests", &self.root_binding_requests)
             .field(

@@ -23,7 +23,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use target::TargetProfile;
 use wire::digest_encoder::DomainDigestEncoder;
 
-const RECORD_MAGIC: &[u8; 8] = b"OMGBUND5";
+const RECORD_MAGIC: &[u8; 8] = b"OMGBUND6";
 
 const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v3\0";
 const INPUTS_DOMAIN: &[u8] = b"omega-bundled-compilation-inputs-v2\0";
@@ -878,19 +878,19 @@ mod bundled_child_stack_tests {
         let mut key = [0; 32];
         key[0] = 0x11;
         key[31] = 0x22;
-        let payload = b"bundled-v5-entry";
+        let payload = b"bundled-v6-entry";
         let digest = payload_digest(RECORD_MAGIC, &key, payload);
         // Same envelope vector as the Omega bundled store.
         assert_eq!(
             digest,
             [
-                241, 133, 184, 9, 36, 226, 204, 148, 196, 159, 10, 106, 151, 54, 160, 14, 48, 69,
-                133, 108, 218, 56, 67, 112, 23, 18, 208, 220, 105, 105, 141, 3
+                48, 84, 113, 174, 255, 24, 39, 69, 49, 151, 114, 36, 84, 45, 84, 156, 2, 181, 254,
+                127, 10, 112, 228, 224, 61, 111, 201, 147, 19, 187, 185, 49
             ]
         );
-        let old_digest = payload_digest(b"OMGBUND4", &key, payload);
+        let old_digest = payload_digest(b"OMGBUND5", &key, payload);
         assert_ne!(digest, old_digest);
-        let mut stale = b"OMGBUND4".to_vec();
+        let mut stale = b"OMGBUND5".to_vec();
         stale.extend_from_slice(&key);
         stale.extend_from_slice(&old_digest);
         stale.extend_from_slice(payload);

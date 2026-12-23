@@ -4,12 +4,11 @@
 // must stay paired between each `write_*` and `read_*` function in this file.
 
 use super::{
-    BuildConfig, BuildConstants, BuildSubjectValidation, ComputedBuildConfig,
-    DependencyValidationSubject, EvaluatedBuild, ExecutedBuildEntry,
+    BuildConstants, BuildSubjectValidation, ComputedBuildConfig, DependencyValidationSubject,
+    EvaluatedBuild, ExecutedBuildEntry,
 };
 use build_consent::RestrictedBuildRequest;
 use build_consent::build_output::PackageGeneratedSource;
-use build_model::behavior_exclusions::{AuthoredBehaviorExclusion, AuthoredBehaviorExclusionKind};
 use build_model::contracts::BuildEvaluationUsage;
 use build_model::receipts::{DependencyPreparations, NativeBuildEvaluation};
 use language_core::core_vocabulary::UnsafeAtomSet;
@@ -19,25 +18,15 @@ use package_compilation::build_declarations::{
     BuildDeclaration, BuildEntryPath, DependencyPurpose,
 };
 use package_compilation::bundled_record::{
-    read_build_selection_origin, read_commitment, read_compilation_inputs,
-    read_evaluated_build_settings, read_native_binding_producer, read_option_with,
-    read_retained_declaration, read_retained_provider_selection, read_vec_with,
-    write_build_selection_origin, write_commitment, write_compilation_inputs,
-    write_evaluated_build_settings, write_native_binding_producer, write_option_with,
+    read_commitment, read_compilation_inputs, read_evaluated_build_settings, read_option_with,
+    read_retained_declaration, read_retained_provider_selection, read_vec_with, write_commitment,
+    write_compilation_inputs, write_evaluated_build_settings, write_option_with,
     write_retained_declaration, write_retained_provider_selection, write_slice_with,
 };
 use package_compilation::optimization_requests::OptimizationReportRequest;
-use provider_choice_inputs::{
-    NativeBindingSelection, NativeBuildSupply, ProviderApplicationId,
-    ProviderOperatorFamilyCoordinate, ProviderOperatorFamilySelection, ProviderSelection,
-    ProviderSelectionIdentity, ProviderSelectionSubject,
-};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
-use semantic_vocabulary::{
-    CrashCause, ForeignExportCandidate, NativeBindingLocator, PackageKeyIdentity,
-    TerminalAuthorityClass,
-};
+use semantic_vocabulary::{ForeignExportCandidate, NativeBindingLocator};
 use source_compiler::representations::ConstantRead;
 use source_declarations::declaration_selection::product_operands::ProductStaticEnvironment;
 use source_declarations::declaration_selection::{
@@ -47,255 +36,8 @@ use source_declarations::declaration_selection::{
     TestEngineSelection, TestExpectations, TestFileExpectation, TestGroupConfiguration,
     TestInvocationInputs, TestTargetEngines,
 };
-use source_declarations::source_selections::{
-    RootBinding, ServiceAuditRegistration, TestGroupRegistration, WireCompatibilityDemand,
-};
 use source_text::SourceSpan;
 use std::sync::Arc;
-use symbols::SymbolHandle;
-use symbols::root_grants::{AuthoredRootGrant, RootGrantSubject};
-
-fn write_provider_identity(
-    id: &ProviderSelectionIdentity,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    output.record(|output| {
-        id.symbol.write(output)?;
-        id.application.arena_index().write(output)?;
-        id.application.generation().write(output)?;
-        id.applied.write(output)?;
-        id.application_identity.write(output)?;
-        id.package.write(output)?;
-        id.canonical_path.write(output)?;
-        id.authored_path.write(output)
-    })
-}
-
-fn read_provider_identity<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<ProviderSelectionIdentity, RecordError> {
-    input.record(|input| {
-        let symbol = SymbolHandle::read(input)?;
-        let index = u32::read(input)?;
-        let generation = u32::read(input)?;
-        Ok(ProviderSelectionIdentity {
-            symbol,
-            application: ProviderApplicationId::from_parts(index, generation),
-            applied: bool::read(input)?,
-            application_identity: Option::<String>::read(input)?,
-            package: Option::<PackageKeyIdentity>::read(input)?,
-            canonical_path: String::read(input)?,
-            authored_path: String::read(input)?,
-        })
-    })
-}
-
-fn write_provider_selection(
-    sel: &ProviderSelection,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    output.record(|output| {
-        sel.target.write(output)?;
-        match &sel.subject {
-            ProviderSelectionSubject::BoundaryTrait(id) => {
-                0u8.write(output)?;
-                write_provider_identity(id, output)?;
-            }
-            ProviderSelectionSubject::BoundaryRequirement(id) => {
-                1u8.write(output)?;
-                write_provider_identity(id, output)?;
-            }
-            ProviderSelectionSubject::BoundaryOperatorFamily(family) => {
-                2u8.write(output)?;
-                family.package.write(output)?;
-                family.canonical_path.write(output)?;
-                family.authored_path.write(output)?;
-                write_slice_with(family.coordinates(), output, |coord, output| {
-                    output.record(|output| {
-                        coord.symbol.write(output)?;
-                        coord.requirement_identity.write(output)?;
-                        coord.static_parameter_count.write(output)
-                    })
-                })?;
-            }
-        }
-        write_provider_identity(&sel.provider_type, output)?;
-        sel.record_constants.write(output)?;
-        sel.composition_mode.write(output)?;
-        write_build_selection_origin(&sel.origin, output)
-    })
-}
-
-fn read_provider_selection<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<ProviderSelection, RecordError> {
-    input.record(|input| {
-        let target = Option::<ProductTarget>::read(input)?;
-        let subject = match u8::read(input)? {
-            0 => ProviderSelectionSubject::BoundaryTrait(read_provider_identity(input)?),
-            1 => ProviderSelectionSubject::BoundaryRequirement(read_provider_identity(input)?),
-            2 => {
-                let package = Option::<PackageKeyIdentity>::read(input)?;
-                let canonical_path = String::read(input)?;
-                let authored_path = String::read(input)?;
-                let coords = read_vec_with(input, |input| {
-                    input.record(|input| {
-                        Ok(ProviderOperatorFamilyCoordinate {
-                            symbol: SymbolHandle::read(input)?,
-                            requirement_identity: String::read(input)?,
-                            static_parameter_count: usize::read(input)?,
-                        })
-                    })
-                })?;
-                let family = ProviderOperatorFamilySelection::new(
-                    package,
-                    canonical_path,
-                    authored_path,
-                    coords,
-                )
-                .map_err(|reason| input.error(reason))?;
-                ProviderSelectionSubject::BoundaryOperatorFamily(family)
-            }
-            _ => return Err(input.error("unknown ProviderSelectionSubject variant")),
-        };
-        Ok(ProviderSelection {
-            target,
-            subject,
-            provider_type: read_provider_identity(input)?,
-            record_constants: Vec::<SymbolHandle>::read(input)?,
-            composition_mode: CompositionMode::read(input)?,
-            origin: read_build_selection_origin(input)?,
-        })
-    })
-}
-
-fn write_native_build_supply(
-    supply: &NativeBuildSupply,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    output.record(|output| {
-        let sel = &supply.selection;
-        write_option_with(sel.application.as_ref(), output, |app, output| {
-            output.record(|output| {
-                app.arena_index().write(output)?;
-                app.generation().write(output)
-            })
-        })?;
-        sel.subject.write(output)?;
-        sel.requirement.write(output)?;
-        sel.requirement_identity.write(output)?;
-        sel.service_declaration.write(output)?;
-        sel.target.write(output)?;
-        sel.locator.write(output)?;
-        write_native_binding_producer(&sel.producer, output)?;
-        sel.source_occurrence_digest.write(output)?;
-        sel.supplier_package.write(output)?;
-        sel.source_span.write(output)?;
-        supply.evaluation.write(output)
-    })
-}
-
-fn read_native_build_supply<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<NativeBuildSupply, RecordError> {
-    input.record(|input| {
-        let application = read_option_with(input, |input| {
-            input.record(|input| {
-                let index = u32::read(input)?;
-                let generation = u32::read(input)?;
-                Ok(ProviderApplicationId::from_parts(index, generation))
-            })
-        })?;
-        let selection = NativeBindingSelection {
-            application,
-            subject: SymbolHandle::read(input)?,
-            requirement: SymbolHandle::read(input)?,
-            requirement_identity: String::read(input)?,
-            service_declaration: <[u8; 32]>::read(input)?,
-            target: ProductTarget::read(input)?,
-            locator: NativeBindingLocator::read(input)?,
-            producer: read_native_binding_producer(input)?,
-            source_occurrence_digest: <[u8; 32]>::read(input)?,
-            supplier_package: PackageKeyIdentity::read(input)?,
-            source_span: SourceSpan::read(input)?,
-        };
-        let evaluation = Arc::<NativeBuildEvaluation>::read(input)?;
-        Ok(NativeBuildSupply {
-            selection,
-            evaluation,
-        })
-    })
-}
-
-fn write_authored_grant(
-    grant: &AuthoredRootGrant,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    output.record(|output| {
-        grant.selector.write(output)?;
-        match &grant.subject {
-            RootGrantSubject::Provider {
-                declaration,
-                application,
-            } => {
-                0u8.write(output)?;
-                declaration.write(output)?;
-                application.write(output)?;
-            }
-            RootGrantSubject::BoundaryRequirement {
-                declaration,
-                callable,
-            } => {
-                1u8.write(output)?;
-                declaration.write(output)?;
-                callable.write(output)?;
-            }
-            RootGrantSubject::AcceptedMachine {
-                declaration,
-                machine,
-            } => {
-                2u8.write(output)?;
-                declaration.write(output)?;
-                machine.write(output)?;
-            }
-        }
-        grant.subject_package.write(output)?;
-        grant.selecting_machine.write(output)?;
-        grant.source_span.write(output)?;
-        grant.selected_targets.write(output)
-    })
-}
-
-fn read_authored_grant<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<AuthoredRootGrant, RecordError> {
-    input.record(|input| {
-        let selector = String::read(input)?;
-        let subject = match u8::read(input)? {
-            0 => RootGrantSubject::Provider {
-                declaration: String::read(input)?,
-                application: Option::<String>::read(input)?,
-            },
-            1 => RootGrantSubject::BoundaryRequirement {
-                declaration: String::read(input)?,
-                callable: String::read(input)?,
-            },
-            2 => RootGrantSubject::AcceptedMachine {
-                declaration: String::read(input)?,
-                machine: SymbolHandle::read(input)?,
-            },
-            _ => return Err(input.error("unknown RootGrantSubject variant")),
-        };
-        Ok(AuthoredRootGrant {
-            selector,
-            subject,
-            subject_package: Option::<PackageKeyIdentity>::read(input)?,
-            selecting_machine: SymbolHandle::read(input)?,
-            source_span: SourceSpan::read(input)?,
-            selected_targets: Vec::<String>::read(input)?,
-        })
-    })
-}
 
 fn write_test_engine_policy(
     policy: TestEnginePolicy,
@@ -524,159 +266,6 @@ fn read_root_binding<Context>(
     })
 }
 
-fn write_build_config(config: &BuildConfig, output: &mut RecordWriter) -> Result<(), RecordError> {
-    output.record(|output| {
-        write_evaluated_build_settings(&config.settings, output)?;
-        write_slice_with(&config.grants, output, write_authored_grant)?;
-        write_slice_with(
-            &config.provider_selections,
-            output,
-            write_provider_selection,
-        )?;
-        write_slice_with(
-            &config.default_provider_selections,
-            output,
-            write_provider_selection,
-        )?;
-        write_slice_with(&config.native_bindings, output, write_native_build_supply)?;
-        config.native_binding_evaluation.write(output)?;
-        config.wire_compatibility_demands.write(output)?;
-        write_slice_with(&config.root_bindings, output, |binding, output| {
-            output.record(|output| {
-                binding.slot.write(output)?;
-                binding.implementation.write(output)?;
-                binding.implementation_symbol.write(output)?;
-                binding.source_span.write(output)
-            })
-        })?;
-        write_slice_with(&config.behavior_exclusions, output, |ex, output| {
-            output.record(|output| {
-                match &ex.kind {
-                    AuthoredBehaviorExclusionKind::CrashCause { cause, case_symbol } => {
-                        0u8.write(output)?;
-                        cause.write(output)?;
-                        case_symbol.write(output)?;
-                    }
-                    AuthoredBehaviorExclusionKind::PhysicalAuthorityClass {
-                        class,
-                        case_symbol,
-                    } => {
-                        1u8.write(output)?;
-                        class.write(output)?;
-                        case_symbol.write(output)?;
-                    }
-                    AuthoredBehaviorExclusionKind::Service {
-                        identity,
-                        name,
-                        service_symbol,
-                    } => {
-                        2u8.write(output)?;
-                        identity.write(output)?;
-                        name.write(output)?;
-                        service_symbol.write(output)?;
-                    }
-                }
-                ex.selecting_machine.write(output)?;
-                ex.source_span.write(output)
-            })
-        })?;
-        write_slice_with(&config.service_audits, output, |audit, output| {
-            write_retained_declaration(&audit.declaration, output)
-        })?;
-        write_slice_with(&config.test_groups, output, |group, output| {
-            output.record(|output| {
-                write_test_group_config(&group.configuration, output)?;
-                write_build_selection_origin(&group.origin, output)?;
-                group.requirement.write(output)?;
-                group.closed_requirement.write(output)?;
-                group.adapter.write(output)?;
-                group.selecting_machine.write(output)?;
-                group.source_span.write(output)
-            })
-        })
-    })
-}
-
-fn read_build_config<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<BuildConfig, RecordError> {
-    input.record(|input| {
-        let settings = read_evaluated_build_settings(input)?;
-        let grants = read_vec_with(input, read_authored_grant)?;
-        let provider_selections = read_vec_with(input, read_provider_selection)?;
-        let default_provider_selections = read_vec_with(input, read_provider_selection)?;
-        let native_bindings = read_vec_with(input, read_native_build_supply)?;
-        let native_binding_evaluation = Option::<Arc<NativeBuildEvaluation>>::read(input)?;
-        let wire_compatibility_demands = Vec::<WireCompatibilityDemand>::read(input)?;
-        let root_bindings = read_vec_with(input, |input| {
-            input.record(|input| {
-                Ok(RootBinding {
-                    slot: String::read(input)?,
-                    implementation: String::read(input)?,
-                    implementation_symbol: SymbolHandle::read(input)?,
-                    source_span: Option::<SourceSpan>::read(input)?,
-                })
-            })
-        })?;
-        let behavior_exclusions = read_vec_with(input, |input| {
-            input.record(|input| {
-                let kind = match u8::read(input)? {
-                    0 => AuthoredBehaviorExclusionKind::CrashCause {
-                        cause: CrashCause::read(input)?,
-                        case_symbol: SymbolHandle::read(input)?,
-                    },
-                    1 => AuthoredBehaviorExclusionKind::PhysicalAuthorityClass {
-                        class: TerminalAuthorityClass::read(input)?,
-                        case_symbol: SymbolHandle::read(input)?,
-                    },
-                    2 => AuthoredBehaviorExclusionKind::Service {
-                        identity: String::read(input)?,
-                        name: String::read(input)?,
-                        service_symbol: SymbolHandle::read(input)?,
-                    },
-                    _ => return Err(input.error("unknown AuthoredBehaviorExclusionKind variant")),
-                };
-                Ok(AuthoredBehaviorExclusion {
-                    kind,
-                    selecting_machine: SymbolHandle::read(input)?,
-                    source_span: SourceSpan::read(input)?,
-                })
-            })
-        })?;
-        let service_audits = read_vec_with(input, |input| {
-            Ok(ServiceAuditRegistration {
-                declaration: read_retained_declaration(input)?,
-            })
-        })?;
-        let test_groups = read_vec_with(input, |input| {
-            input.record(|input| {
-                Ok(TestGroupRegistration {
-                    configuration: read_test_group_config(input)?,
-                    origin: read_build_selection_origin(input)?,
-                    requirement: SymbolHandle::read(input)?,
-                    closed_requirement: Option::<SymbolHandle>::read(input)?,
-                    adapter: Option::<SymbolHandle>::read(input)?,
-                    selecting_machine: SymbolHandle::read(input)?,
-                    source_span: SourceSpan::read(input)?,
-                })
-            })
-        })?;
-        Ok(BuildConfig {
-            settings,
-            grants,
-            provider_selections,
-            default_provider_selections,
-            native_bindings,
-            native_binding_evaluation,
-            wire_compatibility_demands,
-            root_bindings,
-            behavior_exclusions,
-            service_audits,
-            test_groups,
-        })
-    })
-}
-
 /// The capture depends on executed policy and its declaration anchors, but
 /// resource accounting always belongs to the current Build invocation.
 pub(crate) fn write_handoff_policy(
@@ -695,7 +284,8 @@ fn write_computed_config(
     output.record(|output| {
         computed.enabled_unsafe_atoms.write(output)?;
         computed.dependency_preparations.write(output)?;
-        write_build_config(&computed.config, output)?;
+        write_evaluated_build_settings(&computed.settings, output)?;
+        computed.native_binding_evaluation.write(output)?;
         write_slice_with(&computed.root_binding_requests, output, write_root_binding)?;
         computed.declared_product_selections.write(output)?;
         write_slice_with(
@@ -751,7 +341,8 @@ fn read_computed_config<Context>(
     input.record(|input| {
         let enabled_unsafe_atoms = UnsafeAtomSet::read(input)?;
         let dependency_preparations = Arc::<DependencyPreparations>::read(input)?;
-        let config = read_build_config(input)?;
+        let settings = read_evaluated_build_settings(input)?;
+        let native_binding_evaluation = Option::<Arc<NativeBuildEvaluation>>::read(input)?;
         let root_binding_requests = read_vec_with(input, read_root_binding)?;
         let declared_product_selections = Vec::<Arc<ProductDeclarationRequest>>::read(input)?;
         let product_selection_requests = read_vec_with(input, read_executed_product_selection)?;
@@ -811,7 +402,8 @@ fn read_computed_config<Context>(
             enabled_unsafe_atoms,
             accepted_builds: Vec::new(),
             dependency_preparations,
-            config,
+            settings,
+            native_binding_evaluation,
             root_binding_requests,
             declared_product_selections,
             product_selection_requests,

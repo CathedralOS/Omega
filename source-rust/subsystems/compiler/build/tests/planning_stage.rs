@@ -717,7 +717,9 @@ fn measure_cold_dependency_open(
     let elapsed = started.elapsed();
     let product = std::hint::black_box(products.select(profile).unwrap());
     let inputs = product.package_inputs().unwrap();
-    assert!(product.evaluated().configuration.config.grants.is_empty());
+    assert!(product.evaluated().configuration.product_selection_requests.iter().all(|event| {
+        event.request.operation != source_declarations::declaration_selection::BuildOperation::BoundaryAcceptance
+    }));
     let mut children = Vec::new();
     for handoff in inputs.dependency_build_handoffs() {
         children.push(inputs.package_name(handoff.package()).unwrap());
@@ -2447,7 +2449,7 @@ fn build_receiver_facet_calls_apply_optimizations_report_and_log() {
         let product = stage.open_product(Some(&inputs)).unwrap();
         let configuration = &product.evaluated().configuration;
         (
-            configuration.config.settings.optimizations.clone(),
+            configuration.settings.optimizations.clone(),
             configuration.optimization_report_request,
             configuration
                 .observation_summary

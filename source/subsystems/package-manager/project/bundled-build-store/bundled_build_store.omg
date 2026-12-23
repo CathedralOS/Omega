@@ -5,7 +5,7 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use bundled_store_and_prep.omg as bs;
 use {wire}/record_views.omg as views;
 
-const MAGIC: [u8; 8] = "OMGBUND5";
+const MAGIC: [u8; 8] = "OMGBUND6";
 const HEADER_LEN: u64 = 72;
 
 machine copy_bytes_into_slice(
@@ -65,7 +65,7 @@ machine payload_digest(
 }
 
 /// `encode_verified_entry` envelope framing:
-/// `OMGBUND5 || key[32] || payload_digest("OMGBUND5", key, payload)[32] || payload`.
+/// `OMGBUND6 || key[32] || payload_digest("OMGBUND6", key, payload)[32] || payload`.
 public machine encode_verified_envelope_into(
     enc: @mutable |dde|::DomainDigestEncoder,
     key: @[u8; 32],
@@ -88,7 +88,7 @@ public machine encode_verified_envelope_into(
 }
 
 /// `decode_verified_entry` header, bounds, key, and key-bound
-/// BLAKE3 digest verification (`OMGBUND5`).
+/// BLAKE3 digest verification (`OMGBUND6`).
 public machine verify_envelope(
     enc: @mutable |dde|::DomainDigestEncoder,
     expected_key: @[u8; 32],

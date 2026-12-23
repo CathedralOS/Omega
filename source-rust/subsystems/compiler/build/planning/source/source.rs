@@ -481,7 +481,7 @@ impl PlannedProduct {
             .with_native_binding_outputs(
                 declarations.native,
                 declarations.intents,
-                build.config.native_binding_evaluation.clone(),
+                build.native_binding_evaluation.clone(),
             )
             .map_err(refusal)?;
         if let Some(entry) = cache {

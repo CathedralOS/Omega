@@ -278,7 +278,6 @@ impl PlannedProduct {
         for (target, profile) in targets.iter_mut().zip(bound_profiles) {
             target.cpu_feature_policies =
                 configuration
-                    .config
                     .settings
                     .cpu_feature_policies_for(profile)
                     .map_err(|reason| {
@@ -290,7 +289,7 @@ impl PlannedProduct {
         Ok(ProductStage {
             product: self,
             entries,
-            optimizations: configuration.config.settings.optimizations.clone(),
+            optimizations: configuration.settings.optimizations.clone(),
             targets,
             deployments: deployments
                 .iter()
@@ -309,7 +308,6 @@ impl PlannedProduct {
             proof_index_expansion_terms: self
                 .evaluated()
                 .configuration
-                .config
                 .settings
                 .proof_index_expansion_terms,
             automatic_discharge: source_compiler::AutomaticDischargeMode::Default,
@@ -475,7 +473,6 @@ impl<'a> ProductStage<'a> {
                 .product
                 .evaluated()
                 .configuration
-                .config
                 .settings
                 .optimizations,
         );
@@ -753,7 +750,7 @@ impl<'a> ProductStage<'a> {
                 default_provider_selections: &self.defaults,
                 native_bindings: NativeBindingInputs {
                     formations: &build.native_formations,
-                    evaluation: build.config.native_binding_evaluation.as_ref(),
+                    evaluation: build.native_binding_evaluation.as_ref(),
                     packages: &self.native,
                 },
                 optimizations: self.optimizations.project_psi().selections().clone(),
@@ -816,7 +813,7 @@ impl<'a> ProductStage<'a> {
         installation_assumptions: Vec<InstallationEnvironmentAssumption>,
     ) -> Result<SourceNativeTarget<'_>, Vec<Diagnostic>> {
         let build = &self.product.evaluated().configuration;
-        let settings = &build.config.settings;
+        let settings = &build.settings;
         let name = match build.project_declaration.as_ref() {
             Some(BuildDeclaration::Application(application)) => {
                 Some(application.name.as_str().to_owned())

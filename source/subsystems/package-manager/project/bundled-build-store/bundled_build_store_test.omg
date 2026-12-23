@@ -1002,49 +1002,49 @@ public machine test_capture_and_verified_envelope(
     entries[2].data_len = 5u64;
     require_true(!derive(@mutable enc, @context, @sorted[..], @mutable no_space[..], @entries[..], @pool[..]).ok);
 
-    // 2. OMGBUND5 key-bound BLAKE3 envelope round-trip + tamper refusals.
+    // 2. OMGBUND6 key-bound BLAKE3 envelope round-trip + tamper refusals.
     bufs.key[0u64] = 0x11u8;
     bufs.key[31u64] = 0x22u8;
-    let payload: [u8; 16] = "bundled-v5-entry";
+    let payload: [u8; 16] = "bundled-v6-entry";
     mutable env_buf: [u8; 128];
     let enc_res: |entry|::EnvelopeEncodeResult = |entry|::encode_verified_envelope_into(@mutable enc, @bufs.key, @payload[..], @mutable env_buf[..]);
     require_true(enc_res.err == |bs|::STORE_OK && enc_res.total_len == 88u64);
     require_true(|entry|::verify_envelope(@mutable enc, @bufs.key, @env_buf[..88u64]) == |bs|::STORE_OK);
 
-    // Same key, payload and digest as the Rust store's OMGBUND5 vector.
+    // Same key, payload and digest as the Rust store's OMGBUND6 vector.
     let expected_digest: [u8; 32] = [
-        241,
-        133,
-        184,
-        9,
-        36,
-        226,
-        204,
-        148,
-        196,
-        159,
-        10,
-        106,
-        151,
-        54,
-        160,
-        14,
         48,
+        84,
+        113,
+        174,
+        255,
+        24,
+        39,
         69,
-        133,
-        108,
-        218,
-        56,
-        67,
+        49,
+        151,
+        114,
+        36,
+        84,
+        45,
+        84,
+        156,
+        2,
+        181,
+        254,
+        127,
+        10,
         112,
-        23,
-        18,
-        208,
-        220,
-        105,
-        105,
-        141,
-        3
+        228,
+        224,
+        61,
+        111,
+        201,
+        147,
+        19,
+        187,
+        185,
+        49
     ];
     require_true(|views|::view_bytes_equal(@env_buf[..], |views|::FieldSpan { offset: 40, length: 32 }, @expected_digest[..]));
 
@@ -1053,9 +1053,9 @@ public machine test_capture_and_verified_envelope(
     require_true(|entry|::verify_envelope(@mutable enc, @bufs.key, @env_buf[..88u64]) == |bs|::ERR_VERIFICATION_FAILED);
     env_buf[87u64] = env_buf[87u64] ^ 1u8;
 
-    env_buf[7u64] = 52u8; // A different version invalidates the digest.
+    env_buf[7u64] = 53u8; // A different version invalidates the digest.
     require_true(|entry|::verify_envelope(@mutable enc, @bufs.key, @env_buf[..88u64]) == |bs|::ERR_VERIFICATION_FAILED);
-    env_buf[7u64] = 53u8; // restore '5'
+    env_buf[7u64] = 54u8; // restore '5'
 
     mutable other_key: [u8; 32] = bufs.key;
     other_key[0u64] = 0x99u8;

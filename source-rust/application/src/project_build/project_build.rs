@@ -764,7 +764,6 @@ fn compile_subject(
                 .planned
                 .evaluated()
                 .configuration
-                .config
                 .settings
                 .optimizations,
         );
