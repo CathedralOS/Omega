@@ -132,11 +132,9 @@ impl SourceServices<'_, '_, '_> {
             settled: settled_source_index,
             acquisition: child,
         };
-        if request_insertion_index == self.requests.len() {
-            self.requests.push((key, prepared));
-        } else {
-            self.requests
-                .insert(request_insertion_index, (key, prepared));
+        self.requests.push((key, prepared));
+        if request_insertion_index + 1 < self.requests.len() {
+            self.requests[request_insertion_index..].rotate_right(1);
         }
         Ok(settled_source_index)
     }

@@ -16,6 +16,26 @@ use build_consent::source_acquisition::{
 use package_compilation::toolchain_library;
 use std::path::Path;
 
+pub(super) struct BundledPrefetch(Option<std::thread::JoinHandle<Result<BundledPackages, String>>>);
+
+impl BundledPrefetch {
+    fn join(&mut self) -> Result<BundledPackages, String> {
+        self.0
+            .take()
+            .expect("bundled prefetch handle present")
+            .join()
+            .map_err(|_| "bundled library prefetch panicked".to_owned())?
+    }
+}
+
+impl Drop for BundledPrefetch {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 pub(super) struct BundledPackages {
     capture: CapturedLocalSource,
     library: SourceContentDigest,
@@ -98,6 +118,36 @@ impl BuildSourceAcquisitions<'_> {
         self.acquire_bundled(&name, limits)
     }
 
+    /// Begins capturing the verified toolchain library catalog on a background
+    /// thread so root Build compilation overlaps the filesystem snapshot.
+    pub(crate) fn start_bundled_prefetch(&mut self) {
+        if self.bundled.is_some()
+            || self.bundled_prefetch.is_some()
+            || worker_budget::current_workers() <= 1
+        {
+            return;
+        }
+        let read_scope = build_consent::source_acquisition::capture::reads::current_scope();
+        self.bundled_prefetch =
+            Some(BundledPrefetch(Some(std::thread::spawn(
+                move || match read_scope {
+                    Some(scope) => scope.enter(BundledPackages::open),
+                    None => BundledPackages::open(),
+                },
+            ))));
+    }
+
+    fn ensure_bundled_loaded(&mut self) -> Result<(), String> {
+        if self.bundled.is_none() {
+            let loaded = match self.bundled_prefetch.take() {
+                Some(mut prefetch) => prefetch.join()?,
+                None => BundledPackages::open()?,
+            };
+            self.bundled = Some(loaded);
+        }
+        Ok(())
+    }
+
     pub(crate) fn acquire_bundled_relative(
         &mut self,
         owner: &SourceContentDigest,
@@ -105,11 +155,8 @@ impl BuildSourceAcquisitions<'_> {
         location: &str,
         limits: LocalSourceLimits,
     ) -> Result<AcquiredBuildSource, String> {
-        if self.bundled.is_none() {
-            self.bundled = Some(BundledPackages::open().map_err(|error| {
-                format!("cannot select bundled package at {location}: {error}")
-            })?);
-        }
+        self.ensure_bundled_loaded()
+            .map_err(|error| format!("cannot select bundled package at {location}: {error}"))?;
         let name = self
             .bundled
             .as_ref()
@@ -123,14 +170,12 @@ impl BuildSourceAcquisitions<'_> {
         name: &PackageName,
         limits: LocalSourceLimits,
     ) -> Result<AcquiredBuildSource, String> {
-        if self.bundled.is_none() {
-            self.bundled = Some(BundledPackages::open().map_err(|error| {
-                format!(
-                    "cannot select bundled package named {}: {error}",
-                    name.as_str()
-                )
-            })?);
-        }
+        self.ensure_bundled_loaded().map_err(|error| {
+            format!(
+                "cannot select bundled package named {}: {error}",
+                name.as_str()
+            )
+        })?;
         let catalog = self
             .bundled
             .as_ref()

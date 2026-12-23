@@ -1476,6 +1476,8 @@ fn open_products_with_scoped(
         let mut acquisitions = preparation.source_acquisitions()?;
         if let OpenPurpose::Member(_, members, _) = purpose {
             acquisitions.local_members = Some(Arc::clone(members));
+        } else {
+            acquisitions.start_bundled_prefetch();
         }
         let acquired = acquisitions.retain_root(acquired)?;
         if let Some(started) = step {
