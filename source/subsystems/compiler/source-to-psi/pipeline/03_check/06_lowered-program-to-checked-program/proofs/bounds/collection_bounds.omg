@@ -1,3 +1,4 @@
+use proofs/bounds/difference_bounds.omg as difference;
 // A window is a view into the original elements. Its start and exclusive
 // stop are counts. Prove both inequalities before deriving a new extent.
 use proofs/bounds/branch_bounds.omg as bounds;
@@ -67,13 +68,14 @@ public machine window(
         true -> difference_bound_upper(program, facts, machine_idx, stop_sum_a, stop_sum_b),
         false -> |ir|::GuardSubject { .. }
     };
-    let branch_diff_direct: |bounds|::DifferenceBound = match stop_is_sum && length.local != 0u32 {
+    let branch_diff_direct: |difference|::DifferenceBound = match stop_is_sum && length.local != 0u32 {
         true ->
-            |bounds|::branch_difference_bound(
+            |difference|::branch_difference_bound(
                 program,
                 facts,
                 verdict,
                 |types|::TYPE_U64,
+                machine_idx,
                 branches,
                 positive,
                 negative,
@@ -83,15 +85,16 @@ public machine window(
                 length.local,
                 true
             ),
-        false -> |bounds|::DifferenceBound { .. }
+        false -> |difference|::DifferenceBound { .. }
     };
-    let branch_diff_any: |bounds|::DifferenceBound = match stop_is_sum && !branch_diff_direct.proved {
+    let branch_diff_any: |difference|::DifferenceBound = match stop_is_sum && !branch_diff_direct.proved {
         true ->
-            |bounds|::branch_difference_bound(
+            |difference|::branch_difference_bound(
                 program,
                 facts,
                 verdict,
                 |types|::TYPE_U64,
+                machine_idx,
                 branches,
                 positive,
                 negative,
@@ -101,7 +104,7 @@ public machine window(
                 0u32,
                 false
             ),
-        false -> |bounds|::DifferenceBound { .. }
+        false -> |difference|::DifferenceBound { .. }
     };
     let branch_diff_ok: bool8 = branch_diff_direct.proved || (branch_diff_any.proved && ((branch_diff_any.upper_local != 0u32 && ordered(parameter_order(
         program,

@@ -3723,3 +3723,54 @@ public machine test_constant_successor_bounds()
         @mutable workspace
     );
 }
+
+public machine test_cursor_in_remaining_space()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Span [copy] { count: u64; } machine run(s: @Span, t: @Span, pos: u64, start: u64, limit: u64) -> u64 requires pos <= s.count { transition start > limit || s.count > limit - start { true -> 0, false -> start + pos } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { count: u64; } machine run(s: @Span, t: @Span, pos: u64, start: u64, limit: u64) -> u64 requires pos <= s.count { transition start > limit || s.count > limit - start { true -> 0, false -> pos + start } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { count: u64; } machine run(s: @Span, t: @Span, pos: u64, start: u64, limit: u64) -> u64 requires pos <= s.count { transition start > limit || t.count > limit - start { true -> 0, false -> start + pos } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { count: u64; } machine run(s: @Span, t: @Span, pos: u64, start: u64, limit: u64) -> u64 requires pos <= t.count { transition start > limit || s.count > limit - start { true -> 0, false -> start + pos } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { count: u64; } machine run(s: @Span, other: u64, pos: u64, start: u64, limit: u64) -> u64 requires pos <= s.count { transition start > limit || s.count > limit - start { true -> 0, false -> other + pos } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { count: u64; } machine run(s: @Span, t: @Span, pos: u64, start: u64, limit: u64) -> u64 { transition start > limit || s.count > limit - start { true -> 0, false -> start + pos } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { count: u64; } machine run(s: Span, pos: u64, start: u64, xs: @[u8]) -> u8 requires pos <= s.count { transition start > xs.length || s.count >= xs.length - start { true -> 0, false -> xs[start + pos] } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { count: u64; } machine run(s: Span, pos: u64, start: u64, xs: @[u8]) -> u8 requires pos <= s.count { transition start > xs.length || s.count > xs.length - start { true -> 0, false -> xs[start + pos] } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Span [copy] { count: u64; } machine run(s: Span, pos: u64, start: u64, xs: @[u8], ys: @[u8]) -> u8 requires pos <= s.count { transition start > xs.length || s.count >= xs.length - start { true -> 0, false -> ys[start + pos] } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+}
