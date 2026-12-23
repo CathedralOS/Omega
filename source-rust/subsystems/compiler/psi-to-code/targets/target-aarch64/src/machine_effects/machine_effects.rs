@@ -2125,6 +2125,7 @@ fn encoded_effects(
         | S::Vpternlogd256
         | S::Vpternlogd512
         | S::Bmi1AndnI64
+        | S::Bmi1BlsrI64
         | S::Bmi2BzhiU64
         | S::Bmi2WrappingShiftI64
         | S::Bmi2ExactShiftI64

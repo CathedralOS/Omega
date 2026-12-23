@@ -573,6 +573,7 @@ impl MachineAlternativeFamily {
             | Self::VectorCopyBytes
             | Self::StreamingCopy
             | Self::Bmi1AndnI64
+            | Self::Bmi1BlsrI64
             | Self::Bmi2BzhiU64
             | Self::BitwiseAndI64
             | Self::BitwiseXorI64

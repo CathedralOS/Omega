@@ -42,7 +42,7 @@ impl SelectedInstructionKind {
             Self::Vpternlogd128 { .. } => (Bits128, Role::None, true),
             Self::Vpternlogd256 { .. } => (Bits256, Role::None, true),
             Self::Vpternlogd512 { .. } => (Bits512, Role::None, true),
-            Self::Bmi1AndnI64 => return None,
+            Self::Bmi1AndnI64 | Self::Bmi1BlsrI64 => return None,
             Self::Bmi2BzhiU64 => return None,
             Self::PackedBroadcastGpr {
                 half_width: true, ..

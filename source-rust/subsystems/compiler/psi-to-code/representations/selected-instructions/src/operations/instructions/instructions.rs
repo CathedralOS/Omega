@@ -1452,6 +1452,7 @@ pub enum SelectedInstructionKind {
     WrappingMultiplyI64,
     CopyI64,
     Bmi1AndnI64,
+    Bmi1BlsrI64,
     Bmi2BzhiU64,
     BitwiseAndI64,
     BitwiseOrI64,

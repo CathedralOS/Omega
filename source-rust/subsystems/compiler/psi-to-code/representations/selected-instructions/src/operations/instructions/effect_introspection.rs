@@ -1143,6 +1143,7 @@ impl SelectedInstructionKind {
                 rematerialization: RematerializationClass::None,
             },
             Self::Bmi1AndnI64
+            | Self::Bmi1BlsrI64
             | Self::Bmi2BzhiU64
             | Self::BitwiseAndI64
             | Self::BitwiseOrI64
@@ -1882,6 +1883,7 @@ impl SelectedInstructionKind {
             | Self::WrappingMultiplyI64
             | Self::CopyI64
             | Self::Bmi1AndnI64
+            | Self::Bmi1BlsrI64
             | Self::Bmi2BzhiU64
             | Self::BitwiseAndI64
             | Self::BitwiseOrI64

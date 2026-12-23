@@ -2611,6 +2611,19 @@ fn insert_module_late_vzeroupper(
     // clean before any foreign/indirect/legacy-SSE call it makes.
     let mut callee_requires_clean_entry: Vec<bool> = (0..n)
         .map(|i| {
+            // A pure-GPR function never dirties upper YMM itself or via any
+            // callee it calls. If entering it Dirty would force it to emit
+            // `vzeroupper` (before a return or foreign/indirect call), require
+            // Clean entry instead so Clean callers pay zero `vzeroupper`s and
+            // pure-GPR helpers stay completely free of `vzeroupper`.
+            if !may_dirty_ymm[i]
+                && (emit_before_return[i]
+                    || functions[i]
+                        .instructions()
+                        .any(|inst| needs_vzeroupper_before_inst(&inst.kind)))
+            {
+                return true;
+            }
             if entry_avx_proven[i] {
                 return false;
             }

@@ -612,7 +612,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::WrappingSubtractI64
         | SelectedInstructionKind::WrappingMultiplyI64
         | SelectedInstructionKind::CopyI64
-        | SelectedInstructionKind::Bmi1AndnI64 | SelectedInstructionKind::Bmi2BzhiU64 | SelectedInstructionKind::BitwiseAndI64
+        | SelectedInstructionKind::Bmi1AndnI64 | SelectedInstructionKind::Bmi1BlsrI64 | SelectedInstructionKind::Bmi2BzhiU64 | SelectedInstructionKind::BitwiseAndI64
         | SelectedInstructionKind::BitwiseOrI64
         | SelectedInstructionKind::BitwiseXorI64
         | SelectedInstructionKind::BitwiseNotI64

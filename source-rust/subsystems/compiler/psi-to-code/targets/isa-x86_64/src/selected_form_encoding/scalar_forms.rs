@@ -1130,6 +1130,13 @@ pub(crate) fn encode_unchecked(
             rr64(&mut bytes, 0x89, source, destination);
             append_shift_by_cl(&mut bytes, digit, destination);
         }
+        Kind::Bmi1BlsrI64 => {
+            // BLSR dst, src: VEX.NDD.LZ.0F38.W1 F3 /1 (ModRM.reg = 1, rm = src, vvvv = ~dst).
+            let [source, destination] = [regs[0], regs[1]];
+            let vex1 = 0xe2 ^ ((source & 8) << 2);
+            let vex2 = 0x80 | ((!destination & 15) << 3);
+            bytes.extend([0xc4, vex1, vex2, 0xf3, modrm(3, 1, source)]);
+        }
         Kind::Bmi1AndnI64 | Kind::Bmi2BzhiU64 => {
             // ANDN complements vvvv. BZHI takes its index from vvvv.
             let (source, control, opcode) = if kind == Kind::Bmi1AndnI64 {
@@ -1318,6 +1325,7 @@ pub(crate) fn footprint(
         Kind::ExtendIntegerWord(_)
         | Kind::Bmi1TrailingZerosU64
         | Kind::Bmi1TrailingZerosU32
+        | Kind::Bmi1BlsrI64
         | Kind::CountOnesU64
         | Kind::CountOnesU32
         | Kind::Sse42CountOnesU64

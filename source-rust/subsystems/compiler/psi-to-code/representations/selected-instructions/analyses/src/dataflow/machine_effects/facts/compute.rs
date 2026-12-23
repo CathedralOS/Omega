@@ -778,6 +778,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::ExactAddI64 { .. } => MachineSemanticKind::ExactAddI64,
         SelectedInstructionKind::WrappingAddI64 => MachineSemanticKind::WrappingAddI64,
         SelectedInstructionKind::Bmi1AndnI64 => MachineSemanticKind::Bmi1AndnI64,
+        SelectedInstructionKind::Bmi1BlsrI64 => MachineSemanticKind::Bmi1BlsrI64,
         SelectedInstructionKind::Bmi2BzhiU64 => MachineSemanticKind::Bmi2BzhiU64,
         SelectedInstructionKind::BitwiseAndI64 => MachineSemanticKind::BitwiseAndI64,
         SelectedInstructionKind::BitwiseXorI64 => MachineSemanticKind::BitwiseXorI64,
