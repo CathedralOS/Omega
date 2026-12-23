@@ -738,16 +738,26 @@ impl SourceFileSystem {
                 } else {
                     // `captures` is strictly sorted by `Path::cmp` (component-lexicographical),
                     // so all mounts starting with `directory` form one contiguous range.
+                    let excluded_sorted = excluded_paths.len() > 4
+                        && excluded_paths.windows(2).all(|pair| pair[0] <= pair[1]);
+                    let is_excluded = |mount: &Path| {
+                        if excluded_sorted {
+                            let end = excluded_paths
+                                .partition_point(|excluded| excluded.as_path() <= mount);
+                            excluded_paths[..end]
+                                .last()
+                                .is_some_and(|excluded| mount.starts_with(excluded))
+                        } else {
+                            excluded_paths
+                                .iter()
+                                .any(|excluded| mount.starts_with(excluded))
+                        }
+                    };
                     let start = captures.partition_point(|(mount, _)| mount.as_path() < directory);
                     captures[start..]
                         .iter()
                         .take_while(|(mount, _)| mount.starts_with(directory))
-                        .any(|(mount, _)| {
-                            mount.as_path() != root
-                                && !excluded_paths
-                                    .iter()
-                                    .any(|excluded| mount.starts_with(excluded))
-                        })
+                        .any(|(mount, _)| mount.as_path() != root && !is_excluded(mount))
                 };
                 if has_nested {
                     Ok(None)

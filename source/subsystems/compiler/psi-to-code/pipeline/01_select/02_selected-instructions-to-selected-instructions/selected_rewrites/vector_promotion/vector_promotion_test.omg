@@ -25,7 +25,7 @@ use {selected_strength_reduce}/rewrites/conditional_select.omg as sr_cs;
 use {selected_strength_reduce}/rewrites/divisibility.omg as sr_div;
 use {slot_analysis}/slot_analysis.omg as sa;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as sr_cl;
-use {vec256_promotion}/splat_and_block_params.omg as vec256;
+use vectors/vec256-promotion/splat_and_block_params.omg as vec256;
 
 public trait VectorPromotionTests {
     machine run()

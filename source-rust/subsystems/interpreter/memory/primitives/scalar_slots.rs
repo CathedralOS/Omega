@@ -148,6 +148,11 @@ impl ScalarSlots {
     }
 
     #[inline]
+    pub(crate) fn is_dense_occupied(&self, idx: usize) -> bool {
+        self.slots.get(idx).is_some_and(Option::is_some)
+    }
+
+    #[inline]
     pub(crate) fn set_dense(
         &mut self,
         idx: usize,
@@ -166,6 +171,43 @@ impl ScalarSlots {
         }
         if self.account.is_some() {
             reserve_row(&mut self.lease, self.account.as_ref())?;
+        }
+        self.slots.resize(idx + 1, None);
+        self.slots[idx] = Some(value);
+        self.live_count += 1;
+        Ok(None)
+    }
+
+    #[inline]
+    pub(crate) fn set_dense_funded(
+        &mut self,
+        idx: usize,
+        value: TerminalScalarValue,
+        budget: &mut Option<EvaluationStorageLease>,
+    ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
+        if idx < self.slots.len() {
+            if let Some(existing) = &mut self.slots[idx] {
+                return Ok(Some(std::mem::replace(existing, value)));
+            }
+            if self.account.is_some() {
+                crate::storage::runtime_rows::fund_cells_from_budget(
+                    &mut self.lease,
+                    self.account.as_ref(),
+                    budget,
+                    1,
+                )?;
+            }
+            self.slots[idx] = Some(value);
+            self.live_count += 1;
+            return Ok(None);
+        }
+        if self.account.is_some() {
+            crate::storage::runtime_rows::fund_cells_from_budget(
+                &mut self.lease,
+                self.account.as_ref(),
+                budget,
+                1,
+            )?;
         }
         self.slots.resize(idx + 1, None);
         self.slots[idx] = Some(value);

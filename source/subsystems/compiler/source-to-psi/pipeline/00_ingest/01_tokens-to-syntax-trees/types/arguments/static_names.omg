@@ -2,6 +2,7 @@
 // Keep the path components, excluding trivia, instead of copying joined text.
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/types/types.omg;
 
@@ -12,6 +13,53 @@ public data NameResult [copy] {
 }
 
 public machine parse_static_name(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    allow_members: bool8,
+    table: @mutable |types|::TypeReferenceTable
+) -> NameResult {
+    // Fast path for plain unqualified single-segment names (`u64`, `bool8`, `MyType`).
+    let first_code: u8 = |input|::cursor_code(stream, cursor);
+    transition |tokens|::compact_is_identifier_for_parser(first_code) {
+        true -> {
+            let after_first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition !allow_members || |input|::cursor_code(stream, after_first) != |input|::PUNCT_COLON_COLON {
+                true -> {
+                    let slot: u64 = table.used;
+                    transition slot < table.names.length && slot < 4294967295u64 {
+                        false -> NameResult::Full,
+                        true -> {
+                            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                                source_id: cursor.source_id as u64,
+                                span: |spans|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                            };
+                            table.names[slot] = |ids|::ident_source_backed(generation, location);
+                            table.used = slot + 1u64;
+                            let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
+                                start: |spans|::PageHandle { arena_index: (slot + 1u64) as u32, generation: generation },
+                                count: 1u32
+                            };
+                            NameResult::Parsed {
+                                name: |types|::StaticName {
+                                    qualifier: |ids|::ident_missing(),
+                                    qualifier_offset: 0u64,
+                                    path: path
+                                },
+                                rest: after_first
+                            }
+                        }
+                    }
+                },
+                false -> parse_static_name_qualified(stream, cursor, generation, allow_members, table)
+            }
+        },
+        false -> parse_static_name_qualified(stream, cursor, generation, allow_members, table)
+    }
+}
+
+machine parse_static_name_qualified(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,

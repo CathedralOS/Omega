@@ -2,6 +2,7 @@
 // The compact token already identifies the base and whether a suffix exists.
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg;
+use {compiler_foundation}/numerics/integer_carrier.omg as carriers;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -80,6 +81,76 @@ public machine take_integer_literal(
     }
 }
 
+machine lookup_common_integer_suffix(
+    suffix: @[u8]
+) -> |numbers|::LandedIntegerType {
+    match suffix.length {
+        1u64 ->
+            match suffix[0] {
+                117u8 -> |numbers|::landed_unbounded(false),
+                105u8 -> |numbers|::landed_unbounded(true),
+                _ -> |numbers|::landed_none()
+            },
+        2u64 ->
+            match suffix[1] == 56u8 {
+                false -> |numbers|::landed_none(),
+                true ->
+                    match suffix[0] {
+                        117u8 -> |numbers|::landed_fixed(|carriers|::FixedInteger { sign: |carriers|::SIGN_UNSIGNED, width: 8u64 }),
+                        105u8 -> |numbers|::landed_fixed(|carriers|::FixedInteger { sign: |carriers|::SIGN_SIGNED, width: 8u64 }),
+                        _ -> |numbers|::landed_none()
+                    }
+            },
+        3u64 -> {
+            let lead: u8 = suffix[0];
+            let mid: u8 = suffix[1];
+            let tail: u8 = suffix[2];
+            let width: u64 = match {
+                mid == 49u8 && tail == 54u8 -> 16u64,
+                mid == 51u8 && tail == 50u8 -> 32u64,
+                mid == 54u8 && tail == 52u8 -> 64u64,
+                _ -> 0u64
+            };
+            match width != 0u64 {
+                false -> |numbers|::landed_none(),
+                true ->
+                    match lead {
+                        117u8 -> |numbers|::landed_fixed(|carriers|::FixedInteger { sign: |carriers|::SIGN_UNSIGNED, width: width }),
+                        105u8 -> |numbers|::landed_fixed(|carriers|::FixedInteger { sign: |carriers|::SIGN_SIGNED, width: width }),
+                        _ -> |numbers|::landed_none()
+                    }
+            }
+        },
+        _ -> |numbers|::landed_none()
+    }
+}
+
+data FastDecimalScan [copy] {
+    value: u64;
+    digit_count: u64;
+}
+
+machine scan_fast_decimal_digits(
+    spelling: @[u8],
+    index: u64,
+    limit: u64,
+    accumulated: u64
+) -> FastDecimalScan
+    requires index <= limit && limit <= spelling.length && limit <= 18u64
+    ensures result.digit_count <= limit
+    terminates by limit - index {
+    transition index < limit {
+        false -> FastDecimalScan { value: accumulated, digit_count: index },
+        true -> {
+            let byte_value: u8 = spelling[index];
+            transition byte_value >= 48u8 && byte_value <= 57u8 {
+                false -> FastDecimalScan { value: accumulated, digit_count: index },
+                true -> scan_fast_decimal_digits(spelling, index + 1u64, limit, accumulated *% 10u64 +% ((byte_value - 48u8) as u64))
+            }
+        }
+    }
+}
+
 // A static argument may have already located its delimiter. Reuse that
 // cursor so comments following the number are skipped only once.
 public machine parse_integer_literal(
@@ -89,6 +160,84 @@ public machine parse_integer_literal(
     rest: |input|::ParserCursor
 ) -> IntegerResult {
     let spelling: @[u8] = |text|::spelling(source, span);
+    // Fast path for plain decimal integers (<= 18 digits, no underscores).
+    transition kind.base == |tokens|::NUM_BASE_DECIMAL && !kind.empty_digits && spelling.length > 0u64 {
+        true -> {
+            let max_fast: u64 = match spelling.length <= 18u64 {
+                true -> spelling.length,
+                false -> 18u64
+            };
+            let scanned: FastDecimalScan = scan_fast_decimal_digits(spelling, 0u64, max_fast, 0u64);
+            let digit_count: u64 = scanned.digit_count;
+            transition {
+                digit_count > 0u64 && !kind.has_suffix && digit_count == spelling.length -> {
+                    let literal: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+                        is_large: false,
+                        magnitude: scanned.value,
+                        radix: |numbers|::RADIX_DECIMAL,
+                        negative: false,
+                        has_landing: false,
+                        landing: |numbers|::IntegerLanding {
+                            landed_type: |numbers|::landed_none(),
+                            domain: |arithmetic|::ARITH_EXACT
+                        }
+                    };
+                    IntegerResult::Taken {
+                        value: literal,
+                        digits: |rel|::SyntaxSpan {
+                            start: span.start as u64,
+                            end: (span.start as u64) + digit_count
+                        },
+                        rest: rest
+                    }
+                },
+                digit_count > 0u64 && kind.has_suffix && digit_count < spelling.length && spelling[digit_count] != 95u8 && !(spelling[digit_count] >= 48u8 && spelling[digit_count] <= 57u8) -> {
+                    let suffix_slice: @[u8] = @spelling[digit_count..];
+                    let common_carrier: |numbers|::LandedIntegerType = lookup_common_integer_suffix(suffix_slice);
+                    let resolved_carrier: |numbers|::LandedIntegerType = match common_carrier.kind != |numbers|::LANDED_NONE {
+                        true -> common_carrier,
+                        false -> |numbers|::landed_from_name(suffix_slice)
+                    };
+                    let valid_carrier: bool8 = resolved_carrier.kind == |numbers|::LANDED_FIXED || resolved_carrier.kind == |numbers|::LANDED_UNBOUNDED_SIGNED
+                        || resolved_carrier.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED;
+                    transition valid_carrier {
+                        false -> IntegerResult::UnknownSuffix,
+                        true -> {
+                            let literal: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+                                is_large: false,
+                                magnitude: scanned.value,
+                                radix: |numbers|::RADIX_DECIMAL,
+                                negative: false,
+                                has_landing: true,
+                                landing: |numbers|::IntegerLanding {
+                                    landed_type: resolved_carrier,
+                                    domain: |arithmetic|::ARITH_EXACT
+                                }
+                            };
+                            IntegerResult::Taken {
+                                value: literal,
+                                digits: |rel|::SyntaxSpan {
+                                    start: span.start as u64,
+                                    end: (span.start as u64) + digit_count
+                                },
+                                rest: rest
+                            }
+                        }
+                    }
+                },
+                _ -> parse_integer_literal_general(spelling, span, kind, rest)
+            }
+        },
+        false -> parse_integer_literal_general(spelling, span, kind, rest)
+    }
+}
+
+machine parse_integer_literal_general(
+    spelling: @[u8],
+    span: |tokens|::TokenSpan,
+    kind: |tokens|::IntegerLiteralKind,
+    rest: |input|::ParserCursor
+) -> IntegerResult {
     let radix: u8 = integer_radix(spelling, kind.base);
     let prefix: u64 = match radix == |numbers|::RADIX_DECIMAL {
         true -> 0,
@@ -103,7 +252,13 @@ public machine parse_integer_literal(
                 false -> body.length
             };
             let carrier: |numbers|::LandedIntegerType = match kind.has_suffix {
-                true -> |numbers|::landed_from_name(@body[end..]),
+                true -> {
+                    let common: |numbers|::LandedIntegerType = lookup_common_integer_suffix(@body[end..]);
+                    match common.kind != |numbers|::LANDED_NONE {
+                        true -> common,
+                        false -> |numbers|::landed_from_name(@body[end..])
+                    }
+                },
                 false -> |numbers|::landed_none()
             };
             let integer_carrier: bool8 = carrier.kind == |numbers|::LANDED_FIXED || carrier.kind == |numbers|::LANDED_UNBOUNDED_SIGNED || carrier.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED;

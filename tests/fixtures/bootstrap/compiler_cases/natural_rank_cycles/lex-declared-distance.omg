@@ -1,0 +1,6 @@
+machine walk(n: u64, start: u64, end: u64) -> u8
+    requires start <= end
+    terminates by (n, 0u64, end - start) {
+    transition start < end { true -> walk(n, start + 1, end), _ -> 42 }
+}
+machine main() -> u8 { walk(1, 0, 5) }

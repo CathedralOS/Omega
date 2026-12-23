@@ -2867,7 +2867,42 @@ enum FastBorrowedValue {
     ),
 }
 
+impl FastBorrowedValue {
+    #[inline]
+    fn cell_count(&self) -> usize {
+        match self {
+            Self::Plain(_) => 1,
+            Self::SharedByteSequence(_, _) | Self::SharedElementView(_, _) => 2,
+        }
+    }
+}
+
 impl TerminalExecution<'_> {
+    #[inline]
+    fn reserve_cell_budget(
+        &self,
+        cells: usize,
+    ) -> Result<Option<build_model::accounting::EvaluationStorageLease>, TerminalInterpretError>
+    {
+        if cells == 0 {
+            return Ok(None);
+        }
+        let Some(account) = self.account.as_ref() else {
+            return Ok(None);
+        };
+        let count = u64::try_from(cells).map_err(|_| malformed())?;
+        account
+            .reserve_storage(count, 0)
+            .map(Some)
+            .map_err(TerminalInterpretError::Storage)
+    }
+
+    #[inline]
+    fn is_borrowed_entry_identity(&self, identity: u64) -> bool {
+        self.borrowed_entry_storage
+            .iter()
+            .any(|(_, _, value)| value.opaque_identity == identity)
+    }
     /// Fast calls and edges copy only a structural value. A fixed array may
     /// have packed backing or carry an element view from an earlier borrow.
     /// Let ordinary binding capture that storage and its loan coordinates.
@@ -2965,22 +3000,28 @@ impl TerminalExecution<'_> {
     }
 
     #[inline]
-    fn install_fast_borrowed(
+    fn install_fast_borrowed_funded(
         &mut self,
         param_place: PlaceId,
         binding: FastBorrowedValue,
+        budget: &mut Option<build_model::accounting::EvaluationStorageLease>,
     ) -> Result<(), TerminalInterpretError> {
         match binding {
             FastBorrowedValue::Plain(value) => {
-                self.structural_values.insert(param_place, value)?;
+                self.structural_values
+                    .insert_funded(param_place, value, budget)?;
             }
             FastBorrowedValue::SharedByteSequence(value, bytes) => {
-                self.structural_values.insert(param_place, value)?;
-                self.byte_sequence_values.insert(param_place, bytes)?;
+                self.structural_values
+                    .insert_funded(param_place, value, budget)?;
+                self.byte_sequence_values
+                    .insert_funded(param_place, bytes, budget)?;
             }
             FastBorrowedValue::SharedElementView(value, view) => {
-                self.structural_values.insert(param_place, value)?;
-                self.element_view_values.insert(param_place, view)?;
+                self.structural_values
+                    .insert_funded(param_place, value, budget)?;
+                self.element_view_values
+                    .insert_funded(param_place, view, budget)?;
             }
         }
         Ok(())
@@ -3269,8 +3310,7 @@ impl TerminalExecution<'_> {
                 args,
                 dst,
             } => {
-                if self.account.is_some()
-                    || self.call_observations.is_some()
+                if self.call_observations.is_some()
                     || self.entry_results.is_some()
                     || self.scalar_entry_checks.is_some()
                 {
@@ -3282,6 +3322,9 @@ impl TerminalExecution<'_> {
                 let callee = program.compiled_machine(*callee_idx)?;
                 if args.len() != callee.scalar_params.len() {
                     return Ok(None);
+                }
+                if self.next_operation.checked_add(1).is_none() {
+                    return Err(malformed());
                 }
                 let result = match dst {
                     Some((_, id)) => SuspendedCallResult::Scalar(*id),
@@ -3303,14 +3346,16 @@ impl TerminalExecution<'_> {
                         }
                         *slot_out = Some(val.clone());
                     }
-                    self.suspend_with(result, Vec::new())?;
+                    let mut budget = self.reserve_cell_budget(1 + args.len())?;
+                    self.suspend_with_funded(result, Vec::new(), &mut budget)?;
                     for ((param_slot, _), slot_in) in callee
                         .scalar_params
                         .iter()
                         .zip(inline[..args.len()].iter_mut())
                     {
                         if let Some(val) = slot_in.take() {
-                            self.values.set_dense(*param_slot, val)?;
+                            self.values
+                                .set_dense_funded(*param_slot, val, &mut budget)?;
                         }
                     }
                 } else {
@@ -3326,9 +3371,11 @@ impl TerminalExecution<'_> {
                         }
                         arg_vals.push(val.clone());
                     }
-                    self.suspend_with(result, Vec::new())?;
+                    let mut budget = self.reserve_cell_budget(1 + args.len())?;
+                    self.suspend_with_funded(result, Vec::new(), &mut budget)?;
                     for ((param_slot, _), val) in callee.scalar_params.iter().zip(arg_vals) {
-                        self.values.set_dense(*param_slot, val)?;
+                        self.values
+                            .set_dense_funded(*param_slot, val, &mut budget)?;
                     }
                 }
                 self.current_machine = callee.id;
@@ -3342,8 +3389,7 @@ impl TerminalExecution<'_> {
                 structural_args,
                 dst,
             } => {
-                if self.account.is_some()
-                    || self.call_observations.is_some()
+                if self.call_observations.is_some()
                     || self.entry_results.is_some()
                     || self.scalar_entry_checks.is_some()
                     || !self.aggregate_argument_backings.is_empty()
@@ -3360,8 +3406,12 @@ impl TerminalExecution<'_> {
                 {
                     return Ok(None);
                 }
+                if self.next_operation.checked_add(1).is_none() {
+                    return Err(malformed());
+                }
                 let mut inline_structural: [Option<FastBorrowedValue>; 4] = [const { None }; 4];
                 let mut overflow_structural = Vec::new();
+                let mut structural_cells = 0usize;
                 if structural_args.len() <= 4 {
                     for (slot_out, &(arg_place, expected_ty, kind)) in inline_structural
                         [..structural_args.len()]
@@ -3373,6 +3423,7 @@ impl TerminalExecution<'_> {
                         else {
                             return Ok(None);
                         };
+                        structural_cells += binding.cell_count();
                         *slot_out = Some(binding);
                     }
                 } else {
@@ -3383,6 +3434,7 @@ impl TerminalExecution<'_> {
                         else {
                             return Ok(None);
                         };
+                        structural_cells += binding.cell_count();
                         overflow_structural.push(binding);
                     }
                 }
@@ -3429,7 +3481,6 @@ impl TerminalExecution<'_> {
                                 result.place,
                             )
                             .is_empty()
-                            || self.may_have_descriptor_cells()
                         {
                             return Ok(None);
                         }
@@ -3443,6 +3494,21 @@ impl TerminalExecution<'_> {
                         }
                     }
                 };
+                if self.may_have_descriptor_cells()
+                    && structural_args.iter().any(|&(arg_place, _, kind)| {
+                        kind.is_affine_owned()
+                            && self
+                                .structural_values
+                                .get(&arg_place)
+                                .is_some_and(|val| self.needs_descriptor_retirement(val))
+                    })
+                {
+                    return Ok(None);
+                }
+                // Reserve every callee frame, scalar, and structural cell upfront so
+                // budget exhaustion fails before retiring caller affine sources.
+                let mut budget =
+                    self.reserve_cell_budget(1 + scalar_args.len() + structural_cells)?;
                 // Retire affine owned sources from the caller before suspending.
                 for &(arg_place, _, kind) in structural_args.iter() {
                     if kind.is_affine_owned() {
@@ -3468,7 +3534,7 @@ impl TerminalExecution<'_> {
                         }
                     }
                 }
-                self.suspend_with(call_result, Vec::new())?;
+                self.suspend_with_funded(call_result, Vec::new(), &mut budget)?;
                 if structural_args.len() <= 4 {
                     for (&(param_place, param_ty, kind), slot_in) in callee
                         .structural_params
@@ -3476,7 +3542,7 @@ impl TerminalExecution<'_> {
                         .zip(inline_structural[..structural_args.len()].iter_mut())
                     {
                         if let Some(binding) = slot_in.take() {
-                            self.install_fast_borrowed(param_place, binding)?;
+                            self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
                             if kind.is_affine_owned() {
                                 self.live_affine_frontier.insert(
                                     terminal_psi::StructuralAffineDiscard {
@@ -3492,7 +3558,7 @@ impl TerminalExecution<'_> {
                     for (&(param_place, param_ty, kind), binding) in
                         callee.structural_params.iter().zip(overflow_structural)
                     {
-                        self.install_fast_borrowed(param_place, binding)?;
+                        self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
                         if kind.is_affine_owned() {
                             self.live_affine_frontier.insert(
                                 terminal_psi::StructuralAffineDiscard {
@@ -3511,13 +3577,15 @@ impl TerminalExecution<'_> {
                         .zip(staged_scalars[..scalar_args.len()].iter_mut())
                     {
                         if let Some(val) = slot_in.take() {
-                            self.values.set_dense(*param_slot, val)?;
+                            self.values
+                                .set_dense_funded(*param_slot, val, &mut budget)?;
                         }
                     }
                 } else {
                     for ((param_slot, _), val) in callee.scalar_params.iter().zip(overflow_scalars)
                     {
-                        self.values.set_dense(*param_slot, val)?;
+                        self.values
+                            .set_dense_funded(*param_slot, val, &mut budget)?;
                     }
                 }
                 self.current_machine = callee.id;
@@ -3570,11 +3638,7 @@ impl TerminalExecution<'_> {
                         overflow_vals.push(val.clone());
                     }
                 }
-                if self.account.is_some() {
-                    // Accounted runs must preserve transactional rollback if cell
-                    // reservation fails mid-record; delegate to the staging path.
-                    return Ok(None);
-                }
+                let mut budget = self.reserve_cell_budget(1 + fields.len())?;
                 let identity = self.local_structural_identities.allocate()?;
                 let value = TerminalStructuralValue::minted(identity, *structural_type, Vec::new());
                 let root = StructuralRuntimePlace::from(&value);
@@ -3583,21 +3647,24 @@ impl TerminalExecution<'_> {
                         fields.iter().zip(inline_vals[..fields.len()].iter_mut())
                     {
                         if let Some(val) = slot_in.take() {
-                            self.structural_scalar_fields.insert(
+                            self.structural_scalar_fields.insert_funded(
                                 StructuralScalarRuntimeField::member(root.clone(), field_id),
                                 val,
+                                &mut budget,
                             )?;
                         }
                     }
                 } else {
                     for (&(field_id, _, _), val) in fields.iter().zip(overflow_vals) {
-                        self.structural_scalar_fields.insert(
+                        self.structural_scalar_fields.insert_funded(
                             StructuralScalarRuntimeField::member(root.clone(), field_id),
                             val,
+                            &mut budget,
                         )?;
                     }
                 }
-                self.structural_values.insert(*place, value)?;
+                self.structural_values
+                    .insert_funded(*place, value, &mut budget)?;
                 if *is_affine {
                     self.live_affine_frontier
                         .insert(terminal_psi::StructuralAffineDiscard {
@@ -3617,8 +3684,7 @@ impl TerminalExecution<'_> {
                 is_affine,
                 kind,
             } => {
-                if self.account.is_some()
-                    || self.structural_values.contains_key(result_place)
+                if self.structural_values.contains_key(result_place)
                     || !crate::engine::custody::frontier_place_range(
                         &self.live_affine_frontier,
                         *result_place,
@@ -3670,16 +3736,19 @@ impl TerminalExecution<'_> {
                             }
                             bytes.clone()
                         };
+                        let mut budget = self.reserve_cell_budget(2)?;
                         let identity = self.local_structural_identities.allocate()?;
                         let copied =
                             TerminalStructuralValue::minted(identity, *result_type, Vec::new());
-                        self.byte_sequence_values.insert(
+                        self.byte_sequence_values.insert_funded(
                             *result_place,
                             crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
                                 copied_bytes.with_descriptor_home(copied.clone()),
                             ),
+                            &mut budget,
                         )?;
-                        self.structural_values.insert(*result_place, copied)?;
+                        self.structural_values
+                            .insert_funded(*result_place, copied, &mut budget)?;
                     }
                     FastDescriptorKind::ElementView => {
                         if self.element_view_values.contains_key(result_place) {
@@ -3709,14 +3778,17 @@ impl TerminalExecution<'_> {
                             }
                             view.clone()
                         };
+                        let mut budget = self.reserve_cell_budget(2)?;
                         let identity = self.local_structural_identities.allocate()?;
                         let copied =
                             TerminalStructuralValue::minted(identity, *result_type, Vec::new());
-                        self.element_view_values.insert(
+                        self.element_view_values.insert_funded(
                             *result_place,
                             copied_view.with_descriptor_home(copied.clone()),
+                            &mut budget,
                         )?;
-                        self.structural_values.insert(*result_place, copied)?;
+                        self.structural_values
+                            .insert_funded(*result_place, copied, &mut budget)?;
                     }
                 }
                 if *is_affine {
@@ -3738,11 +3810,9 @@ impl TerminalExecution<'_> {
                 is_affine,
                 fields,
             } => {
-                if self.account.is_some()
-                    || self.may_have_descriptor_cells()
+                if self.may_have_descriptor_cells()
                     || !self.original_storage_roots.is_empty()
                     || !self.structural_primitive_entry_places.is_empty()
-                    || !self.borrowed_entry_storage.is_empty()
                     || !self.provider_storage.descriptors.is_empty()
                     || !self.structural_host_atoms.is_empty()
                     || !self.package_owner_storage.is_empty()
@@ -3768,6 +3838,7 @@ impl TerminalExecution<'_> {
                     || !source_val.qualifications.is_empty()
                     || !source_val.projected_qualifications.is_empty()
                     || !source_val.path.is_empty()
+                    || self.is_borrowed_entry_identity(source_val.opaque_identity)
                 {
                     return Ok(None);
                 }
@@ -3810,6 +3881,7 @@ impl TerminalExecution<'_> {
                         overflow_vals.push(val.clone());
                     }
                 }
+                let mut budget = self.reserve_cell_budget(1 + fields.len())?;
                 let identity = self.local_structural_identities.allocate()?;
                 let copied = TerminalStructuralValue::minted(identity, *result_type, Vec::new());
                 let dest_root = StructuralRuntimePlace::from(&copied);
@@ -3818,21 +3890,24 @@ impl TerminalExecution<'_> {
                         fields.iter().zip(inline_vals[..fields.len()].iter_mut())
                     {
                         if let Some(val) = slot_in.take() {
-                            self.structural_scalar_fields.insert(
+                            self.structural_scalar_fields.insert_funded(
                                 StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
                                 val,
+                                &mut budget,
                             )?;
                         }
                     }
                 } else {
                     for (&field_id, val) in fields.iter().zip(overflow_vals) {
-                        self.structural_scalar_fields.insert(
+                        self.structural_scalar_fields.insert_funded(
                             StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
                             val,
+                            &mut budget,
                         )?;
                     }
                 }
-                self.structural_values.insert(*result_place, copied)?;
+                self.structural_values
+                    .insert_funded(*result_place, copied, &mut budget)?;
                 if *is_affine {
                     self.live_affine_frontier
                         .insert(terminal_psi::StructuralAffineDiscard {
@@ -3854,13 +3929,11 @@ impl TerminalExecution<'_> {
                 source_is_affine,
                 fields,
             } => {
-                if self.account.is_some()
-                    || !self.live_claims.is_empty()
+                if !self.live_claims.is_empty()
                     || !self.linear_homes.is_empty()
                     || self.may_have_descriptor_cells()
                     || !self.original_storage_roots.is_empty()
                     || !self.structural_primitive_entry_places.is_empty()
-                    || !self.borrowed_entry_storage.is_empty()
                     || !self.provider_storage.descriptors.is_empty()
                     || !self.structural_host_atoms.is_empty()
                     || !self.package_owner_storage.is_empty()
@@ -3885,6 +3958,7 @@ impl TerminalExecution<'_> {
                     || !source_val.qualifications.is_empty()
                     || !source_val.projected_qualifications.is_empty()
                     || !source_val.path.is_empty()
+                    || self.is_borrowed_entry_identity(source_val.opaque_identity)
                 {
                     return Ok(None);
                 }
@@ -3905,12 +3979,13 @@ impl TerminalExecution<'_> {
                     None
                 };
                 let existing_dest = self.structural_values.get(destination);
-                let needs_materialize = match (existing_dest, *is_vacant, parent_field) {
+                let existing_dest_identity = match (existing_dest, *is_vacant, parent_field) {
                     (Some(dest_val), _, _) => {
                         if dest_val.structural_type != *expected_destination_type
                             || !dest_val.qualifications.is_empty()
                             || !dest_val.projected_qualifications.is_empty()
                             || !dest_val.path.is_empty()
+                            || self.is_borrowed_entry_identity(dest_val.opaque_identity)
                         {
                             return Ok(None);
                         }
@@ -3925,7 +4000,7 @@ impl TerminalExecution<'_> {
                                 return Ok(None);
                             }
                         }
-                        false
+                        Some(dest_val.opaque_identity)
                     }
                     (None, true, None) => {
                         if !crate::engine::custody::frontier_place_range(
@@ -3936,7 +4011,7 @@ impl TerminalExecution<'_> {
                         {
                             return Ok(None);
                         }
-                        true
+                        None
                     }
                     (None, false, _) | (None, true, Some(_)) => return Ok(None),
                 };
@@ -3973,25 +4048,59 @@ impl TerminalExecution<'_> {
                         overflow_vals.push(val.clone());
                     }
                 }
-                let dest_identity = if needs_materialize {
-                    let id = self.local_structural_identities.allocate()?;
-                    let minted =
-                        TerminalStructuralValue::minted(id, *expected_destination_type, Vec::new());
-                    self.structural_values.insert(*destination, minted)?;
-                    if *destination_is_affine {
-                        self.live_affine_frontier
-                            .insert(terminal_psi::StructuralAffineDiscard {
-                                place: *destination,
-                                path: Vec::new(),
-                                structural_type: *expected_destination_type,
-                            });
+                let needed_cells = if self.account.is_some() {
+                    match existing_dest_identity {
+                        None => 1 + fields.len(),
+                        Some(dest_identity) => {
+                            let probe_root = match parent_field {
+                                None => StructuralRuntimePlace {
+                                    opaque_identity: dest_identity,
+                                    path: Vec::new(),
+                                },
+                                Some(field_id) => StructuralRuntimePlace {
+                                    opaque_identity: dest_identity,
+                                    path: vec![StructuralPathSegment::Field(*field_id)],
+                                },
+                            };
+                            fields
+                                .iter()
+                                .filter(|&&field_id| {
+                                    !self.structural_scalar_fields.contains_key(
+                                        &StructuralScalarRuntimeField::member(
+                                            probe_root.clone(),
+                                            field_id,
+                                        ),
+                                    )
+                                })
+                                .count()
+                        }
                     }
-                    id
                 } else {
-                    self.structural_values
-                        .get(destination)
-                        .expect("validated live destination")
-                        .opaque_identity
+                    0
+                };
+                let mut budget = self.reserve_cell_budget(needed_cells)?;
+                let dest_identity = match existing_dest_identity {
+                    None => {
+                        let id = self.local_structural_identities.allocate()?;
+                        let minted = TerminalStructuralValue::minted(
+                            id,
+                            *expected_destination_type,
+                            Vec::new(),
+                        );
+                        self.structural_values
+                            .insert_funded(*destination, minted, &mut budget)?;
+                        if *destination_is_affine {
+                            self.live_affine_frontier.insert(
+                                terminal_psi::StructuralAffineDiscard {
+                                    place: *destination,
+                                    path: Vec::new(),
+                                    structural_type: *expected_destination_type,
+                                },
+                            );
+                        }
+                        id
+                    }
+                    Some(id) => id,
                 };
                 let dest_root = match parent_field {
                     None => StructuralRuntimePlace {
@@ -4008,17 +4117,19 @@ impl TerminalExecution<'_> {
                         fields.iter().zip(inline_vals[..fields.len()].iter_mut())
                     {
                         if let Some(val) = slot_in.take() {
-                            self.structural_scalar_fields.insert(
+                            self.structural_scalar_fields.insert_funded(
                                 StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
                                 val,
+                                &mut budget,
                             )?;
                         }
                     }
                 } else {
                     for (&field_id, val) in fields.iter().zip(overflow_vals) {
-                        self.structural_scalar_fields.insert(
+                        self.structural_scalar_fields.insert_funded(
                             StructuralScalarRuntimeField::member(dest_root.clone(), field_id),
                             val,
+                            &mut budget,
                         )?;
                     }
                 }
@@ -4038,8 +4149,7 @@ impl TerminalExecution<'_> {
                 result_type,
                 is_affine,
             } => {
-                if self.account.is_some()
-                    || crate::engine::custody::place_is_claimed(&self.live_claims, *source)
+                if crate::engine::custody::place_is_claimed(&self.live_claims, *source)
                     || crate::engine::custody::place_is_claimed(&self.live_claims, *result_place)
                     || !crate::engine::custody::frontier_place_range(
                         &self.live_affine_frontier,
@@ -4112,16 +4222,19 @@ impl TerminalExecution<'_> {
                 let Some(narrowed) = bytes.subslice(start, end) else {
                     return Ok(None);
                 };
+                let mut budget = self.reserve_cell_budget(2)?;
                 let identity = self.local_structural_identities.allocate()?;
                 let destination =
                     TerminalStructuralValue::minted(identity, *result_type, Vec::new());
-                self.byte_sequence_values.insert(
+                self.byte_sequence_values.insert_funded(
                     *result_place,
                     crate::storage::byte_sequences::binding::ByteSequenceBinding::Immutable(
                         narrowed.with_descriptor_home(destination.clone()),
                     ),
+                    &mut budget,
                 )?;
-                self.structural_values.insert(*result_place, destination)?;
+                self.structural_values
+                    .insert_funded(*result_place, destination, &mut budget)?;
                 if *is_affine {
                     self.live_affine_frontier
                         .insert(terminal_psi::StructuralAffineDiscard {
@@ -4137,12 +4250,14 @@ impl TerminalExecution<'_> {
                 structural_type,
                 is_affine,
             } => {
-                if self.account.is_some() || self.result_place_in_use(*place) {
+                if self.result_place_in_use(*place) {
                     return Ok(None);
                 }
+                let mut budget = self.reserve_cell_budget(1)?;
                 let identity = self.local_structural_identities.allocate()?;
                 let home = TerminalStructuralValue::minted(identity, *structural_type, Vec::new());
-                self.structural_values.insert(*place, home)?;
+                self.structural_values
+                    .insert_funded(*place, home, &mut budget)?;
                 if *is_affine {
                     self.live_affine_frontier
                         .insert(terminal_psi::StructuralAffineDiscard {
@@ -4160,13 +4275,16 @@ impl TerminalExecution<'_> {
                 owns_unrestricted,
                 records_retired_home,
             } => {
-                if self.may_have_descriptor_cells() || *records_retired_home {
+                if *records_retired_home {
                     return Ok(None);
                 }
                 let Some(owner) = self.structural_values.get(source) else {
                     return Ok(None);
                 };
-                if owner.structural_type != *expected_type || !owner.path.is_empty() {
+                if owner.structural_type != *expected_type
+                    || !owner.path.is_empty()
+                    || self.needs_descriptor_retirement(owner)
+                {
                     return Ok(None);
                 }
                 match kind {
@@ -4785,10 +4903,8 @@ impl TerminalExecution<'_> {
             return true;
         }
         if records_retired_homes
-            || self.may_have_descriptor_cells()
             || !self.linear_homes.is_empty()
             || !self.scalar_array_values.is_empty()
-            || self.account.is_some()
         {
             return false;
         }
@@ -4812,7 +4928,10 @@ impl TerminalExecution<'_> {
         for action in actions {
             match action {
                 FastCleanupAction::DiscardRoot(place) => {
-                    if !self.structural_values.contains_key(place)
+                    let Some(val) = self.structural_values.get(place) else {
+                        return false;
+                    };
+                    if self.needs_descriptor_retirement(val)
                         || crate::engine::custody::place_is_claimed(&self.live_claims, *place)
                     {
                         return false;
@@ -4830,7 +4949,10 @@ impl TerminalExecution<'_> {
                     }
                 }
                 FastCleanupAction::RetireHome(place) => {
-                    if !self.structural_values.contains_key(place)
+                    let Some(val) = self.structural_values.get(place) else {
+                        return false;
+                    };
+                    if self.needs_descriptor_retirement(val)
                         || !crate::engine::custody::frontier_place_range(
                             &self.live_affine_frontier,
                             *place,
@@ -4985,25 +5107,32 @@ impl TerminalExecution<'_> {
         }
         let needs_retire = self.has_live_retire_place(&edge.retire_places);
         if needs_retire
-            && (self.account.is_some()
-                || edge.retire_has_primitive_locals
+            && (edge.retire_has_primitive_locals
                 || !self.access_view_occurrences.is_empty()
                 || !self.scalar_array_values.is_empty()
                 || !self.aggregate_argument_backings.is_empty()
                 || !self.primitive_loan_values.is_empty()
-                || self.may_have_descriptor_cells())
+                || (self.may_have_descriptor_cells()
+                    && edge.retire_places.iter().any(|place| {
+                        self.structural_values
+                            .get(place)
+                            .is_some_and(|val| self.needs_descriptor_retirement(val))
+                    })))
         {
             return Ok(None);
         }
         if !edge.rebind_places.is_empty()
-            && (self.may_have_descriptor_cells()
+            && ((self.may_have_descriptor_cells()
                 && edge
                     .rebind_places
                     .iter()
                     .any(|&(arg_place, param_place, _, _)| {
                         arg_place != param_place
-                            && self.structural_values.contains_key(&param_place)
-                    })
+                            && self
+                                .structural_values
+                                .get(&param_place)
+                                .is_some_and(|val| self.needs_descriptor_retirement(val))
+                    }))
                 || (!self.scalar_array_values.is_empty()
                     && edge.rebind_places.iter().any(|&(_, param_place, _, _)| {
                         self.scalar_array_values.contains_key(&param_place)
@@ -5035,15 +5164,14 @@ impl TerminalExecution<'_> {
             .rebind_places
             .iter()
             .any(|&(_, _, _, kind)| kind.is_affine_owned());
-        if has_affine_owned_move && self.account.is_some() {
-            return Ok(None);
-        }
+        let mut rebind_cells = 0usize;
         if edge.rebind_places.len() == 1 {
             let (arg_place, param_place, expected_ty, kind) = edge.rebind_places[0];
             let Some(binding) = self.fast_borrowed_binding(arg_place, expected_ty, kind) else {
                 return Ok(None);
             };
             if arg_place != param_place || needs_retire || has_cleanups {
+                rebind_cells = binding.cell_count();
                 single_rebind = Some((param_place, expected_ty, kind, binding));
             }
         } else if edge.rebind_places.len() <= 4 && !edge.rebind_places.is_empty() {
@@ -5055,6 +5183,7 @@ impl TerminalExecution<'_> {
                 let Some(binding) = self.fast_borrowed_binding(arg_place, expected_ty, kind) else {
                     return Ok(None);
                 };
+                rebind_cells += binding.cell_count();
                 *slot_out = Some((param_place, expected_ty, kind, binding));
             }
             inline_rebind_count = edge.rebind_places.len();
@@ -5064,9 +5193,23 @@ impl TerminalExecution<'_> {
                 let Some(binding) = self.fast_borrowed_binding(arg_place, expected_ty, kind) else {
                     return Ok(None);
                 };
+                rebind_cells += binding.cell_count();
                 multi_rebind.push((param_place, expected_ty, kind, binding));
             }
         }
+        let scalar_cells = if self.account.is_some() {
+            edge.arg_slots
+                .iter()
+                .zip(edge.param_slots.iter())
+                .filter(|&(&arg_slot, &(param_slot, _))| {
+                    (edge.has_self_rebind || arg_slot != param_slot)
+                        && !self.values.is_dense_occupied(param_slot)
+                })
+                .count()
+        } else {
+            0
+        };
+        let mut budget;
         if edge.arg_slots.is_empty() {
             if let Err(error) = meter.charge_successor(
                 self.program.identity.semantic(),
@@ -5078,6 +5221,7 @@ impl TerminalExecution<'_> {
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
             }
+            budget = self.reserve_cell_budget(rebind_cells)?;
         } else if !edge.has_self_rebind {
             for (&arg_slot, &(_, expected_ty)) in edge.arg_slots.iter().zip(edge.param_slots.iter())
             {
@@ -5098,6 +5242,7 @@ impl TerminalExecution<'_> {
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
             }
+            budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
             for (&arg_slot, &(param_slot, _)) in edge.arg_slots.iter().zip(edge.param_slots.iter())
             {
                 if arg_slot != param_slot {
@@ -5106,7 +5251,7 @@ impl TerminalExecution<'_> {
                         .get_dense(arg_slot)
                         .expect("validated dense argument slot before meter charge")
                         .clone();
-                    self.values.set_dense(param_slot, val)?;
+                    self.values.set_dense_funded(param_slot, val, &mut budget)?;
                 }
             }
         } else if edge.arg_slots.len() <= 8 {
@@ -5133,13 +5278,15 @@ impl TerminalExecution<'_> {
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
             }
+            budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
             for ((param_slot, _), slot_in) in edge
                 .param_slots
                 .iter()
                 .zip(inline[..edge.arg_slots.len()].iter_mut())
             {
                 if let Some(val) = slot_in.take() {
-                    self.values.set_dense(*param_slot, val)?;
+                    self.values
+                        .set_dense_funded(*param_slot, val, &mut budget)?;
                 }
             }
         } else {
@@ -5164,8 +5311,10 @@ impl TerminalExecution<'_> {
                     .map(crate::engine::execution::TerminatorFlow::Yield)
                     .map(Some);
             }
+            budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
             for ((param_slot, _), val) in edge.param_slots.iter().zip(staged) {
-                self.values.set_dense(*param_slot, val)?;
+                self.values
+                    .set_dense_funded(*param_slot, val, &mut budget)?;
             }
         }
         self.commit_fast_cleanups(&edge.cleanup_actions);
@@ -5249,7 +5398,7 @@ impl TerminalExecution<'_> {
             }
         }
         if let Some((param_place, param_ty, kind, binding)) = single_rebind {
-            self.install_fast_borrowed(param_place, binding)?;
+            self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
             if kind.is_affine_owned() {
                 self.live_affine_frontier
                     .insert(terminal_psi::StructuralAffineDiscard {
@@ -5261,7 +5410,7 @@ impl TerminalExecution<'_> {
         } else if inline_rebind_count > 0 {
             for slot_in in &mut inline_rebinds[..inline_rebind_count] {
                 if let Some((param_place, param_ty, kind, binding)) = slot_in.take() {
-                    self.install_fast_borrowed(param_place, binding)?;
+                    self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
                     if kind.is_affine_owned() {
                         self.live_affine_frontier
                             .insert(terminal_psi::StructuralAffineDiscard {
@@ -5274,7 +5423,7 @@ impl TerminalExecution<'_> {
             }
         } else {
             for (param_place, param_ty, kind, binding) in multi_rebind {
-                self.install_fast_borrowed(param_place, binding)?;
+                self.install_fast_borrowed_funded(param_place, binding, &mut budget)?;
                 if kind.is_affine_owned() {
                     self.live_affine_frontier
                         .insert(terminal_psi::StructuralAffineDiscard {
@@ -5300,8 +5449,7 @@ impl TerminalExecution<'_> {
         terminator: &Terminator,
         meter: &mut dyn terminal_work::ExecutionMeter,
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
-        if self.account.is_some()
-            || self.entry_results.is_some()
+        if self.entry_results.is_some()
             || self.scalar_entry_checks.is_some()
             || !self.live_claims.is_empty()
             || !self.linear_homes.is_empty()
@@ -5314,7 +5462,12 @@ impl TerminalExecution<'_> {
         {
             return Ok(None);
         }
-        if !self.structural_values.is_empty() && self.may_have_descriptor_cells() {
+        if self.may_have_descriptor_cells()
+            && self
+                .structural_values
+                .values()
+                .any(|val| self.needs_descriptor_retirement(val))
+        {
             return Ok(None);
         }
         if !self.preflight_fast_cleanups(cleanup_actions, false) {
@@ -5382,8 +5535,7 @@ impl TerminalExecution<'_> {
         terminator: &Terminator,
         meter: &mut dyn terminal_work::ExecutionMeter,
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
-        if self.account.is_some()
-            || self.entry_results.is_some()
+        if self.entry_results.is_some()
             || self.scalar_entry_checks.is_some()
             || !self.live_claims.is_empty()
             || !self.linear_homes.is_empty()
@@ -5394,7 +5546,11 @@ impl TerminalExecution<'_> {
             || !self.access_view_occurrences.is_empty()
             || self.scalar_array_values.has_retired()
             || self.scalar_array_values.contains_key(&source)
-            || self.may_have_descriptor_cells()
+            || (self.may_have_descriptor_cells()
+                && self
+                    .structural_values
+                    .iter()
+                    .any(|(&place, val)| place != source && self.needs_descriptor_retirement(val)))
         {
             return Ok(None);
         }
@@ -5506,12 +5662,18 @@ impl TerminalExecution<'_> {
         if !self.retired_descriptor_homes.is_empty() || self.scalar_array_values.has_retired() {
             self.retired_storage_dirty = true;
         }
-        self.structural_values.insert(dest_place, returned_value)?;
+        let needed_cells =
+            1 + usize::from(byte_sequence.is_some()) + usize::from(element_view.is_some());
+        let mut budget = self.reserve_cell_budget(needed_cells)?;
+        self.structural_values
+            .insert_funded(dest_place, returned_value, &mut budget)?;
         if let Some(binding) = byte_sequence {
-            self.byte_sequence_values.insert(dest_place, binding)?;
+            self.byte_sequence_values
+                .insert_funded(dest_place, binding, &mut budget)?;
         }
         if let Some(view) = element_view {
-            self.element_view_values.insert(dest_place, view)?;
+            self.element_view_values
+                .insert_funded(dest_place, view, &mut budget)?;
         }
         if multiplicity == StructuralMultiplicity::Affine {
             self.live_affine_frontier

@@ -28,7 +28,6 @@ mod scoped_sources;
 mod tests;
 mod toolchain;
 
-pub use crate::core_artifact_store::HandoffWrites;
 pub use crate::source::entry::{CapturedBuildEntry, list_build_profiles};
 pub use build_entry::BuildSourceSelection;
 pub use checkpoint::ProductEntrySources;
@@ -52,9 +51,6 @@ use toolchain::{append_build_prelude, seed_core_vocabulary};
 pub struct ProjectCore {
     /// One installed frontend per walk. Never retains a script or its evaluation.
     pub build_frontend: source_compiler::SourceFrontends,
-    /// Only the project walk holds a strong reference. Products may outlive
-    /// the walk, so they submit through a weak handle.
-    pub handoff_writes: Arc<HandoffWrites>,
     capture: Option<crate::CapturedLocalSource>, // Lazily captured bundled core tree, shared across one project walk.
     pub(crate) snapshot_identity: CoreSnapshotIdentity, // Memoized content digest of `capture`.
     pub(crate) core_files: crate::source::source_imports::SharedCoreFiles,
@@ -535,12 +531,16 @@ impl ImmutableSourceParseCheckpoint {
                 )
             };
         }
+        let mut verified_selection_sources = crate::package::VerifiedSourceTable::default();
         macro_rules! load_selection_seeds {
             () => {
                 if let Some(inputs) = package_inputs {
                     loop {
-                        let seeds =
-                            inputs.product_selection_source_seeds(Some(&source_storage.sources))?;
+                        let seeds = inputs.product_selection_source_seeds_in_filesystem(
+                            Some(&source_storage.sources),
+                            &source_storage.filesystem,
+                            &mut verified_selection_sources,
+                        )?;
                         let mut added = false;
                         for seed in seeds {
                             let already_selected =

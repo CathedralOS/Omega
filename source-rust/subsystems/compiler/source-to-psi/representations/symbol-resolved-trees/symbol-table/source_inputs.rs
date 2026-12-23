@@ -1052,6 +1052,62 @@ impl SharedFileFactLedger {
         }
         admitted
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_hashed(
+        &self,
+        hash: u64,
+        path: &std::path::Path,
+        source: &Arc<str>,
+        package_root: &std::path::Path,
+        package_identity: Option<PackageKeyIdentity>,
+        origin: SourceOrigin,
+        resolution_stratum: SourceResolutionStratum,
+    ) {
+        let shard_index = (hash as usize) & (FILE_FACT_SHARD_COUNT - 1);
+        if let Ok(guard) = self.shards[shard_index].read()
+            && guard
+                .find(
+                    hash,
+                    origin,
+                    resolution_stratum,
+                    package_identity,
+                    path,
+                    package_root,
+                    source,
+                )
+                .is_some()
+        {
+            return;
+        }
+        let file = SourceFile {
+            source_id: SourceId(0),
+            path: path.to_path_buf(),
+            package_root: package_root.to_path_buf(),
+            package_identity,
+            dependency_scope: DependencyScope::Product,
+            origin,
+            resolution_stratum,
+            source: Arc::clone(source),
+        };
+        let admitted = AdmittedSource::new(file);
+        let facts = Arc::new(SharedFileFacts {
+            path: admitted.file.path,
+            package_root: admitted.file.package_root,
+            package_identity: admitted.file.package_identity,
+            origin: admitted.file.origin,
+            resolution_stratum: admitted.file.resolution_stratum,
+            source: admitted.file.source,
+            root_hash: admitted.root_hash,
+            bundled: admitted.bundled,
+            logical_filename: admitted.logical_filename,
+            content_digest: admitted.content_digest,
+            digest: admitted.digest,
+        });
+        if let Ok(mut guard) = self.shards[shard_index].write() {
+            let _ = guard.insert_or_get(hash, facts);
+        }
+    }
 }
 
 const FREEZE_REBUILD_MIN_LOCAL_ROWS: usize = 64;
@@ -1319,6 +1375,38 @@ impl SourceCatalogue {
         self.local_index
             .record_hashed(&self.local_files, source_id, instance_hash);
         source_id
+    }
+
+    /// Pre-compute pure file facts (BLAKE3 digest, bundled classification, and
+    /// logical filename) into the sharded fact ledger so parallel callers can
+    /// hash large source frontiers concurrently before sequential admission.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_file_fact(
+        &self,
+        path: &std::path::Path,
+        source: &Arc<str>,
+        package_root: &std::path::Path,
+        package_identity: Option<PackageKeyIdentity>,
+        origin: SourceOrigin,
+        resolution_stratum: SourceResolutionStratum,
+    ) {
+        let base_hash = hash_file_facts(
+            origin,
+            resolution_stratum,
+            package_identity,
+            path,
+            package_root,
+            source.len(),
+        );
+        self.file_facts.prepare_hashed(
+            base_hash,
+            path,
+            source,
+            package_root,
+            package_identity,
+            origin,
+            resolution_stratum,
+        );
     }
 
     pub fn admit_checked_instance<'selection>(

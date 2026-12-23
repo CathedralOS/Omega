@@ -149,19 +149,20 @@ fn next_non_trivia(tokens: &TokenStream<'_>, mut index: usize) -> Option<usize> 
     None
 }
 
-/// Scans root-level local `use <path>.omg;` imports directly from the SIMD token stream
-/// without building a full syntax tree, reusing `scratch` across files.
-///
-/// Matches the exact grammar of `UseItem { root: None, .. }`: at brace depth 0, a `use`
-/// keyword not followed by `{` introduces slash-separated contiguous logical filename
-/// components terminated by `.omg` (plus optional `as <identifier>`) and `;`.
-pub fn scan_local_use_imports_reusing(
+/// Root-level `use` import discovered directly from the SIMD token stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScannedUseImport {
+    pub package: Option<String>,
+    pub path: String,
+}
+
+fn scan_use_imports_inner(
     text: &str,
     scratch: &mut TokenScratch,
-    imports: &mut Vec<String>,
+    include_rooted: bool,
+    mut on_import: impl FnMut(Option<&str>, String),
 ) -> bool {
     use tokens::{CompactTokenKind, KeywordKind, PunctuationKind, TokenKind};
-    imports.clear();
     let Ok(tokens) = source_lexer::lex_unit_reusing(text, scratch) else {
         return false;
     };
@@ -190,10 +191,43 @@ pub fn scan_local_use_imports_reusing(
             let Some(mut cursor) = next_non_trivia(&tokens, token_index + 1) else {
                 break;
             };
+            let mut package_qualifier: Option<&str> = None;
             if kinds[cursor] == left_brace_tag {
-                // Package-qualified `use {package}/...;` import; skip without changing depth.
-                token_index = cursor;
-                continue;
+                if !include_rooted {
+                    // Package-qualified `use {package}/...;` import; skip without changing depth.
+                    token_index = cursor;
+                    continue;
+                }
+                let Some(package_index) = next_non_trivia(&tokens, cursor + 1) else {
+                    token_index = cursor + 1;
+                    continue;
+                };
+                if tokens.kind(package_index) != TokenKind::Identifier {
+                    token_index = cursor;
+                    continue;
+                }
+                let Some(close_brace) = next_non_trivia(&tokens, package_index + 1) else {
+                    token_index = package_index + 1;
+                    continue;
+                };
+                if kinds[close_brace] != right_brace_tag {
+                    token_index = cursor;
+                    continue;
+                }
+                let Some(slash_index) = next_non_trivia(&tokens, close_brace + 1) else {
+                    token_index = close_brace + 1;
+                    continue;
+                };
+                if tokens.kind(slash_index) != TokenKind::Punctuation(PunctuationKind::Slash) {
+                    token_index = slash_index;
+                    continue;
+                }
+                let Some(first_component) = next_non_trivia(&tokens, slash_index + 1) else {
+                    token_index = slash_index + 1;
+                    continue;
+                };
+                package_qualifier = Some(tokens.spelling(package_index));
+                cursor = first_component;
             }
             let mut import_path = String::new();
             let mut valid_import = false;
@@ -288,7 +322,7 @@ pub fn scan_local_use_imports_reusing(
                 }
             }
             if valid_import {
-                imports.push(import_path);
+                on_import(package_qualifier, import_path);
             }
             token_index = cursor;
             continue;
@@ -297,6 +331,38 @@ pub fn scan_local_use_imports_reusing(
     }
     tokens.recycle(scratch);
     true
+}
+
+/// Scans root-level local `use <path>.omg;` imports directly from the SIMD token stream
+/// without building a full syntax tree, reusing `scratch` across files.
+///
+/// Matches the exact grammar of `UseItem { root: None, .. }`: at brace depth 0, a `use`
+/// keyword not followed by `{` introduces slash-separated contiguous logical filename
+/// components terminated by `.omg` (plus optional `as <identifier>`) and `;`.
+pub fn scan_local_use_imports_reusing(
+    text: &str,
+    scratch: &mut TokenScratch,
+    imports: &mut Vec<String>,
+) -> bool {
+    imports.clear();
+    scan_use_imports_inner(text, scratch, false, |_, path| imports.push(path))
+}
+
+/// Scans all root-level `use` imports (both local `use <path>.omg;` and
+/// package-qualified `use {<package>}/<path>.omg;`) directly from the SIMD token
+/// stream without building a syntax tree, reusing `scratch` across files.
+pub fn scan_use_imports_reusing(
+    text: &str,
+    scratch: &mut TokenScratch,
+    imports: &mut Vec<ScannedUseImport>,
+) -> bool {
+    imports.clear();
+    scan_use_imports_inner(text, scratch, true, |package, path| {
+        imports.push(ScannedUseImport {
+            package: package.map(str::to_owned),
+            path,
+        });
+    })
 }
 
 #[cfg(test)]
@@ -346,5 +412,20 @@ use trailing/local_helper.omg as helper;
                 "trailing/local_helper.omg",
             ]
         );
+
+        let expected_all: Vec<super::ScannedUseImport> = parsed
+            .imports()
+            .map(|import| super::ScannedUseImport {
+                package: import.package.map(str::to_owned),
+                path: import.path,
+            })
+            .collect();
+        let mut scanned_all = Vec::new();
+        assert!(super::scan_use_imports_reusing(
+            source,
+            &mut scratch,
+            &mut scanned_all
+        ));
+        assert_eq!(scanned_all, expected_all);
     }
 }

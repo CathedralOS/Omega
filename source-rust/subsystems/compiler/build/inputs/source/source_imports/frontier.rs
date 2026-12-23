@@ -696,15 +696,39 @@ impl SourceStorage {
 
     /// Operator families belong to the owning package. An ordinary declaration
     /// in a different file enters through its own import.
+    /// Operator families belong to the owning package. An ordinary declaration
+    /// in a different file enters through its own import.
     pub(crate) fn operator_family_sources_for_frontier(
         &mut self,
         frontier: &[(PathBuf, source_provenance::DependencyScope)],
         expanded_owners: &mut Vec<PathBuf>,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
-        let mut discovered = Vec::new();
+        if frontier.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Single-pass owner metadata resolution for every Product-scope path in
+        // `frontier`: collect unique unexpanded owners, batch-populate missing
+        // shared base inventories in parallel, then answer every owner in exact
+        // canonical frontier order without repeating nested/mount lookups.
+        struct OwnerPrep {
+            root: PathBuf,
+            owner_index: Option<usize>,
+            nested: Vec<PathBuf>,
+            combined_excluded: Vec<PathBuf>,
+            exclusive_mount: Option<(
+                PathBuf,
+                std::sync::Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+            )>,
+        }
+
+        let mut owner_preps: Vec<OwnerPrep> = Vec::new();
+        let mut prep_by_root: Vec<(PathBuf, usize)> = Vec::new();
+        let mut path_prep_indices: Vec<Option<usize>> = Vec::with_capacity(frontier.len());
+
         for (path, scope) in frontier {
             if *scope != source_provenance::DependencyScope::Product {
+                path_prep_indices.push(None);
                 continue;
             }
             let (root, _, origin) = self.source_metadata(path, None);
@@ -714,40 +738,171 @@ impl SourceStorage {
                     .as_ref()
                     .is_some_and(|core| core.canonical_live_root() == root)
             {
+                path_prep_indices.push(None);
                 continue;
             }
-            let Err(slot) = search_sorted_by(expanded_owners, |existing| existing.cmp(&root))
+            if search_sorted_by(expanded_owners, |existing| existing.cmp(&root)).is_ok() {
+                path_prep_indices.push(None);
+                continue;
+            }
+            let prep_index = match search_sorted_by(&prep_by_root, |(existing, _)| {
+                existing.cmp(&root)
+            }) {
+                Ok(found) => prep_by_root[found].1,
+                Err(insert_at) => {
+                    let owner_index = if self.package_root_index.indexed_len
+                        == self.package_roots.len()
+                        && self.package_root_index.all_clean
+                    {
+                        let root_bytes = root.as_os_str().as_encoded_bytes();
+                        is_indexable_path(root_bytes)
+                            .then(|| {
+                                self.package_root_index
+                                    .lookup_exact(&self.package_roots, root_bytes)
+                            })
+                            .flatten()
+                    } else {
+                        self.package_roots
+                            .iter()
+                            .position(|owner| owner.root == root)
+                    };
+                    let nested = self.nested_package_roots(&root);
+                    let has_local_inventory = owner_index
+                        .is_some_and(|index| self.package_roots[index].logical_inventory.is_some());
+                    let (combined_excluded, exclusive_mount) = if !has_local_inventory {
+                        let build_files: &[PathBuf] = owner_index
+                            .map(|index| self.package_roots[index].build_files.as_slice())
+                            .unwrap_or(&[]);
+                        let combined =
+                            super::logical::build_combined_excluded(&nested, build_files);
+                        let mount = self
+                            .filesystem
+                            .exclusive_captured_mount_excluding(&root, &combined)
+                            .ok()
+                            .flatten();
+                        (combined, mount)
+                    } else {
+                        (Vec::new(), None)
+                    };
+                    let idx = owner_preps.len();
+                    prep_by_root.insert(insert_at, (root.clone(), idx));
+                    owner_preps.push(OwnerPrep {
+                        root,
+                        owner_index,
+                        nested,
+                        combined_excluded,
+                        exclusive_mount,
+                    });
+                    idx
+                }
+            };
+            path_prep_indices.push(Some(prep_index));
+        }
+
+        if owner_preps.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Batch-populate missing shared inventories for all unexpanded owners in
+        // one parallel pass when more than one owner needs discovery.
+        let mut pending = Vec::new();
+        {
+            let entries = self
+                .logical_inventories
+                .read()
+                .unwrap_or_else(|error| error.into_inner());
+            for prep in &owner_preps {
+                let Some((mount_root, tree)) = &prep.exclusive_mount else {
+                    continue;
+                };
+                let start =
+                    entries.partition_point(|entry| entry.root.as_path() < prep.root.as_path());
+                let already_present = entries[start..]
+                    .iter()
+                    .take_while(|entry| entry.root == prep.root)
+                    .any(|entry| {
+                        entry.mount_root == *mount_root
+                            && (std::sync::Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
+                    });
+                if !already_present {
+                    pending.push(super::logical::PendingSharedInventory {
+                        root: prep.root.clone(),
+                        mount_root: mount_root.clone(),
+                        tree: std::sync::Arc::clone(tree),
+                    });
+                }
+            }
+        }
+        if !pending.is_empty() {
+            super::logical::prepopulate_shared_inventories_batch(
+                pending,
+                &self.logical_inventories,
+                catalogue,
+            );
+        }
+
+        // Answer operator-family paths in exact frontier order, reusing the
+        // precomputed `(owner_index, combined_excluded, exclusive_mount)` and a
+        // single shared read lock for all fast-path hits.
+        let mut discovered = Vec::new();
+        let shared_guard = self
+            .logical_inventories
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
+        let mut slow_paths: Vec<(usize, &PathBuf, source_provenance::DependencyScope)> = Vec::new();
+        for ((path, scope), maybe_prep) in frontier.iter().zip(path_prep_indices) {
+            let Some(prep_index) = maybe_prep else {
+                continue;
+            };
+            let prep = &owner_preps[prep_index];
+            let Err(slot) = search_sorted_by(expanded_owners, |existing| existing.cmp(&prep.root))
             else {
                 continue;
             };
-            let owner_index = if self.package_root_index.indexed_len == self.package_roots.len()
-                && self.package_root_index.all_clean
-            {
-                let root_bytes = root.as_os_str().as_encoded_bytes();
-                is_indexable_path(root_bytes)
-                    .then(|| {
-                        self.package_root_index
-                            .lookup_exact(&self.package_roots, root_bytes)
-                    })
-                    .flatten()
-            } else {
-                None
+            if let Some((mount_root, tree)) = &prep.exclusive_mount {
+                let selected_build = prep
+                    .owner_index
+                    .is_some_and(|index| self.package_roots[index].contains_build_file(path));
+                if let Some(fast) = super::logical::fast_operator_family_lookup(
+                    &shared_guard,
+                    &prep.root,
+                    mount_root,
+                    tree,
+                    &prep.combined_excluded,
+                    path,
+                    selected_build,
+                ) {
+                    if let Some(paths) = fast {
+                        expanded_owners.insert(slot, prep.root.clone());
+                        discovered.extend(paths.into_iter().map(|found| (found, *scope)));
+                    }
+                    continue;
+                }
+            }
+            slow_paths.push((prep_index, path, *scope));
+        }
+        drop(shared_guard);
+
+        for (prep_index, path, scope) in slow_paths {
+            let prep = &owner_preps[prep_index];
+            let Err(slot) = search_sorted_by(expanded_owners, |existing| existing.cmp(&prep.root))
+            else {
+                continue;
             };
-            let nested = self.nested_package_roots(&root);
             if let Some(paths) = self.package_roots.operator_family_sources_for_owner(
-                owner_index,
-                &root,
+                prep.owner_index,
+                &prep.root,
                 path,
                 &self.filesystem,
-                &nested,
+                &prep.nested,
                 Some(&self.logical_inventories),
                 catalogue,
             )? {
                 if self.package_root_index.indexed_len != self.package_roots.len() {
                     self.package_root_index.rebuild(&self.package_roots);
                 }
-                expanded_owners.insert(slot, root);
-                discovered.extend(paths.into_iter().map(|found| (found, *scope)));
+                expanded_owners.insert(slot, prep.root.clone());
+                discovered.extend(paths.into_iter().map(|found| (found, scope)));
             } else if self.package_root_index.indexed_len != self.package_roots.len() {
                 self.package_root_index.rebuild(&self.package_roots);
             }
@@ -1431,21 +1586,32 @@ impl SourceStorage {
         &mut self.package_roots[owner_index]
     }
 
-    pub fn admit_source(
-        &mut self,
-        contents: source_admission::SourceContents,
+    pub(crate) fn resolve_admit_metadata(
+        &self,
+        path: &Path,
+        scope: source_provenance::DependencyScope,
         origin_override: Option<SourceOrigin>,
-        resolution_stratum: source_admission::SourceResolutionStratum,
-        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
-    ) -> Result<source_admission::LoadedSource, Vec<Diagnostic>> {
+    ) -> (PathBuf, Option<PackageKeyIdentity>, SourceOrigin) {
         let (package_root, mut package_identity, origin) =
-            self.source_metadata(&contents.path, origin_override);
+            self.source_metadata(path, origin_override);
         if origin == SourceOrigin::User
             && package_root == self.default_package_root
-            && contents.scope == source_provenance::DependencyScope::Build
+            && scope == source_provenance::DependencyScope::Build
         {
             package_identity = self.build_owner.or(package_identity);
         }
+        (package_root, package_identity, origin)
+    }
+
+    pub(crate) fn admit_source_with_metadata(
+        &mut self,
+        contents: source_admission::SourceContents,
+        package_root: PathBuf,
+        package_identity: Option<PackageKeyIdentity>,
+        origin: SourceOrigin,
+        resolution_stratum: source_admission::SourceResolutionStratum,
+        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+    ) -> Result<source_admission::LoadedSource, Vec<Diagnostic>> {
         let admitted = catalogue
             .admit_checked_instance(
                 &mut self.sources,
@@ -1470,6 +1636,25 @@ impl SourceStorage {
             origin: Some(admitted.origin),
             scope: admitted.dependency_scope,
         })
+    }
+
+    pub fn admit_source(
+        &mut self,
+        contents: source_admission::SourceContents,
+        origin_override: Option<SourceOrigin>,
+        resolution_stratum: source_admission::SourceResolutionStratum,
+        catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
+    ) -> Result<source_admission::LoadedSource, Vec<Diagnostic>> {
+        let (package_root, package_identity, origin) =
+            self.resolve_admit_metadata(&contents.path, contents.scope, origin_override);
+        self.admit_source_with_metadata(
+            contents,
+            package_root,
+            package_identity,
+            origin,
+            resolution_stratum,
+            catalogue,
+        )
     }
 
     pub fn attach_parsed(&mut self, mut parsed: ParsedSourceBatch) {

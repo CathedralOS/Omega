@@ -45,7 +45,6 @@ machine build(
         |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/scalar/strength-reduce-and-cleanup" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/structural-and-progress" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/vectors/vec256-promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/operation-evidence" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/selected-instructions" }));

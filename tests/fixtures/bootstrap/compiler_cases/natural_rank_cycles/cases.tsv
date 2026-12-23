@@ -75,3 +75,11 @@ call-progress	exit	42
 call-stall	refuse	2	0	walk(advance(cursor))
 next-bound	exit	42
 other-argument	refuse	2	0	visit(limit, advance(limit, 0))
+lex-last	exit	42
+lex-middle	exit	42
+lex-phases	exit	42
+lex-declared-distance	exit	42
+lex-earlier-increase	refuse	2
+lex-arity	refuse	2
+lex-stall	refuse	2
+lex-unproven-distance	refuse	1

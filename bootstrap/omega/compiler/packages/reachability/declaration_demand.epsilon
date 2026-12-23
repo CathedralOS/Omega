@@ -996,8 +996,20 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
     }
     machine machine_clause(index: i32, cursor: i32, limit: i32, cl: OmegaMachineClauseSyntax) {
         self.demand_push_expr(cl.subject_expression);
-        self.demand_push_expr(cl.second_subject_expression);
         self.demand_push_type(cl.trait_type);
+        transition true { true -> rank_arguments(index, cursor, limit, cl.first_rank_argument) }
+    }
+    machine rank_arguments(index: i32, cursor: i32, limit: i32, arg: i32) {
+        transition arg >= 0 {
+            true -> rank_argument(index, cursor, limit, arg)
+            _ -> finish_clause(index, cursor, limit)
+        }
+    }
+    machine rank_argument(index: i32, cursor: i32, limit: i32, arg: i32) {
+        self.demand_push_expr(self.parser.pending_argument_values[arg]);
+        transition true { true -> rank_arguments(index, cursor, limit, self.parser.pending_argument_next[arg]) }
+    }
+    machine finish_clause(index: i32, cursor: i32, limit: i32) {
         self.demand_drain_stacks(source);
         transition true { true -> machine_clauses(index, cursor + 1, limit) }
     }
