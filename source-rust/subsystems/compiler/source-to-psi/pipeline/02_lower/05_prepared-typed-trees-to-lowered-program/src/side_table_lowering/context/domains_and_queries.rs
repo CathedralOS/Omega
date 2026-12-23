@@ -1676,7 +1676,19 @@ impl<'a> SideTableContext<'a> {
         {
             return Some(const_value);
         }
-        self.prepared.expression_const_value(expression_slot)
+        let entry_index = self
+            .expression_const_slots
+            .get(expression_slot as usize)
+            .copied()
+            .unwrap_or(0);
+        if entry_index == 0 {
+            return None;
+        }
+        let entry = self
+            .prepared
+            .expression_consts
+            .get((entry_index - 1) as usize)?;
+        self.prepared.const_value(entry.value_id)
     }
 
     /// Resolves a call site's target `MachineId`, consulting:

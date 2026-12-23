@@ -442,7 +442,7 @@ impl Slots {
             && self.unknown_projected_roots.binary_search(&root).is_ok()
     }
 
-    fn insert_shared(&mut self, location: DescriptorLocation, value: Arc<Value>) {
+    fn insert_shared_key(&mut self, location: Arc<DescriptorLocation>, value: Arc<Value>) {
         if !location.path.is_empty() && value.is_none() {
             self.record_unknown_projected(location.root);
         }
@@ -451,7 +451,7 @@ impl Slots {
             alias_index,
             ..
         } = self;
-        values.insert_shared_tracking_new(location, value, |inserted| {
+        values.insert_shared_key_tracking_new(location, value, |inserted| {
             if let Some(index) = alias_index
                 && index.may_redirect(inserted)
             {
@@ -1235,9 +1235,9 @@ pub(super) fn merge_slots<'a>(
     // that changes just one slot needs no heap storage for the update list.
     let mut first_update = None;
     let mut additional_updates = Vec::new();
-    existing
-        .values
-        .for_each_difference_shared(&incoming.values, |location, previous, arriving| {
+    existing.values.for_each_difference_shared_key(
+        &incoming.values,
+        |location, previous, arriving| {
             let joined = match (
                 previous.map(Arc::as_ref),
                 arriving.map(|value| (value, value.as_ref())),
@@ -1248,13 +1248,13 @@ pub(super) fn merge_slots<'a>(
                 (Some(Some(left)), Some((value, Some(right)))) => {
                     if is_empty_case_slot(left)
                         && cases.is_some_and(|(before, _)| {
-                            before.excludes_payload(types.clone(), location)
+                            before.excludes_payload(types.clone(), location.as_ref())
                         })
                     {
                         Arc::clone(value)
                     } else if is_empty_case_slot(right)
                         && cases.is_some_and(|(_, incoming)| {
-                            incoming.excludes_payload(types.clone(), location)
+                            incoming.excludes_payload(types.clone(), location.as_ref())
                         })
                     {
                         return;
@@ -1271,20 +1271,21 @@ pub(super) fn merge_slots<'a>(
                 // A key present on just one side becomes explicitly unknown.
                 _ => shared_none_value(),
             };
-            let update = (location.clone(), joined);
+            let update = (Arc::clone(location), joined);
             if first_update.is_none() {
                 first_update = Some(update);
             } else {
                 additional_updates.push(update);
             }
-        });
+        },
+    );
     let Some((location, value)) = first_update else {
         return false;
     };
     let slots = Arc::make_mut(existing);
-    slots.insert_shared(location, value);
+    slots.insert_shared_key(location, value);
     for (location, value) in additional_updates {
-        slots.insert_shared(location, value);
+        slots.insert_shared_key(location, value);
     }
     true
 }

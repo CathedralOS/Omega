@@ -120,16 +120,17 @@ fn finish_storage_inner(
         parallel,
     )?;
     elaboration.data_requires_origins = data_requires_origins;
-    let (carried, displaced_dirty, type_has_borrowed_storage) = expand_displaced_stores(
-        module,
-        &elaboration.nominal_calls,
-        tables,
-        sources,
-        carried,
-        &[],
-        finished_slots,
-        parallel,
-    )?;
+    let (carried, displaced_dirty, type_has_borrowed_storage, mut displaced_plans) =
+        expand_displaced_stores(
+            module,
+            &elaboration.nominal_calls,
+            tables,
+            sources,
+            carried,
+            &[],
+            finished_slots,
+            parallel,
+        )?;
     let mut summary_changed_machines: Vec<MachineId> = displaced_dirty
         .iter()
         .map(|&slot| module.machines[slot].id)
@@ -232,6 +233,12 @@ fn finish_storage_inner(
     // discarded local on a successor edge carries zero local/parameter lender
     // references and therefore cannot expose a new parent reference end.
     let pure_literal_or_input_machines = compute_pure_literal_or_input_machines(module);
+    let mut dirty_for_displaced = vec![false; module.machines.len()];
+    for &machine_id in &summary_changed_machines {
+        if let Some(slot) = module.machine_position(machine_id) {
+            dirty_for_displaced[slot] = true;
+        }
+    }
     let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = if has_finished {
         let mut table = IdTable::default();
         for (slot, _) in module.machines.iter().enumerate() {
@@ -247,13 +254,39 @@ fn finish_storage_inner(
     } else {
         IdTable::default()
     };
+    let mut reused_displaced_plans: IdTable<
+        MachineId,
+        Option<terminal_semantics::plain_affine::Plan>,
+    > = if displaced_plans.is_empty() {
+        IdTable::default()
+    } else {
+        let mut table = IdTable::default();
+        for (slot, machine) in module.machines.iter().enumerate() {
+            let candidate = displaced_plans
+                .get_mut(slot)
+                .and_then(Option::take)
+                .filter(|plan| {
+                    !dirty_for_displaced[slot]
+                        && plan.graphed_machines.iter().all(|&dependency| {
+                            module
+                                .machine_position(dependency)
+                                .is_some_and(|dep_slot| !dirty_for_displaced[dep_slot])
+                        })
+                        && terminal_semantics::validate_structural_store_values(
+                            machine,
+                            &module.types.structural_types,
+                            &plan.stores,
+                        )
+                        .is_ok()
+                });
+            table.push(candidate);
+        }
+        displaced_plans.clear();
+        table
+    };
     for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
-        let mut unchanged = if parallel || has_finished {
-            sources.map(|_, _| None)
-        } else {
-            IdTable::default()
-        };
+        let mut unchanged = sources.map(|_, _| None);
         let (next_carried, next_dirty) = {
             let sources = &*sources;
             lower::machine_order::plan_then_apply_speculative_outcomes(
@@ -265,6 +298,12 @@ fn finish_storage_inner(
                     dirty: &dirty,
                 },
                 |machine| {
+                    if let Some(plan) = reused_displaced_plans
+                        .get_mut(machine)
+                        .and_then(Option::take)
+                    {
+                        return Some(Ok(Ok(plan)));
+                    }
                     let graphed_machines = settled.get_mut(machine)?.take()?;
                     Some(Ok(Ok(terminal_semantics::plain_affine::Plan {
                         graphed_machines,
@@ -831,18 +870,10 @@ fn successor_cleanup_places_all_dead_after_target(
         for block in &machine.blocks {
             for operation in &block.operations {
                 let op_args = operation.kind.structural_arguments();
-                let mut any_input_tainted = op_args.iter().any(|arg| tainted.contains(arg.place));
-                if !any_input_tainted {
-                    for (usage, _) in operation.kind.storage_uses() {
-                        if let Some(root) = storage_use_root(&usage)
-                            && tainted.contains(root)
-                        {
-                            any_input_tainted = true;
-                            break;
-                        }
-                    }
-                }
-                let is_pure_call = operation.kind.callable_invocation().is_none()
+                let is_call = operation.declared_invocation().is_some()
+                    || operation.kind.callable_invocation().is_some();
+                let is_pure_call = is_call
+                    && operation.kind.callable_invocation().is_none()
                     && operation.declared_invocation().is_some_and(|call| {
                         matches!(
                             call.callee,
@@ -850,8 +881,30 @@ fn successor_cleanup_places_all_dead_after_target(
                                 if pure_literal_or_input_machines.contains(callee)
                         )
                     });
-                let is_call = operation.declared_invocation().is_some()
-                    || operation.kind.callable_invocation().is_some();
+                let untainted_borrowed_result = operation.result.as_structural().filter(|result| {
+                    place_has_borrowed(result.place) && !tainted.contains(result.place)
+                });
+                let has_writable_untainted_borrowed_arg = op_args.iter().any(|arg| {
+                    matches!(arg.access, terminal_psi::exclusive_borrow_pair_pattern!())
+                        && place_has_borrowed(arg.place)
+                        && !tainted.contains(arg.place)
+                });
+                let needs_input_taint =
+                    has_writable_untainted_borrowed_arg || untainted_borrowed_result.is_some();
+                let mut any_input_tainted = false;
+                if needs_input_taint {
+                    any_input_tainted = op_args.iter().any(|arg| tainted.contains(arg.place));
+                    if !any_input_tainted {
+                        for (usage, _) in operation.kind.storage_uses() {
+                            if let Some(root) = storage_use_root(&usage)
+                                && tainted.contains(root)
+                            {
+                                any_input_tainted = true;
+                                break;
+                            }
+                        }
+                    }
+                }
 
                 if let terminal_psi::OperationKind::StoreStructuralField {
                     destination, value, ..
@@ -862,7 +915,9 @@ fn successor_cleanup_places_all_dead_after_target(
                 {
                     changed = true;
                 }
-                if any_input_tainted || (is_call && !is_pure_call) {
+                if has_writable_untainted_borrowed_arg
+                    && (any_input_tainted || (is_call && !is_pure_call))
+                {
                     for arg in op_args {
                         if matches!(arg.access, terminal_psi::exclusive_borrow_pair_pattern!())
                             && place_has_borrowed(arg.place)
@@ -873,10 +928,7 @@ fn successor_cleanup_places_all_dead_after_target(
                     }
                 }
 
-                if let Some(result) = operation.result.as_structural()
-                    && place_has_borrowed(result.place)
-                    && !tainted.contains(result.place)
-                {
+                if let Some(result) = untainted_borrowed_result {
                     let propagates_only_inputs = matches!(
                         operation.kind,
                         terminal_psi::OperationKind::EstablishRecord { .. }
@@ -933,7 +985,8 @@ fn successor_cleanup_places_all_dead_after_target(
     let mut sorted = candidates.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    let mut reachable_blocks = vec![false; block_count];
+    let mut reachable_epoch = vec![0u32; block_count];
+    let mut current_epoch = 0u32;
     let mut block_stack = Vec::new();
     let mut cursor = 0usize;
     while cursor < sorted.len() {
@@ -945,17 +998,21 @@ fn successor_cleanup_places_all_dead_after_target(
         let Some(start_slot) = block_slot(target) else {
             return false;
         };
-        reachable_blocks.fill(false);
+        current_epoch = current_epoch.wrapping_add(1);
+        if current_epoch == 0 {
+            reachable_epoch.fill(0);
+            current_epoch = 1;
+        }
         block_stack.clear();
-        reachable_blocks[start_slot] = true;
+        reachable_epoch[start_slot] = current_epoch;
         block_stack.push(start_slot);
         while let Some(slot) = block_stack.pop() {
             for (_, succ) in machine.blocks[slot].terminator.successor_edge_iter() {
                 let Some(succ_slot) = block_slot(succ) else {
                     return false;
                 };
-                if !reachable_blocks[succ_slot] {
-                    reachable_blocks[succ_slot] = true;
+                if reachable_epoch[succ_slot] != current_epoch {
+                    reachable_epoch[succ_slot] = current_epoch;
                     block_stack.push(succ_slot);
                 }
             }
@@ -964,8 +1021,8 @@ fn successor_cleanup_places_all_dead_after_target(
         for &(_, place) in &sorted[group_start..cursor] {
             group_places.insert(place);
         }
-        for (slot, &is_reachable) in reachable_blocks.iter().enumerate() {
-            if !is_reachable {
+        for (slot, &epoch) in reachable_epoch.iter().enumerate() {
+            if epoch != current_epoch {
                 continue;
             }
             let block = &machine.blocks[slot];
@@ -1224,6 +1281,7 @@ fn expand_displaced_stores(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     Vec<usize>,
     Vec<bool>,
+    Vec<Option<terminal_semantics::plain_affine::Plan>>,
 )> {
     use semantic_vocabulary::{OperationId, PlaceId, StructuralFieldId, StructuralPlaceKind};
     use terminal_check_tables::ProgramPoint;
@@ -1249,7 +1307,7 @@ fn expand_displaced_stores(
         .map(|decl| type_index.has_borrowed_storage(decl.id))
         .collect();
     if !has_non_discardable_type {
-        return Ok((carried, Vec::new(), type_has_borrowed_storage));
+        return Ok((carried, Vec::new(), type_has_borrowed_storage, Vec::new()));
     }
 
     type Displacement = (
@@ -1348,55 +1406,75 @@ fn expand_displaced_stores(
         }
     }
     if candidate_machines.is_empty() {
-        return Ok((carried, Vec::new(), type_has_borrowed_storage));
+        return Ok((carried, Vec::new(), type_has_borrowed_storage, Vec::new()));
     }
 
-    let (per_machine, carried) = {
+    let (per_machine, carried, saved_plans) = {
         let walks = lower::machine_order::ModuleWalks::from_reusable(
             module,
             nominal_calls,
             carried,
             dirty_in,
         );
-        let filter_machine =
-            |(machine_index, candidates): (usize, Vec<Displacement>)| -> Option<(usize, Vec<Displacement>)> {
-                let machine = &module.machines[machine_index];
-                let Ok(plan) = walks.affine(machine.id).and_then(|walks| walks.plan()) else {
-                    return None;
-                };
-                let displacements: Vec<Displacement> = candidates
-                    .into_iter()
-                    .filter(|(op_id, ..)| {
-                        plan.stores
-                            .binary_search_by_key(op_id, |(id, _)| *id)
-                            .ok()
-                            .is_some_and(|pos| {
-                                plan.stores[pos].1
-                                    == StructuralStoreDisposition::ReplaceDiscardable
-                            })
-                    })
-                    .collect();
-                (!displacements.is_empty()).then_some((machine_index, displacements))
+        let filter_machine = |(machine_index, candidates): (usize, Vec<Displacement>)| -> Option<(
+            usize,
+            Vec<Displacement>,
+            Option<terminal_semantics::plain_affine::Plan>,
+        )> {
+            let machine = &module.machines[machine_index];
+            let Ok(plan) = walks.affine(machine.id).and_then(|walks| walks.plan()) else {
+                return None;
             };
-        let per_machine: Vec<(usize, Vec<Displacement>)> =
-            if parallel && candidate_machines.len() >= 2 && worker_budget::current_workers() > 1 {
-                use worker_budget::prelude::*;
-                let mut found: Vec<_> = candidate_machines
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .filter_map(filter_machine)
-                    .collect();
-                if found.len() > 1 && !found.is_sorted_by_key(|(machine_index, _)| *machine_index) {
-                    found.sort_unstable_by_key(|(machine_index, _)| *machine_index);
-                }
-                found
+            let displacements: Vec<Displacement> = candidates
+                .into_iter()
+                .filter(|(op_id, ..)| {
+                    plan.stores
+                        .binary_search_by_key(op_id, |(id, _)| *id)
+                        .ok()
+                        .is_some_and(|pos| {
+                            plan.stores[pos].1 == StructuralStoreDisposition::ReplaceDiscardable
+                        })
+                })
+                .collect();
+            if displacements.is_empty() {
+                Some((machine_index, Vec::new(), Some(plan)))
             } else {
-                candidate_machines
-                    .into_iter()
-                    .filter_map(filter_machine)
-                    .collect()
-            };
-        (per_machine, walks.into_reusable())
+                Some((machine_index, displacements, None))
+            }
+        };
+        let evaluated: Vec<_> = if parallel
+            && candidate_machines.len() >= 2
+            && worker_budget::current_workers() > 1
+        {
+            use worker_budget::prelude::*;
+            let mut found: Vec<_> = candidate_machines
+                .into_par_iter()
+                .with_max_len(1)
+                .filter_map(filter_machine)
+                .collect();
+            if found.len() > 1 && !found.is_sorted_by_key(|(machine_index, _, _)| *machine_index) {
+                found.sort_unstable_by_key(|(machine_index, _, _)| *machine_index);
+            }
+            found
+        } else {
+            candidate_machines
+                .into_iter()
+                .filter_map(filter_machine)
+                .collect()
+        };
+        let mut saved_plans: Vec<Option<terminal_semantics::plain_affine::Plan>> = Vec::new();
+        let mut per_machine = Vec::new();
+        for (machine_index, displacements, plan) in evaluated {
+            if let Some(plan) = plan {
+                if saved_plans.is_empty() {
+                    saved_plans.resize_with(module.machines.len(), || None);
+                }
+                saved_plans[machine_index] = Some(plan);
+            } else {
+                per_machine.push((machine_index, displacements));
+            }
+        }
+        (per_machine, walks.into_reusable(), saved_plans)
     };
 
     let mut dirty = Vec::new();
@@ -1546,7 +1624,7 @@ fn expand_displaced_stores(
             dirty.push(machine_index);
         }
     }
-    Ok((carried, dirty, type_has_borrowed_storage))
+    Ok((carried, dirty, type_has_borrowed_storage, saved_plans))
 }
 
 // Installation retains unscheduled actions in order, then appends the plan.

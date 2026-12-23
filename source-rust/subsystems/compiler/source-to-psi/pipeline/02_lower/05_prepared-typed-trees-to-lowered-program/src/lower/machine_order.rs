@@ -345,12 +345,14 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
     let mut changed: arena::IdSet<MachineId> = arena::IdSet::new();
     let mut any_changed = false;
     let mut dirty_slots: Vec<usize> = initial_dirty.to_vec();
-    let mut local_edits: Vec<(usize, TerminalMachine, bool)> = Vec::new();
+    // Plan each contiguous non-advance run against one shared `ModuleWalks`
+    // snapshot without cloning `TerminalMachine`, drop `walks`, then apply the
+    // planned entries in place. Only entries invalidated by an earlier
+    // `AffectsCallers` edit are re-planned in a later round.
+    let mut planned_run: Vec<(usize, Plan)> = Vec::new();
     let mut ordinal = 0;
     while ordinal < count {
-        // While no re-plan has needed a `ModuleWalks` round in this
-        // epoch, `module` stays unborrowed so pre-planned `advance` hits apply
-        // directly in place without cloning `TerminalMachine`.
+        // Apply usable pre-planned `advance` entries directly in place.
         while ordinal < count {
             let machine = &module.machines[ordinal];
             let unchanged = |id: &MachineId| !changed.contains(*id);
@@ -387,62 +389,52 @@ fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
         if ordinal >= count {
             break;
         }
-        // Until an application changes a machine in a way callers observe, the
-        // module stays as it is here, so the walks planned again share one
-        // `ModuleWalks` round reusing unchanged descriptor rows and summaries
-        // from `carried`. Local-only and analysis-invariant edits are buffered
-        // and committed once the borrow on `module` ends.
-        local_edits.clear();
-        let (edit, next_carried) = {
+        planned_run.clear();
+        let next_carried = {
             let module = &*module;
             let walks =
                 ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty_slots);
-            let edit = loop {
-                let Some(machine) = module.machines.get(ordinal) else {
-                    break None;
-                };
-                // A plan finds its own machine by identity too, so that
-                // identity counts among what it read.
+            let mut cursor = ordinal;
+            while let Some(machine) = module.machines.get(cursor) {
                 let unchanged = |id: &MachineId| !changed.contains(*id);
-                let advance_usable = advance[ordinal].as_ref().is_some_and(|item| {
+                let advance_usable = advance[cursor].as_ref().is_some_and(|item| {
                     !any_changed
                         || unchanged(&machine.id)
                             && reads(item).is_some_and(|read| read.iter().all(unchanged))
                 });
                 if advance_usable {
-                    // Yield back to the outer loop so already-settled advance
-                    // entries apply in place without cloning `TerminalMachine`.
-                    break None;
+                    break;
                 }
-                let _ = advance[ordinal].take();
-                let next = plan(&walks, machine);
-                let mut applied = machine.clone();
-                let outcome = apply(&mut applied, &module.types.structural_types, next)?;
-                let slot = ordinal;
-                ordinal += 1;
-                match outcome {
-                    ApplyOutcome::Unchanged => {}
-                    ApplyOutcome::AnalysisInvariant => local_edits.push((slot, applied, false)),
-                    ApplyOutcome::LocalOnly => local_edits.push((slot, applied, true)),
-                    ApplyOutcome::AffectsCallers => break Some((slot, applied)),
-                }
-            };
-            (edit, walks.into_reusable())
+                let _ = advance[cursor].take();
+                planned_run.push((cursor, plan(&walks, machine)));
+                cursor += 1;
+            }
+            walks.into_reusable()
         };
         carried = next_carried;
         dirty_slots.clear();
-        for (slot, edited, dirty) in local_edits.drain(..) {
-            module.machines[slot] = edited;
-            if dirty {
-                dirty_slots.push(slot);
+        let mut iter = planned_run.drain(..);
+        if let Some((slot, first)) = iter.next() {
+            let id = module.machines[slot].id;
+            ordinal = slot + 1;
+            match apply(
+                &mut module.machines[slot],
+                &module.types.structural_types,
+                first,
+            )? {
+                ApplyOutcome::Unchanged | ApplyOutcome::AnalysisInvariant => {}
+                ApplyOutcome::LocalOnly => {
+                    dirty_slots.push(slot);
+                }
+                ApplyOutcome::AffectsCallers => {
+                    changed.insert(id);
+                    any_changed = true;
+                    dirty_slots.push(slot);
+                }
             }
         }
-        if let Some((slot, applied)) = edit {
-            let id = applied.id;
-            module.machines[slot] = applied;
-            changed.insert(id);
-            any_changed = true;
-            dirty_slots.push(slot);
+        for (slot, next) in iter {
+            advance[slot] = Some(next);
         }
     }
     Ok((carried, dirty_slots))

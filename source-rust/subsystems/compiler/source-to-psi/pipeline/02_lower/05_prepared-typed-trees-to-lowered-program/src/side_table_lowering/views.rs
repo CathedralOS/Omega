@@ -528,7 +528,9 @@ impl BodyLowerer<'_, '_> {
         let machine = self.machine_id;
         let fail = || unsupported(machine);
         let args = expressions.expression_handles(call.arguments);
-        if library_member(self.context, path, ACCESS, "view_mut") {
+        let member_name = path.last().map(|member| member.as_str(self.context.syntax));
+        if member_name == Some("view_mut") && library_member(self.context, path, ACCESS, "view_mut")
+        {
             if self.context.views.is_empty() {
                 return Ok(None);
             }
@@ -620,16 +622,20 @@ impl BodyLowerer<'_, '_> {
         if self.context.views.is_empty() {
             return Ok(None);
         }
-        let accessor_kind = if library_member(self.context, path, LAYOUT, "read") {
-            Some(TerminalAccessorKind::Read)
-        } else if library_member(self.context, path, LAYOUT, "write") {
-            Some(TerminalAccessorKind::Write)
-        } else if library_member(self.context, path, LAYOUT, "take") {
-            Some(TerminalAccessorKind::Take)
-        } else if library_member(self.context, path, LAYOUT, "swap") {
-            Some(TerminalAccessorKind::Swap)
-        } else {
-            None
+        let accessor_kind = match member_name {
+            Some("read") if library_member(self.context, path, LAYOUT, "read") => {
+                Some(TerminalAccessorKind::Read)
+            }
+            Some("write") if library_member(self.context, path, LAYOUT, "write") => {
+                Some(TerminalAccessorKind::Write)
+            }
+            Some("take") if library_member(self.context, path, LAYOUT, "take") => {
+                Some(TerminalAccessorKind::Take)
+            }
+            Some("swap") if library_member(self.context, path, LAYOUT, "swap") => {
+                Some(TerminalAccessorKind::Swap)
+            }
+            _ => None,
         };
         if let Some(accessor_kind) = accessor_kind {
             let (borrow_arg, value_arg) = match accessor_kind {

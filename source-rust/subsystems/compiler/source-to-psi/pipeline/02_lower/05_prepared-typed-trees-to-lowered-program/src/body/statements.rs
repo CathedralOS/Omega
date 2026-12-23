@@ -11,6 +11,7 @@ pub struct Body {
     pub assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     pub slots: Vec<ValueType>,
     pub statements: Vec<Statement>,
+    pub has_selected_call: bool,
 }
 
 #[allow(dead_code)] // Some IR variants are lowered by `lower/` and awaiting `side_table_lowering` wiring.

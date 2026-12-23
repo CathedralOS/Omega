@@ -520,7 +520,7 @@ struct Analysis<'a> {
     fences: Option<&'a fences::CallFences<'a>>,
     types: &'a [StructuralTypeDeclaration],
     type_index: &'a crate::descriptor_lifetimes::StructuralTypeIndex<'a>,
-    dispositions: Vec<Option<bool>>,
+    dispositions: permissions::DispositionTable,
     roots: Vec<Option<Root>>,
     borrowed_roots: Vec<usize>,
     lent_window_roots: Vec<usize>,
@@ -572,7 +572,9 @@ pub use machine::MachineAffine;
 pub(crate) use machine::TypePermissions;
 use machine::verify_schedule;
 pub use permissions::declared_multiplicity;
-use permissions::{analyze, prepare_disposition, validate_type_permissions};
+#[cfg(test)]
+use permissions::prepare_disposition;
+use permissions::{analyze, prepare_disposition_sparse, validate_type_permissions};
 pub(crate) use permissions::{
     required_parameter_multiplicity, required_result_multiplicity, validate_carried_permissions,
 };

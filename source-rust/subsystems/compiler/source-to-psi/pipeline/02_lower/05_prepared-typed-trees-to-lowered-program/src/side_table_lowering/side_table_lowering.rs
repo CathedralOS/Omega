@@ -4605,6 +4605,7 @@ fn lower_from_side_tables_internal(
                 assembly_target_requirement: Default::default(),
                 slots: Vec::new(),
                 statements: Vec::new(),
+                has_selected_call: false,
             });
             let short_name = input
                 .resolved
@@ -5905,6 +5906,7 @@ fn lower_from_side_tables_internal(
                     .iter()
                     .any(|ty| matches!(ty, crate::ValueType::Record(..)))
                 && let Some(body) = bodies.get(machine_id)
+                && body.has_selected_call
             {
                 crate::read::services::projected_invocations(
                     machine_id,
@@ -9001,6 +9003,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                     target: Target::Unit,
                     source: SourceOrigin::Authored(machine_def.name.source_span()),
                 }],
+                has_selected_call: false,
             });
             let empty_records = IdTable::default();
             let empty_callables = crate::callables::CallableNamespace::default();
@@ -9682,6 +9685,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                                 }),
                                 source: SourceOrigin::Authored(machine_def.name.source_span()),
                             }],
+                            has_selected_call: false,
                         });
                         let empty_records = IdTable::default();
                         let empty_callables = crate::callables::CallableNamespace::default();
@@ -9850,6 +9854,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                                 }),
                                 source,
                             }],
+                            has_selected_call: false,
                         });
                         let empty_records = IdTable::default();
                         let empty_callables = crate::callables::CallableNamespace::default();
@@ -10596,6 +10601,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                     assembly_target_requirement: Default::default(),
                     slots: req_sig.parameters.clone(),
                     statements: Vec::new(),
+                    has_selected_call: false,
                 });
             }
 

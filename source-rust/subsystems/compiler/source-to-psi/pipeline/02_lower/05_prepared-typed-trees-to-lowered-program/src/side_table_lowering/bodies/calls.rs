@@ -447,6 +447,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 return Err(error);
             };
             receiver_consumed_by_callable_field = true;
+            self.has_selected_call = true;
             CallTarget::Selected {
                 callable: Box::new(Expression {
                     call_context: None,
@@ -643,6 +644,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 error.source_span = source.span();
                 return Err(error);
             };
+            self.has_selected_call = true;
             CallTarget::Selected {
                 callable: Box::new(callable_expr),
                 contract,
@@ -730,6 +732,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .to_vec();
         for arg_handle in arg_handles {
             let arg_pos = arguments.len();
+            let argument_text = call_arg_texts.len();
             call_arg_texts.push(
                 self.context
                     .syntax
@@ -905,12 +908,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             let adapted =
                 self.adapt_call_argument(arg_handle, arg_expr, arg_pos, callee_sig_info.as_ref())?;
             if matches!(adapted.kind, ExpressionKind::Borrow { .. }) {
-                let syntax = self.context.syntax;
-                let lender = syntax
-                    .expressions
-                    .expression(arg_handle)
-                    .display_name(syntax);
-                self.record_call_loan(call_span, adapted.source, arg_pos, &lender);
+                let lender = &call_arg_texts[argument_text];
+                self.record_call_loan(call_span, adapted.source, arg_pos, lender);
             }
             arguments.push(adapted);
         }

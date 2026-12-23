@@ -998,7 +998,8 @@ fn a_partial_record_disposes_its_remaining_field_only_when_authorized() {
     }
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    analysis.dispositions = vec![Some(false), Some(true), Some(false)];
+    analysis.dispositions =
+        permissions::DispositionTable::from_dense(vec![Some(false), Some(true), Some(false)]);
     let mut residual = Region::new(true);
     residual.set(&[field(1)], false);
     assert_eq!(
@@ -2245,7 +2246,7 @@ pub(super) fn owned_analysis<'a>(
         fences: None,
         types,
         type_index,
-        dispositions: vec![Some(true); types.len()],
+        dispositions: permissions::DispositionTable::from_dense(vec![Some(true); types.len()]),
         placed_transfers: false,
         resolving_formations: Vec::new(),
         borrowed_roots: Vec::new(),
@@ -2417,7 +2418,7 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
         &declarations,
         None,
         id(1),
-        &mut analysis.dispositions,
+        analysis.dispositions.as_dense_mut(),
         &mut vec![permissions::DispositionState::default(); declarations.len()],
     )
     .unwrap();
@@ -2452,7 +2453,7 @@ fn partitioned_linear_wrappers_keep_remaining_component_dispositions() {
         &declarations,
         None,
         id(1),
-        &mut analysis.dispositions,
+        analysis.dispositions.as_dense_mut(),
         &mut vec![permissions::DispositionState::default(); declarations.len()],
     )
     .unwrap();
@@ -4019,7 +4020,7 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
 
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
-    analysis.dispositions = vec![Some(
+    analysis.dispositions = permissions::DispositionTable::from_dense(vec![Some(
         prepare_disposition(
             &types,
             None,
@@ -4028,7 +4029,7 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
             &mut vec![permissions::DispositionState::default(); types.len()],
         )
         .unwrap(),
-    )];
+    )]);
     assert_eq!(
         analysis.dispose(id(1), &Region::new(true), 2).unwrap(),
         vec![TerminalAffineCleanupAction::DiscardRoot(id(1))]
@@ -4038,7 +4039,7 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
     let linear_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut linear = owned_analysis(&linear_type_index);
     linear.roots[0].as_mut().unwrap().multiplicity = terminal_psi::StructuralMultiplicity::Linear;
-    linear.dispositions = vec![Some(
+    linear.dispositions = permissions::DispositionTable::from_dense(vec![Some(
         prepare_disposition(
             &types,
             None,
@@ -4047,14 +4048,14 @@ fn affine_type_parameter_allows_template_discard_while_linear_type_parameter_ref
             &mut vec![permissions::DispositionState::default(); types.len()],
         )
         .unwrap(),
-    )];
+    )]);
     assert!(matches!(
         linear.dispose(id(1), &Region::new(true), 2),
         Err(Error::Unconsumed { .. })
     ));
 }
 
-fn prepared_dispositions(types: &[StructuralTypeDeclaration]) -> Vec<Option<bool>> {
+fn prepared_dispositions(types: &[StructuralTypeDeclaration]) -> permissions::DispositionTable {
     let mut rows = vec![None; types.len()];
     prepare_disposition(
         types,
@@ -4064,7 +4065,7 @@ fn prepared_dispositions(types: &[StructuralTypeDeclaration]) -> Vec<Option<bool
         &mut vec![permissions::DispositionState::default(); types.len()],
     )
     .unwrap();
-    rows
+    permissions::DispositionTable::from_dense(rows)
 }
 
 #[test]

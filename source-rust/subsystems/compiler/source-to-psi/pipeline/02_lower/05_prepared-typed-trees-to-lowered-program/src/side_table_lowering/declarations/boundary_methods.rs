@@ -807,6 +807,7 @@ pub(super) fn register_specialized_generic_boundary_methods(
     root_items: &[ItemHandle],
     in_scope: impl Fn(source_text::SourceId) -> bool,
     matching_slots_by_source: &mut arena::FlatFnvMap<MachineSource, Vec<u32>>,
+    files_with_generic_calls: &mut Option<arena::FlatFnvMap<usize, ()>>,
 ) {
     let mut generic_methods: Vec<(
         symbol_resolved_trees::side_table::SymbolId,
@@ -943,22 +944,48 @@ pub(super) fn register_specialized_generic_boundary_methods(
     // Deduplicate AST scans by `MachineSource` across fixed-point iterations:
     // thousands of specializations share the same generic machine AST, and only
     // calls targeting a generic boundary method need to be recorded.
-    for plan in &context.machine_plans {
-        if plan.state_index != 0 {
-            continue;
+    // Scan the global expression table once to find which source files even
+    // contain a call targeting a generic boundary method.
+    let files_with_generic_calls = files_with_generic_calls.get_or_insert_with(|| {
+        let mut files = arena::FlatFnvMap::new();
+        for (expr_handle, node) in context.syntax.expressions.iter_expressions() {
+            if matches!(node, syntax_trees::expression::ExpressionNode::Call(_))
+                && let Some(slot) = context.dense_index.expression_slot(expr_handle)
+                && call_targets_generic_method(slot, expr_handle).is_some()
+            {
+                let source_id = context
+                    .syntax
+                    .expressions
+                    .source_span(expr_handle)
+                    .source_id;
+                files.insert(source_id.0, ());
+            }
         }
-        let scope = if let Some(synthetic_index) = plan.synthetic_spec {
-            super::super::context::BoundaryCallSiteScope::SyntheticConformance(synthetic_index)
-        } else if let Some(spec_id) = plan.spec_id {
-            super::super::context::BoundaryCallSiteScope::Spec(spec_id)
-        } else {
-            super::super::context::BoundaryCallSiteScope::Unspecialized
-        };
-        let slots = if let Some(cached) = matching_slots_by_source.get(plan.source) {
-            cached.as_slice()
-        } else {
-            let mut found = Vec::new();
-            if let Some(machine_decl) = context.machine_decl(plan.source) {
+        files
+    });
+    if !files_with_generic_calls.is_empty() {
+        for plan in &context.machine_plans {
+            if plan.state_index != 0 {
+                continue;
+            }
+            let Some(machine_decl) = context.machine_decl(plan.source) else {
+                continue;
+            };
+            let source_id = machine_decl.name.source_span().source_id;
+            if !files_with_generic_calls.contains_key(source_id.0) {
+                continue;
+            }
+            let scope = if let Some(synthetic_index) = plan.synthetic_spec {
+                super::super::context::BoundaryCallSiteScope::SyntheticConformance(synthetic_index)
+            } else if let Some(spec_id) = plan.spec_id {
+                super::super::context::BoundaryCallSiteScope::Spec(spec_id)
+            } else {
+                super::super::context::BoundaryCallSiteScope::Unspecialized
+            };
+            let slots = if let Some(existing) = matching_slots_by_source.get(plan.source) {
+                existing.as_slice()
+            } else {
+                let mut found = Vec::new();
                 syntax_trees::visit::visit_machine_expressions(
                     context.syntax,
                     machine_decl,
@@ -975,14 +1002,14 @@ pub(super) fn register_specialized_generic_boundary_methods(
                         }
                     },
                 );
+                matching_slots_by_source.insert(plan.source, found);
+                matching_slots_by_source
+                    .get(plan.source)
+                    .map_or(&[][..], Vec::as_slice)
+            };
+            for &slot in slots {
+                callers.push((slot, scope));
             }
-            matching_slots_by_source.insert(plan.source, found);
-            matching_slots_by_source
-                .get(plan.source)
-                .map_or(&[][..], Vec::as_slice)
-        };
-        for &slot in slots {
-            callers.push((slot, scope));
         }
     }
     callers.sort_unstable_by_key(|&(slot, scope)| (slot, scope.sort_key()));

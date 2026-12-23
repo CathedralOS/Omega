@@ -113,6 +113,256 @@ pub(super) struct DispositionState {
     pub(super) contains_nominal_cleanup: bool,
 }
 
+pub(super) struct DispositionEntry {
+    pub(super) answer: Option<bool>,
+    pub(super) state: DispositionState,
+}
+
+/// Sparse per-machine disposition table avoiding `types.len()` zero-fill
+/// allocations on every machine walk. Small closures stay inline in a `Vec`;
+/// larger closures promote to an open-addressed `FlatFnvMap`.
+pub(super) enum DispositionTable {
+    #[cfg(test)]
+    Dense(Vec<Option<bool>>),
+    Inline(Vec<(usize, DispositionEntry)>),
+    Mapped(arena::FlatFnvMap<usize, DispositionEntry>),
+}
+
+impl Default for DispositionTable {
+    fn default() -> Self {
+        Self::Inline(Vec::new())
+    }
+}
+
+impl DispositionTable {
+    const INLINE_LIMIT: usize = 32;
+
+    #[inline]
+    pub(super) fn get(&self, raw: usize) -> Option<bool> {
+        match self {
+            #[cfg(test)]
+            Self::Dense(rows) => rows.get(raw).copied().flatten(),
+            Self::Inline(entries) => entries
+                .iter()
+                .find_map(|(key, entry)| (*key == raw).then_some(entry.answer))
+                .flatten(),
+            Self::Mapped(map) => map.get(raw).and_then(|entry| entry.answer),
+        }
+    }
+
+    #[inline]
+    fn entry(&self, raw: usize) -> Option<&DispositionEntry> {
+        match self {
+            #[cfg(test)]
+            Self::Dense(_) => None,
+            Self::Inline(entries) => entries
+                .iter()
+                .find_map(|(key, entry)| (*key == raw).then_some(entry)),
+            Self::Mapped(map) => map.get(raw),
+        }
+    }
+
+    #[inline]
+    pub(super) fn contains_nominal_cleanup(&self, raw: usize) -> bool {
+        self.entry(raw)
+            .is_some_and(|entry| entry.state.contains_nominal_cleanup)
+    }
+
+    fn ensure_entry(&mut self, raw: usize) -> &mut DispositionEntry {
+        let promote = matches!(
+            self,
+            Self::Inline(entries)
+                if entries.len() >= Self::INLINE_LIMIT
+                    && !entries.iter().any(|(key, _)| *key == raw)
+        );
+        if promote {
+            let Self::Inline(entries) = self else {
+                unreachable!();
+            };
+            let mut map = arena::FlatFnvMap::with_capacity(entries.len() * 2);
+            for (key, entry) in entries.drain(..) {
+                map.insert(key, entry);
+            }
+            *self = Self::Mapped(map);
+        }
+        match self {
+            #[cfg(test)]
+            Self::Dense(_) => unreachable!("prepare_disposition_sparse requires sparse table"),
+            Self::Inline(entries) => {
+                if let Some(pos) = entries.iter().position(|(key, _)| *key == raw) {
+                    return &mut entries[pos].1;
+                }
+                entries.push((
+                    raw,
+                    DispositionEntry {
+                        answer: None,
+                        state: DispositionState::default(),
+                    },
+                ));
+                let last = entries.len() - 1;
+                &mut entries[last].1
+            }
+            Self::Mapped(map) => {
+                if !map.contains_key(raw) {
+                    map.insert(
+                        raw,
+                        DispositionEntry {
+                            answer: None,
+                            state: DispositionState::default(),
+                        },
+                    );
+                }
+                map.get_mut(raw).expect("just inserted")
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn fill(&mut self, value: Option<bool>) {
+        match self {
+            Self::Dense(rows) => rows.fill(value),
+            Self::Inline(entries) => {
+                for (_, entry) in entries {
+                    entry.answer = value;
+                }
+            }
+            Self::Mapped(_) => unreachable!("test helper uses dense table"),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_dense(rows: Vec<Option<bool>>) -> Self {
+        Self::Dense(rows)
+    }
+
+    #[cfg(test)]
+    pub(super) fn as_dense_mut(&mut self) -> &mut [Option<bool>] {
+        match self {
+            Self::Dense(rows) => rows.as_mut_slice(),
+            Self::Inline(_) | Self::Mapped(_) => unreachable!("test helper uses dense table"),
+        }
+    }
+}
+
+pub(super) fn prepare_disposition_sparse(
+    types: &[StructuralTypeDeclaration],
+    module: Option<&terminal_psi::TerminalModule>,
+    ty: StructuralTypeId,
+    table: &mut DispositionTable,
+) -> Result<bool, Error> {
+    let raw = index(ty.get())?;
+    if raw >= types.len() {
+        return Err(Error::malformed("disposition type is outside the catalog"));
+    }
+    if let Some(entry) = table.entry(raw) {
+        if let Some(answer) = entry.answer {
+            return Ok(answer);
+        }
+        if entry.state.visiting {
+            return Ok(false);
+        }
+    }
+    table.ensure_entry(raw).state.visiting = true;
+    let declaration = &types[raw];
+    let mut contains_nominal_cleanup = declaration.nominal_cleanup.is_some();
+    for (_, field) in declaration.shape.fields_with_case() {
+        if !field.relevance.is_erased()
+            && let Some(child) = field.field_type.as_structural()
+        {
+            prepare_disposition_sparse(types, module, child, table)?;
+            contains_nominal_cleanup |= table.contains_nominal_cleanup(index(child.get())?);
+        }
+    }
+    if let terminal_psi::StructuralTypeShape::FixedArray { element, .. } = declaration.shape {
+        prepare_disposition_sparse(types, module, element, table)?;
+        contains_nominal_cleanup |= table.contains_nominal_cleanup(index(element.get())?);
+    }
+    let supported = if let Some(selection) = &declaration.nominal_cleanup {
+        if let Some(cleanup_machine) = selection.cleanup_machine {
+            if declaration.is_copyable() {
+                false
+            } else {
+                let module = module.ok_or(Error::malformed(
+                    "nominal disposition requires its exact module",
+                ))?;
+                let cleanup = terminal_psi::OwnedCleanupInvocation {
+                    subject: StructuralArgument::whole(
+                        PlaceId::new(1).ok_or(Error::malformed("zero disposition subject"))?,
+                        StructuralAccess::Owned,
+                    ),
+                    structural_type: ty,
+                    cleanup_machine,
+                    claim_transfers: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                };
+                crate::nominal_cleanup::owned_target(
+                    types.iter(),
+                    module.machines.iter(),
+                    &cleanup,
+                )
+                .map_err(Error::malformed)?;
+                true
+            }
+        } else {
+            false
+        }
+    } else if !declaration.owns_linear_claim
+        && let StructuralTypeShape::FixedArray { element, length } = declaration.shape
+        && length.literal().is_some()
+    {
+        prepare_disposition_sparse(types, module, element, table)?
+    } else if declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+        || declaration.owns_linear_claim
+    {
+        false
+    } else if matches!(declaration.shape, StructuralTypeShape::TypeParameter)
+        || (declaration.no_code_affine_cleanup && declaration.descriptor_cleanup)
+    {
+        true
+    } else if matches!(
+        declaration.shape,
+        StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. }
+    ) {
+        let mut complete = true;
+        let mut nontrivial_child = false;
+        for (_, field) in declaration.shape.fields_with_case() {
+            if field.relevance.is_erased() {
+                complete = false;
+                break;
+            }
+            if let Some(child) = field.field_type.as_structural() {
+                let child_raw = index(child.get())?;
+                let child_decl = types
+                    .get(child_raw)
+                    .ok_or(Error::malformed("disposition child is outside the catalog"))?;
+                nontrivial_child |= child_decl.nominal_cleanup.is_some()
+                    || !child_decl.no_code_affine_cleanup
+                    || !child_decl.descriptor_cleanup;
+                let child_ok = match table.get(child_raw) {
+                    Some(answer) => answer,
+                    None => prepare_disposition_sparse(types, module, child, table)?,
+                };
+                if !child_ok {
+                    complete = false;
+                    break;
+                }
+            }
+        }
+        complete && nontrivial_child
+    } else {
+        false
+    };
+    let entry = table.ensure_entry(raw);
+    entry.state.visiting = false;
+    entry.state.contains_nominal_cleanup = contains_nominal_cleanup;
+    entry.answer = Some(supported);
+    Ok(supported)
+}
+
+#[cfg(test)]
 pub(super) fn prepare_disposition(
     types: &[StructuralTypeDeclaration],
     module: Option<&terminal_psi::TerminalModule>,

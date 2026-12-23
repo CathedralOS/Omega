@@ -695,6 +695,7 @@ pub use access_policies::{
 };
 pub use caller_matching::caller_matches_machine;
 use caller_matching::{MachineCallerDescription, read_machine_caller_declaration};
+pub use default_bindings::default_domain_clause_with_index;
 use default_bindings::{
     Rerooted, displayed, domain, field_segments, judged_elsewhere, require_exact,
     validate_declared, zero_active_path, zero_admits, zero_defaults_supported,

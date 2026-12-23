@@ -2107,21 +2107,14 @@ impl<'a> SideTableContext<'a> {
     }
 
     pub(crate) fn bind_item_machine(&mut self, item_handle: ItemHandle, machine_id: MachineId) {
-        if let Some((_, existing)) = self
-            .item_to_machine
-            .iter_mut()
-            .find(|(handle, _)| *handle == item_handle)
-        {
-            *existing = machine_id;
-        } else {
-            self.item_to_machine.push((item_handle, machine_id));
-        }
+        self.item_to_machine
+            .insert(DeclarationItem(item_handle), machine_id);
     }
 
     pub(crate) fn machine_for_item_handle(&self, item_handle: ItemHandle) -> Option<MachineId> {
         self.item_to_machine
-            .iter()
-            .find_map(|&(handle, machine_id)| (handle == item_handle).then_some(machine_id))
+            .get(DeclarationItem(item_handle))
+            .copied()
     }
 
     pub(in super::super) fn static_machine_source(&self, argument: u32) -> Option<MachineSource> {

@@ -47,8 +47,8 @@ use terminal_psi::{StructuralTypeDeclaration, TerminalModule};
 /// family. That table serves only rows the family shares: the bundle adapted
 /// them from the module it borrows, which nothing can edit while the bundle
 /// exists.
-const RETAINED_STATE_POSITIONS_BUDGET: usize = 65_536;
-const RETAINED_STATE_MACHINE_LIMIT: usize = 2_048;
+const RETAINED_STATE_POSITIONS_BUDGET: usize = 262_144;
+const RETAINED_STATE_MACHINE_LIMIT: usize = 65_536;
 
 struct SummaryTables {
     published: Vec<OnceLock<PublishedSummary>>,

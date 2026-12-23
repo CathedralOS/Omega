@@ -275,6 +275,34 @@ pub(crate) enum BoundaryCallSiteScope {
     SyntheticConformance(usize),
 }
 
+/// One authored call expression as one lowered body sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BoundaryCallSite {
+    scope: BoundaryCallSiteScope,
+    expression_slot: u32,
+}
+
+impl arena::FnvKey for BoundaryCallSite {
+    fn fnv1a_hash(self) -> u64 {
+        let (kind, owner): (u32, usize) = match self.scope {
+            BoundaryCallSiteScope::Unspecialized => (0, 0),
+            BoundaryCallSiteScope::Spec(spec_id) => (1, spec_id.zero_based_index()),
+            BoundaryCallSiteScope::SyntheticConformance(index) => (2, index),
+        };
+        arena::fnv1a_mix_u64((self.expression_slot, kind).fnv1a_hash(), owner as u64)
+    }
+}
+
+/// The complete arena coordinate of a declaration that owns a machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DeclarationItem(pub(super) ItemHandle);
+
+impl arena::FnvKey for DeclarationItem {
+    fn fnv1a_hash(self) -> u64 {
+        (self.0.arena_index(), self.0.generation()).fnv1a_hash()
+    }
+}
+
 impl BoundaryCallSiteScope {
     pub(crate) fn active_spec(self) -> Option<SpecId> {
         match self {
@@ -959,6 +987,9 @@ pub(crate) struct SideTableContext<'a> {
     pub resolved: &'a ResolvedSideTable,
     pub typed: &'a TypedSideTable,
     pub prepared: &'a PreparedSideTable,
+    /// Dense 1-based index into `prepared.expression_consts`, keyed by global
+    /// expression slot (`0` means no monomorphic folded constant).
+    pub(super) expression_const_slots: Vec<u32>,
     pub(super) callback_dependencies: super::declarations::CallbackDependencies,
     pub(super) defaults: &'a [TraitDefault],
 
@@ -1110,7 +1141,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) qualified_arguments: Vec<(MachineId, usize, ValueType)>,
     /// Flat lookup from `ItemHandle` to lowered `MachineId` (covers nested machines inside
     /// `ConformanceMember` blocks where Stage 02 does not assign a non-zero `item_symbol`).
-    item_to_machine: Vec<(ItemHandle, MachineId)>,
+    item_to_machine: FlatFnvMap<DeclarationItem, MachineId>,
     /// Interned service names indexed by 1-based `ServiceId`.
     pub(super) service_aliases: Vec<(SymbolId, semantic_vocabulary::ServiceId)>,
     pub(super) service_keys: Vec<ServiceKey>,
@@ -1135,7 +1166,7 @@ pub(crate) struct SideTableContext<'a> {
     /// Specialized generic `boundary trait` call-site bindings `(caller_scope, call_expr_slot, boundary_id)`.
     pub(super) collection_contracts:
         Vec<(BoundaryCallSiteScope, u32, crate::body::CollectionContract)>,
-    call_site_to_boundary: Vec<(BoundaryCallSiteScope, u32, BoundaryMachineId)>,
+    call_site_to_boundary: FlatFnvMap<BoundaryCallSite, BoundaryMachineId>,
     /// Concrete specializations of generic `boundary trait` methods registered in Pass 3e.
     pub(super) activation_applications: Vec<(BoundaryMachineId, Vec<u32>)>,
     pub(super) disambiguated_boundaries: Vec<(BoundaryMachineId, String)>,
@@ -1364,6 +1395,25 @@ impl<'a> SideTableContext<'a> {
             resolved,
             typed,
             prepared,
+            expression_const_slots: if prepared.expression_consts.is_empty() {
+                Vec::new()
+            } else {
+                let mut max_slot = 0usize;
+                for entry in &prepared.expression_consts {
+                    max_slot = max_slot.max(entry.expression_slot as usize);
+                }
+                let table_len = max_slot
+                    .saturating_add(1)
+                    .min(dense_index.expressions.len());
+                let mut slots = vec![0u32; table_len];
+                for (entry_index, entry) in prepared.expression_consts.iter().enumerate() {
+                    if let Some(cell) = slots.get_mut(entry.expression_slot as usize) {
+                        *cell = u32::try_from(entry_index + 1)
+                            .expect("expression_consts index fits u32");
+                    }
+                }
+                slots
+            },
             defaults: &[],
             symbol_to_record: FlatFnvMap::new(),
             symbol_to_machine: FlatFnvMap::new(),
@@ -1437,7 +1487,7 @@ impl<'a> SideTableContext<'a> {
             erased_private_machines: Vec::new(),
             erased_private_machine_set: FlatFnvMap::new(),
             qualified_arguments: Vec::new(),
-            item_to_machine: Vec::new(),
+            item_to_machine: FlatFnvMap::new(),
             service_aliases: Vec::new(),
             service_keys: Vec::new(),
             trait_records: Vec::new(),
@@ -1449,7 +1499,7 @@ impl<'a> SideTableContext<'a> {
             some_witnesses_by_owner: Vec::new(),
             exact_shifts: Vec::new(),
             collection_contracts: Vec::new(),
-            call_site_to_boundary: Vec::new(),
+            call_site_to_boundary: FlatFnvMap::new(),
             activation_applications: Vec::new(),
             disambiguated_boundaries: Vec::new(),
             specialized_boundary_methods: Vec::new(),
@@ -1700,18 +1750,17 @@ impl<'a> SideTableContext<'a> {
     pub(crate) fn bind_call_site_boundary(
         &mut self,
         scope: BoundaryCallSiteScope,
-        expr_slot: u32,
+        expression_slot: u32,
         boundary_id: BoundaryMachineId,
     ) {
-        if self
-            .call_site_to_boundary
-            .iter()
-            .any(|&(entry_scope, entry_slot, _)| entry_scope == scope && entry_slot == expr_slot)
-        {
-            return;
+        let site = BoundaryCallSite {
+            scope,
+            expression_slot,
+        };
+        // The first binding of a call site is the selected one.
+        if !self.call_site_to_boundary.contains_key(site) {
+            self.call_site_to_boundary.insert(site, boundary_id);
         }
-        self.call_site_to_boundary
-            .push((scope, expr_slot, boundary_id));
     }
 
     pub(crate) fn boundary_for_call_site(
@@ -1719,12 +1768,13 @@ impl<'a> SideTableContext<'a> {
         scope: BoundaryCallSiteScope,
         call_expression: ExpressionHandle,
     ) -> Option<BoundaryMachineId> {
-        let expr_slot = self.dense_index.expression_slot(call_expression)?;
+        let expression_slot = self.dense_index.expression_slot(call_expression)?;
         self.call_site_to_boundary
-            .iter()
-            .find_map(|&(entry_scope, entry_slot, boundary_id)| {
-                (entry_scope == scope && entry_slot == expr_slot).then_some(boundary_id)
+            .get(BoundaryCallSite {
+                scope,
+                expression_slot,
             })
+            .copied()
     }
 
     pub(super) fn some_witness_for_owner_param(
@@ -2083,7 +2133,10 @@ impl<'a> SideTableContext<'a> {
             all_spec_keys,
             symbol_bindings: new_symbol_bindings,
             conformance_bindings: new_conformance_bindings,
-            item_to_machine: self.item_to_machine[item_to_machine_before..].to_vec(),
+            item_to_machine: self.item_to_machine.as_entries()[item_to_machine_before..]
+                .iter()
+                .map(|&(DeclarationItem(item), machine_id)| (item, machine_id))
+                .collect(),
             operator_plans: self.operator_plans[operator_plans_before..].to_vec(),
             trait_issuer_plans: self.trait_issuer_plans[trait_issuer_plans_before..].to_vec(),
             exact_shifts: self.exact_shifts[exact_shifts_before..].to_vec(),

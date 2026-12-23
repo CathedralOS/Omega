@@ -1161,7 +1161,7 @@ impl<'a> DefaultRequirements<'a> {
     /// its own default.
     pub fn clause(&self, required: &DefaultRequirement) -> Judged<Proposition> {
         required
-            .clause(self.types, self.domains)
+            .clause_with_index(self.types, self.type_index, self.domains)
             .map_err(|detail| self.error(detail))
     }
 }
