@@ -277,16 +277,6 @@ public machine ci_split_call_site_provenance_into(
     )
 }
 
-public machine ci_compute_callee_cycles_csr(
-    block_count: u64,
-    succ_offsets: @[u64],
-    succ_targets: @[u64],
-    pred_counts_out: @mutable [u64]
-) -> u64
-    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length {
-    |elig|::compute_callee_cycles_csr(block_count, succ_offsets, succ_targets, pred_counts_out)
-}
-
 public machine ci_cancel_float_bit_roundtrips_block_into(
     insts: @[|cfg|::RoundtripInstRow],
     def_counts: @[u64],

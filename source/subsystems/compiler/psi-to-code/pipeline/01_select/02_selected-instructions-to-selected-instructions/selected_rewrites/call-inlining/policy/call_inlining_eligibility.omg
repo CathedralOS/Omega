@@ -985,49 +985,6 @@ public machine compute_callee_cycles_csr_into(
     }
 }
 
-// Legacy 64-block bitmask facade over `compute_callee_cycles_csr_into`.
-public machine compute_callee_cycles_csr(
-    block_count: u64,
-    succ_offsets: @[u64],
-    succ_targets: @[u64],
-    pred_counts_out: @mutable [u64]
-) -> u64
-    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length {
-    mutable in_cycle: [bool8; 64];
-    mutable visited: [bool8; 64];
-    mutable queue: [u64; 64];
-    let _ok: bool8 = compute_callee_cycles_csr_into(
-        block_count,
-        succ_offsets,
-        succ_targets,
-        pred_counts_out,
-        @mutable in_cycle[..],
-        @mutable visited[..],
-        @mutable queue[..]
-    );
-    pack_cycle_mask(@in_cycle[..], block_count, 0u64, 0u64)
-
-    machine pack_cycle_mask(
-        in_cycle: @[bool8],
-        block_count: u64,
-        idx: u64,
-        acc: u64
-    ) -> u64
-        requires block_count <= 64u64 && block_count <= in_cycle.length && idx <= block_count
-        terminates by block_count - idx {
-        transition idx < block_count {
-            false -> acc,
-            true -> {
-                let next_acc: u64 = match in_cycle[idx] {
-                    true -> acc | (1u64 << idx),
-                    false -> acc
-                };
-                pack_cycle_mask(in_cycle, block_count, idx + 1u64, next_acc)
-            }
-        }
-    }
-}
-
 // 1:1 port of the sparse sorted `(block_index, reg_index)` block-parameter count
 // lookup in `check_inline_eligibility` (`block_params_for`).
 public data SparseBlockParamEntry [copy] {
