@@ -414,7 +414,13 @@ pub(super) fn target_dependent_const_expression(
                 arguments: Vec::new(),
             })
         }
-        ExpressionNode::StructLiteral(ctor) if !ctor.zero_omitted_fields => {
+        ExpressionNode::StructLiteral(ctor_handle)
+            if !ast
+                .expressions
+                .struct_literal(*ctor_handle)
+                .zero_omitted_fields =>
+        {
+            let ctor = ast.expressions.struct_literal(*ctor_handle);
             use review_evidence::record::PackageReviewConstructorField;
             let symbol = syntax
                 .resolved
@@ -538,11 +544,15 @@ pub(super) fn evaluate_exact_integer_constant(
         ExpressionNode::Integer(literal) => {
             literal.value_bignum()?.to_string().parse::<i128>().ok()
         }
-        ExpressionNode::Cast(cast)
-            if cast.domain == numerics::arithmetic::ArithmeticDomain::Exact
-                && cast.semantic_domain.is_empty()
-                && cast.target_type.is_valid() =>
+        ExpressionNode::Cast(cast_handle)
+            if {
+                let cast = ast.expressions.cast(*cast_handle);
+                cast.domain == numerics::arithmetic::ArithmeticDomain::Exact
+                    && cast.semantic_domain.is_empty()
+                    && cast.target_type.is_valid()
+            } =>
         {
+            let cast = ast.expressions.cast(*cast_handle);
             let target_canonical =
                 declared_type(declarations, files, cast.target_type, public_owner).ok()?;
             let _target_integer = fixed_integer_type(&target_canonical)?;

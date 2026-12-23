@@ -862,11 +862,12 @@ impl<'a> Scope<'a> {
             return Err(unavailable("the complete predicate tree"));
         }
         let syntax = &declarations.syntax;
-        if let (Scope::Data(identity, data, owner, _), ExpressionNode::Membership(test)) =
+        if let (Scope::Data(identity, data, owner, _), ExpressionNode::Membership(test_handle)) =
             (self, syntax.ast.expressions.expression(handle))
         {
             let incomplete = || unavailable("the resolved case of the invariant subject");
             let ast = &syntax.ast;
+            let test = ast.expressions.membership(*test_handle);
             let ExpressionNode::Name {
                 members,
                 application: None,
@@ -907,11 +908,12 @@ impl<'a> Scope<'a> {
         }
         if let (
             Scope::Callable(_, _, files, public_owner, _, _, _, _),
-            ExpressionNode::Membership(test),
+            ExpressionNode::Membership(test_handle),
         ) = (self, syntax.ast.expressions.expression(handle))
         {
             let incomplete = || unavailable("the resolved case of a contract membership test");
             let ast = &syntax.ast;
+            let test = ast.expressions.membership(*test_handle);
             if !test.domain_arguments.is_empty() {
                 return Err(incomplete());
             }
@@ -1928,7 +1930,8 @@ impl<'a> Scope<'a> {
         let ast = &syntax.ast;
         let incomplete = || unavailable("the checked named target of a contract call");
         match ast.expressions.expression(handle) {
-            ExpressionNode::Cast(cast) => {
+            ExpressionNode::Cast(cast_handle) => {
+                let cast = ast.expressions.cast(*cast_handle);
                 use language_core::cast_form::CastForm;
                 use review_evidence::record::{
                     PackageReviewArithmeticDomain, PackageReviewCastForm,
@@ -2064,7 +2067,8 @@ impl<'a> Scope<'a> {
                     fields: Vec::new(),
                 })
             }
-            ExpressionNode::StructLiteral(literal) => {
+            ExpressionNode::StructLiteral(literal_handle) => {
+                let literal = ast.expressions.struct_literal(*literal_handle);
                 let (parent, ordinal) = syntax
                     .resolved
                     .expression_symbol(&syntax.dense_index, handle)
@@ -2991,7 +2995,8 @@ impl<'a> Scope<'a> {
         };
         let mut root = handle;
         let mut fields = Vec::new();
-        while let ExpressionNode::Member(field) = ast.expressions.expression(root) {
+        while let ExpressionNode::Member(field_handle) = ast.expressions.expression(root) {
+            let field = ast.expressions.member(*field_handle);
             if fields.len() >= 64
                 || field.qualifier.is_some()
                 || field.position.is_some()
@@ -3386,7 +3391,8 @@ impl<'a> Scope<'a> {
                 element_carrier,
             ));
         }
-        if let ExpressionNode::Cast(cast) = ast.expressions.expression(handle) {
+        if let ExpressionNode::Cast(cast_handle) = ast.expressions.expression(handle) {
+            let cast = ast.expressions.cast(*cast_handle);
             use language_core::cast_form::{CastEntryKind, CastForm};
             if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Remove)
                 && let Scope::Callable(state, kind, files, public_owner, _, _, _, _) = self
@@ -3514,11 +3520,15 @@ impl<'a> Scope<'a> {
             ExpressionNode::Boolean(value) => {
                 return Ok((Expression::Boolean(*value), OperandType::Boolean));
             }
-            ExpressionNode::Member(member)
-                if member.qualifier.is_none()
-                    && member.position.is_none()
-                    && member.case_variant.is_none() =>
+            ExpressionNode::Member(member_handle)
+                if {
+                    let member = ast.expressions.member(*member_handle);
+                    member.qualifier.is_none()
+                        && member.position.is_none()
+                        && member.case_variant.is_none()
+                } =>
             {
+                let member = ast.expressions.member(*member_handle);
                 Some((name(member.receiver), member.member.as_str(ast)))
             }
             ExpressionNode::Indexed(indexed)
@@ -3655,7 +3665,8 @@ impl<'a> Scope<'a> {
             Scope::MathematicalDefinition(definition, owner, files) => {
                 let mut root = handle;
                 let mut fields = Vec::new();
-                while let ExpressionNode::Member(field) = ast.expressions.expression(root) {
+                while let ExpressionNode::Member(field_handle) = ast.expressions.expression(root) {
+                    let field = ast.expressions.member(*field_handle);
                     if fields.len() >= 64
                         || field.qualifier.is_some()
                         || field.position.is_some()
@@ -3735,7 +3746,8 @@ impl<'a> Scope<'a> {
             ) => {
                 let mut root = dereferenced.unwrap_or(handle);
                 let mut fields = Vec::new();
-                while let ExpressionNode::Member(field) = ast.expressions.expression(root) {
+                while let ExpressionNode::Member(field_handle) = ast.expressions.expression(root) {
+                    let field = ast.expressions.member(*field_handle);
                     if fields.len() >= 64
                         || field.qualifier.is_some()
                         || field.position.is_some()
@@ -4015,7 +4027,8 @@ fn callable_place(
     let ast = &declarations.syntax.ast;
     let mut root = handle;
     let mut fields = Vec::new();
-    while let ExpressionNode::Member(field) = ast.expressions.expression(root) {
+    while let ExpressionNode::Member(field_handle) = ast.expressions.expression(root) {
+        let field = ast.expressions.member(*field_handle);
         if fields.len() >= 64
             || field.qualifier.is_some()
             || field.position.is_some()

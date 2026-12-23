@@ -15,8 +15,16 @@ pub(crate) fn reject_retired_root_receiver(
     if !call.target_is_static
         && call.receiver.is_valid()
         && call.target.as_str(syntax_trees) == "bind"
-        && matches!(syntax_trees.expressions.expression(call.receiver),
-            ExpressionNode::Member(member) if member.member.as_str(syntax_trees) == "roots")
+        && matches!(
+            syntax_trees.expressions.expression(call.receiver),
+            ExpressionNode::Member(member_handle)
+                if syntax_trees
+                    .expressions
+                    .member(*member_handle)
+                    .member
+                    .as_str(syntax_trees)
+                    == "roots"
+        )
     {
         return Err(crate::ParseError::with_kind(
             diagnostics::ParseRefusalKind::RetiredSyntax,

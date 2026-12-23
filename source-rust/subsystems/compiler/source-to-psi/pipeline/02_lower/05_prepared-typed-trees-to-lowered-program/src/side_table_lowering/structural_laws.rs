@@ -505,7 +505,8 @@ impl Reader<'_, '_> {
                     .find(|(parameter, _)| parameter == name.as_str(syntax))
                     .map(|(_, value)| value.clone())
             }
-            ExpressionNode::Member(member) => {
+            ExpressionNode::Member(member_handle) => {
+                let member = syntax.expressions.member(*member_handle);
                 if let ExpressionNode::SavedSubject(saved) =
                     syntax.expressions.expression(member.receiver)
                 {
@@ -578,7 +579,8 @@ impl Reader<'_, '_> {
                 }
                 None
             }
-            ExpressionNode::StructLiteral(literal) => {
+            ExpressionNode::StructLiteral(literal_handle) => {
+                let literal = syntax.expressions.struct_literal(*literal_handle);
                 let symbol = context
                     .resolved
                     .expression_symbol(context.dense_index, expression)?;
@@ -919,8 +921,9 @@ impl Reader<'_, '_> {
                     && function.contracts.is_empty()
                     && state.contracts.is_empty()
                     && let [statement] = syntax.items.statements(state.statements)
-                    && let StatementNode::Transition(transfer) =
+                    && let StatementNode::Transition(transfer_handle) =
                         syntax.statements.statement(*statement)
+                    && let transfer = syntax.statements.transition(*transfer_handle)
                     && matches!(transfer.guard, TransitionGuardNode::Always)
                     && transfer.patterns.is_empty()
                     && let Some(body) = syntax
@@ -1337,7 +1340,8 @@ pub(super) fn is_direct_proof_citation(context: &SideTableContext<'_>, machine: 
             .iter()
             .all(|&arg| match syntax.expressions.expression(arg) {
                 ExpressionNode::Name { .. } => true,
-                ExpressionNode::StructLiteral(lit) => {
+                ExpressionNode::StructLiteral(lit_handle) => {
+                    let lit = syntax.expressions.struct_literal(*lit_handle);
                     lit.fields.is_empty()
                         && context
                             .effective_expression_type(None, arg)
@@ -1566,9 +1570,9 @@ fn quotient_lift_call<'syntax>(
     };
     let expr_h = match syntax.statements.statement(*stmt_h) {
         StatementNode::Expression(expr) => *expr,
-        StatementNode::Transition(transfer) => syntax
+        StatementNode::Transition(transfer_handle) => syntax
             .statements
-            .transition_target(transfer.target)
+            .transition_target(syntax.statements.transition(*transfer_handle).target)
             .expression()?,
         StatementNode::Dispatch(dispatch_h) => {
             let dispatch = syntax.statements.dispatch(*dispatch_h);
@@ -2072,9 +2076,10 @@ fn strip_quotient_cast(
     expression: ExpressionHandle,
 ) -> Option<(u32, ExpressionHandle)> {
     let syntax = context.syntax;
-    let ExpressionNode::Cast(cast) = syntax.expressions.expression(expression) else {
+    let ExpressionNode::Cast(cast_handle) = syntax.expressions.expression(expression) else {
         return None;
     };
+    let cast = syntax.expressions.cast(*cast_handle);
     let symbol = data_symbol(context, cast.target_type)?;
     context
         .resolved
@@ -2452,17 +2457,22 @@ fn render_expr_text(syntax: &syntax_trees::SyntaxTrees, expr: ExpressionHandle) 
                 .collect();
             format!("{head}({})", args.join(", "))
         }
-        ExpressionNode::Member(member) => format!(
-            "{}.{}",
-            render_expr_text(syntax, member.receiver),
-            member.member.as_str(syntax)
-        ),
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
+            format!(
+                "{}.{}",
+                render_expr_text(syntax, member.receiver),
+                member.member.as_str(syntax)
+            )
+        }
         ExpressionNode::Binary(bin) => format!(
             "{} == {}",
             render_expr_text(syntax, bin.left),
             render_expr_text(syntax, bin.right)
         ),
-        ExpressionNode::Cast(cast) => render_expr_text(syntax, cast.value),
+        ExpressionNode::Cast(cast_handle) => {
+            render_expr_text(syntax, syntax.expressions.cast(*cast_handle).value)
+        }
         _ => String::from("ensures"),
     }
 }
@@ -2505,16 +2515,22 @@ fn expr_mentions_ident(
                     .iter()
                     .any(|&arg| expr_mentions_ident(syntax, arg, target))
         }
-        ExpressionNode::Member(member) => expr_mentions_ident(syntax, member.receiver, target),
+        ExpressionNode::Member(member_handle) => expr_mentions_ident(
+            syntax,
+            syntax.expressions.member(*member_handle).receiver,
+            target,
+        ),
         ExpressionNode::Binary(bin) => {
             expr_mentions_ident(syntax, bin.left, target)
                 || expr_mentions_ident(syntax, bin.right, target)
         }
         ExpressionNode::Unary(unary) => expr_mentions_ident(syntax, unary.operand, target),
-        ExpressionNode::Cast(cast) => expr_mentions_ident(syntax, cast.value, target),
-        ExpressionNode::StructLiteral(lit) => syntax
+        ExpressionNode::Cast(cast_handle) => {
+            expr_mentions_ident(syntax, syntax.expressions.cast(*cast_handle).value, target)
+        }
+        ExpressionNode::StructLiteral(lit_handle) => syntax
             .expressions
-            .struct_fields(lit.fields)
+            .struct_fields(syntax.expressions.struct_literal(*lit_handle).fields)
             .iter()
             .any(|field| expr_mentions_ident(syntax, field.value, target)),
         _ => false,
@@ -2921,10 +2937,14 @@ fn append_law(
                     && syntax.items.statements(state.statements).iter().all(
                         |&stmt_h| match syntax.statements.statement(stmt_h) {
                             StatementNode::Call(_) => true,
-                            StatementNode::Transition(transfer)
-                                if matches!(transfer.guard, TransitionGuardNode::Always)
-                                    && transfer.patterns.is_empty() =>
+                            StatementNode::Transition(transfer_handle)
+                                if {
+                                    let transfer = syntax.statements.transition(*transfer_handle);
+                                    matches!(transfer.guard, TransitionGuardNode::Always)
+                                        && transfer.patterns.is_empty()
+                                } =>
                             {
+                                let transfer = syntax.statements.transition(*transfer_handle);
                                 syntax
                                     .statements
                                     .transition_target(transfer.target)
@@ -3554,7 +3574,8 @@ impl<'syntax> Reader<'_, 'syntax> {
         let statements = syntax.items.statements(state.statements);
         for (position, &handle) in statements.iter().enumerate() {
             let expression = match syntax.statements.statement(handle) {
-                StatementNode::LocalData(local) => {
+                StatementNode::LocalData(local_handle) => {
+                    let local = syntax.statements.local_data(*local_handle);
                     if !local.initial_value.is_valid() {
                         return None;
                     }
@@ -3572,10 +3593,14 @@ impl<'syntax> Reader<'_, 'syntax> {
                     )?;
                     continue;
                 }
-                StatementNode::Transition(transfer)
-                    if matches!(transfer.guard, TransitionGuardNode::Always)
-                        && transfer.patterns.is_empty() =>
+                StatementNode::Transition(transfer_handle)
+                    if {
+                        let transfer = syntax.statements.transition(*transfer_handle);
+                        matches!(transfer.guard, TransitionGuardNode::Always)
+                            && transfer.patterns.is_empty()
+                    } =>
                 {
+                    let transfer = syntax.statements.transition(*transfer_handle);
                     syntax
                         .statements
                         .transition_target(transfer.target)
@@ -3811,7 +3836,8 @@ fn lower_carrier_function_body<'syntax>(
     }
     for &local_stmt in leading_locals {
         match syntax.statements.statement(local_stmt) {
-            StatementNode::LocalData(local) => {
+            StatementNode::LocalData(local_handle) => {
+                let local = syntax.statements.local_data(*local_handle);
                 if !local.initial_value.is_valid() {
                     return None;
                 }
@@ -4056,10 +4082,14 @@ fn lower_carrier_function_body<'syntax>(
                 )
             }
         }
-        StatementNode::Transition(transfer)
-            if matches!(transfer.guard, TransitionGuardNode::Always)
-                && transfer.patterns.is_empty() =>
+        StatementNode::Transition(transfer_handle)
+            if {
+                let transfer = syntax.statements.transition(*transfer_handle);
+                matches!(transfer.guard, TransitionGuardNode::Always)
+                    && transfer.patterns.is_empty()
+            } =>
         {
+            let transfer = syntax.statements.transition(*transfer_handle);
             let expr = syntax
                 .statements
                 .transition_target(transfer.target)
@@ -4176,7 +4206,8 @@ fn lower_nested_function_body<'syntax>(
     let mut local_bindings = bindings.to_vec();
     for &stmt_h in leading {
         match syntax.statements.statement(stmt_h) {
-            StatementNode::LocalData(local) => {
+            StatementNode::LocalData(local_handle) => {
+                let local = syntax.statements.local_data(*local_handle);
                 if !local.initial_value.is_valid() {
                     return None;
                 }
@@ -4204,10 +4235,14 @@ fn lower_nested_function_body<'syntax>(
         }
     }
     match syntax.statements.statement(*tail_statement) {
-        StatementNode::Transition(transfer)
-            if matches!(transfer.guard, TransitionGuardNode::Always)
-                && transfer.patterns.is_empty() =>
+        StatementNode::Transition(transfer_handle)
+            if {
+                let transfer = syntax.statements.transition(*transfer_handle);
+                matches!(transfer.guard, TransitionGuardNode::Always)
+                    && transfer.patterns.is_empty()
+            } =>
         {
+            let transfer = syntax.statements.transition(*transfer_handle);
             let expr = syntax
                 .statements
                 .transition_target(transfer.target)
@@ -4444,7 +4479,8 @@ fn lower_function_expr<'syntax>(
                     }
                 })
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
             if matches!(
                 syntax.expressions.expression(member.receiver),
                 ExpressionNode::SavedSubject(_)
@@ -4512,7 +4548,8 @@ fn lower_function_expr<'syntax>(
             }
             None
         }
-        ExpressionNode::StructLiteral(literal) => {
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = syntax.expressions.struct_literal(*literal_handle);
             let symbol_opt = context
                 .resolved
                 .expression_symbol(context.dense_index, expression);
@@ -4637,13 +4674,21 @@ fn lower_function_expr<'syntax>(
                                     _ => None,
                                 }
                             }
-                            ExpressionNode::Member(member)
+                            ExpressionNode::Member(member_handle)
                                 if matches!(
-                                    syntax.expressions.expression(member.receiver),
+                                    syntax.expressions.expression(
+                                        syntax.expressions.member(*member_handle).receiver
+                                    ),
                                     ExpressionNode::SavedSubject(_)
                                 ) =>
                             {
-                                Some(saved_subject_field_key(member.member.as_str(syntax)))
+                                Some(saved_subject_field_key(
+                                    syntax
+                                        .expressions
+                                        .member(*member_handle)
+                                        .member
+                                        .as_str(syntax),
+                                ))
                             }
                             _ => None,
                         };
@@ -4753,12 +4798,15 @@ fn lower_function_expr<'syntax>(
                         };
                         ident.as_str(syntax)
                     }
-                    ExpressionNode::Member(member)
+                    ExpressionNode::Member(member_handle)
                         if matches!(
-                            syntax.expressions.expression(member.receiver),
+                            syntax
+                                .expressions
+                                .expression(syntax.expressions.member(*member_handle).receiver),
                             ExpressionNode::SavedSubject(_)
                         ) =>
                     {
+                        let member = syntax.expressions.member(*member_handle);
                         let key = saved_subject_field_key(member.member.as_str(syntax));
                         if bindings
                             .iter()
@@ -5534,7 +5582,8 @@ fn collect_case_body_from_statement<'syntax>(
             split_out,
             fuel_ctx,
         ),
-        StatementNode::Transition(transfer) => {
+        StatementNode::Transition(transfer_handle) => {
+            let transfer = syntax.statements.transition(*transfer_handle);
             if let Some(expr) = syntax
                 .statements
                 .transition_target(transfer.target)
@@ -5744,7 +5793,8 @@ fn collect_case_body_from_expr<'syntax>(
 ) -> bool {
     let syntax = context.syntax;
     match syntax.expressions.expression(expr_handle) {
-        ExpressionNode::StructLiteral(literal) => {
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = syntax.expressions.struct_literal(*literal_handle);
             for field in syntax.expressions.struct_fields(literal.fields) {
                 if !collect_case_body_from_expr(
                     context,
@@ -5823,8 +5873,9 @@ fn collect_case_body_from_expr<'syntax>(
                     drop(reader);
                     if all_ok {
                         for &stmt_handle in syntax.items.statements(nested_state.statements) {
-                            if let StatementNode::LocalData(local) =
+                            if let StatementNode::LocalData(local_handle) =
                                 syntax.statements.statement(stmt_handle)
+                                && let local = syntax.statements.local_data(*local_handle)
                                 && local.initial_value.is_valid()
                             {
                                 let mut reader = Reader {
@@ -6148,10 +6199,15 @@ fn collect_premise_calls(
                 out.push((sym, vec![binary.left, binary.right]));
             }
         }
-        ExpressionNode::Member(member) => {
-            collect_premise_calls(context, member.receiver, out);
+        ExpressionNode::Member(member_handle) => {
+            collect_premise_calls(
+                context,
+                syntax.expressions.member(*member_handle).receiver,
+                out,
+            );
         }
-        ExpressionNode::StructLiteral(lit) => {
+        ExpressionNode::StructLiteral(lit_handle) => {
+            let lit = syntax.expressions.struct_literal(*lit_handle);
             for field in syntax.expressions.struct_fields(lit.fields) {
                 collect_premise_calls(context, field.value, out);
             }
@@ -6174,8 +6230,18 @@ fn emit_call_premise_laws<'syntax>(
     let mut calls = Vec::new();
     for &stmt_h in statements {
         match syntax.statements.statement(stmt_h) {
-            StatementNode::LocalData(local) if local.initial_value.is_valid() => {
-                collect_premise_calls(context, local.initial_value, &mut calls);
+            StatementNode::LocalData(local_handle)
+                if syntax
+                    .statements
+                    .local_data(*local_handle)
+                    .initial_value
+                    .is_valid() =>
+            {
+                collect_premise_calls(
+                    context,
+                    syntax.statements.local_data(*local_handle).initial_value,
+                    &mut calls,
+                );
             }
             StatementNode::Call(call_stmt) => {
                 collect_premise_calls(context, call_stmt.expression, &mut calls);
@@ -6183,7 +6249,8 @@ fn emit_call_premise_laws<'syntax>(
             StatementNode::Expression(expr) => {
                 collect_premise_calls(context, *expr, &mut calls);
             }
-            StatementNode::Transition(transfer) => {
+            StatementNode::Transition(transfer_handle) => {
+                let transfer = syntax.statements.transition(*transfer_handle);
                 if let Some(expr) = syntax
                     .statements
                     .transition_target(transfer.target)
@@ -6536,12 +6603,15 @@ fn expr_calls_machine(
             expr_calls_machine(context, machine, machine_symbol, bin.left)
                 || expr_calls_machine(context, machine, machine_symbol, bin.right)
         }
-        ExpressionNode::Member(member) => {
-            expr_calls_machine(context, machine, machine_symbol, member.receiver)
-        }
-        ExpressionNode::StructLiteral(lit) => syntax
+        ExpressionNode::Member(member_handle) => expr_calls_machine(
+            context,
+            machine,
+            machine_symbol,
+            syntax.expressions.member(*member_handle).receiver,
+        ),
+        ExpressionNode::StructLiteral(lit_handle) => syntax
             .expressions
-            .struct_fields(lit.fields)
+            .struct_fields(syntax.expressions.struct_literal(*lit_handle).fields)
             .iter()
             .any(|f| expr_calls_machine(context, machine, machine_symbol, f.value)),
         _ => false,
@@ -6557,8 +6627,19 @@ fn state_calls_machine(
     let syntax = context.syntax;
     for &stmt_h in syntax.items.statements(state.statements) {
         let hit = match syntax.statements.statement(stmt_h) {
-            StatementNode::LocalData(local) if local.initial_value.is_valid() => {
-                expr_calls_machine(context, machine, machine_symbol, local.initial_value)
+            StatementNode::LocalData(local_handle)
+                if syntax
+                    .statements
+                    .local_data(*local_handle)
+                    .initial_value
+                    .is_valid() =>
+            {
+                expr_calls_machine(
+                    context,
+                    machine,
+                    machine_symbol,
+                    syntax.statements.local_data(*local_handle).initial_value,
+                )
             }
             StatementNode::Call(call_stmt) => {
                 expr_calls_machine(context, machine, machine_symbol, call_stmt.expression)
@@ -6572,9 +6653,9 @@ fn state_calls_machine(
             StatementNode::Expression(e) => {
                 expr_calls_machine(context, machine, machine_symbol, *e)
             }
-            StatementNode::Transition(t) => syntax
+            StatementNode::Transition(t_handle) => syntax
                 .statements
-                .transition_target(t.target)
+                .transition_target(syntax.statements.transition(*t_handle).target)
                 .expression()
                 .is_some_and(|e| expr_calls_machine(context, machine, machine_symbol, e)),
             StatementNode::Dispatch(d_h) => {
@@ -7265,7 +7346,8 @@ fn lower_fuel_state_body<'syntax>(
     }
     for &stmt_h in leading {
         match syntax.statements.statement(stmt_h) {
-            StatementNode::LocalData(local) => {
+            StatementNode::LocalData(local_handle) => {
+                let local = syntax.statements.local_data(*local_handle);
                 if !local.initial_value.is_valid() {
                     return None;
                 }
@@ -7334,10 +7416,14 @@ fn lower_fuel_state_body<'syntax>(
         }
     }
     let result = match syntax.statements.statement(*tail_statement) {
-        StatementNode::Transition(transfer)
-            if matches!(transfer.guard, TransitionGuardNode::Always)
-                && transfer.patterns.is_empty() =>
+        StatementNode::Transition(transfer_handle)
+            if {
+                let transfer = syntax.statements.transition(*transfer_handle);
+                matches!(transfer.guard, TransitionGuardNode::Always)
+                    && transfer.patterns.is_empty()
+            } =>
         {
+            let transfer = syntax.statements.transition(*transfer_handle);
             let expr = syntax
                 .statements
                 .transition_target(transfer.target)
@@ -7740,7 +7826,8 @@ fn lower_fuel_expr<'syntax>(
                 .find(|(n, _)| n == name.as_str(syntax))
                 .map(|(_, t)| *t)
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
             if matches!(
                 syntax.expressions.expression(member.receiver),
                 ExpressionNode::SavedSubject(_)
@@ -7787,7 +7874,8 @@ fn lower_fuel_expr<'syntax>(
             }
             None
         }
-        ExpressionNode::StructLiteral(literal) => {
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = syntax.expressions.struct_literal(*literal_handle);
             let symbol = context
                 .resolved
                 .expression_symbol(context.dense_index, expression)?;
@@ -8240,7 +8328,8 @@ fn collect_body_script<'syntax>(
     let mut citations = Vec::new();
     let mut split = None;
     for &stmt_h in syntax.items.statements(state.statements) {
-        if let StatementNode::LocalData(local) = syntax.statements.statement(stmt_h)
+        if let StatementNode::LocalData(local_handle) = syntax.statements.statement(stmt_h)
+            && let local = syntax.statements.local_data(*local_handle)
             && local.initial_value.is_valid()
         {
             let mut reader = Reader {

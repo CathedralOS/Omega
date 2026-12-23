@@ -965,9 +965,11 @@ fn parses_explicit_crash_terminal_and_retires_trap_statement() {
     let [statement] = parsed.items.statements(state.statements) else {
         panic!("crash-only body should contain one statement");
     };
-    let StatementNode::Transition(transition) = parsed.statements.statement(*statement) else {
+    let StatementNode::Transition(transition_handle) = parsed.statements.statement(*statement)
+    else {
         panic!("crash should lower to an explicit transition exit");
     };
+    let transition = parsed.statements.transition(*transition_handle);
     assert_eq!(transition.exit, TransitionExit::Crash(CrashCause::Abort));
 
     let error = crate::tests::parse_error("machine fail() { trap; }");

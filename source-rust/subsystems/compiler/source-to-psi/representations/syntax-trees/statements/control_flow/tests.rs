@@ -68,7 +68,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
     })));
     let target = statements.insert_transition_target(TransitionTargetNode::Named(call));
     let guard = expressions.insert(ExpressionNode::Boolean(true));
-    let statement = statements.insert(StatementNode::Transition(TableTransition {
+    let statement = statements.insert_transition_statement(TableTransition {
         patterns: Default::default(),
         target,
         continuation: crate::statement::TransitionTargetHandle::invalid(),
@@ -78,11 +78,12 @@ fn statement_table_stores_transition_payloads_as_handles() {
         subject_count: 0,
         ends_dispatch: true,
         source_span: Default::default(),
-    }));
+    });
 
-    let StatementNode::Transition(transition) = statements.statement(statement) else {
+    let StatementNode::Transition(transition_handle) = statements.statement(statement) else {
         panic!("statement should lower to a table transition");
     };
+    let transition = statements.transition(*transition_handle);
     let stored = statements.transition_target(transition.target);
     let bytes = record_storage::encode(stored, Default::default()).unwrap();
     let restored: TransitionTargetNode =

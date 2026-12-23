@@ -117,9 +117,10 @@ fn tail_value(trees: &SyntaxTrees, name: &str) -> ExpressionHandle {
         .statements(state.statements)
         .last()
         .expect("a body");
-    let StatementNode::Transition(transition) = trees.statements.statement(last) else {
+    let StatementNode::Transition(transition_handle) = trees.statements.statement(last) else {
         panic!("the body ends in a value");
     };
+    let transition = trees.statements.transition(*transition_handle);
     let TransitionTargetNode::Value(value) = trees.statements.transition_target(transition.target)
     else {
         panic!("the body ends in a value");

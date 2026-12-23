@@ -27,10 +27,12 @@ fn constructor_paths_keep_authored_field_evaluation_order_and_full_span() {
             crate::expressions::parse::parse_expression_handle(&mut trees, input)
                 .expect("qualified constructor");
         assert!(rest.is_empty());
-        let ExpressionNode::StructLiteral(literal) = trees.expressions.expression(expression)
+        let ExpressionNode::StructLiteral(literal_handle) =
+            trees.expressions.expression(expression)
         else {
             panic!("constructor must remain an ordinary structural literal");
         };
+        let literal = trees.expressions.struct_literal(*literal_handle);
         assert_eq!(
             literal.constructor_name.as_str(&trees),
             name.replace(' ', "")
@@ -70,10 +72,10 @@ fn nested_literals_keep_fields_qualifiers_and_omissions_local() {
     assert!(rest.is_empty());
     let expressions = &trees.expressions;
     let literal = |handle| {
-        let ExpressionNode::StructLiteral(literal) = expressions.expression(handle) else {
+        let ExpressionNode::StructLiteral(literal_handle) = expressions.expression(handle) else {
             panic!("expected struct literal");
         };
-        literal
+        expressions.struct_literal(*literal_handle)
     };
     let text = |handle| {
         let source_span = expressions.source_span(handle);
@@ -122,8 +124,8 @@ fn an_applied_constructor_keeps_the_arguments_on_each_named_owner() {
         .expressions
         .iter_expressions()
         .find_map(|(_, node)| {
-            if let ExpressionNode::StructLiteral(literal) = node {
-                Some(literal)
+            if let ExpressionNode::StructLiteral(literal_handle) = node {
+                Some(parsed.expressions.struct_literal(*literal_handle))
             } else {
                 None
             }

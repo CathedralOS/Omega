@@ -17,7 +17,7 @@ use syntax_trees::item::{
     Machine, State, StateParameterNode, TypeAliasDefinition,
 };
 use syntax_trees::statement::{
-    StatementNode, TableLocalData, TableTransition, TransitionGuardNode, TransitionTargetNode,
+    TableLocalData, TableTransition, TransitionGuardNode, TransitionTargetNode,
 };
 use typed_trees::side_table::{CoercionKind, REFERENCE_ACCESS_SHARED, TypeId, TypeRefusalKind};
 
@@ -648,25 +648,24 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
         members: HandleSpan::from_parts(helper_param_name, 1),
         application: None,
     });
-    let helper_member_expr =
-        ast.expressions
-            .insert(ExpressionNode::Member(TableMemberExpression {
-                receiver: helper_receiver_expr,
-                access_source_span: SourceSpan::default(),
-                qualifier: None,
-                member: Identifier::generated("x"),
-                position: None,
-                case_variant: None,
-            }));
+    let helper_member_expr = ast.expressions.insert_member_expression(
+        TableMemberExpression {
+            receiver: helper_receiver_expr,
+            access_source_span: SourceSpan::default(),
+            qualifier: None,
+            member: Identifier::generated("x"),
+            position: None,
+            case_variant: None,
+        },
+        SourceSpan::default(),
+    );
     let helper_target = ast
         .statements
         .insert_transition_target(TransitionTargetNode::Value(helper_member_expr));
-    let helper_return_stmt = ast
-        .statements
-        .insert(StatementNode::Transition(TableTransition {
-            target: helper_target,
-            ..Default::default()
-        }));
+    let helper_return_stmt = ast.statements.insert_transition_statement(TableTransition {
+        target: helper_target,
+        ..Default::default()
+    });
     let helper_stmt_slot = ast.items.append_statement_handle(helper_return_stmt);
     let helper_state = ast.items.insert_state(&State {
         name: Identifier::generated("entry"),
@@ -725,14 +724,12 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
     let local_type_ref = ast
         .type_references
         .insert_named(Identifier::generated("u32"));
-    let local_stmt = ast
-        .statements
-        .insert(StatementNode::LocalData(TableLocalData {
-            name: Identifier::generated("result"),
-            type_reference: local_type_ref,
-            initial_value: call_expr,
-            ..Default::default()
-        }));
+    let local_stmt = ast.statements.insert_local_data_statement(TableLocalData {
+        name: Identifier::generated("result"),
+        type_reference: local_type_ref,
+        initial_value: call_expr,
+        ..Default::default()
+    });
     let local_stmt_slot = ast.items.append_statement_handle(local_stmt);
     let caller_state = ast.items.insert_state(&State {
         name: Identifier::generated("entry"),
@@ -886,12 +883,10 @@ fn refuses_type_mismatch_non_bool_condition_and_alias_cycle_fail_closed() {
             target: guard_expr,
             access: ReferenceAccess::Shared,
         }));
-    let guard_stmt = ast
-        .statements
-        .insert(StatementNode::Transition(TableTransition {
-            guard: TransitionGuardNode::When(borrowed_guard),
-            ..Default::default()
-        }));
+    let guard_stmt = ast.statements.insert_transition_statement(TableTransition {
+        guard: TransitionGuardNode::When(borrowed_guard),
+        ..Default::default()
+    });
     let guard_stmt_slot = ast.items.append_statement_handle(guard_stmt);
     let unit_return = ast.type_references.insert_unit();
     let machine_state = ast.items.insert_state(&State {

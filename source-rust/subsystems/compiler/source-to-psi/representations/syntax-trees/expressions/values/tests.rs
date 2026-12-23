@@ -298,11 +298,14 @@ fn copied_literal_fields_keep_qualifiers_order_and_shared_values() {
         value: shared,
         qualifier: None,
     }]);
-    let inner = table.insert(ExpressionNode::StructLiteral(TableStructLiteral {
-        constructor_name: "Inner".into(),
-        fields: inner_fields,
-        ..Default::default()
-    }));
+    let inner = table.insert_struct_literal_expression(
+        TableStructLiteral {
+            constructor_name: "Inner".into(),
+            fields: inner_fields,
+            ..Default::default()
+        },
+        Default::default(),
+    );
     let fields = table.insert_struct_fields([
         TableStructLiteralField {
             qualifier: Some(qualifier),
@@ -320,20 +323,24 @@ fn copied_literal_fields_keep_qualifiers_order_and_shared_values() {
             value: shared,
         },
     ]);
-    let outer = table.insert(ExpressionNode::StructLiteral(TableStructLiteral {
-        constructor_name: "Outer".into(),
-        fields,
-        zero_omitted_fields: true,
-        ..Default::default()
-    }));
+    let outer = table.insert_struct_literal_expression(
+        TableStructLiteral {
+            constructor_name: "Outer".into(),
+            fields,
+            zero_omitted_fields: true,
+            ..Default::default()
+        },
+        Default::default(),
+    );
 
     let mut destination = crate::SyntaxTrees::new_with_generation(source.source_id, 90);
     let copied = destination.copy_expression_from(&source, outer);
     drop(source);
     let table = &destination.expressions;
-    let ExpressionNode::StructLiteral(outer) = table.expression(copied) else {
+    let ExpressionNode::StructLiteral(outer_handle) = table.expression(copied) else {
         panic!("outer literal")
     };
+    let outer = table.struct_literal(*outer_handle);
     assert!(outer.zero_omitted_fields);
     let [qualified, nested, last] = table.struct_fields(outer.fields) else {
         panic!("three authored fields")
@@ -351,9 +358,10 @@ fn copied_literal_fields_keep_qualifiers_order_and_shared_values() {
         table.expression(last.value),
         ExpressionNode::Boolean(true)
     ));
-    let ExpressionNode::StructLiteral(inner) = table.expression(nested.value) else {
+    let ExpressionNode::StructLiteral(inner_handle) = table.expression(nested.value) else {
         panic!("nested literal")
     };
+    let inner = table.struct_literal(*inner_handle);
     assert!(!inner.zero_omitted_fields);
     let [inside] = table.struct_fields(inner.fields) else {
         panic!("one nested field")

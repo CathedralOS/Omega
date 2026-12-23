@@ -729,9 +729,10 @@ fn review_named_access_policy(
     let init_expr = match statements {
         [result] => result_expression(ast, *result).ok_or_else(domain_err)?,
         [binding, rules @ .., result] => {
-            let StatementNode::LocalData(local) = ast.statements.statement(*binding) else {
+            let StatementNode::LocalData(local_handle) = ast.statements.statement(*binding) else {
                 return Err(domain_err());
             };
+            let local = ast.statements.local_data(*local_handle);
             let plan_name = local.name.as_str(ast);
             let final_expr = result_expression(ast, *result).ok_or_else(domain_err)?;
             if !is_local_name(ast, final_expr, plan_name) {
@@ -745,11 +746,12 @@ fn review_named_access_policy(
                 if let StatementNode::Assignment(assign) = ast.statements.statement(statement) {
                     match ast.expressions.expression(assign.target) {
                         ExpressionNode::Indexed(indexed) => {
-                            let ExpressionNode::Member(member) =
+                            let ExpressionNode::Member(member_handle) =
                                 ast.expressions.expression(indexed.collection)
                             else {
                                 return Err(domain_err());
                             };
+                            let member = ast.expressions.member(*member_handle);
                             if member.qualifier.is_some()
                                 || member.position.is_some()
                                 || member.case_variant.is_some()
@@ -780,7 +782,8 @@ fn review_named_access_policy(
                             });
                             continue;
                         }
-                        ExpressionNode::Member(member) => {
+                        ExpressionNode::Member(member_handle) => {
+                            let member = ast.expressions.member(*member_handle);
                             if member.qualifier.is_some()
                                 || member.position.is_some()
                                 || member.case_variant.is_some()
@@ -981,7 +984,8 @@ fn result_expression(
     match ast.statements.statement(statement) {
         StatementNode::Expression(expr) => Some(*expr),
         StatementNode::Call(call) => Some(call.expression),
-        StatementNode::Transition(transition) => {
+        StatementNode::Transition(transition_handle) => {
+            let transition = ast.statements.transition(*transition_handle);
             match ast.statements.transition_target(transition.target) {
                 TransitionTargetNode::Value(value) => Some(*value),
                 TransitionTargetNode::Named(_) | TransitionTargetNode::Terminal => None,
@@ -1075,16 +1079,20 @@ fn parse_issuance(
         {
             Ok(None)
         }
-        ExpressionNode::StructLiteral(ctor)
-            if !ctor.zero_omitted_fields
-                && is_layout_variant(
-                    declarations,
-                    files,
-                    std::slice::from_ref(&ctor.constructor_name),
-                    "Issuance",
-                    "Only",
-                ) =>
+        ExpressionNode::StructLiteral(ctor_handle)
+            if {
+                let ctor = ast.expressions.struct_literal(*ctor_handle);
+                !ctor.zero_omitted_fields
+                    && is_layout_variant(
+                        declarations,
+                        files,
+                        std::slice::from_ref(&ctor.constructor_name),
+                        "Issuance",
+                        "Only",
+                    )
+            } =>
         {
+            let ctor = ast.expressions.struct_literal(*ctor_handle);
             let [field] = ast.expressions.struct_fields(ctor.fields) else {
                 return Err(incomplete());
             };
@@ -1196,20 +1204,22 @@ fn parse_region(
     if is_local_name(ast, handle, schema_param) {
         return Some(PackageReviewDomainAccessRegion::Subject);
     }
-    if let ExpressionNode::StructLiteral(ctor) = ast.expressions.expression(handle)
-        && !ctor.zero_omitted_fields
-        && is_layout_variant(
-            declarations,
-            files,
-            std::slice::from_ref(&ctor.constructor_name),
-            "AccessRegion",
-            "Subject",
-        )
-        && let [field] = ast.expressions.struct_fields(ctor.fields)
-        && field.name.as_str(ast) == "schema"
-        && is_local_name(ast, field.value, schema_param)
-    {
-        return Some(PackageReviewDomainAccessRegion::Subject);
+    if let ExpressionNode::StructLiteral(ctor_handle) = ast.expressions.expression(handle) {
+        let ctor = ast.expressions.struct_literal(*ctor_handle);
+        if !ctor.zero_omitted_fields
+            && is_layout_variant(
+                declarations,
+                files,
+                std::slice::from_ref(&ctor.constructor_name),
+                "AccessRegion",
+                "Subject",
+            )
+            && let [field] = ast.expressions.struct_fields(ctor.fields)
+            && field.name.as_str(ast) == "schema"
+            && is_local_name(ast, field.value, schema_param)
+        {
+            return Some(PackageReviewDomainAccessRegion::Subject);
+        }
     }
     let (case_name, field_name) = reflect_field(declarations, files, handle)?;
     Some(PackageReviewDomainAccessRegion::Field {
@@ -1352,7 +1362,13 @@ fn parse_field_access(
         {
             Some(None)
         }
-        ExpressionNode::StructLiteral(ctor) if !ctor.zero_omitted_fields => {
+        ExpressionNode::StructLiteral(ctor_handle)
+            if !ast
+                .expressions
+                .struct_literal(*ctor_handle)
+                .zero_omitted_fields =>
+        {
+            let ctor = ast.expressions.struct_literal(*ctor_handle);
             let path = std::slice::from_ref(&ctor.constructor_name);
             let fields = ast.expressions.struct_fields(ctor.fields);
             if is_layout_variant(declarations, files, path, "FieldAccess", "Stable") {
@@ -1462,9 +1478,11 @@ fn parse_access_field_entry(
     let ast = &syntax.ast;
     let parse_record = |record_handle: ExpressionHandle,
                         param_binding: Option<(&str, ExpressionHandle)>| {
-        let ExpressionNode::StructLiteral(ctor) = ast.expressions.expression(record_handle) else {
+        let ExpressionNode::StructLiteral(ctor_handle) = ast.expressions.expression(record_handle)
+        else {
             return None;
         };
+        let ctor = ast.expressions.struct_literal(*ctor_handle);
         if ctor.zero_omitted_fields {
             return None;
         }
@@ -1755,7 +1773,8 @@ pub(super) fn populate_domain_uses(
                 continue;
             }
             match ast.expressions.expression(handle) {
-                ExpressionNode::Membership(membership) => {
+                ExpressionNode::Membership(membership_handle) => {
+                    let membership = ast.expressions.membership(*membership_handle);
                     let members = ast.expressions.identifier_path_members(membership.domain);
                     if let Some(leaf) = members.last() {
                         let span = leaf.source_span();
@@ -1786,8 +1805,8 @@ pub(super) fn populate_domain_uses(
                         stack.push(arg);
                     }
                 }
-                ExpressionNode::Member(member) => {
-                    stack.push(member.receiver);
+                ExpressionNode::Member(member_handle) => {
+                    stack.push(ast.expressions.member(*member_handle).receiver);
                 }
                 ExpressionNode::Indexed(indexed) => {
                     stack.push(indexed.collection);
@@ -1796,7 +1815,8 @@ pub(super) fn populate_domain_uses(
                 ExpressionNode::Borrow(borrow) => {
                     stack.push(borrow.target);
                 }
-                ExpressionNode::Cast(cast) => {
+                ExpressionNode::Cast(cast_handle) => {
+                    let cast = ast.expressions.cast(*cast_handle);
                     stack.push(cast.value);
                     collect_type_domains(cast.target_type, found);
                 }

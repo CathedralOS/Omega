@@ -124,7 +124,8 @@ pub(super) fn lower_proposition(
                 conclusion: Box::new(Proposition::Falsehood),
             })
         }
-        ExpressionNode::Membership(membership) => {
+        ExpressionNode::Membership(membership_handle) => {
+            let membership = context.syntax.expressions.membership(membership_handle);
             let domain_members = context
                 .syntax
                 .expressions
@@ -1137,7 +1138,8 @@ pub(super) fn infer_operand_scalar_hint(
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
             infer_operand_scalar_hint(context, scope, unary.operand)
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = context.syntax.expressions.member(*member_handle);
             let member_name = member.member.as_str(context.syntax);
             if matches!(member_name, "length" | "len")
                 && resolve_structural_place(context, scope, member.receiver).is_some()
@@ -1427,7 +1429,8 @@ pub(super) fn lower_scalar_term(
                 Unserved::Expression("unsupported unary operator in contract clause"),
             )),
         },
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = context.syntax.expressions.member(member_handle);
             let member_name = member.member.as_str(context.syntax);
             // Erased record references have proof columns, never runtime places.
             if let ExpressionNode::Name { members, .. } =
@@ -1628,7 +1631,8 @@ pub(super) fn lower_scalar_term(
                 })?;
             Ok((term, left_type))
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = context.syntax.expressions.cast(cast_handle);
             let explicit_target = context
                 .type_reference_type(cast.target_type)
                 .and_then(|raw_ty| {
@@ -1869,17 +1873,23 @@ pub(super) fn infer_operand_arithmetic_policy(
             }
             None
         }
-        ExpressionNode::Cast(cast) => match cast.domain {
-            numerics::arithmetic::ArithmeticDomain::Wrapping => Some(crate::body::Policy::Wrapping),
-            numerics::arithmetic::ArithmeticDomain::Saturating => {
-                Some(crate::body::Policy::Saturating)
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = context.syntax.expressions.cast(*cast_handle);
+            match cast.domain {
+                numerics::arithmetic::ArithmeticDomain::Wrapping => {
+                    Some(crate::body::Policy::Wrapping)
+                }
+                numerics::arithmetic::ArithmeticDomain::Saturating => {
+                    Some(crate::body::Policy::Saturating)
+                }
+                _ => super::super::declarations::policy_for_type_reference_qualified(
+                    context,
+                    cast.target_type,
+                ),
             }
-            _ => super::super::declarations::policy_for_type_reference_qualified(
-                context,
-                cast.target_type,
-            ),
-        },
-        ExpressionNode::Member(member) => {
+        }
+        ExpressionNode::Member(member_handle) => {
+            let member = context.syntax.expressions.member(*member_handle);
             let (_, field_ty) =
                 resolve_member_place(context, scope, member.receiver, &member.member)?;
             match field_ty {
@@ -2013,7 +2023,8 @@ pub(super) fn resolve_contract_place(
             resolve_contract_place(context, scope, subject_expr)
         }
         ExpressionNode::Borrow(borrow) => resolve_contract_place(context, scope, borrow.target),
-        ExpressionNode::Member(inner) => {
+        ExpressionNode::Member(inner_handle) => {
+            let inner = context.syntax.expressions.member(*inner_handle);
             let ((root_place, inner_path), inner_ty) =
                 resolve_member_place(context, scope, inner.receiver, &inner.member)?;
             Some((root_place, inner_path, inner_ty))
@@ -2646,7 +2657,8 @@ pub(super) fn is_address_bound_expr(
                 && idents[0].as_str(context.syntax) == "address"
                 && idents[1].as_str(context.syntax) == "Bound"
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = context.syntax.expressions.member(*member_handle);
             if member.member.as_str(context.syntax) != "Bound" {
                 return false;
             }

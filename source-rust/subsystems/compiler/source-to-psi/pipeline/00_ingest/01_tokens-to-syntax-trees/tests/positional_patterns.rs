@@ -36,7 +36,8 @@ fn collect_pattern_fields<'trees>(
             let state = parsed.items.state(state_handle);
             for &statement in parsed.items.statements(state.statements) {
                 match parsed.statements.statement(statement) {
-                    StatementNode::LocalData(local) => {
+                    StatementNode::LocalData(local_handle) => {
+                        let local = parsed.statements.local_data(*local_handle);
                         found.extend(parsed.expressions.match_fields(local.pattern_fields));
                     }
                     StatementNode::Dispatch(dispatch) => {
@@ -201,7 +202,8 @@ fn a_positional_binding_is_read_by_its_place() {
             .expressions
             .iter_expressions()
             .filter_map(|(_, expression)| match expression {
-                ExpressionNode::Member(member) => {
+                ExpressionNode::Member(member_handle) => {
+                    let member = parsed.expressions.member(*member_handle);
                     Some((member.position, member.member.as_str(&parsed).to_owned()))
                 }
                 _ => None,

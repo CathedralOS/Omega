@@ -1899,10 +1899,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         };
         let concrete_type_id =
             substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
-        if let ExpressionNode::StructLiteral(literal) =
+        if let ExpressionNode::StructLiteral(literal_handle) =
             self.context.syntax.expressions.expression(handle)
-            && literal.application_type.is_valid()
+            && self
+                .context
+                .syntax
+                .expressions
+                .struct_literal(*literal_handle)
+                .application_type
+                .is_valid()
         {
+            let literal = self
+                .context
+                .syntax
+                .expressions
+                .struct_literal(*literal_handle);
             let app_type_id = self
                 .context
                 .type_reference_type(literal.application_type)
@@ -1945,7 +1956,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let expressions = &self.context.syntax.expressions;
         while handle.is_valid() {
             match expressions.expression(handle) {
-                ExpressionNode::Member(member) => handle = member.receiver,
+                ExpressionNode::Member(member_handle) => {
+                    handle = expressions.member(*member_handle).receiver
+                }
                 ExpressionNode::Indexed(indexed) => handle = indexed.collection,
                 ExpressionNode::Name { members, .. } => {
                     let path = expressions.identifier_path_members(*members);

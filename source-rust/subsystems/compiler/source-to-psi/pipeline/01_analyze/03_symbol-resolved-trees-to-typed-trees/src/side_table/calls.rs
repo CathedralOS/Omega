@@ -2041,9 +2041,15 @@ impl<'input> SideTableTyper<'input> {
             let carrier = self.typed.type_pool.peel_references(receiver_type);
             let method_name = call.target.as_str(self.ast);
             let origin = if call.callee.is_valid()
-                && let ExpressionNode::Member(member) = self.ast.expressions.expression(call.callee)
+                && let ExpressionNode::Member(member_handle) =
+                    self.ast.expressions.expression(call.callee)
             {
-                member.qualifier.as_ref().map(|name| name.as_str(self.ast))
+                self.ast
+                    .expressions
+                    .member(*member_handle)
+                    .qualifier
+                    .as_ref()
+                    .map(|name| name.as_str(self.ast))
             } else {
                 None
             };

@@ -126,9 +126,12 @@ impl NestedData {
                 continue;
             }
             let members = match node {
-                ExpressionNode::Membership(test) => test.domain,
+                ExpressionNode::Membership(membership_handle) => {
+                    syntax.expressions.membership(*membership_handle).domain
+                }
                 ExpressionNode::Name { members, .. } if members.len() > 1 => *members,
-                ExpressionNode::StructLiteral(literal) => {
+                ExpressionNode::StructLiteral(literal_handle) => {
+                    let literal = syntax.expressions.struct_literal(*literal_handle);
                     if !self.qualified_constructors.contains(&handle)
                         && matches_head(&literal.constructor_name)
                     {
@@ -224,9 +227,10 @@ impl NestedData {
             syntax.type_references.replace_type_reference(handle, node);
         }
         for (handle, literal) in constructors {
+            let literal_handle = syntax.expressions.insert_struct_literal(literal);
             syntax
                 .expressions
-                .replace_expression(handle, ExpressionNode::StructLiteral(literal));
+                .replace_expression(handle, ExpressionNode::StructLiteral(literal_handle));
             self.qualified_constructors.push(handle);
         }
         for (handle, head) in expression_paths {

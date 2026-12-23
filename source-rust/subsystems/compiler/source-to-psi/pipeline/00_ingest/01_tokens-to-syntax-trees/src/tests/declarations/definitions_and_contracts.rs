@@ -755,12 +755,13 @@ fn tail_self_call_retains_authored_call_until_resolution() {
     let state = parsed
         .items
         .state(parsed.items.state_handles(machine.states)[0]);
-    let StatementNode::Transition(transition) = parsed
+    let StatementNode::Transition(transition_handle) = parsed
         .statements
         .statement(parsed.items.statements(state.statements)[0])
     else {
         panic!("the final value completes the invocation");
     };
+    let transition = parsed.statements.transition(*transition_handle);
     assert!(transition.ends_dispatch);
     assert!(matches!(
         transition.guard,
@@ -1649,7 +1650,9 @@ fn named_locals_require_a_type_with_or_without_an_initializer() {
         .statements(state.statements)
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local) => Some(local),
+            StatementNode::LocalData(local_handle) => {
+                Some(parsed.statements.local_data(*local_handle))
+            }
             StatementNode::Assembly(_)
             | StatementNode::RootBinding(_)
             | StatementNode::AssemblyFact(_)
@@ -1727,7 +1730,9 @@ fn an_empty_record_pattern_keeps_its_consuming_marker() {
         .statements(state.statements)
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local) => Some(local),
+            StatementNode::LocalData(local_handle) => {
+                Some(parsed.statements.local_data(*local_handle))
+            }
             StatementNode::Assembly(_)
             | StatementNode::RootBinding(_)
             | StatementNode::AssemblyFact(_)
@@ -1768,7 +1773,9 @@ fn record_pattern_marker_carries_its_field_roster() {
         .statements(state.statements)
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local) => Some(local),
+            StatementNode::LocalData(local_handle) => {
+                Some(parsed.statements.local_data(*local_handle))
+            }
             StatementNode::Assembly(_)
             | StatementNode::RootBinding(_)
             | StatementNode::AssemblyFact(_)
@@ -1850,7 +1857,9 @@ fn record_pattern_head_accepts_a_file_qualified_nested_generic_type() {
         .statements(state.statements)
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local) => Some(local),
+            StatementNode::LocalData(local_handle) => {
+                Some(parsed.statements.local_data(*local_handle))
+            }
             StatementNode::Assembly(_)
             | StatementNode::RootBinding(_)
             | StatementNode::AssemblyFact(_)
@@ -2004,10 +2013,12 @@ fn compound_proof_membership_keeps_ordinary_boolean_precedence() {
             parsed.expressions.expression(boolean),
             ExpressionNode::Boolean(false)
         ));
-        let ExpressionNode::Membership(membership) = parsed.expressions.expression(membership)
+        let ExpressionNode::Membership(membership_handle) =
+            parsed.expressions.expression(membership)
         else {
             panic!("membership must apply to its operand, not the Boolean operation");
         };
+        let membership = parsed.expressions.membership(*membership_handle);
         assert!(matches!(
             parsed.expressions.expression(membership.value),
             ExpressionNode::Name { .. }
@@ -2085,9 +2096,10 @@ fn proof_fact_alternatives_keep_their_domain_indices() {
         panic!("expected a disjunction");
     };
     for (operand, arity) in [(alternatives.left, 1), (alternatives.right, 2)] {
-        let ExpressionNode::Membership(test) = parsed.expressions.expression(operand) else {
+        let ExpressionNode::Membership(test_handle) = parsed.expressions.expression(operand) else {
             panic!("expected a membership test");
         };
+        let test = parsed.expressions.membership(*test_handle);
         assert_eq!(
             parsed
                 .type_references
@@ -2673,9 +2685,10 @@ fn late_domain_alternative_keeps_source_order_and_indices() {
             current = binary.left;
             binary.right
         };
-        let ExpressionNode::Membership(test) = parsed.expressions.expression(operand) else {
+        let ExpressionNode::Membership(test_handle) = parsed.expressions.expression(operand) else {
             panic!("expected {name} membership");
         };
+        let test = parsed.expressions.membership(*test_handle);
         assert_eq!(test.value, *subject.get_or_insert(test.value));
         assert_eq!(
             parsed.expressions.identifier_path_members(test.domain)[0].as_str(&parsed),

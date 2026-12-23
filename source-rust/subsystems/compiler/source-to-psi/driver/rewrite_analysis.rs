@@ -965,8 +965,12 @@ fn syntax_machine_is_call_free_leaf(
             ExpressionNode::Binary(binary) => {
                 expr_is_pure_leaf(syntax, binary.left) && expr_is_pure_leaf(syntax, binary.right)
             }
-            ExpressionNode::Cast(cast) => expr_is_pure_leaf(syntax, cast.value),
-            ExpressionNode::Member(member) => expr_is_pure_leaf(syntax, member.receiver),
+            ExpressionNode::Cast(cast_handle) => {
+                expr_is_pure_leaf(syntax, syntax.expressions.cast(*cast_handle).value)
+            }
+            ExpressionNode::Member(member_handle) => {
+                expr_is_pure_leaf(syntax, syntax.expressions.member(*member_handle).receiver)
+            }
             _ => false,
         }
     }
@@ -982,7 +986,8 @@ fn syntax_machine_is_call_free_leaf(
         let state = syntax.items.state(state_handle);
         for &stmt_handle in syntax.items.statements(state.statements) {
             match syntax.statements.statement(stmt_handle) {
-                StatementNode::LocalData(local) => {
+                StatementNode::LocalData(local_handle) => {
+                    let local = syntax.statements.local_data(*local_handle);
                     if !expr_is_pure_leaf(syntax, local.initial_value) {
                         return false;
                     }
@@ -992,7 +997,8 @@ fn syntax_machine_is_call_free_leaf(
                         return false;
                     }
                 }
-                StatementNode::Transition(transition) => {
+                StatementNode::Transition(transition_handle) => {
+                    let transition = syntax.statements.transition(*transition_handle);
                     if transition.patterns.count() != 0 || transition.continuation.is_valid() {
                         return false;
                     }

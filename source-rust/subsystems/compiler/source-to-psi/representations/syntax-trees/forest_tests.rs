@@ -32,24 +32,25 @@ fn shared_case_subject_syntax() -> (SyntaxTrees, ExpressionHandle, ExpressionHan
     let classifier = source
         .expressions
         .append_identifier_path_member(Identifier::generated("Both"));
-    let membership =
-        source
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value: subject,
-                domain: HandleSpan::from_parts(classifier, 1),
-                domain_arguments: HandleSpan::empty(),
-            }));
-    let payload = source
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let membership = source.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value: subject,
+            domain: HandleSpan::from_parts(classifier, 1),
+            domain_arguments: HandleSpan::empty(),
+        },
+        Default::default(),
+    );
+    let payload = source.expressions.insert_member_expression(
+        TableMemberExpression {
             access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),
             receiver: subject,
             qualifier: None,
             member: Identifier::generated("a"),
             position: None,
             case_variant: Some(Box::new(Identifier::generated("Both"))),
-        }));
+        },
+        Default::default(),
+    );
     (source, membership, payload)
 }
 
@@ -58,13 +59,16 @@ fn copied_case_subject(
     membership: ExpressionHandle,
     payload: ExpressionHandle,
 ) -> ExpressionHandle {
-    let ExpressionNode::Membership(membership) = destination.expressions.expression(membership)
+    let ExpressionNode::Membership(membership_handle) =
+        destination.expressions.expression(membership)
     else {
         panic!("copied membership");
     };
-    let ExpressionNode::Member(payload) = destination.expressions.expression(payload) else {
+    let membership = destination.expressions.membership(*membership_handle);
+    let ExpressionNode::Member(payload_handle) = destination.expressions.expression(payload) else {
         panic!("copied payload");
     };
+    let payload = destination.expressions.member(*payload_handle);
     assert_eq!(membership.value, payload.receiver);
     assert_eq!(
         payload.access_source_span,
@@ -76,22 +80,24 @@ fn copied_case_subject(
 #[test]
 fn expression_copy_preserves_shared_subject_and_isolates_transactions() {
     let (mut source, membership, payload) = shared_case_subject_syntax();
-    let ExpressionNode::Membership(observation) = source.expressions.expression(membership) else {
+    let ExpressionNode::Membership(observation_handle) = source.expressions.expression(membership)
+    else {
         panic!("source membership");
     };
+    let observation = source.expressions.membership(*observation_handle);
     let independent = source.expressions.expression(observation.value).clone();
     let independent = source.expressions.insert(independent);
-    let independent_payload =
-        source
-            .expressions
-            .insert(ExpressionNode::Member(TableMemberExpression {
-                access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),
-                receiver: independent,
-                qualifier: None,
-                member: Identifier::generated("a"),
-                position: None,
-                case_variant: Some(Box::new(Identifier::generated("Both"))),
-            }));
+    let independent_payload = source.expressions.insert_member_expression(
+        TableMemberExpression {
+            access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),
+            receiver: independent,
+            qualifier: None,
+            member: Identifier::generated("a"),
+            position: None,
+            case_variant: Some(Box::new(Identifier::generated("Both"))),
+        },
+        SourceSpan::default(),
+    );
     let children =
         source
             .expressions
@@ -109,10 +115,12 @@ fn expression_copy_preserves_shared_subject_and_isolates_transactions() {
         };
         let children = destination.expressions.expression_handles(*children);
         let subject = copied_case_subject(&destination, children[0], children[1]);
-        let ExpressionNode::Member(independent) = destination.expressions.expression(children[2])
+        let ExpressionNode::Member(independent_handle) =
+            destination.expressions.expression(children[2])
         else {
             panic!("copied independent payload");
         };
+        let independent = destination.expressions.member(*independent_handle);
         assert_ne!(subject, independent.receiver);
         subject
     };
@@ -996,16 +1004,17 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
         members: HandleSpan::from_parts(self_name, 1),
         application: None,
     });
-    let callee = file
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let callee = file.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: self_value,
             access_source_span: Default::default(),
             qualifier: None,
             member: Identifier::generated("take_non_negative"),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let proof = file
         .expressions
         .append_identifier_path_member(Identifier::generated("non_negative"));
@@ -1081,28 +1090,30 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
         members: HandleSpan::from_parts(player_name, 1),
         application: None,
     });
-    let player_level = file
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let player_level = file.expressions.insert_member_expression(
+        TableMemberExpression {
             access_source_span: SourceSpan::new(SourceId(7), Span::new(11, 15)),
             receiver: player,
             qualifier: None,
             member: Identifier::generated("level"),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
 
     let nested_arguments = file.expressions.insert_expression_handles([player_level]);
-    let nested_callee = file
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let nested_callee = file.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: player,
             access_source_span: Default::default(),
             qualifier: None,
             member: Identifier::generated("xp_required"),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let nested_call =
         file.expressions
             .insert(ExpressionNode::Call(Box::new(TableCallExpression {

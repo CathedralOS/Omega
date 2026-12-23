@@ -85,18 +85,28 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
             match syntax_trees.statements.statement(statement) {
                 // The ordinary grammar reads an expression the `}` closes as
                 // a bare-value transition; inside a block it is the value.
-                StatementNode::Transition(transition)
-                    if remaining_input.at_punctuation(PunctuationKind::RightBrace)
-                        && transition.patterns.is_empty()
-                        && transition.guard == TransitionGuardNode::Always
-                        && transition.exit == TransitionExit::Ordinary
-                        && let TransitionTargetNode::Value(value) =
-                            syntax_trees.statements.transition_target(transition.target) =>
+                StatementNode::Transition(transition_handle)
+                    if {
+                        let transition = syntax_trees.statements.transition(*transition_handle);
+                        remaining_input.at_punctuation(PunctuationKind::RightBrace)
+                            && transition.patterns.is_empty()
+                            && transition.guard == TransitionGuardNode::Always
+                            && transition.exit == TransitionExit::Ordinary
+                    } && let TransitionTargetNode::Value(value) =
+                        syntax_trees.statements.transition_target(
+                            syntax_trees
+                                .statements
+                                .transition(*transition_handle)
+                                .target,
+                        ) =>
                 {
                     tail_expression = *value;
                 }
-                StatementNode::Transition(transition)
-                    if matches!(transition.exit, TransitionExit::Crash(_)) => {}
+                StatementNode::Transition(transition_handle)
+                    if matches!(
+                        syntax_trees.statements.transition(*transition_handle).exit,
+                        TransitionExit::Crash(_)
+                    ) => {}
                 StatementNode::Dispatch(_) => {}
                 StatementNode::Transition(_)
                 | StatementNode::Assembly(_)

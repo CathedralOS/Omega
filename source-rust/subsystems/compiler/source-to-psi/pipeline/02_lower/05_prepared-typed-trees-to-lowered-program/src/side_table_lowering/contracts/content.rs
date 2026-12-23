@@ -47,10 +47,11 @@ fn natural(
         {
             Ok(Scalar::Natural("0".to_owned()))
         }
-        ExpressionNode::StructLiteral(literal)
+        ExpressionNode::StructLiteral(literal_handle)
             if intrinsic_expression(context, value)
                 == Some(IntrinsicDeclaration::NaturalSuccessor) =>
         {
+            let literal = expressions.struct_literal(*literal_handle);
             let [previous] = expressions.struct_fields(literal.fields) else {
                 return Err("unresolved content projection body");
             };
@@ -59,14 +60,17 @@ fn natural(
             }
             Ok(Scalar::Successor(Box::new(nested(previous.value)?)))
         }
-        ExpressionNode::Cast(cast)
+        ExpressionNode::Cast(cast_handle)
             if context
                 .resolved
-                .type_symbol(context.dense_index, cast.target_type)
+                .type_symbol(
+                    context.dense_index,
+                    expressions.cast(*cast_handle).target_type,
+                )
                 .and_then(|symbol| context.resolved.intrinsic(symbol.raw()))
                 == Some(IntrinsicDeclaration::Natural) =>
         {
-            nested(cast.value)
+            nested(expressions.cast(*cast_handle).value)
         }
         ExpressionNode::Call(call)
             if intrinsic_expression(context, value) == Some(IntrinsicDeclaration::Embed) =>
@@ -75,7 +79,8 @@ fn natural(
                 return Err("content projection embed requires a subject field");
             };
             match expressions.expression(*argument) {
-                ExpressionNode::Member(field) => {
+                ExpressionNode::Member(field_handle) => {
+                    let field = expressions.member(*field_handle);
                     let ExpressionNode::Name { members, .. } =
                         expressions.expression(field.receiver)
                     else {
@@ -427,7 +432,8 @@ fn read_projection(
     };
     let value = match syntax.statements.statement(*statement) {
         StatementNode::Expression(value) => *value,
-        StatementNode::Transition(transition) => {
+        StatementNode::Transition(transition_handle) => {
+            let transition = syntax.statements.transition(*transition_handle);
             match syntax.statements.transition_target(transition.target) {
                 TransitionTargetNode::Value(value) => *value,
                 _ => return Err("unresolved content projection body"),
@@ -435,9 +441,10 @@ fn read_projection(
         }
         _ => return Err("unresolved content projection body"),
     };
-    let ExpressionNode::StructLiteral(literal) = syntax.expressions.expression(value) else {
+    let ExpressionNode::StructLiteral(literal_handle) = syntax.expressions.expression(value) else {
         return Err("unresolved content projection body");
     };
+    let literal = syntax.expressions.struct_literal(*literal_handle);
     let fields = syntax.expressions.struct_fields(literal.fields);
     let field = |name| {
         let entry = fields

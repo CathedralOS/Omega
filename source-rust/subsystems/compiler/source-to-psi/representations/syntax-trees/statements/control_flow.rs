@@ -16,6 +16,7 @@ pub type StatementHandle = Handle<StatementNode>;
 #[derive(
     Debug,
     Clone,
+    Default,
     syntax_trees_derive::SyntaxEquivalent,
     syntax_trees_derive::SyntaxRelocate,
     record_storage::Record,
@@ -36,6 +37,9 @@ paged_roster! {
         arena transition_targets: TransitionTargetNode,
         arena transition_patterns: TransitionPattern,
         arena dispatches: TableDispatch,
+        arena transitions: TableTransition,
+        arena local_datas: TableLocalData,
+        arena root_bindings: RootBinding,
         arena outcome_proof_selectors: TableOutcomeProofSelector,
         arena proof_output_selectors: TableProofOutputSelector,
         arena block_statements: StatementHandle,
@@ -115,11 +119,61 @@ impl StatementTable {
         let statements = source_bytes / 112;
         self.statements.reserve(statements);
         self.block_statements.reserve(statements);
+        self.local_datas.reserve(source_bytes / 224);
+        self.transitions.reserve(source_bytes / 224);
     }
 
     #[inline]
     pub fn insert(&mut self, statement: StatementNode) -> StatementHandle {
         self.statements.append(statement)
+    }
+
+    #[inline]
+    pub fn insert_transition(&mut self, transition: TableTransition) -> Handle<TableTransition> {
+        self.transitions.insert(transition)
+    }
+
+    #[inline]
+    pub fn insert_transition_statement(&mut self, transition: TableTransition) -> StatementHandle {
+        let handle = self.transitions.insert(transition);
+        self.statements.append(StatementNode::Transition(handle))
+    }
+
+    #[inline]
+    pub fn transition(&self, handle: Handle<TableTransition>) -> &TableTransition {
+        self.transitions.get(handle)
+    }
+
+    #[inline]
+    pub fn insert_local_data(&mut self, local_data: TableLocalData) -> Handle<TableLocalData> {
+        self.local_datas.insert(local_data)
+    }
+
+    #[inline]
+    pub fn insert_local_data_statement(&mut self, local_data: TableLocalData) -> StatementHandle {
+        let handle = self.local_datas.insert(local_data);
+        self.statements.append(StatementNode::LocalData(handle))
+    }
+
+    #[inline]
+    pub fn local_data(&self, handle: Handle<TableLocalData>) -> &TableLocalData {
+        self.local_datas.get(handle)
+    }
+
+    #[inline]
+    pub fn insert_root_binding(&mut self, binding: RootBinding) -> Handle<RootBinding> {
+        self.root_bindings.insert(binding)
+    }
+
+    #[inline]
+    pub fn insert_root_binding_statement(&mut self, binding: RootBinding) -> StatementHandle {
+        let handle = self.root_bindings.insert(binding);
+        self.statements.append(StatementNode::RootBinding(handle))
+    }
+
+    #[inline]
+    pub fn root_binding(&self, handle: Handle<RootBinding>) -> &RootBinding {
+        self.root_bindings.get(handle)
     }
 
     pub fn insert_authored_assembly(
@@ -308,20 +362,23 @@ impl Default for StatementTable {
 #[derive(
     Debug,
     Clone,
-    syntax_trees_derive::SyntaxEquivalent,
+    Copy,
+    PartialEq,
+    Eq,
+    syntax_trees_derive::PlainSyntaxEquivalent,
     syntax_trees_derive::SyntaxRelocate,
     record_storage::Record,
 )]
 pub enum StatementNode {
     Assembly(Handle<AssemblyControlFlow>),
-    RootBinding(RootBinding),
+    RootBinding(Handle<RootBinding>),
     AssemblyFact(TableAssemblyFact),
     Assignment(TableAssignment),
     Call(TableCall),
     ProofOutputBindingStatement(TableProofOutputBindingStatement),
     Expression(ExpressionHandle),
-    LocalData(TableLocalData),
-    Transition(TableTransition),
+    LocalData(Handle<TableLocalData>),
+    Transition(Handle<TableTransition>),
     Dispatch(Handle<TableDispatch>),
     AuthoredAssembly(Handle<AuthoredAssembly>),
 }
@@ -329,7 +386,10 @@ pub enum StatementNode {
 #[derive(
     Debug,
     Clone,
-    syntax_trees_derive::SyntaxEquivalent,
+    Copy,
+    PartialEq,
+    Eq,
+    syntax_trees_derive::PlainSyntaxEquivalent,
     syntax_trees_derive::SyntaxRelocate,
     record_storage::Record,
 )]
@@ -411,8 +471,11 @@ pub struct TableAssignment {
 #[derive(
     Debug,
     Clone,
+    Copy,
     Default,
-    syntax_trees_derive::SyntaxEquivalent,
+    PartialEq,
+    Eq,
+    syntax_trees_derive::PlainSyntaxEquivalent,
     syntax_trees_derive::SyntaxRelocate,
     record_storage::Record,
 )]

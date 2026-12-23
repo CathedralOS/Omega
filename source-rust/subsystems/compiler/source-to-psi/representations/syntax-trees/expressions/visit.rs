@@ -44,7 +44,8 @@ fn visit_statement_expressions(
             visit_expression_tree(syntax, assignment.value, visit);
         }
         StatementNode::Call(call) => visit_expression_tree(syntax, call.expression, visit),
-        StatementNode::LocalData(local) => {
+        StatementNode::LocalData(local_handle) => {
+            let local = syntax.statements.local_data(*local_handle);
             visit_expression_tree(syntax, local.initial_value, visit);
         }
         StatementNode::AssemblyFact(fact) => {
@@ -53,11 +54,13 @@ fn visit_statement_expressions(
         StatementNode::ProofOutputBindingStatement(binding) => {
             visit_expression_tree(syntax, binding.call, visit);
         }
-        StatementNode::RootBinding(binding) => {
+        StatementNode::RootBinding(binding_handle) => {
+            let binding = syntax.statements.root_binding(*binding_handle);
             visit_expression_tree(syntax, binding.receiver, visit);
             visit_expression_tree(syntax, binding.implementation_operand, visit);
         }
-        StatementNode::Transition(transition) => {
+        StatementNode::Transition(transition_handle) => {
+            let transition = syntax.statements.transition(*transition_handle);
             for pattern in syntax.statements.transition_patterns(transition.patterns) {
                 visit_expression_tree(syntax, pattern.subject, visit);
                 visit_expression_tree(syntax, pattern.pattern.head, visit);
@@ -139,7 +142,8 @@ pub fn visit_expression_tree(
             visit_expression_tree(syntax, binary.left, visit);
             visit_expression_tree(syntax, binary.right, visit);
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = syntax.expressions.cast(*cast_handle);
             visit_expression_tree(syntax, cast.value, visit);
         }
         ExpressionNode::Borrow(borrow) => {
@@ -153,10 +157,12 @@ pub fn visit_expression_tree(
             visit_expression_tree(syntax, range.start, visit);
             visit_expression_tree(syntax, range.end, visit);
         }
-        ExpressionNode::Membership(membership) => {
+        ExpressionNode::Membership(membership_handle) => {
+            let membership = syntax.expressions.membership(*membership_handle);
             visit_expression_tree(syntax, membership.value, visit);
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
             visit_expression_tree(syntax, member.receiver, visit);
         }
         ExpressionNode::Atomic(atomic) => {
@@ -174,7 +180,8 @@ pub fn visit_expression_tree(
                 visit_expression_tree(syntax, element, visit);
             }
         }
-        ExpressionNode::StructLiteral(literal) => {
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = syntax.expressions.struct_literal(*literal_handle);
             for field in syntax.expressions.struct_fields(literal.fields) {
                 visit_expression_tree(syntax, field.value, visit);
             }

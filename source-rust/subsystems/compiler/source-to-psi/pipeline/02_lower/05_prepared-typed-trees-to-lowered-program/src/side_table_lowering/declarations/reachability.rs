@@ -710,7 +710,8 @@ fn collect_refs_in_stmt(
         return;
     }
     match context.syntax.statements.statement(stmt_handle) {
-        StatementNode::LocalData(local) => {
+        StatementNode::LocalData(local_handle) => {
+            let local = context.syntax.statements.local_data(*local_handle);
             collect_refs_in_expr(
                 context,
                 local.initial_value,
@@ -756,7 +757,8 @@ fn collect_refs_in_stmt(
         StatementNode::Expression(expr) => {
             collect_refs_in_expr(context, *expr, symbols, call_sites.as_deref_mut(), None);
         }
-        StatementNode::Transition(transition) => {
+        StatementNode::Transition(transition_handle) => {
+            let transition = context.syntax.statements.transition(*transition_handle);
             if let TransitionGuardNode::When(expr) = transition.guard {
                 collect_refs_in_expr(context, expr, symbols, call_sites.as_deref_mut(), None);
             }
@@ -1063,7 +1065,8 @@ fn collect_refs_in_expr(
                 None,
             );
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = context.syntax.expressions.cast(*cast_handle);
             use numerics::intrinsics::{NumericIntrinsic, NumericType};
             let numeric = |id| match id {
                 TypeId::F32 => Some(NumericType::F32),
@@ -1129,7 +1132,8 @@ fn collect_refs_in_expr(
                 None,
             );
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = context.syntax.expressions.member(*member_handle);
             collect_refs_in_expr(
                 context,
                 member.receiver,
@@ -1159,7 +1163,8 @@ fn collect_refs_in_expr(
                 collect_refs_in_expr(context, elem, symbols, call_sites.as_deref_mut(), None);
             }
         }
-        ExpressionNode::StructLiteral(lit) => {
+        ExpressionNode::StructLiteral(lit_handle) => {
+            let lit = context.syntax.expressions.struct_literal(*lit_handle);
             for field in context.syntax.expressions.struct_fields(lit.fields) {
                 collect_refs_in_expr(
                     context,
@@ -1201,7 +1206,8 @@ fn collect_refs_in_expr(
                 collect_refs_in_expr(context, arm.value, symbols, call_sites.as_deref_mut(), None);
             }
         }
-        ExpressionNode::Membership(membership) => {
+        ExpressionNode::Membership(membership_handle) => {
+            let membership = context.syntax.expressions.membership(*membership_handle);
             collect_refs_in_expr(
                 context,
                 membership.value,

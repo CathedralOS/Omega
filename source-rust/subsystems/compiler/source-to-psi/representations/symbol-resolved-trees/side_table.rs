@@ -2047,9 +2047,10 @@ impl ResolvedSyntaxProgram {
                 return None;
             }
             TypeLookup::DuplicateLocal(stmt_handle) => {
-                if let syntax_trees::statement::StatementNode::LocalData(local) =
+                if let syntax_trees::statement::StatementNode::LocalData(local_handle) =
                     self.ast.statements.statement(stmt_handle)
                 {
+                    let local = self.ast.statements.local_data(*local_handle);
                     return Some(format!(
                         "duplicate local data `{}`: an earlier local with this name is still visible",
                         local.name.as_str(&self.ast)

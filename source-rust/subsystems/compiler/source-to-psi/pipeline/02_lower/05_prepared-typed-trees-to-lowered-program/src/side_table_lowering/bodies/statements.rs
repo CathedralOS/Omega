@@ -16,22 +16,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some((pat_expr, _)) = self.active_pattern_case {
             let keeps_pattern_case = matches!(
                 node,
-                StatementNode::LocalData(local)
-                    if local.role == language_core::LocalBindingRole::Value
-                        && local.initial_value.is_valid()
-                        && matches!(
-                            self.context.syntax.expressions.expression(local.initial_value),
-                            ExpressionNode::Member(member) if member.receiver == pat_expr
-                        )
+                StatementNode::LocalData(local_handle)
+                    if {
+                        let local = syntax.statements.local_data(*local_handle);
+                        local.role == language_core::LocalBindingRole::Value
+                            && local.initial_value.is_valid()
+                            && matches!(
+                                syntax.expressions.expression(local.initial_value),
+                                ExpressionNode::Member(member_handle)
+                                    if syntax.expressions.member(*member_handle).receiver
+                                        == pat_expr
+                            )
+                    }
             );
             if !keeps_pattern_case {
                 self.active_pattern_case = None;
             }
         }
         match node {
-            StatementNode::LocalData(local)
-                if local.role == language_core::LocalBindingRole::RecordPattern =>
+            StatementNode::LocalData(local_handle)
+                if syntax.statements.local_data(*local_handle).role
+                    == language_core::LocalBindingRole::RecordPattern =>
             {
+                let local = syntax.statements.local_data(*local_handle);
                 // The parser emits the field bindings separately. The marker proves
                 // any sum case and consumes owned non-copy subjects in place.
                 let subject = self.lower_expression(local.initial_value)?;
@@ -151,7 +158,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 Ok(())
             }
-            StatementNode::LocalData(local) => {
+            StatementNode::LocalData(local_handle) => {
+                let local = syntax.statements.local_data(*local_handle);
                 if super::super::indexed::family(self.context, local.type_reference).is_some() {
                     if local.relevance != language_core::BindingRelevance::Erased
                         || local.is_mutable
@@ -220,7 +228,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     && local.initial_value.is_valid()
                     && matches!(
                         self.context.syntax.expressions.expression(local.initial_value),
-                        ExpressionNode::Cast(cast) if cast.form.recast_access().is_some()
+                        ExpressionNode::Cast(cast_handle)
+                            if self
+                                .context
+                                .syntax
+                                .expressions
+                                .cast(*cast_handle)
+                                .form
+                                .recast_access()
+                                .is_some()
                     );
                 let mut value_type = self
                     .context
@@ -258,8 +274,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let borrows_place = is_ref && local.initial_value.is_valid() && {
                     let expressions = &self.context.syntax.expressions;
                     let mut initializer = expressions.expression(local.initial_value);
-                    while let ExpressionNode::Cast(cast) = initializer {
-                        initializer = expressions.expression(cast.value);
+                    while let ExpressionNode::Cast(cast_handle) = initializer {
+                        initializer = expressions.expression(expressions.cast(*cast_handle).value);
                     }
                     matches!(
                         initializer,
@@ -1119,7 +1135,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 Ok(())
             }
-            StatementNode::Transition(transition) => {
+            StatementNode::Transition(transition_handle) => {
+                let transition = syntax.statements.transition(*transition_handle);
                 let guard = match transition.guard {
                     TransitionGuardNode::Always => ArmGuard::Always,
                     TransitionGuardNode::When(condition) => {
@@ -1992,7 +2009,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 Ok(())
             }
-            StatementNode::RootBinding(root_binding) => {
+            StatementNode::RootBinding(root_binding_handle) => {
+                let root_binding = syntax.statements.root_binding(*root_binding_handle);
                 let slot_path = root_binding
                     .slot
                     .iter()

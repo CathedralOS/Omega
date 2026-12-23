@@ -2101,9 +2101,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if call.receiver.is_valid() && !call.target_is_static {
                 (call.receiver, target_name.to_owned())
             } else if call.callee.is_valid()
-                && let ExpressionNode::Member(member) =
+                && let ExpressionNode::Member(member_handle) =
                     self.context.syntax.expressions.expression(call.callee)
             {
+                let member = self.context.syntax.expressions.member(*member_handle);
                 (
                     member.receiver,
                     member.member.as_str(self.context.syntax).to_owned(),
@@ -2142,8 +2143,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if value.result != Some(resident_ty) && resident_qual.domains.is_empty() {
                 lowerer.coerce_literal_expression(handle, &mut value, resident_ty);
             } else if value.result != Some(resident_ty)
-                && let ExpressionNode::Cast(cast) =
+                && let ExpressionNode::Cast(cast_handle) =
                     lowerer.context.syntax.expressions.expression(handle)
+                && let cast = lowerer.context.syntax.expressions.cast(*cast_handle)
                 && let ExpressionKind::Establish {
                     operand, clauses, ..
                 } = &mut value.kind
@@ -2632,7 +2634,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         handle: ExpressionHandle,
         expr: &Expression,
     ) -> Option<symbol_resolved_trees::side_table::SymbolId> {
-        if let ExpressionNode::Cast(cast) = self.context.syntax.expressions.expression(handle) {
+        if let ExpressionNode::Cast(cast_handle) =
+            self.context.syntax.expressions.expression(handle)
+        {
+            let cast = self.context.syntax.expressions.cast(*cast_handle);
             if !cast.semantic_domain.is_empty()
                 && matches!(
                     cast.form,

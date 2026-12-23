@@ -487,8 +487,12 @@ pub(super) fn collect_borrowed_names_in_statement<'ctx>(
         return;
     }
     match syntax.statements.statement(statement_handle) {
-        StatementNode::LocalData(local) => {
-            collect_borrowed_names_in_expr(context, local.initial_value, out);
+        StatementNode::LocalData(local_handle) => {
+            collect_borrowed_names_in_expr(
+                context,
+                syntax.statements.local_data(*local_handle).initial_value,
+                out,
+            );
         }
         StatementNode::Assignment(assignment) => {
             collect_borrowed_names_in_expr(context, assignment.target, out);
@@ -503,7 +507,8 @@ pub(super) fn collect_borrowed_names_in_statement<'ctx>(
         StatementNode::Expression(expr_handle) => {
             collect_borrowed_names_in_expr(context, *expr_handle, out);
         }
-        StatementNode::Transition(transition) => {
+        StatementNode::Transition(transition_handle) => {
+            let transition = syntax.statements.transition(*transition_handle);
             if let TransitionGuardNode::When(expr) = transition.guard {
                 collect_borrowed_names_in_expr(context, expr, out);
             }
@@ -572,7 +577,9 @@ pub(super) fn collect_borrowed_names_in_expr<'ctx>(
                     break;
                 }
                 ExpressionNode::Indexed(index) => root = index.collection,
-                ExpressionNode::Member(member) => root = member.receiver,
+                ExpressionNode::Member(member_handle) => {
+                    root = syntax.expressions.member(*member_handle).receiver
+                }
                 _ => break,
             }
         }
@@ -588,8 +595,12 @@ pub(super) fn collect_borrowed_names_in_expr<'ctx>(
         ExpressionNode::Unary(unary) => {
             collect_borrowed_names_in_expr(context, unary.operand, out);
         }
-        ExpressionNode::Cast(cast) => {
-            collect_borrowed_names_in_expr(context, cast.value, out);
+        ExpressionNode::Cast(cast_handle) => {
+            collect_borrowed_names_in_expr(
+                context,
+                syntax.expressions.cast(*cast_handle).value,
+                out,
+            );
         }
         ExpressionNode::Call(call) => {
             collect_borrowed_names_in_expr(context, call.receiver, out);
@@ -598,8 +609,12 @@ pub(super) fn collect_borrowed_names_in_expr<'ctx>(
                 collect_borrowed_names_in_expr(context, arg, out);
             }
         }
-        ExpressionNode::Member(member) => {
-            collect_borrowed_names_in_expr(context, member.receiver, out);
+        ExpressionNode::Member(member_handle) => {
+            collect_borrowed_names_in_expr(
+                context,
+                syntax.expressions.member(*member_handle).receiver,
+                out,
+            );
         }
         ExpressionNode::Indexed(indexed) => {
             collect_borrowed_names_in_expr(context, indexed.collection, out);
@@ -610,7 +625,8 @@ pub(super) fn collect_borrowed_names_in_expr<'ctx>(
                 collect_borrowed_names_in_expr(context, elem, out);
             }
         }
-        ExpressionNode::StructLiteral(lit) => {
+        ExpressionNode::StructLiteral(lit_handle) => {
+            let lit = syntax.expressions.struct_literal(*lit_handle);
             for field in syntax.expressions.struct_fields(lit.fields) {
                 collect_borrowed_names_in_expr(context, field.value, out);
             }
@@ -630,8 +646,12 @@ pub(super) fn collect_borrowed_names_in_expr<'ctx>(
                 collect_borrowed_names_in_expr(context, arm.value, out);
             }
         }
-        ExpressionNode::Membership(membership) => {
-            collect_borrowed_names_in_expr(context, membership.value, out);
+        ExpressionNode::Membership(membership_handle) => {
+            collect_borrowed_names_in_expr(
+                context,
+                syntax.expressions.membership(*membership_handle).value,
+                out,
+            );
         }
         ExpressionNode::Range(range) => {
             collect_borrowed_names_in_expr(context, range.start, out);

@@ -886,7 +886,8 @@ impl<'a> SideTableContext<'a> {
                     _ => None,
                 }
             }
-            syntax_trees::expression::ExpressionNode::Member(member) => {
+            syntax_trees::expression::ExpressionNode::Member(member_handle) => {
+                let member = self.syntax.expressions.member(*member_handle);
                 if let syntax_trees::expression::ExpressionNode::Call(call) =
                     self.syntax.expressions.expression(member.receiver)
                     && self
@@ -1020,13 +1021,17 @@ impl<'a> SideTableContext<'a> {
                 };
                 let body_expr = match self.syntax.statements.statement(*statement) {
                     syntax_trees::statement::StatementNode::Expression(value) => *value,
-                    syntax_trees::statement::StatementNode::Transition(transition)
-                        if matches!(
-                            transition.guard,
-                            syntax_trees::statement::TransitionGuardNode::Always
-                        ) && transition.patterns.is_empty()
-                            && !transition.continuation.is_valid() =>
+                    syntax_trees::statement::StatementNode::Transition(transition_handle)
+                        if {
+                            let transition = self.syntax.statements.transition(*transition_handle);
+                            matches!(
+                                transition.guard,
+                                syntax_trees::statement::TransitionGuardNode::Always
+                            ) && transition.patterns.is_empty()
+                                && !transition.continuation.is_valid()
+                        } =>
                     {
+                        let transition = self.syntax.statements.transition(*transition_handle);
                         match self.syntax.statements.transition_target(transition.target) {
                             syntax_trees::statement::TransitionTargetNode::Value(value) => *value,
                             _ => return None,

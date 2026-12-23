@@ -71,15 +71,15 @@ pub(crate) fn parse_member_suffix<'tokens, 'source>(
     access_source_span.span.end = member.source_span().span.end;
 
     let member_span = member.source_span();
-    expression = syntax_trees.expressions.insert_spanned(
-        ExpressionNode::Member(TableMemberExpression {
+    expression = syntax_trees.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: expression,
             access_source_span,
             qualifier: qualifier.map(Box::new),
             member,
             position: None,
             case_variant: None,
-        }),
+        },
         member_span,
     );
     Ok((expression, rest))
@@ -137,8 +137,8 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
             .append_identifier_path_member_to_span(&mut semantic_domain, domain_name);
         (semantic_domain_arguments, input) = parse_domain_argument_handles(syntax_trees, rest)?;
     }
-    expression = syntax_trees.expressions.insert_spanned(
-        ExpressionNode::Cast(TableCastExpression {
+    expression = syntax_trees.expressions.insert_cast_expression(
+        TableCastExpression {
             value: expression,
             target_type,
             target_label,
@@ -146,7 +146,7 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
             semantic_domain,
             semantic_domain_arguments,
             form,
-        }),
+        },
         cast_source,
     );
     if let Some(kind) = cast_entry_kind(input) {
@@ -280,9 +280,8 @@ fn parse_cast_entries<'tokens, 'source>(
             );
         // Typing replaces this placeholder with the operand's carrier.
         let target_type = syntax_trees.type_references.insert_unit();
-        expression = syntax_trees
-            .expressions
-            .insert(ExpressionNode::Cast(TableCastExpression {
+        expression = syntax_trees.expressions.insert_cast_expression(
+            TableCastExpression {
                 value: expression,
                 target_type,
                 target_label,
@@ -297,7 +296,9 @@ fn parse_cast_entries<'tokens, 'source>(
                     after_carrier,
                     slice_element,
                 }),
-            }));
+            },
+            Default::default(),
+        );
         // Each entry reports at its own sign, not at the shared `as`.
         syntax_trees
             .expressions
@@ -421,7 +422,8 @@ pub(crate) fn build_call_expression_handle(
                 source,
             ));
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax_trees.expressions.member(*member_handle);
             let target = member.member.clone();
             let mut receiver = member.receiver;
             if has_machine_arguments
@@ -927,19 +929,17 @@ fn spell_test_group_facet(
         members: owner_path,
         application: None,
     });
-    let receiver = syntax_trees
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let receiver = syntax_trees.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: owner,
             access_source_span: facet_span,
             qualifier: None,
             member: facet,
             position: None,
             case_variant: None,
-        }));
-    syntax_trees
-        .expressions
-        .set_source_span(receiver, facet_span);
+        },
+        facet_span,
+    );
     Some(receiver)
 }
 

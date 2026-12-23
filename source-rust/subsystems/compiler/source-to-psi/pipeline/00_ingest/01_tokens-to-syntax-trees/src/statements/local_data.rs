@@ -112,12 +112,13 @@ pub(crate) fn copy_compound_assignment_target(
             ExpressionNode::Integer(value) if copying_index => {
                 ExpressionNode::Integer(value.clone())
             }
-            ExpressionNode::Member(member) => {
+            ExpressionNode::Member(member_handle) => {
+                let receiver = expressions.member(*member_handle).receiver;
                 pending.push(TargetCopyFrame {
                     original: current,
                     ..Default::default()
                 });
-                current = member.receiver;
+                current = receiver;
                 copying_index = false;
                 continue;
             }
@@ -158,10 +159,13 @@ pub(crate) fn copy_compound_assignment_target(
 
         while let Some(frame) = pending.pop() {
             let parent = match expressions.expression(frame.original) {
-                ExpressionNode::Member(member) => ExpressionNode::Member(TableMemberExpression {
-                    receiver: copied,
-                    ..member.clone()
-                }),
+                ExpressionNode::Member(member_handle) => {
+                    let member_copy = TableMemberExpression {
+                        receiver: copied,
+                        ..expressions.member(*member_handle).clone()
+                    };
+                    ExpressionNode::Member(expressions.insert_member(member_copy))
+                }
                 ExpressionNode::Indexed(indexed) if !frame.collection.is_valid() => {
                     pending.push(TargetCopyFrame {
                         collection: copied,

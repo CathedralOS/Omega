@@ -41,7 +41,7 @@ impl EvidenceScope {
         let formals = syntax.items.state_parameters(state.parameters);
         let locals = syntax.items.statements(state.statements);
         if !formals.iter().any(|&handle|family(context,syntax.items.state_parameter(handle).type_reference).is_some())
-            && !locals.iter().any(|&handle|matches!(syntax.statements.statement(handle), StatementNode::LocalData(local) if family(context,local.type_reference).is_some())){
+            && !locals.iter().any(|&handle| matches!(syntax.statements.statement(handle), StatementNode::LocalData(local_handle) if family(context, syntax.statements.local_data(*local_handle).type_reference).is_some())){
             return Ok(scope);
         }
         let values = parameters(context, id, machine.type_parameters)?;
@@ -53,7 +53,14 @@ impl EvidenceScope {
             }) || locals
                 .iter()
                 .any(|&handle| match syntax.statements.statement(handle) {
-                    StatementNode::LocalData(local) => local.name.as_str(syntax) == value.name,
+                    StatementNode::LocalData(local_handle) => {
+                        syntax
+                            .statements
+                            .local_data(*local_handle)
+                            .name
+                            .as_str(syntax)
+                            == value.name
+                    }
                     StatementNode::Assignment(assignment) => {
                         name(syntax, assignment.target) == Some(&value.name)
                     }
@@ -278,9 +285,9 @@ impl EvidenceScope {
                 }
                 &[][..]
             }
-            ExpressionNode::StructLiteral(literal) => {
-                syntax.expressions.struct_fields(literal.fields)
-            }
+            ExpressionNode::StructLiteral(literal_handle) => syntax
+                .expressions
+                .struct_fields(syntax.expressions.struct_literal(*literal_handle).fields),
             ExpressionNode::Call(call) => {
                 self.identity(context, scope, id, call, &applied)?;
                 return Ok(applied);

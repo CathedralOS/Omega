@@ -1374,7 +1374,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         expr_stack.push(bin.right);
                     }
                     ExpressionNode::Unary(unary) => expr_stack.push(unary.operand),
-                    ExpressionNode::Cast(cast) => expr_stack.push(cast.value),
+                    ExpressionNode::Cast(cast_handle) => {
+                        expr_stack.push(syntax.expressions.cast(*cast_handle).value)
+                    }
                     ExpressionNode::Call(call) => {
                         expr_stack.push(call.receiver);
                         expr_stack.push(call.callee);
@@ -1382,7 +1384,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             syntax.expressions.expression_handles(call.arguments),
                         );
                     }
-                    ExpressionNode::Member(member) => expr_stack.push(member.receiver),
+                    ExpressionNode::Member(member_handle) => {
+                        expr_stack.push(syntax.expressions.member(*member_handle).receiver)
+                    }
                     ExpressionNode::Indexed(indexed) => {
                         expr_stack.push(indexed.collection);
                         expr_stack.push(indexed.index);
@@ -1391,7 +1395,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         expr_stack
                             .extend_from_slice(syntax.expressions.expression_handles(*elements));
                     }
-                    ExpressionNode::StructLiteral(lit) => {
+                    ExpressionNode::StructLiteral(lit_handle) => {
+                        let lit = syntax.expressions.struct_literal(*lit_handle);
                         for field in syntax.expressions.struct_fields(lit.fields) {
                             expr_stack.push(field.value);
                         }
@@ -1412,7 +1417,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             expr_stack.push(nested_arm.value);
                         }
                     }
-                    ExpressionNode::Membership(membership) => expr_stack.push(membership.value),
+                    ExpressionNode::Membership(membership_handle) => {
+                        expr_stack.push(syntax.expressions.membership(*membership_handle).value)
+                    }
                     ExpressionNode::Range(range) => {
                         expr_stack.push(range.start);
                         expr_stack.push(range.end);
@@ -1424,7 +1431,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     continue;
                 }
                 match syntax.statements.statement(stmt) {
-                    StatementNode::LocalData(local) => expr_stack.push(local.initial_value),
+                    StatementNode::LocalData(local_handle) => {
+                        expr_stack.push(syntax.statements.local_data(*local_handle).initial_value)
+                    }
                     StatementNode::Assignment(assign) => {
                         expr_stack.push(assign.target);
                         expr_stack.push(assign.value);
@@ -1434,7 +1443,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         expr_stack.push(proof_stmt.call);
                     }
                     StatementNode::Expression(expr) => expr_stack.push(*expr),
-                    StatementNode::Transition(transition) => {
+                    StatementNode::Transition(transition_handle) => {
+                        let transition = syntax.statements.transition(*transition_handle);
                         if let TransitionGuardNode::When(expr) = transition.guard {
                             expr_stack.push(expr);
                         }
@@ -1765,7 +1775,8 @@ fn format_pattern_expr_label(
             .map(|ident| ident.as_str(syntax))
             .collect::<Vec<_>>()
             .join("::"),
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
             let receiver = format_pattern_expr_label(syntax, member.receiver);
             format!("{receiver}::{}", member.member.as_str(syntax))
         }
@@ -1791,7 +1802,9 @@ fn expr_mentions_any_name(
             expr_mentions_any_name(syntax, binary.left, names)
                 || expr_mentions_any_name(syntax, binary.right, names)
         }
-        ExpressionNode::Cast(cast) => expr_mentions_any_name(syntax, cast.value, names),
+        ExpressionNode::Cast(cast_handle) => {
+            expr_mentions_any_name(syntax, syntax.expressions.cast(*cast_handle).value, names)
+        }
         _ => false,
     }
 }

@@ -110,7 +110,9 @@ fn nested_initializer_match_retains_expression_local_dispatch() {
         .statements(state.statements)
         .iter()
         .find_map(|statement| match trees.statements.statement(*statement) {
-            syntax_trees::statement::StatementNode::LocalData(local) => Some(local),
+            syntax_trees::statement::StatementNode::LocalData(local_handle) => {
+                Some(trees.statements.local_data(*local_handle))
+            }
             syntax_trees::statement::StatementNode::Assembly(_)
             | syntax_trees::statement::StatementNode::RootBinding(_)
             | syntax_trees::statement::StatementNode::AssemblyFact(_)
@@ -714,10 +716,11 @@ fn nested_transition_tests_outer_fields_before_shadowing_proof_aliases() {
         let MatchFieldAction::Equal(expected) = field.action else {
             panic!("field equality");
         };
-        assert!(
-            matches!(table.expression(expected), ExpressionNode::Member(member)
-            if member.member.as_str(&trees) == name)
-        );
+        assert!(matches!(
+            table.expression(expected),
+            ExpressionNode::Member(member_handle)
+                if table.member(*member_handle).member.as_str(&trees) == name
+        ));
     }
     let target = |arm: &syntax_trees::statement::DispatchArm| {
         trees
@@ -732,10 +735,11 @@ fn nested_transition_tests_outer_fields_before_shadowing_proof_aliases() {
             if table.identifier_path_members(*members)[0].as_str(&trees) == "local")
         );
     }
-    assert!(
-        matches!(table.expression(target(fallback)), ExpressionNode::Member(member)
-        if member.member.as_str(&trees) == "local")
-    );
+    assert!(matches!(
+        table.expression(target(fallback)),
+        ExpressionNode::Member(member_handle)
+            if table.member(*member_handle).member.as_str(&trees) == "local"
+    ));
 }
 
 #[test]
@@ -761,9 +765,10 @@ fn nested_arm_bindings_restore_the_enclosing_scope_before_each_fallback() {
         (*capture, selected, fallback)
     };
     let projection = |expression| {
-        let ExpressionNode::Member(member) = table.expression(expression) else {
+        let ExpressionNode::Member(member_handle) = table.expression(expression) else {
             panic!("expected a field projection");
         };
+        let member = table.member(*member_handle);
         let ExpressionNode::SavedSubject(saved) = table.expression(member.receiver) else {
             panic!("expected a saved subject");
         };
@@ -822,10 +827,10 @@ fn bound_values_keep_nested_fields_and_operands_contiguous() {
         .expect("match");
     let capture = table.match_captures(dispatch)[0];
     let literal = |handle| {
-        let ExpressionNode::StructLiteral(record) = table.expression(handle) else {
+        let ExpressionNode::StructLiteral(record_handle) = table.expression(handle) else {
             panic!("expected a record literal");
         };
-        record
+        table.struct_literal(*record_handle)
     };
     let envelope = literal(table.match_arms(dispatch.arms)[0].value);
     let [prefix, payload, suffix] = table.struct_fields(envelope.fields) else {
@@ -1264,9 +1269,10 @@ fn tuple_record_fields_bind_after_sibling_tests() {
         (records.guard, second, status.head, "valid"),
         (records.value, first, pair.head, "payload"),
     ] {
-        let ExpressionNode::Member(member) = table.expression(read) else {
+        let ExpressionNode::Member(member_handle) = table.expression(read) else {
             panic!("expected a bound field");
         };
+        let member = table.member(*member_handle);
         assert_eq!(member.member.as_str(&trees), name);
         let ExpressionNode::SavedSubject(saved) = table.expression(member.receiver) else {
             panic!("expected the field's saved subject");
@@ -1467,9 +1473,10 @@ fn positional_match_projections_keep_their_subject_and_position() {
         language_core::PatternSelector::Rest
     );
     for (read, capture, position) in [(records.guard, second, 0), (records.value, first, 1)] {
-        let ExpressionNode::Member(member) = table.expression(read) else {
+        let ExpressionNode::Member(member_handle) = table.expression(read) else {
             panic!("expected a positional projection");
         };
+        let member = table.member(*member_handle);
         assert_eq!(member.position, Some(position));
         assert_eq!(member.member.as_str(&trees), "");
         let ExpressionNode::SavedSubject(saved) = table.expression(member.receiver) else {
@@ -1528,9 +1535,10 @@ fn a_single_subject_keeps_empty_and_comma_separated_patterns_positional() {
         };
         assert_eq!(pattern.fields.len(), count);
     }
-    assert!(
-        matches!(table.expression(pair.value), ExpressionNode::Member(member) if member.position == Some(0))
-    );
+    assert!(matches!(
+        table.expression(pair.value),
+        ExpressionNode::Member(member_handle) if table.member(*member_handle).position == Some(0)
+    ));
     assert!(matches!(
         table.match_patterns(grouped.patterns),
         [MatchPattern::Value(_)]

@@ -385,23 +385,130 @@ pub struct IntegerLiteral {
     representation: IntegerRepresentation,
 }
 
+const LANDING_NONE: u8 = 0;
+const LANDING_FIXED_UNSIGNED: u8 = 1;
+const LANDING_FIXED_SIGNED: u8 = 2;
+const LANDING_ADDR: u8 = 3;
+const LANDING_UNBOUNDED_UNSIGNED: u8 = 4;
+const LANDING_UNBOUNDED_SIGNED: u8 = 5;
+
+#[derive(Clone, record_storage::Record)]
+struct WideSmallInteger {
+    magnitude: u64,
+    radix: IntegerRadix,
+    negative: bool,
+    landing: IntegerLanding,
+}
+
+#[derive(Clone, record_storage::Record)]
+struct LargeInteger {
+    text: String,
+    landing: Option<IntegerLanding>,
+}
+
+#[derive(Clone, record_storage::Record)]
+struct ComputedInteger {
+    value: bignum::BigInt,
+    landing: Option<IntegerLanding>,
+}
+
 #[derive(Clone, record_storage::Record)]
 enum IntegerRepresentation {
+    /// Compact 16-byte inline representation (24 bytes with enum tag) covering all
+    /// literals <= u64::MAX whose optional fixed-width landing fits in `u32`.
     Small {
-        magnitude: u64,      // Inline magnitude for all literals fitting in 64 bits.
-        radix: IntegerRadix, // Authored radix preserved so `canonical_spelling` and `PartialEq` distinguish e.g. `255` from `0xff`.
-        negative: bool, // Always false for decimal zero; non-decimal zero retains sign on `negated()`.
-        landing: Option<IntegerLanding>, // Ignored by `PartialEq`; rides along on clones and negation.
+        magnitude: u64,
+        landing_width: u32,
+        landing_kind: u8,
+        landing_domain: numerics::arithmetic::ArithmeticDomain,
+        radix: IntegerRadix,
+        negative: bool,
     },
-    Large {
-        text: Arc<String>, // Canonical lowercase spelling with optional `-` and radix prefix, no underscores or leading zeros.
-        landing: Option<IntegerLanding>,
-    },
+    /// Cold boxed form for <= u64::MAX literals with a synthetic fixed width > u32::MAX.
+    WideSmall(Arc<WideSmallInteger>),
+    /// Canonical lowercase spelling with optional `-` and radix prefix, no underscores or leading zeros.
+    Large(Arc<LargeInteger>),
     /// A computed value wider than the inline magnitude already has exact limbs.
-    Computed {
-        value: Arc<bignum::BigInt>, // Exact multi-word magnitude; never used for 0- or 1-word values.
-        landing: Option<IntegerLanding>,
-    },
+    Computed(Arc<ComputedInteger>),
+}
+
+#[inline]
+fn encode_compact_landing(
+    landing: Option<IntegerLanding>,
+) -> Option<(u8, numerics::arithmetic::ArithmeticDomain, u32)> {
+    let Some(landing) = landing else {
+        return Some((
+            LANDING_NONE,
+            numerics::arithmetic::ArithmeticDomain::Exact,
+            0,
+        ));
+    };
+    let (kind, width) = match landing.landed_type {
+        LandedIntegerType::Fixed(carrier) => {
+            let width = u32::try_from(carrier.width()).ok()?;
+            let kind = if carrier.is_signed() {
+                LANDING_FIXED_SIGNED
+            } else {
+                LANDING_FIXED_UNSIGNED
+            };
+            (kind, width)
+        }
+        LandedIntegerType::Addr => (LANDING_ADDR, 0),
+        LandedIntegerType::Unbounded(IntegerSign::Unsigned) => (LANDING_UNBOUNDED_UNSIGNED, 0),
+        LandedIntegerType::Unbounded(IntegerSign::Signed) => (LANDING_UNBOUNDED_SIGNED, 0),
+    };
+    Some((kind, landing.domain, width))
+}
+
+#[inline]
+fn decode_compact_landing(
+    kind: u8,
+    domain: numerics::arithmetic::ArithmeticDomain,
+    width: u32,
+) -> Option<IntegerLanding> {
+    let landed_type = match kind {
+        LANDING_NONE => return None,
+        LANDING_FIXED_UNSIGNED => {
+            LandedIntegerType::Fixed(FixedInteger::unsigned(u64::from(width)))
+        }
+        LANDING_FIXED_SIGNED => LandedIntegerType::Fixed(FixedInteger::signed(u64::from(width))),
+        LANDING_ADDR => LandedIntegerType::Addr,
+        LANDING_UNBOUNDED_UNSIGNED => LandedIntegerType::Unbounded(IntegerSign::Unsigned),
+        LANDING_UNBOUNDED_SIGNED => LandedIntegerType::Unbounded(IntegerSign::Signed),
+        _ => unreachable!("invalid compact integer landing tag"),
+    };
+    Some(IntegerLanding {
+        landed_type,
+        domain,
+    })
+}
+
+impl IntegerRepresentation {
+    #[inline]
+    fn small_fields(&self) -> Option<(u64, IntegerRadix, bool)> {
+        match self {
+            Self::Small {
+                magnitude,
+                radix,
+                negative,
+                ..
+            } => Some((*magnitude, *radix, *negative)),
+            Self::WideSmall(wide) => Some((wide.magnitude, wide.radix, wide.negative)),
+            Self::Large(_) | Self::Computed(_) => None,
+        }
+    }
+
+    #[inline]
+    fn small_default(magnitude: u64, radix: IntegerRadix, negative: bool) -> Self {
+        Self::Small {
+            magnitude,
+            landing_width: 0,
+            landing_kind: LANDING_NONE,
+            landing_domain: numerics::arithmetic::ArithmeticDomain::Exact,
+            radix,
+            negative,
+        }
+    }
 }
 
 pub struct CanonicalIntegerSpelling<'literal> {
@@ -454,37 +561,23 @@ impl std::fmt::Debug for IntegerLiteral {
 
 impl PartialEq for IntegerLiteral {
     fn eq(&self, other: &Self) -> bool {
+        if let (Some(left), Some(right)) = (
+            self.representation.small_fields(),
+            other.representation.small_fields(),
+        ) {
+            return left == right;
+        }
         match (&self.representation, &other.representation) {
-            (
-                IntegerRepresentation::Small {
-                    magnitude: left,
-                    radix: left_radix,
-                    negative: left_negative,
-                    ..
-                },
-                IntegerRepresentation::Small {
-                    magnitude: right,
-                    radix: right_radix,
-                    negative: right_negative,
-                    ..
-                },
-            ) => left == right && left_radix == right_radix && left_negative == right_negative,
-            (
-                IntegerRepresentation::Large { text: left, .. },
-                IntegerRepresentation::Large { text: right, .. },
-            ) => left == right,
-            (
-                IntegerRepresentation::Computed { value: left, .. },
-                IntegerRepresentation::Computed { value: right, .. },
-            ) => left == right,
-            (
-                IntegerRepresentation::Computed { value, .. },
-                IntegerRepresentation::Large { text, .. },
-            )
-            | (
-                IntegerRepresentation::Large { text, .. },
-                IntegerRepresentation::Computed { value, .. },
-            ) => bignum::BigInt::from_decimal_str(text).as_ref() == Some(value.as_ref()),
+            (IntegerRepresentation::Large(left), IntegerRepresentation::Large(right)) => {
+                left.text == right.text
+            }
+            (IntegerRepresentation::Computed(left), IntegerRepresentation::Computed(right)) => {
+                left.value == right.value
+            }
+            (IntegerRepresentation::Computed(computed), IntegerRepresentation::Large(large))
+            | (IntegerRepresentation::Large(large), IntegerRepresentation::Computed(computed)) => {
+                bignum::BigInt::from_decimal_str(&large.text).as_ref() == Some(&computed.value)
+            }
             _ => false,
         }
     }
@@ -523,12 +616,11 @@ impl IntegerLiteral {
         }
         if let Some(magnitude) = magnitude {
             return Ok(Self {
-                representation: IntegerRepresentation::Small {
+                representation: IntegerRepresentation::small_default(
                     magnitude,
                     radix,
-                    negative: negative && magnitude != 0,
-                    landing: None,
-                },
+                    negative && magnitude != 0,
+                ),
             });
         }
         let start_offset = first_nonzero_offset.unwrap_or(digit_bytes.len());
@@ -544,67 +636,140 @@ impl IntegerLiteral {
             }
         }
         Ok(Self {
-            representation: IntegerRepresentation::Large {
-                text: Arc::new(text),
+            representation: IntegerRepresentation::Large(Arc::new(LargeInteger {
+                text,
                 landing: None,
-            },
+            })),
         })
     }
 
     pub fn from_integer(value: bignum::BigInt) -> Self {
         let representation = match value.magnitude_words() {
-            [] | [_] => IntegerRepresentation::Small {
-                magnitude: value.magnitude_words().first().copied().unwrap_or(0),
-                radix: IntegerRadix::Decimal,
-                negative: value.is_negative(),
+            [] | [_] => IntegerRepresentation::small_default(
+                value.magnitude_words().first().copied().unwrap_or(0),
+                IntegerRadix::Decimal,
+                value.is_negative(),
+            ),
+            _ => IntegerRepresentation::Computed(Arc::new(ComputedInteger {
+                value,
                 landing: None,
-            },
-            _ => IntegerRepresentation::Computed {
-                value: Arc::new(value),
-                landing: None,
-            },
+            })),
         };
         Self { representation }
     }
 
+    #[inline]
     pub fn from_value(value: i64) -> Self {
         Self {
-            representation: IntegerRepresentation::Small {
-                magnitude: value.unsigned_abs(),
-                radix: IntegerRadix::Decimal,
-                negative: value < 0,
-                landing: None,
-            },
+            representation: IntegerRepresentation::small_default(
+                value.unsigned_abs(),
+                IntegerRadix::Decimal,
+                value < 0,
+            ),
         }
     }
 
+    #[inline]
     pub fn zero() -> Self {
         Self::from_value(0)
     }
 
     pub fn with_landing(&self, landing: IntegerLanding) -> Self {
-        let mut result = self.clone();
-        match &mut result.representation {
-            IntegerRepresentation::Small { landing: slot, .. }
-            | IntegerRepresentation::Computed { landing: slot, .. }
-            | IntegerRepresentation::Large { landing: slot, .. } => *slot = Some(landing),
+        match &self.representation {
+            IntegerRepresentation::Small {
+                magnitude,
+                radix,
+                negative,
+                ..
+            } => {
+                if let Some((landing_kind, landing_domain, landing_width)) =
+                    encode_compact_landing(Some(landing))
+                {
+                    Self {
+                        representation: IntegerRepresentation::Small {
+                            magnitude: *magnitude,
+                            landing_width,
+                            landing_kind,
+                            landing_domain,
+                            radix: *radix,
+                            negative: *negative,
+                        },
+                    }
+                } else {
+                    Self {
+                        representation: IntegerRepresentation::WideSmall(Arc::new(
+                            WideSmallInteger {
+                                magnitude: *magnitude,
+                                radix: *radix,
+                                negative: *negative,
+                                landing,
+                            },
+                        )),
+                    }
+                }
+            }
+            IntegerRepresentation::WideSmall(wide) => {
+                if let Some((landing_kind, landing_domain, landing_width)) =
+                    encode_compact_landing(Some(landing))
+                {
+                    Self {
+                        representation: IntegerRepresentation::Small {
+                            magnitude: wide.magnitude,
+                            landing_width,
+                            landing_kind,
+                            landing_domain,
+                            radix: wide.radix,
+                            negative: wide.negative,
+                        },
+                    }
+                } else {
+                    Self {
+                        representation: IntegerRepresentation::WideSmall(Arc::new(
+                            WideSmallInteger {
+                                magnitude: wide.magnitude,
+                                radix: wide.radix,
+                                negative: wide.negative,
+                                landing,
+                            },
+                        )),
+                    }
+                }
+            }
+            IntegerRepresentation::Computed(computed) => Self {
+                representation: IntegerRepresentation::Computed(Arc::new(ComputedInteger {
+                    value: computed.value.clone(),
+                    landing: Some(landing),
+                })),
+            },
+            IntegerRepresentation::Large(large) => Self {
+                representation: IntegerRepresentation::Large(Arc::new(LargeInteger {
+                    text: large.text.clone(),
+                    landing: Some(landing),
+                })),
+            },
         }
-        result
     }
 
     pub fn landing(&self) -> Option<IntegerLanding> {
-        match self.representation {
-            IntegerRepresentation::Small { landing, .. }
-            | IntegerRepresentation::Computed { landing, .. }
-            | IntegerRepresentation::Large { landing, .. } => landing,
+        match &self.representation {
+            IntegerRepresentation::Small {
+                landing_kind,
+                landing_domain,
+                landing_width,
+                ..
+            } => decode_compact_landing(*landing_kind, *landing_domain, *landing_width),
+            IntegerRepresentation::WideSmall(wide) => Some(wide.landing),
+            IntegerRepresentation::Computed(computed) => computed.landing,
+            IntegerRepresentation::Large(large) => large.landing,
         }
     }
 
     pub fn is_negative(&self) -> bool {
         match &self.representation {
             IntegerRepresentation::Small { negative, .. } => *negative,
-            IntegerRepresentation::Large { text, .. } => text.starts_with('-'),
-            IntegerRepresentation::Computed { value, .. } => value.is_negative(),
+            IntegerRepresentation::WideSmall(wide) => wide.negative,
+            IntegerRepresentation::Large(large) => large.text.starts_with('-'),
+            IntegerRepresentation::Computed(computed) => computed.value.is_negative(),
         }
     }
 
@@ -612,46 +777,52 @@ impl IntegerLiteral {
         match &self.representation {
             IntegerRepresentation::Small {
                 magnitude,
+                landing_width,
+                landing_kind,
+                landing_domain,
                 radix,
                 negative,
-                landing,
             } => Self {
                 representation: IntegerRepresentation::Small {
                     magnitude: *magnitude,
+                    landing_width: *landing_width,
+                    landing_kind: *landing_kind,
+                    landing_domain: *landing_domain,
                     radix: *radix,
-                    landing: *landing,
                     // Decimal zero never carries a negative sign, while non-decimal zero
                     // keeps its sign so `-0x0` preserves spelling identity and round-trips.
                     negative: !(*magnitude == 0 && *radix == IntegerRadix::Decimal) && !negative,
                 },
             },
-            IntegerRepresentation::Computed { value, landing } => Self {
-                representation: IntegerRepresentation::Computed {
-                    value: Arc::new(value.negate()),
-                    landing: *landing,
-                },
+            IntegerRepresentation::WideSmall(wide) => Self {
+                representation: IntegerRepresentation::WideSmall(Arc::new(WideSmallInteger {
+                    magnitude: wide.magnitude,
+                    radix: wide.radix,
+                    landing: wide.landing,
+                    negative: !(wide.magnitude == 0 && wide.radix == IntegerRadix::Decimal)
+                        && !wide.negative,
+                })),
             },
-            IntegerRepresentation::Large { text, landing } => Self {
-                representation: IntegerRepresentation::Large {
-                    text: Arc::new(match text.strip_prefix('-') {
+            IntegerRepresentation::Computed(computed) => Self {
+                representation: IntegerRepresentation::Computed(Arc::new(ComputedInteger {
+                    value: computed.value.negate(),
+                    landing: computed.landing,
+                })),
+            },
+            IntegerRepresentation::Large(large) => Self {
+                representation: IntegerRepresentation::Large(Arc::new(LargeInteger {
+                    text: match large.text.strip_prefix('-') {
                         Some(positive) => positive.to_owned(),
-                        None => format!("-{text}"),
-                    }),
-                    landing: *landing,
-                },
+                        None => format!("-{}", large.text),
+                    },
+                    landing: large.landing,
+                })),
             },
         }
     }
 
     pub fn value_i64(&self) -> Option<i64> {
-        let IntegerRepresentation::Small {
-            magnitude,
-            negative,
-            ..
-        } = self.representation
-        else {
-            return None;
-        };
+        let (magnitude, _, negative) = self.representation.small_fields()?;
         if negative {
             i64::try_from(-i128::from(magnitude)).ok()
         } else {
@@ -660,29 +831,23 @@ impl IntegerLiteral {
     }
 
     pub fn value_u64(&self) -> Option<u64> {
-        if let IntegerRepresentation::Small {
-            magnitude,
-            negative: false,
-            ..
-        } = self.representation
-        {
-            Some(magnitude)
-        } else {
-            None
-        }
+        let (magnitude, _, negative) = self.representation.small_fields()?;
+        (!negative).then_some(magnitude)
     }
 
     /// Proof literals encode the sign separately from the magnitude.
     pub fn magnitude_u128(&self) -> Option<u128> {
         match &self.representation {
             IntegerRepresentation::Small { magnitude, .. } => Some(u128::from(*magnitude)),
-            IntegerRepresentation::Computed { value, .. } => match value.magnitude_words() {
+            IntegerRepresentation::WideSmall(wide) => Some(u128::from(wide.magnitude)),
+            IntegerRepresentation::Computed(computed) => match computed.value.magnitude_words() {
                 [] => Some(0),
                 [lo] => Some(u128::from(*lo)),
                 [lo, hi] => Some(u128::from(*lo) | (u128::from(*hi) << 64)),
                 _ => None,
             },
-            IntegerRepresentation::Large { text, .. } => {
+            IntegerRepresentation::Large(large) => {
+                let text = large.text.as_str();
                 let (radix, digits) = split_radix(text.strip_prefix('-').unwrap_or(text));
                 u128::from_str_radix(digits, radix).ok()
             }
@@ -691,7 +856,7 @@ impl IntegerLiteral {
 
     pub fn value_bignum(&self) -> Option<bignum::BigInt> {
         match &self.representation {
-            IntegerRepresentation::Computed { value, .. } => Some(value.as_ref().clone()),
+            IntegerRepresentation::Computed(computed) => Some(computed.value.clone()),
             IntegerRepresentation::Small {
                 magnitude,
                 negative,
@@ -704,10 +869,19 @@ impl IntegerLiteral {
                     magnitude
                 })
             }
-            IntegerRepresentation::Large { text, .. } => {
+            IntegerRepresentation::WideSmall(wide) => {
+                let magnitude = bignum::BigInt::from_u64(wide.magnitude);
+                Some(if wide.negative {
+                    magnitude.negate()
+                } else {
+                    magnitude
+                })
+            }
+            IntegerRepresentation::Large(large) => {
+                let text = large.text.as_str();
                 let (negative, unsigned) = text
                     .strip_prefix('-')
-                    .map_or((false, text.as_str()), |digits| (true, digits));
+                    .map_or((false, text), |digits| (true, digits));
                 let (base, digits) = split_radix(unsigned);
                 let magnitude = bignum::BigInt::from_str_radix(digits, base)?;
                 Some(if negative {
@@ -737,24 +911,33 @@ impl IntegerLiteral {
             } else {
                 i128::from(*magnitude)
             }),
-            IntegerRepresentation::Small { .. } => None,
-            IntegerRepresentation::Large { text, .. } => text.parse().ok(),
-            IntegerRepresentation::Computed { value, .. } => value.to_i128(),
+            IntegerRepresentation::WideSmall(wide) if wide.radix == IntegerRadix::Decimal => {
+                Some(if wide.negative {
+                    -i128::from(wide.magnitude)
+                } else {
+                    i128::from(wide.magnitude)
+                })
+            }
+            IntegerRepresentation::Small { .. } | IntegerRepresentation::WideSmall(_) => None,
+            IntegerRepresentation::Large(large) => large.text.parse().ok(),
+            IntegerRepresentation::Computed(computed) => computed.value.to_i128(),
         }
     }
 
     pub fn canonical_spelling(&self) -> CanonicalIntegerSpelling<'_> {
         let storage = match &self.representation {
-            IntegerRepresentation::Large { text, .. } => IntegerSpellingStorage::Borrowed(text),
-            IntegerRepresentation::Computed { value, .. } => {
-                IntegerSpellingStorage::Computed(value.to_string())
+            IntegerRepresentation::Large(large) => IntegerSpellingStorage::Borrowed(&large.text),
+            IntegerRepresentation::Computed(computed) => {
+                IntegerSpellingStorage::Computed(computed.value.to_string())
             }
-            IntegerRepresentation::Small {
-                magnitude,
-                radix,
-                negative,
-                ..
-            } => {
+            IntegerRepresentation::Small { .. } | IntegerRepresentation::WideSmall(_) => {
+                let (magnitude, radix, negative) = self
+                    .representation
+                    .small_fields()
+                    .expect("small integer has inline fields");
+                let magnitude = &magnitude;
+                let radix = &radix;
+                let negative = &negative;
                 let mut bytes = [0; 67];
                 let mut start = bytes.len();
                 let mut remaining = *magnitude;

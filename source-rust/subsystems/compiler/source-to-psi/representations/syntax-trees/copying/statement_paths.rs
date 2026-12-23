@@ -40,9 +40,9 @@ impl SyntaxTrees {
                 } => {
                     break self.expressions.identifier_path_members(*members);
                 }
-                ExpressionNode::Member(member) => {
+                ExpressionNode::Member(member_handle) => {
                     member_count += 1;
-                    receiver = member.receiver;
+                    receiver = self.expressions.member(*member_handle).receiver;
                 }
                 ExpressionNode::Match(_)
                 | ExpressionNode::Block(_)
@@ -71,9 +71,11 @@ impl SyntaxTrees {
         };
         let mut receiver = expression;
         let suffix_rev = (0..member_count).map(move |_| {
-            let ExpressionNode::Member(member) = self.expressions.expression(receiver) else {
+            let ExpressionNode::Member(member_handle) = self.expressions.expression(receiver)
+            else {
                 unreachable!("validated receiver member")
             };
+            let member = self.expressions.member(*member_handle);
             receiver = member.receiver;
             &member.member
         });
@@ -88,16 +90,17 @@ mod tests {
     use arena::HandleSpan;
 
     fn member(trees: &mut SyntaxTrees, receiver: ExpressionHandle, name: &str) -> ExpressionHandle {
-        trees
-            .expressions
-            .insert(ExpressionNode::Member(TableMemberExpression {
+        trees.expressions.insert_member_expression(
+            TableMemberExpression {
                 receiver,
                 access_source_span: Default::default(),
                 qualifier: None,
                 member: Identifier::generated(name),
                 position: None,
                 case_variant: None,
-            }))
+            },
+            Default::default(),
+        )
     }
 
     #[test]
@@ -153,13 +156,10 @@ mod tests {
         let stale = ExpressionHandle::from_parts(leaf.arena_index(), leaf.generation() + 1);
         assert!(trees.expression_identifier_path(stale).is_none());
         let cycle = member(&mut trees, leaf, "cycle");
-        let ExpressionNode::Member(mut member) = trees.expressions.expression(cycle).clone() else {
+        let ExpressionNode::Member(member_handle) = *trees.expressions.expression(cycle) else {
             unreachable!()
         };
-        member.receiver = cycle;
-        trees
-            .expressions
-            .replace_expression(cycle, ExpressionNode::Member(member));
+        trees.expressions.member_mut(member_handle).receiver = cycle;
         assert!(trees.expression_identifier_path(cycle).is_none());
     }
 }

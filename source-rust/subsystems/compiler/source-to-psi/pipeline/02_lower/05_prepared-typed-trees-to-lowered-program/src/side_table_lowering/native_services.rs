@@ -748,13 +748,16 @@ fn collect_method_domain_memberships(
                     None,
                 ),
                 ProofFact::Expression(handle) => match syntax.expressions.expression(*handle) {
-                    ExpressionNode::Membership(membership) => (
-                        membership.value,
-                        syntax
-                            .expressions
-                            .identifier_path_members(membership.domain),
-                        Some(*handle),
-                    ),
+                    ExpressionNode::Membership(membership_handle) => {
+                        let membership = syntax.expressions.membership(*membership_handle);
+                        (
+                            membership.value,
+                            syntax
+                                .expressions
+                                .identifier_path_members(membership.domain),
+                            Some(*handle),
+                        )
+                    }
                     _ => continue,
                 },
             };
@@ -900,7 +903,8 @@ fn collect_method_domain_memberships(
         let mut reversed = Vec::new();
         loop {
             match syntax.expressions.expression(expression) {
-                ExpressionNode::Member(member) => {
+                ExpressionNode::Member(member_handle) => {
+                    let member = syntax.expressions.member(*member_handle);
                     reversed.push(ServiceMembershipProjection::Field(
                         member.member.as_str(syntax).to_owned(),
                     ));

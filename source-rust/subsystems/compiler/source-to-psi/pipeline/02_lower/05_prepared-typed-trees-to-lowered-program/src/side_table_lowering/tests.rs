@@ -71,7 +71,7 @@ fn dummy_span(start: usize, end: usize) -> SourceSpan {
 }
 
 fn make_ident(name: &str, start: usize) -> Identifier {
-    Identifier::new(name.to_owned(), dummy_span(start, start + name.len()))
+    Identifier::new(name, dummy_span(start, start + name.len()))
 }
 
 fn make_named_type(
@@ -242,7 +242,7 @@ fn local_aliases_keep_source_order_and_prefer_resolved_expansions() {
     let invalid = syntax_trees::types::TypeReferenceHandle::invalid();
     let alias = make_ident("Alias", 7);
     let other = Identifier::new(
-        "Alias".to_owned(),
+        "Alias",
         SourceSpan::new(SourceId(2), dummy_span(7, 12).span),
     );
     for (name, expansion, authored_expansion) in [
@@ -1433,24 +1433,24 @@ fn lowers_conditional_transition_with_trap_crash_coverage() {
 
     let ok_arm = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target: val_target,
             guard: TransitionGuardNode::When(cond_expr),
             exit: TransitionExit::Ordinary,
             ends_dispatch: false,
             source_span: dummy_span(20, 32),
             ..Default::default()
-        }));
+        });
     let trap_arm = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target: crash_target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Crash(SyntaxCrashCause::Trap),
             ends_dispatch: true,
             source_span: dummy_span(35, 45),
             ..Default::default()
-        }));
+        });
     let stmts = push_statements(&mut syntax, &[ok_arm, trap_arm]);
 
     let state_handle = syntax.items.insert_state(&State {
@@ -1571,7 +1571,7 @@ fn lowers_locals_records_and_field_projection() {
     };
     let mut imported = point.clone();
     imported.name = Identifier::new(
-        "Point".to_owned(),
+        "Point",
         SourceSpan {
             source_id: SourceId(2),
             ..dummy_span(1, 6)
@@ -1617,44 +1617,46 @@ fn lowers_locals_records_and_field_projection() {
             value: lit_20,
         },
     ]);
-    let point_lit = syntax
-        .expressions
-        .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+    let point_lit = syntax.expressions.insert_struct_literal_expression(
+        TableStructLiteral {
             zero_omitted_fields: false,
             application_type: point_ty_ref,
             constructor_name: make_ident("Point", 12),
             fields: struct_fields,
-        }));
+        },
+        Default::default(),
+    );
     let local_p = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: make_ident("point", 30),
             type_reference: point_ty_ref,
             initial_value: point_lit,
             is_mutable: true,
             ..Default::default()
-        }));
+        });
 
     let point_ref_expr = make_name_expr(&mut syntax, &["point"]);
-    let field_read = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let field_read = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: point_ref_expr,
             access_source_span: dummy_span(40, 47),
             qualifier: None,
             member: make_ident("x", 46),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let local_copy = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: make_ident("acc", 50),
             type_reference: ret_u64,
             initial_value: field_read,
             is_mutable: true,
             ..Default::default()
-        }));
+        });
     let acc_lhs = make_name_expr(&mut syntax, &["acc"]);
     let lit_99 = syntax
         .expressions
@@ -1877,31 +1879,31 @@ fn lowers_sum_membership_and_multi_machine_specialized_calls_with_folded_consts(
             })));
     let local_c = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: make_ident("checked", 18),
             type_reference: u64_ref,
             initial_value: call_expr,
             ..Default::default()
-        }));
+        });
     let flag_on_expr = make_name_expr(&mut syntax, &["Flag", "On"]);
     let local_f = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: make_ident("flag", 40),
             type_reference: flag_ref,
             initial_value: flag_on_expr,
             ..Default::default()
-        }));
+        });
     let flag_read = make_name_expr(&mut syntax, &["flag"]);
     let on_path = make_ident_path(&mut syntax, &["Flag", "On"]);
-    let is_on_expr =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value: flag_read,
-                domain: on_path,
-                domain_arguments: Default::default(),
-            }));
+    let is_on_expr = syntax.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value: flag_read,
+            domain: on_path,
+            domain_arguments: Default::default(),
+        },
+        Default::default(),
+    );
     let main_tail = syntax
         .statements
         .insert(StatementNode::Expression(is_on_expr));
@@ -2190,14 +2192,14 @@ fn lowers_multi_state_loop_with_ranking() {
         .insert_transition_target(TransitionTargetNode::Named(step_call));
     let entry_stmt = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target: entry_target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Ordinary,
             ends_dispatch: true,
             source_span: dummy_span(15, 30),
             ..Default::default()
-        }));
+        });
     let entry_stmts = push_statements(&mut syntax, &[entry_stmt]);
     let start_state = syntax.items.insert_state(&State {
         name: make_ident("start", 1),
@@ -2237,14 +2239,14 @@ fn lowers_multi_state_loop_with_ranking() {
         .insert_transition_target(TransitionTargetNode::Value(done_val));
     let done_arm = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target: done_target,
             guard: TransitionGuardNode::When(done_cond),
             exit: TransitionExit::Ordinary,
             ends_dispatch: false,
             source_span: dummy_span(50, 70),
             ..Default::default()
-        }));
+        });
 
     let rem_sub = make_name_expr(&mut syntax, &["remaining"]);
     let one_lit = syntax
@@ -2280,14 +2282,14 @@ fn lowers_multi_state_loop_with_ranking() {
         .insert_transition_target(TransitionTargetNode::Named(loop_call));
     let loop_arm = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target: loop_target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Ordinary,
             ends_dispatch: true,
             source_span: dummy_span(75, 100),
             ..Default::default()
-        }));
+        });
     let loop_stmts = push_statements(&mut syntax, &[done_arm, loop_arm]);
     let step_state = syntax.items.insert_state(&State {
         name: make_ident("step", 40),
@@ -2593,16 +2595,17 @@ fn lowers_fixed_array_indexing_and_length_measure() {
     let params = push_params(&mut syntax, &[arr_param, idx_param]);
 
     let items_for_len = make_name_expr(&mut syntax, &["items"]);
-    let len_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let len_expr = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: items_for_len,
             access_source_span: dummy_span(20, 32),
             qualifier: None,
             member: make_ident("length", 26),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let items_for_idx = make_name_expr(&mut syntax, &["items"]);
     let idx_expr = make_name_expr(&mut syntax, &["index"]);
     let indexed_expr = syntax
@@ -3025,14 +3028,14 @@ fn lower_policy_membership(with_predicate: bool) -> super::Checked<super::Elabor
 
     let counter_expr = make_name_expr(&mut syntax, &["counter"]);
     let domain_path = make_ident_path(&mut syntax, &["Wrapping"]);
-    let membership_expr =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value: counter_expr,
-                domain: domain_path,
-                domain_arguments: HandleSpan::empty(),
-            }));
+    let membership_expr = syntax.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value: counter_expr,
+            domain: domain_path,
+            domain_arguments: HandleSpan::empty(),
+        },
+        Default::default(),
+    );
     let tail_stmt = syntax
         .statements
         .insert(StatementNode::Expression(membership_expr));
@@ -3157,16 +3160,17 @@ fn lowers_generic_data_instance_and_tuple() {
     let params = push_params(&mut syntax, &[param]);
 
     let boxed_ref = make_name_expr(&mut syntax, &["boxed"]);
-    let field_read = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let field_read = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: boxed_ref,
             access_source_span: dummy_span(25, 36),
             qualifier: None,
             member: make_ident("inner", 31),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let tail_stmt = syntax
         .statements
         .insert(StatementNode::Expression(field_read));
@@ -3576,12 +3580,12 @@ fn lowers_dynamic_callable_value_and_selected_call() {
     let fn_value_expr = make_name_expr(&mut syntax, &["identity"]);
     let local_fn_stmt = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: make_ident("func", 30),
             type_reference: local_fn_ty,
             initial_value: fn_value_expr,
             ..Default::default()
-        }));
+        });
     let callee_expr = make_name_expr(&mut syntax, &["func"]);
     let arg_expr = make_name_expr(&mut syntax, &["arg"]);
     let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
@@ -3901,13 +3905,13 @@ fn lowers_requirement_binding_assembly_and_root_binding() {
     let caller_ret_ty = make_named_type(&mut syntax, "u64");
     let root_stmt = syntax
         .statements
-        .insert(StatementNode::RootBinding(RootBinding {
+        .insert_root_binding_statement(RootBinding {
             receiver: ExpressionHandle::invalid(),
             slot: Box::new([make_ident("Clock", 10)]),
             implementation: Box::new([make_ident("SystemClock", 16)]),
             implementation_operand: ExpressionHandle::invalid(),
             source_span: dummy_span(10, 28),
-        }));
+        });
     let asm_blocks = syntax.statements.insert_assembly_blocks([AssemblyBlock {
         label: make_ident("asm_entry", 30),
         requires: HandleSpan::empty(),
@@ -3957,12 +3961,12 @@ fn lowers_requirement_binding_assembly_and_root_binding() {
     let local_req_ty = make_named_type(&mut syntax, "StepFn");
     let req_local = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: make_ident("bound_step", 55),
             type_reference: local_req_ty,
             initial_value: req_binding,
             ..Default::default()
-        }));
+        });
     let zero_ret = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
@@ -4303,16 +4307,17 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
                 capture,
                 pattern_head: value_head,
             }));
-    let payload_member = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let payload_member = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: saved_subject,
             access_source_span: dummy_span(50, 56),
             qualifier: None,
             member: make_ident("value", 50),
             position: None,
             case_variant: Some(Box::new(make_ident("Value", 35))),
-        }));
+        },
+        Default::default(),
+    );
     let value_target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(payload_member));
@@ -4326,14 +4331,14 @@ fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
         .insert_transition_target(TransitionTargetNode::Value(zero_expr));
     let nested = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Ordinary,
             ends_dispatch: true,
             source_span: dummy_span(60, 72),
             ..Default::default()
-        }));
+        });
     let statements = syntax.statements.insert_block_statements([nested]);
     let block = syntax.expressions.insert(ExpressionNode::Block(
         syntax_trees::expression::TableBlockExpression {
@@ -4518,14 +4523,14 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
             .insert_transition_target(TransitionTargetNode::Value(sum_expr));
         let stmt = syntax
             .statements
-            .insert(StatementNode::Transition(TableTransition {
+            .insert_transition_statement(TableTransition {
                 target,
                 guard: TransitionGuardNode::Always,
                 exit: TransitionExit::Ordinary,
                 ends_dispatch: true,
                 source_span: dummy_span(index * 20, index * 20 + 15),
                 ..Default::default()
-            }));
+            });
         let stmts = push_statements(&mut syntax, &[stmt]);
         let state_name = format!("worker_{index}");
         let state = syntax.items.insert_state(&State {
@@ -4700,14 +4705,14 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
         .insert_transition_target(TransitionTargetNode::Value(sum_expr));
     let stmt = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Ordinary,
             ends_dispatch: true,
             source_span: dummy_span(40, 50),
             ..Default::default()
-        }));
+        });
     let stmts = push_statements(&mut syntax, &[stmt]);
 
     let state = syntax.items.insert_state(&State {
@@ -4798,35 +4803,36 @@ fn lowers_sum_case_membership_and_payload_field_requires() {
     // requires (self in Outcome::Empty) || ((self in Outcome::Ready) && (self.value <= 50))
     let self_a = make_name_expr(&mut syntax, &["self"]);
     let empty_path = make_ident_path(&mut syntax, &["Outcome", "Empty"]);
-    let is_empty =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value: self_a,
-                domain: empty_path,
-                domain_arguments: Default::default(),
-            }));
+    let is_empty = syntax.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value: self_a,
+            domain: empty_path,
+            domain_arguments: Default::default(),
+        },
+        Default::default(),
+    );
     let self_b = make_name_expr(&mut syntax, &["self"]);
     let ready_path = make_ident_path(&mut syntax, &["Outcome", "Ready"]);
-    let is_ready =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value: self_b,
-                domain: ready_path,
-                domain_arguments: Default::default(),
-            }));
+    let is_ready = syntax.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value: self_b,
+            domain: ready_path,
+            domain_arguments: Default::default(),
+        },
+        Default::default(),
+    );
     let self_c = make_name_expr(&mut syntax, &["self"]);
-    let self_value = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let self_value = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: self_c,
             member: make_ident("value", 75),
             case_variant: None,
             access_source_span: dummy_span(70, 80),
             position: None,
             qualifier: None,
-        }));
+        },
+        Default::default(),
+    );
     let lit_50 = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(50)));
@@ -4945,7 +4951,7 @@ fn lowers_u64_max_literal_and_domain_cast_on_unborrowed_mutable_scalar() {
             bignum::BigInt::from(u64::MAX),
         )));
     let small_path = make_ident_path(&mut syntax, &["Small"]);
-    let entry_cast = syntax.expressions.insert(ExpressionNode::Cast(
+    let entry_cast = syntax.expressions.insert_cast_expression(
         syntax_trees::expression::TableCastExpression {
             value: max_lit,
             target_type: u64_cast_ty,
@@ -4955,31 +4961,32 @@ fn lowers_u64_max_literal_and_domain_cast_on_unborrowed_mutable_scalar() {
             semantic_domain_arguments: Default::default(),
             form: Default::default(),
         },
-    ));
+        Default::default(),
+    );
     let decl_stmt = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: make_ident("value", 20),
             type_reference: u64_local_ty,
             initial_value: entry_cast,
             is_mutable: true,
             relevance: language_core::BindingRelevance::Relevant,
             ..Default::default()
-        }));
+        });
     let value_ref = make_name_expr(&mut syntax, &["value"]);
     let target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(value_ref));
     let ret_stmt = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Ordinary,
             ends_dispatch: true,
             source_span: dummy_span(30, 35),
             ..Default::default()
-        }));
+        });
     let stmts = push_statements(&mut syntax, &[decl_stmt, ret_stmt]);
     let state = syntax.items.insert_state(&State {
         name: make_ident("main", 1),
@@ -5068,7 +5075,7 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(4)));
     let small_path = make_ident_path(&mut syntax, &["Small"]);
-    let entry_cast = syntax.expressions.insert(ExpressionNode::Cast(
+    let entry_cast = syntax.expressions.insert_cast_expression(
         syntax_trees::expression::TableCastExpression {
             value: lit_4,
             target_type: Default::default(),
@@ -5083,20 +5090,21 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
                 slice_element: false,
             }),
         },
-    ));
+        Default::default(),
+    );
     let target = syntax
         .statements
         .insert_transition_target(TransitionTargetNode::Value(entry_cast));
     let stmt = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Ordinary,
             ends_dispatch: true,
             source_span: dummy_span(20, 30),
             ..Default::default()
-        }));
+        });
     let stmts = push_statements(&mut syntax, &[stmt]);
     let state = syntax.items.insert_state(&State {
         name: make_ident("main", 10),
@@ -5209,14 +5217,14 @@ fn lowers_float_contract_comparison_to_ieee_float_proposition() {
         .insert_transition_target(TransitionTargetNode::Value(body_reading));
     let stmt = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Ordinary,
             ends_dispatch: true,
             source_span: dummy_span(30, 40),
             ..Default::default()
-        }));
+        });
     let stmts = push_statements(&mut syntax, &[stmt]);
     let state = syntax.items.insert_state(&State {
         name: make_ident("keep_reading", 1),
@@ -5372,14 +5380,14 @@ fn flattens_nested_disjunction_contract_clauses() {
         .insert_transition_target(TransitionTargetNode::Value(body_value));
     let stmt = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Ordinary,
             ends_dispatch: true,
             source_span: dummy_span(30, 40),
             ..Default::default()
-        }));
+        });
     let stmts = push_statements(&mut syntax, &[stmt]);
     let state = syntax.items.insert_state(&State {
         name: make_ident("check_three", 1),
@@ -5521,14 +5529,14 @@ fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
             .insert_transition_target(TransitionTargetNode::Value(call_note));
         let stmt = syntax
             .statements
-            .insert(StatementNode::Transition(TableTransition {
+            .insert_transition_statement(TableTransition {
                 target,
                 guard: TransitionGuardNode::Always,
                 exit: TransitionExit::Ordinary,
                 ends_dispatch: true,
                 source_span: dummy_span(20, 40),
                 ..Default::default()
-            }));
+            });
         let stmts = push_statements(&mut syntax, &[stmt]);
         let state = syntax.items.insert_state(&State {
             name: make_ident("observe", 1),
@@ -5633,14 +5641,14 @@ fn refuses_trailing_tail_value_after_crash_in_block_expression() {
             .insert_transition_target(TransitionTargetNode::Terminal);
         let crash_stmt = syntax
             .statements
-            .insert(StatementNode::Transition(TableTransition {
+            .insert_transition_statement(TableTransition {
                 target: crash_target,
                 guard: TransitionGuardNode::Always,
                 exit: TransitionExit::Crash(SyntaxCrashCause::Trap),
                 ends_dispatch: true,
                 source_span: dummy_span(10, 20),
                 ..Default::default()
-            }));
+            });
         let block_stmts = syntax.statements.insert_block_statements([crash_stmt]);
         let tail = if include_trailing_tail {
             syntax
@@ -5660,14 +5668,14 @@ fn refuses_trailing_tail_value_after_crash_in_block_expression() {
             .insert_transition_target(TransitionTargetNode::Value(block_expr));
         let ret_stmt = syntax
             .statements
-            .insert(StatementNode::Transition(TableTransition {
+            .insert_transition_statement(TableTransition {
                 target: ret_target,
                 guard: TransitionGuardNode::Always,
                 exit: TransitionExit::Ordinary,
                 ends_dispatch: true,
                 source_span: dummy_span(5, 30),
                 ..Default::default()
-            }));
+            });
         let stmts = push_statements(&mut syntax, &[ret_stmt]);
         let state = syntax.items.insert_state(&State {
             name: make_ident("fail_block", 1),
@@ -6303,16 +6311,17 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
         });
     let fn_params = push_params(&mut syntax, &[src_param]);
     let src_expr = make_name_expr(&mut syntax, &["source"]);
-    let member_expr = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let member_expr = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: src_expr,
             access_source_span: dummy_span(12, 18),
             qualifier: None,
             member: make_ident("apply", 15),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let lit_fields = syntax
         .expressions
         .insert_struct_fields([TableStructLiteralField {
@@ -6321,14 +6330,15 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
             value: member_expr,
         }]);
     let other_type_ref = make_named_type(&mut syntax, "Other");
-    let struct_lit = syntax
-        .expressions
-        .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+    let struct_lit = syntax.expressions.insert_struct_literal_expression(
+        TableStructLiteral {
             zero_omitted_fields: false,
             application_type: other_type_ref,
             constructor_name: make_ident("Other", 11),
             fields: lit_fields,
-        }));
+        },
+        Default::default(),
+    );
     let tail_stmt = syntax
         .statements
         .insert(StatementNode::Expression(struct_lit));
@@ -6707,7 +6717,7 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
     ));
     let ch_for_cast = make_name_expr(&mut syntax, &["ch"]);
     let wrap_path = make_ident_path(&mut syntax, &["Wrapping"]);
-    let cast_widened = syntax.expressions.insert(ExpressionNode::Cast(
+    let cast_widened = syntax.expressions.insert_cast_expression(
         syntax_trees::expression::TableCastExpression {
             value: ch_for_cast,
             target_type: i64_ref,
@@ -6722,11 +6732,12 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
                 slice_element: false,
             }),
         },
-    ));
+        Default::default(),
+    );
     let lit_0 = syntax.expressions.insert(ExpressionNode::Integer(
         numeric_literals::IntegerLiteral::zero(),
     ));
-    let cast_zero = syntax.expressions.insert(ExpressionNode::Cast(
+    let cast_zero = syntax.expressions.insert_cast_expression(
         syntax_trees::expression::TableCastExpression {
             value: lit_0,
             target_type: Default::default(),
@@ -6741,7 +6752,8 @@ fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_clean
                 slice_element: false,
             }),
         },
-    ));
+        Default::default(),
+    );
 
     let arm1_target = syntax
         .statements
@@ -7882,16 +7894,17 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
         });
     let gate_params = push_params(&mut syntax, &[gate_param]);
     let gate_name = make_name_expr(&mut syntax, &["gate"]);
-    let gate_code = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let gate_code = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: gate_name,
             access_source_span: dummy_span(13, 18),
             qualifier: None,
             member: make_ident("code", 14),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let read_ret_u8 = make_named_type(&mut syntax, "u8");
     let read_tail = syntax
         .statements
@@ -7931,13 +7944,13 @@ fn const_generic_param_substituted_into_data_instance_reuses_structural_type_id(
     });
     let local_value = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: make_ident("value", 21),
             type_reference: gate_zero_ref,
             initial_value: ExpressionHandle::invalid(),
             is_mutable: false,
             ..Default::default()
-        }));
+        });
     let value_expr = make_name_expr(&mut syntax, &["value"]);
     let borrow_value = syntax.expressions.insert(ExpressionNode::Borrow(
         syntax_trees::expression::TableBorrowExpression {
@@ -8780,25 +8793,26 @@ fn module_qualified_contract_membership_domain_twins() {
         let members = HandleSpan::from_parts(member_start, 1);
 
         let self_in_req = make_name_expr(&mut syntax, &["self"]);
-        let self_value = syntax
-            .expressions
-            .insert(ExpressionNode::Member(TableMemberExpression {
+        let self_value = syntax.expressions.insert_member_expression(
+            TableMemberExpression {
                 receiver: self_in_req,
                 member: make_ident("value", 40),
                 case_variant: None,
                 access_source_span: dummy_span(35, 45),
                 position: None,
                 qualifier: None,
-            }));
+            },
+            Default::default(),
+        );
         let domain_path = make_ident_path(&mut syntax, domain_parts);
-        let membership_expr =
-            syntax
-                .expressions
-                .insert(ExpressionNode::Membership(TableMembershipExpression {
-                    value: self_value,
-                    domain: domain_path,
-                    domain_arguments: Default::default(),
-                }));
+        let membership_expr = syntax.expressions.insert_membership_expression(
+            TableMembershipExpression {
+                value: self_value,
+                domain: domain_path,
+                domain_arguments: Default::default(),
+            },
+            Default::default(),
+        );
         let req_fact = syntax
             .items
             .append_proof_fact(syntax_trees::item::ProofFact::Expression(membership_expr));
@@ -9163,14 +9177,14 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         .insert_transition_target(TransitionTargetNode::Value(zero_expr));
     let ret_arm = syntax
         .statements
-        .insert(StatementNode::Transition(TableTransition {
+        .insert_transition_statement(TableTransition {
             target: val_target,
             guard: TransitionGuardNode::Always,
             exit: TransitionExit::Ordinary,
             ends_dispatch: true,
             source_span: dummy_span(50, 55),
             ..Default::default()
-        }));
+        });
     let stmts = push_statements(&mut syntax, &[ret_arm]);
     let state_handle = syntax.items.insert_state(&State {
         name: make_ident("entry", 40),
@@ -9463,23 +9477,23 @@ fn boundary_service_fact_collects_authored_domain_memberships() {
         application: None,
     });
     let issued_path_1 = make_path(&mut syntax, "Ticket::Issued");
-    let req_issued =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value: ticket_expr,
-                domain: issued_path_1,
-                domain_arguments: Default::default(),
-            }));
+    let req_issued = syntax.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value: ticket_expr,
+            domain: issued_path_1,
+            domain_arguments: Default::default(),
+        },
+        Default::default(),
+    );
     let plain_path = make_path(&mut syntax, "Ticket::Plain");
-    let req_plain =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value: ticket_expr,
-                domain: plain_path,
-                domain_arguments: Default::default(),
-            }));
+    let req_plain = syntax.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value: ticket_expr,
+            domain: plain_path,
+            domain_arguments: Default::default(),
+        },
+        Default::default(),
+    );
     let req_fact_0 = syntax
         .items
         .append_proof_fact(ProofFact::Expression(req_issued));
@@ -9493,14 +9507,14 @@ fn boundary_service_fact_collects_authored_domain_memberships() {
         application: None,
     });
     let issued_path_2 = make_path(&mut syntax, "Ticket::Issued");
-    let ens_other =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value: other_expr,
-                domain: issued_path_2,
-                domain_arguments: Default::default(),
-            }));
+    let ens_other = syntax.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value: other_expr,
+            domain: issued_path_2,
+            domain_arguments: Default::default(),
+        },
+        Default::default(),
+    );
 
     let result_span = make_path(&mut syntax, "result");
     let result_expr = syntax.expressions.insert(ExpressionNode::Name {
@@ -9508,25 +9522,26 @@ fn boundary_service_fact_collects_authored_domain_memberships() {
         application: None,
     });
     let inner_ident = make_ident("inner", 6);
-    let result_inner = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let result_inner = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: result_expr,
             access_source_span: inner_ident.source_span(),
             qualifier: None,
             member: inner_ident,
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let issued_path_3 = make_path(&mut syntax, "Ticket::Issued");
-    let ens_result =
-        syntax
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value: result_inner,
-                domain: issued_path_3,
-                domain_arguments: Default::default(),
-            }));
+    let ens_result = syntax.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value: result_inner,
+            domain: issued_path_3,
+            domain_arguments: Default::default(),
+        },
+        Default::default(),
+    );
     let ens_fact_0 = syntax
         .items
         .append_proof_fact(ProofFact::Expression(ens_other));
@@ -9734,26 +9749,28 @@ fn match_destructure_with_saved_subject_avoids_duplicate_affine_payload_move() {
                 capture,
                 pattern_head: one_head,
             }));
-    let inner_member = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let inner_member = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: saved_subject,
             access_source_span: dummy_span(76, 82),
             qualifier: None,
             member: make_ident("inner", 76),
             position: None,
             case_variant: Some(Box::new(make_ident("One", 66))),
-        }));
-    let x_member = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+        },
+        Default::default(),
+    );
+    let x_member = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: inner_member,
             access_source_span: dummy_span(82, 84),
             qualifier: None,
             member: make_ident("x", 83),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let wildcard_pat = syntax
         .expressions
         .insert_match_patterns([MatchPattern::Wildcard]);

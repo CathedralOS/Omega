@@ -276,7 +276,9 @@ fn assert_binding_relevance(source: &str) {
         panic!("two statements");
     };
     let local = |handle| match parsed.statements.statement(handle) {
-        syntax_trees::statement::StatementNode::LocalData(local) => local,
+        syntax_trees::statement::StatementNode::LocalData(local_handle) => {
+            parsed.statements.local_data(*local_handle)
+        }
         syntax_trees::statement::StatementNode::Assembly(_)
         | syntax_trees::statement::StatementNode::RootBinding(_)
         | syntax_trees::statement::StatementNode::AssemblyFact(_)

@@ -81,9 +81,10 @@ fn tail_value(parsed: &SyntaxTrees, item: usize) -> ExpressionHandle {
         .statements(state.statements)
         .last()
         .expect("a machine body");
-    let StatementNode::Transition(transition) = parsed.statements.statement(last) else {
+    let StatementNode::Transition(transition_handle) = parsed.statements.statement(last) else {
         panic!("expected tail transition statement");
     };
+    let transition = parsed.statements.transition(*transition_handle);
     parsed
         .statements
         .transition_target(transition.target)

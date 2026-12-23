@@ -8588,7 +8588,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
                             used,
                         );
                     }
-                    ExpressionNode::Cast(cast) => {
+                    ExpressionNode::Cast(cast_handle) => {
+                        let cast = syntax.expressions.cast(*cast_handle);
                         collect_width_parameters_in_expr(context, cast.value, const_params, used);
                         collect_width_parameters(context, cast.target_type, const_params, used);
                     }
@@ -8606,7 +8607,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
                             used,
                         );
                     }
-                    ExpressionNode::Member(member) => {
+                    ExpressionNode::Member(member_handle) => {
+                        let member = syntax.expressions.member(*member_handle);
                         collect_width_parameters_in_expr(
                             context,
                             member.receiver,
@@ -8657,7 +8659,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
                             );
                         }
                     }
-                    ExpressionNode::StructLiteral(lit) => {
+                    ExpressionNode::StructLiteral(lit_handle) => {
+                        let lit = syntax.expressions.struct_literal(*lit_handle);
                         for field in syntax.expressions.struct_fields(lit.fields) {
                             collect_width_parameters_in_expr(
                                 context,
@@ -8672,7 +8675,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
                             collect_width_parameters_in_expr(context, element, const_params, used);
                         }
                     }
-                    ExpressionNode::Membership(membership) => {
+                    ExpressionNode::Membership(membership_handle) => {
+                        let membership = syntax.expressions.membership(*membership_handle);
                         collect_width_parameters_in_expr(
                             context,
                             membership.value,
@@ -8697,7 +8701,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
                 use syntax_trees::statement::{StatementNode, TransitionGuardNode};
                 let syntax = context.syntax;
                 match syntax.statements.statement(stmt_handle) {
-                    StatementNode::LocalData(local) => {
+                    StatementNode::LocalData(local_handle) => {
+                        let local = syntax.statements.local_data(*local_handle);
                         collect_width_parameters(context, local.type_reference, const_params, used);
                         collect_width_parameters_in_expr(
                             context,
@@ -8739,7 +8744,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
                     StatementNode::Expression(expr) => {
                         collect_width_parameters_in_expr(context, *expr, const_params, used);
                     }
-                    StatementNode::Transition(transition) => {
+                    StatementNode::Transition(transition_handle) => {
+                        let transition = syntax.statements.transition(*transition_handle);
                         if let TransitionGuardNode::When(expr) = transition.guard {
                             collect_width_parameters_in_expr(context, expr, const_params, used);
                         }
@@ -9101,7 +9107,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
                         out,
                     );
                 }
-                ExpressionNode::Cast(cast) => {
+                ExpressionNode::Cast(cast_handle) => {
+                    let cast = syntax.expressions.cast(*cast_handle);
                     collect_type_param_layout_queries_in_expr(
                         context,
                         cast.value,
@@ -9158,7 +9165,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
             use syntax_trees::statement::{StatementNode, TransitionGuardNode};
             let syntax = context.syntax;
             match syntax.statements.statement(stmt_handle) {
-                StatementNode::LocalData(local) => {
+                StatementNode::LocalData(local_handle) => {
+                    let local = syntax.statements.local_data(*local_handle);
                     collect_type_param_layout_queries_in_expr(
                         context,
                         local.initial_value,
@@ -9191,7 +9199,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
                 StatementNode::Expression(expr) => {
                     collect_type_param_layout_queries_in_expr(context, *expr, type_params, out);
                 }
-                StatementNode::Transition(transition) => {
+                StatementNode::Transition(transition_handle) => {
+                    let transition = syntax.statements.transition(*transition_handle);
                     if let TransitionGuardNode::When(expr) = transition.guard {
                         collect_type_param_layout_queries_in_expr(context, expr, type_params, out);
                     }
@@ -9502,12 +9511,13 @@ pub fn lower_side_table_declaration_forms_for_sources(
             {
                 let tail_expr = match input.syntax.statements.statement(*stmt_handle) {
                     syntax_trees::statement::StatementNode::Expression(e) => Some(*e),
-                    syntax_trees::statement::StatementNode::Transition(t)
+                    syntax_trees::statement::StatementNode::Transition(t_handle)
                         if matches!(
-                            t.guard,
+                            input.syntax.statements.transition(*t_handle).guard,
                             syntax_trees::statement::TransitionGuardNode::Always
                         ) =>
                     {
+                        let t = input.syntax.statements.transition(*t_handle);
                         match input.syntax.statements.transition_target(t.target) {
                             syntax_trees::statement::TransitionTargetNode::Value(e) => Some(*e),
                             _ => None,
@@ -9667,12 +9677,13 @@ pub fn lower_side_table_declaration_forms_for_sources(
             if let [stmt_handle] = stmts {
                 let tail_expr = match input.syntax.statements.statement(*stmt_handle) {
                     syntax_trees::statement::StatementNode::Expression(e) => Some(*e),
-                    syntax_trees::statement::StatementNode::Transition(t)
+                    syntax_trees::statement::StatementNode::Transition(t_handle)
                         if matches!(
-                            t.guard,
+                            input.syntax.statements.transition(*t_handle).guard,
                             syntax_trees::statement::TransitionGuardNode::Always
                         ) =>
                     {
+                        let t = input.syntax.statements.transition(*t_handle);
                         match input.syntax.statements.transition_target(t.target) {
                             syntax_trees::statement::TransitionTargetNode::Value(e) => Some(*e),
                             _ => None,
@@ -9681,8 +9692,9 @@ pub fn lower_side_table_declaration_forms_for_sources(
                     _ => None,
                 };
                 if let Some(cast_expr) = tail_expr
-                    && let syntax_trees::expression::ExpressionNode::Cast(cast) =
+                    && let syntax_trees::expression::ExpressionNode::Cast(cast_handle) =
                         input.syntax.expressions.expression(cast_expr)
+                    && let cast = input.syntax.expressions.cast(*cast_handle)
                     && !cast.semantic_domain.is_empty()
                     && matches!(
                         cast.form,
@@ -9952,8 +9964,14 @@ pub fn lower_side_table_declaration_forms_for_sources(
                     {
                         matches!(
                             input.syntax.expressions.expression(u.operand),
-                            syntax_trees::expression::ExpressionNode::Member(m)
-                                if m.member.as_str(input.syntax) == "qualified"
+                            syntax_trees::expression::ExpressionNode::Member(m_handle)
+                                if input
+                                    .syntax
+                                    .expressions
+                                    .member(*m_handle)
+                                    .member
+                                    .as_str(input.syntax)
+                                    == "qualified"
                         )
                     }
                     _ => false,
@@ -9975,10 +9993,10 @@ pub fn lower_side_table_declaration_forms_for_sources(
                 let calls_fixed_width_query = stmts.iter().any(|&stmt| {
                     let expr = match input.syntax.statements.statement(stmt) {
                         syntax_trees::statement::StatementNode::Expression(e) => Some(*e),
-                        syntax_trees::statement::StatementNode::Transition(t) => input
+                        syntax_trees::statement::StatementNode::Transition(t_handle) => input
                             .syntax
                             .statements
-                            .transition_target(t.target)
+                            .transition_target(input.syntax.statements.transition(*t_handle).target)
                             .expression(),
                         _ => None,
                     };
@@ -12027,8 +12045,13 @@ fn prepare_callback_plans(
                 ) {
                     use syntax_trees::statement::{StatementNode, TransitionGuardNode};
                     match syntax.statements.statement(stmt_handle) {
-                        StatementNode::LocalData(local) => {
-                            collect_callback_calls(syntax, parameters, local.initial_value, out);
+                        StatementNode::LocalData(local_handle) => {
+                            collect_callback_calls(
+                                syntax,
+                                parameters,
+                                syntax.statements.local_data(*local_handle).initial_value,
+                                out,
+                            );
                         }
                         StatementNode::Assignment(assign) => {
                             collect_callback_calls(syntax, parameters, assign.value, out);
@@ -12039,7 +12062,8 @@ fn prepare_callback_plans(
                         StatementNode::Expression(expr) => {
                             collect_callback_calls(syntax, parameters, *expr, out);
                         }
-                        StatementNode::Transition(transition) => {
+                        StatementNode::Transition(transition_handle) => {
+                            let transition = syntax.statements.transition(*transition_handle);
                             if let TransitionGuardNode::When(expr) = transition.guard {
                                 collect_callback_calls(syntax, parameters, expr, out);
                             }

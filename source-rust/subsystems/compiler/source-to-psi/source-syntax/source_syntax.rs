@@ -53,8 +53,14 @@ impl ParsedText<'_> {
             {
                 let expression = match syntax.statements.statement(handle) {
                     StatementNode::Call(statement) => statement.expression,
-                    StatementNode::LocalData(local) if local.initial_value.is_valid() => {
-                        local.initial_value
+                    StatementNode::LocalData(local_handle)
+                        if syntax
+                            .statements
+                            .local_data(*local_handle)
+                            .initial_value
+                            .is_valid() =>
+                    {
+                        syntax.statements.local_data(*local_handle).initial_value
                     }
                     StatementNode::Assembly(_)
                     | StatementNode::RootBinding(_)

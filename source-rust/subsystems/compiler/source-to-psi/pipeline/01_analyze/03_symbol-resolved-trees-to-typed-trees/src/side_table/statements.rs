@@ -192,11 +192,16 @@ impl<'input> SideTableTyper<'input> {
             DomainOperand::Expression(value) => value,
         };
         match self.ast.expressions.expression(value) {
-            ExpressionNode::Cast(cast) => {
+            ExpressionNode::Cast(cast_handle) => {
+                let cast = self.ast.expressions.cast(*cast_handle);
                 if matches!(cast.form, CastForm::Entry(_))
                     && matches!(
                         self.ast.expressions.expression(cast.value),
-                        ExpressionNode::Cast(inner) if matches!(inner.form, CastForm::Entry(_))
+                        ExpressionNode::Cast(inner_handle)
+                            if matches!(
+                                self.ast.expressions.cast(*inner_handle).form,
+                                CastForm::Entry(_)
+                            )
                     )
                 {
                     return None;
@@ -258,9 +263,10 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn member_field(&self, value: ExpressionHandle) -> Option<(TypeId, TypeReferenceHandle)> {
-        let ExpressionNode::Member(member) = self.ast.expressions.expression(value) else {
+        let ExpressionNode::Member(member_handle) = self.ast.expressions.expression(value) else {
             return None;
         };
+        let member = self.ast.expressions.member(*member_handle);
         let receiver_slot = self.dense_index.expression_slot(member.receiver)?;
         let receiver_ty = self.typed.expression_type(receiver_slot)?;
         let carrier = self.typed.type_pool.peel_references(receiver_ty);
@@ -504,18 +510,22 @@ impl<'input> SideTableTyper<'input> {
                 | ExpressionNode::Boolean(_)
                 | ExpressionNode::Membership(_)
                 | ExpressionNode::StructLiteral(_) => break Vec::new(),
-                ExpressionNode::Cast(cast) => match cast.form {
-                    CastForm::Value => break Vec::new(),
-                    CastForm::Entry(entry) if !entry.slice_element => {
-                        let symbol = self.resolved.expression_symbol(self.dense_index, value)?;
-                        if !self.is_tracked_domain(symbol) {
-                            return None;
+                ExpressionNode::Cast(cast_handle) => {
+                    let cast = self.ast.expressions.cast(*cast_handle);
+                    match cast.form {
+                        CastForm::Value => break Vec::new(),
+                        CastForm::Entry(entry) if !entry.slice_element => {
+                            let symbol =
+                                self.resolved.expression_symbol(self.dense_index, value)?;
+                            if !self.is_tracked_domain(symbol) {
+                                return None;
+                            }
+                            entries.push((entry.kind, symbol));
+                            value = cast.value;
                         }
-                        entries.push((entry.kind, symbol));
-                        value = cast.value;
+                        CastForm::Recast(_) | CastForm::Entry(_) => return None,
                     }
-                    CastForm::Recast(_) | CastForm::Entry(_) => return None,
-                },
+                }
                 ExpressionNode::Name { .. }
                 | ExpressionNode::Match(_)
                 | ExpressionNode::Block(_)
@@ -556,7 +566,8 @@ impl<'input> SideTableTyper<'input> {
 
         let mut entries = Vec::new();
         let mut cursor = handle;
-        while let ExpressionNode::Cast(cast) = self.ast.expressions.expression(cursor) {
+        while let ExpressionNode::Cast(cast_handle) = self.ast.expressions.expression(cursor) {
+            let cast = self.ast.expressions.cast(*cast_handle);
             let CastForm::Entry(entry) = cast.form else {
                 break;
             };
@@ -998,7 +1009,8 @@ impl<'input> SideTableTyper<'input> {
                     .or(expected_type);
                 self.eval_canonical_const_expr(const_def.value(), const_ty, depth + 1)
             }
-            ExpressionNode::StructLiteral(lit) => {
+            ExpressionNode::StructLiteral(lit_handle) => {
+                let lit = self.ast.expressions.struct_literal(*lit_handle);
                 let data_sym = self.resolved.expression_symbol(self.dense_index, expr)?;
                 let Item::Data(data) = self.root_declaration(data_sym)? else {
                     return None;
@@ -1243,7 +1255,8 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn type_statement(&mut self, handle: StatementHandle, return_type: TypeId) {
         match self.ast.statements.statement(handle) {
-            StatementNode::LocalData(local) => {
+            StatementNode::LocalData(local_handle) => {
+                let local = self.ast.statements.local_data(*local_handle);
                 let local_name = local.name.as_str(self.ast);
                 if local.pattern_fields.is_empty()
                     && self
@@ -1608,7 +1621,8 @@ impl<'input> SideTableTyper<'input> {
             StatementNode::Expression(expression) => {
                 let _ = self.type_expression(*expression, None);
             }
-            StatementNode::Transition(transition) => {
+            StatementNode::Transition(transition_handle) => {
+                let transition = self.ast.statements.transition(*transition_handle);
                 let saved_scope_depth = self.local_bindings.len();
                 let saved_equations = self.active_type_equations.len();
                 let saved_variants = self.active_match_variants.len();
@@ -1665,7 +1679,8 @@ impl<'input> SideTableTyper<'input> {
             StatementNode::ProofOutputBindingStatement(binding) => {
                 let _ = self.type_expression(binding.call, None);
             }
-            StatementNode::RootBinding(binding) => {
+            StatementNode::RootBinding(binding_handle) => {
+                let binding = self.ast.statements.root_binding(*binding_handle);
                 if binding.receiver.is_valid() {
                     let _ = self.type_expression(binding.receiver, None);
                 }
@@ -1936,7 +1951,8 @@ impl<'input> SideTableTyper<'input> {
                     .find(|(binding_name, _)| *binding_name == name)
                     .and_then(|(_, lt)| *lt)
             }
-            ExpressionNode::Member(member) => {
+            ExpressionNode::Member(member_handle) => {
+                let member = self.ast.expressions.member(*member_handle);
                 let ExpressionNode::Name { members, .. } =
                     self.ast.expressions.expression(member.receiver)
                 else {
@@ -1988,10 +2004,13 @@ impl<'input> SideTableTyper<'input> {
                     None
                 }
             }
-            ExpressionNode::Cast(cast)
-                if matches!(cast.form, language_core::cast_form::CastForm::Entry(_)) =>
+            ExpressionNode::Cast(cast_handle)
+                if matches!(
+                    self.ast.expressions.cast(*cast_handle).form,
+                    language_core::cast_form::CastForm::Entry(_)
+                ) =>
             {
-                self.expression_reference_lifetime(cast.value)
+                self.expression_reference_lifetime(self.ast.expressions.cast(*cast_handle).value)
             }
             ExpressionNode::Match(_)
             | ExpressionNode::Block(_)
@@ -2027,11 +2046,12 @@ impl<'input> SideTableTyper<'input> {
         if !expression.is_valid() || !expected_type_ref.is_valid() {
             return;
         }
-        let ExpressionNode::StructLiteral(struct_literal) =
+        let ExpressionNode::StructLiteral(struct_literal_handle) =
             self.ast.expressions.expression(expression)
         else {
             return;
         };
+        let struct_literal = self.ast.expressions.struct_literal(*struct_literal_handle);
         let Some((data_item, lt_map)) =
             self.data_field_type_ref_and_lifetime_map(expected_type_ref)
         else {
@@ -2386,11 +2406,14 @@ impl<'input> SideTableTyper<'input> {
                 .map(|ident| ident.as_str(self.ast))
                 .collect::<Vec<_>>()
                 .join("::"),
-            ExpressionNode::Member(member) => format!(
-                "{}.{}",
-                self.format_pattern_subject(member.receiver),
-                member.member.as_str(self.ast)
-            ),
+            ExpressionNode::Member(member_handle) => {
+                let member = self.ast.expressions.member(*member_handle);
+                format!(
+                    "{}.{}",
+                    self.format_pattern_subject(member.receiver),
+                    member.member.as_str(self.ast)
+                )
+            }
             ExpressionNode::Match(_)
             | ExpressionNode::Block(_)
             | ExpressionNode::SavedSubject(_)
@@ -2900,9 +2923,11 @@ impl<'input> SideTableTyper<'input> {
             return;
         }
         let recv_name = initializer.and_then(|expr| {
-            if let ExpressionNode::Member(member) = self.ast.expressions.expression(expr)
-                && let ExpressionNode::Name { members, .. } =
-                    self.ast.expressions.expression(member.receiver)
+            if let ExpressionNode::Member(member_handle) = self.ast.expressions.expression(expr)
+                && let ExpressionNode::Name { members, .. } = self
+                    .ast
+                    .expressions
+                    .expression(self.ast.expressions.member(*member_handle).receiver)
             {
                 let path = self.ast.expressions.identifier_path_members(*members);
                 if path.len() == 1 {

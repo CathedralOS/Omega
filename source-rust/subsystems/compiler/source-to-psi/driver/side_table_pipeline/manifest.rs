@@ -33,9 +33,11 @@ fn field<'source>(
     constructor: &str,
     field: &str,
 ) -> Option<&'source str> {
-    let ExpressionNode::StructLiteral(value) = syntax.expressions.expression(expression) else {
+    let ExpressionNode::StructLiteral(value_handle) = syntax.expressions.expression(expression)
+    else {
         return None;
     };
+    let value = syntax.expressions.struct_literal(*value_handle);
     if value.constructor_name.as_str(syntax) != constructor {
         return None;
     }
@@ -149,8 +151,12 @@ fn read_manifest(directory: &Path) -> Option<Manifest> {
             let (expression, local) = match syntax.statements.statement(statement) {
                 StatementNode::Assignment(assignment) => (assignment.value, None),
                 StatementNode::Call(call) => (call.expression, None),
-                StatementNode::LocalData(binding) => (
-                    binding.initial_value,
+                StatementNode::LocalData(binding_handle) => (
+                    program
+                        .ast
+                        .statements
+                        .local_data(*binding_handle)
+                        .initial_value,
                     program
                         .side_table
                         .local_symbol(&program.dense_index, statement),

@@ -335,9 +335,11 @@ impl<'ctx> Plan<'ctx> {
         let value = match statements {
             [result] => self.result(*result)?,
             [binding, rules @ .., result] => {
-                let StatementNode::LocalData(plan) = syntax.statements.statement(*binding) else {
+                let StatementNode::LocalData(plan_handle) = syntax.statements.statement(*binding)
+                else {
                     return None;
                 };
+                let plan = syntax.statements.local_data(*plan_handle);
                 placed = plan.is_mutable;
                 let plan_name = plan.name.as_str(syntax);
                 self.local(self.result(*result)?, plan_name)?;
@@ -417,9 +419,12 @@ impl<'ctx> Plan<'ctx> {
                             let is_schema_assign =
                                 matches!(
                                     self.node(assign.target),
-                                    Some(ExpressionNode::Member(member))
-                                        if self.local(member.receiver, plan_name).is_some()
-                                            && member.member.as_str(syntax) == "schema"
+                                    Some(ExpressionNode::Member(member_handle))
+                                        if {
+                                            let member = syntax.expressions.member(*member_handle);
+                                            self.local(member.receiver, plan_name).is_some()
+                                                && member.member.as_str(syntax) == "schema"
+                                        }
                                 ) && self.local(assign.value, parameter).is_some();
                             if is_schema_assign {
                                 placed = false;
@@ -427,11 +432,12 @@ impl<'ctx> Plan<'ctx> {
                             }
                             let target = self.node(assign.target)?;
                             if let ExpressionNode::Indexed(indexed) = target {
-                                let ExpressionNode::Member(member) =
+                                let ExpressionNode::Member(member_handle) =
                                     self.node(indexed.collection)?
                                 else {
                                     return None;
                                 };
+                                let member = syntax.expressions.member(*member_handle);
                                 self.local(member.receiver, plan_name)?;
                                 if member.member.as_str(syntax) != "fields" {
                                     return None;
@@ -439,9 +445,15 @@ impl<'ctx> Plan<'ctx> {
                                 let slot = usize::try_from(self.integer(indexed.index)?).ok()?;
                                 *entries.get_mut(slot)? =
                                     Some(self.field_entry(index, assign.value)?);
-                            } else if let ExpressionNode::Member(member) = target
-                                && member.member.as_str(syntax) == "field_count"
+                            } else if let ExpressionNode::Member(member_handle) = target
+                                && syntax
+                                    .expressions
+                                    .member(*member_handle)
+                                    .member
+                                    .as_str(syntax)
+                                    == "field_count"
                             {
+                                let member = syntax.expressions.member(*member_handle);
                                 self.local(member.receiver, plan_name)?;
                                 count = usize::try_from(self.integer(assign.value)?).ok()?;
                                 if count > entries.len() {
@@ -486,7 +498,8 @@ impl<'ctx> Plan<'ctx> {
         let issuance = if !value.is_valid() {
             placed = false;
             Issuance::Only(Vec::new())
-        } else if let Some(ExpressionNode::StructLiteral(lit)) = self.node(value) {
+        } else if let Some(ExpressionNode::StructLiteral(lit_handle)) = self.node(value) {
+            let lit = syntax.expressions.struct_literal(*lit_handle);
             placed = false;
             let mut saw_schema = false;
             let mut explicit_issuance = None;
@@ -628,7 +641,8 @@ impl<'ctx> Plan<'ctx> {
         let statements = &self.0.syntax.statements;
         match statements.statement(statement) {
             StatementNode::Expression(value) => Some(*value),
-            StatementNode::Transition(transition) => {
+            StatementNode::Transition(transition_handle) => {
+                let transition = statements.transition(*transition_handle);
                 match statements.transition_target(transition.target) {
                     TransitionTargetNode::Value(value) => Some(*value),
                     TransitionTargetNode::Named(_) | TransitionTargetNode::Terminal => None,
@@ -679,9 +693,10 @@ impl<'ctx> Plan<'ctx> {
         constructor: &str,
         names: [&str; COUNT],
     ) -> Option<[ExpressionHandle; COUNT]> {
-        let ExpressionNode::StructLiteral(literal) = self.node(value)? else {
+        let ExpressionNode::StructLiteral(literal_handle) = self.node(value)? else {
             return None;
         };
+        let literal = self.0.syntax.expressions.struct_literal(*literal_handle);
         if !library_member(
             self.0,
             std::slice::from_ref(&literal.constructor_name),
@@ -744,9 +759,10 @@ impl<'ctx> Plan<'ctx> {
         let (parameter, [local, assignments @ .., result]) = self.body("Layout")? else {
             return None;
         };
-        let StatementNode::LocalData(array) = syntax.statements.statement(*local) else {
+        let StatementNode::LocalData(array_handle) = syntax.statements.statement(*local) else {
             return None;
         };
+        let array = syntax.statements.local_data(*array_handle);
         if !array.is_mutable
             || array.initial_value.is_valid()
             || assignments.len() != fields.len()
@@ -811,15 +827,17 @@ impl<'ctx> Plan<'ctx> {
             self.local(target.collection, array_name)?;
             let [key, representation] =
                 self.fields(assignment.value, "FieldEntry", ["key", "representation"])?;
-            let ExpressionNode::Member(key) = self.node(key)? else {
+            let ExpressionNode::Member(key_handle) = self.node(key)? else {
                 return None;
             };
+            let key = syntax.expressions.member(*key_handle);
             let ExpressionNode::Indexed(source) = self.node(key.receiver)? else {
                 return None;
             };
-            let ExpressionNode::Member(collection) = self.node(source.collection)? else {
+            let ExpressionNode::Member(collection_handle) = self.node(source.collection)? else {
                 return None;
             };
+            let collection = syntax.expressions.member(*collection_handle);
             self.local(collection.receiver, parameter)?;
             if key.member.as_str(syntax) != "key"
                 || collection.member.as_str(syntax) != "fields"

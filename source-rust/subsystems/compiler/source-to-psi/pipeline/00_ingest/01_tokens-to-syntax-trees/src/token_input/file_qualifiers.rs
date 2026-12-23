@@ -231,7 +231,8 @@ impl<'source> FileQualifiers<'source> {
                 return;
             }
             let is_tests_facet = match trees.expressions.expression(call.receiver) {
-                ExpressionNode::Member(member) => {
+                ExpressionNode::Member(member_handle) => {
+                    let member = trees.expressions.member(*member_handle);
                     member.case_variant.is_none() && member.member.as_str(trees) == "tests"
                 }
                 ExpressionNode::Name {

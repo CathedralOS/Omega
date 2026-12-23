@@ -575,10 +575,14 @@ fn pure_boolean_literal_body(
     let expr = match context.syntax.statements.statement(stmts[0]) {
         StatementNode::Expression(expr) => *expr,
         StatementNode::Call(call) if !call.discards_result => call.expression,
-        StatementNode::Transition(transition)
-            if matches!(transition.guard, TransitionGuardNode::Always)
-                && matches!(transition.exit, TransitionExit::Ordinary) =>
+        StatementNode::Transition(transition_handle)
+            if {
+                let transition = context.syntax.statements.transition(*transition_handle);
+                matches!(transition.guard, TransitionGuardNode::Always)
+                    && matches!(transition.exit, TransitionExit::Ordinary)
+            } =>
         {
+            let transition = context.syntax.statements.transition(*transition_handle);
             match context
                 .syntax
                 .statements
@@ -1242,7 +1246,8 @@ pub(super) fn collect_contract_layout_queries(
                 out,
             )?;
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = context.syntax.expressions.cast(cast_handle);
             collect_contract_layout_queries(
                 context,
                 machine_id,

@@ -354,14 +354,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 || (call.callee.is_valid()
                     && matches!(
                         self.context.syntax.expressions.expression(call.callee),
-                        ExpressionNode::Member(member) if member.qualifier.is_some()
+                        ExpressionNode::Member(member_handle)
+                            if self
+                                .context
+                                .syntax
+                                .expressions
+                                .member(*member_handle)
+                                .qualifier
+                                .is_some()
                     )))
         {
             // Callable field call (`record.run(args)` or `both.Left::op(args)`).
             let qualified_target_name = if call.callee.is_valid()
-                && let ExpressionNode::Member(member) =
+                && let ExpressionNode::Member(member_handle) =
                     self.context.syntax.expressions.expression(call.callee)
-                && let Some(qualifier) = &member.qualifier
+                && let Some(qualifier) = &self
+                    .context
+                    .syntax
+                    .expressions
+                    .member(*member_handle)
+                    .qualifier
             {
                 Some(format!(
                     "{}::{target_name}",
@@ -1319,11 +1331,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ExpressionNode::Unary(unary)
                     if unary.operator == syntax_trees::expression::UnaryOperator::LogicalNot =>
                 {
-                    let ExpressionNode::Member(member) =
+                    let ExpressionNode::Member(member_handle) =
                         context.syntax.expressions.expression(unary.operand)
                     else {
                         return;
                     };
+                    let member = context.syntax.expressions.member(*member_handle);
                     if member.member.as_str(context.syntax) != "qualified" {
                         return;
                     }

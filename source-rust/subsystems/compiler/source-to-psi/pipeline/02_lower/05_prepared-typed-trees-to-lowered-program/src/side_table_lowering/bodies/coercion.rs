@@ -985,7 +985,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ));
                 }
             }
-            (ExpressionNode::Cast(cast), _) => {
+            (ExpressionNode::Cast(cast_handle), _) => {
+                let cast = self.context.syntax.expressions.cast(*cast_handle);
                 let target_is_reference = matches!(
                     target_ty,
                     ValueType::Record(record, _, _)

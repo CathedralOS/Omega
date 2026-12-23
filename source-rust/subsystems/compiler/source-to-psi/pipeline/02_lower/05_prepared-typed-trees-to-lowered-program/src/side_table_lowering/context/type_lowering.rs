@@ -1368,12 +1368,13 @@ impl<'a> SideTableContext<'a> {
             }
         }
         for stmt_handle in stmt_worklist {
-            if let syntax_trees::statement::StatementNode::LocalData(local) =
+            if let syntax_trees::statement::StatementNode::LocalData(local_handle) =
                 self.syntax.statements.statement(stmt_handle)
-                && local.is_mutable
-                && local.type_reference.is_valid()
             {
-                mutable_refs.push(local.type_reference);
+                let local = self.syntax.statements.local_data(*local_handle);
+                if local.is_mutable && local.type_reference.is_valid() {
+                    mutable_refs.push(local.type_reference);
+                }
             }
         }
         for arg_ref in mutable_refs {

@@ -113,7 +113,8 @@ pub(super) fn is_integer_math_expr(
                 )
             ) || core_nat_binary_op(context, call).is_some()
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = context.syntax.expressions.cast(*cast_handle);
             cast.domain == numerics::arithmetic::ArithmeticDomain::Exact
                 && math_integer_cast_target(context, cast.target_type).is_some()
         }
@@ -792,7 +793,8 @@ pub(super) fn lower_integer_math_term(
                 Unserved::Expression("unsupported call in mathematical integer term"),
             ))
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = context.syntax.expressions.cast(cast_handle);
             if cast.domain != numerics::arithmetic::ArithmeticDomain::Exact {
                 return Err(refuse(
                     scope.machine_id,
@@ -819,7 +821,8 @@ pub(super) fn lower_integer_math_term(
             }
             Ok(term)
         }
-        ExpressionNode::StructLiteral(literal) => {
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = context.syntax.expressions.struct_literal(literal_handle);
             let fields = context.syntax.expressions.struct_fields(literal.fields);
             if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::NaturalZero)
                 && fields.is_empty()
@@ -1084,7 +1087,8 @@ pub(super) fn lower_dereferenced_scalar_term(
     scope: &ClauseScope<'_>,
     operand: ExpressionHandle,
 ) -> Checked<(ScalarTerm, ScalarType)> {
-    if let ExpressionNode::Cast(cast) = context.syntax.expressions.expression(operand)
+    if let ExpressionNode::Cast(cast_handle) = context.syntax.expressions.expression(operand)
+        && let cast = context.syntax.expressions.cast(*cast_handle)
         && let ExpressionNode::Borrow(borrow) = context.syntax.expressions.expression(cast.value)
         && borrow.access == language_core::ReferenceAccess::Shared
         && let Some(target_type_id) = context.type_reference_type(
@@ -1174,7 +1178,9 @@ pub(super) fn try_lower_indexed_read(
     let (root, prefix, owner) = loop {
         let projection = context.syntax.expressions.expression(receiver);
         receiver = match projection {
-            ExpressionNode::Member(member) => member.receiver,
+            ExpressionNode::Member(member_handle) => {
+                context.syntax.expressions.member(*member_handle).receiver
+            }
             ExpressionNode::Indexed(indexed) => indexed.collection,
             _ => return Ok(None),
         };
@@ -1211,7 +1217,8 @@ pub(super) fn try_lower_indexed_read(
                 path.push(ScalarReadProjection::Index(Box::new(index)));
                 element
             }
-            ExpressionNode::Member(member) => {
+            ExpressionNode::Member(member_handle) => {
+                let member = context.syntax.expressions.member(*member_handle);
                 let Some(field) = project_member(
                     context,
                     scope,
@@ -1679,7 +1686,8 @@ fn resolve_open_borrowed_clause_projection(
                 .ok_or_else(|| unavailable("borrowed formal has no storage place"))?;
             Ok((place, Vec::new(), scope.formal_types[pos]))
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = context.syntax.expressions.member(*member_handle);
             let (root, mut path, owner_ty) =
                 resolve_open_borrowed_clause_projection(context, scope, member.receiver)?;
             let ValueType::Record(owner_record, _, _) = owner_ty else {

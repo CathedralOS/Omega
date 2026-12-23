@@ -510,11 +510,19 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                     inspect_ty(ty);
                 }
                 for &stmt_handle in typed.ast.items.statements(state.statements) {
-                    if let StatementNode::LocalData(local) =
+                    if let StatementNode::LocalData(local_handle) =
                         typed.ast.statements.statement(stmt_handle)
-                        && local.type_reference.is_valid()
-                        && let Some(slot) =
-                            typed.dense_index.type_reference_slot(local.type_reference)
+                        && {
+                            let local = typed.ast.statements.local_data(*local_handle);
+                            local.type_reference.is_valid()
+                        }
+                        && let Some(slot) = typed.dense_index.type_reference_slot(
+                            typed
+                                .ast
+                                .statements
+                                .local_data(*local_handle)
+                                .type_reference,
+                        )
                         && let Some(ty) = typed.typed.type_reference_type(slot)
                     {
                         inspect_ty(ty);
@@ -631,7 +639,8 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             while !stmt_stack.is_empty() || !expr_stack.is_empty() {
                 while let Some(stmt_handle) = stmt_stack.pop() {
                     match typed.ast.statements.statement(stmt_handle) {
-                        StatementNode::LocalData(local) => {
+                        StatementNode::LocalData(local_handle) => {
+                            let local = typed.ast.statements.local_data(*local_handle);
                             if local.type_reference.is_valid()
                                 && let Some(slot) =
                                     typed.dense_index.type_reference_slot(local.type_reference)
@@ -674,7 +683,8 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                                 }
                             });
                         }
-                        StatementNode::Transition(transition) => {
+                        StatementNode::Transition(transition_handle) => {
+                            let transition = typed.ast.statements.transition(*transition_handle);
                             for pat in typed
                                 .ast
                                 .statements
@@ -772,7 +782,8 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                             expr_stack.push(bin.right);
                         }
                         ExpressionNode::Unary(un) => expr_stack.push(un.operand),
-                        ExpressionNode::Cast(cast) => {
+                        ExpressionNode::Cast(cast_handle) => {
+                            let cast = typed.ast.expressions.cast(*cast_handle);
                             expr_stack.push(cast.value);
                             // Only a reached storage recast needs both exact
                             // representations during declaration inspection.
@@ -797,14 +808,17 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                             expr_stack.push(idx.collection);
                             expr_stack.push(idx.index);
                         }
-                        ExpressionNode::Member(mem) => expr_stack.push(mem.receiver),
+                        ExpressionNode::Member(mem_handle) => {
+                            expr_stack.push(typed.ast.expressions.member(*mem_handle).receiver)
+                        }
                         ExpressionNode::Borrow(borrow) => expr_stack.push(borrow.target),
                         ExpressionNode::ArrayLiteral(span) => {
                             for &elem in typed.ast.expressions.expression_handles(*span) {
                                 expr_stack.push(elem);
                             }
                         }
-                        ExpressionNode::StructLiteral(lit) => {
+                        ExpressionNode::StructLiteral(lit_handle) => {
+                            let lit = typed.ast.expressions.struct_literal(*lit_handle);
                             for field in typed.ast.expressions.struct_fields(lit.fields) {
                                 expr_stack.push(field.value);
                             }
@@ -813,7 +827,9 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                             expr_stack.push(range.start);
                             expr_stack.push(range.end);
                         }
-                        ExpressionNode::Membership(mem) => expr_stack.push(mem.value),
+                        ExpressionNode::Membership(mem_handle) => {
+                            expr_stack.push(typed.ast.expressions.membership(*mem_handle).value)
+                        }
                         ExpressionNode::Atomic(atomic) => {
                             expr_stack.push(atomic.value);
                             expr_stack.push(atomic.result);
