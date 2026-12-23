@@ -185,8 +185,20 @@ machine tighten_immutable_param_comparisons(
                     && (pair.left_length || !program.locals[left_slot - 1u64].is_mutable);
                 let right_valid: bool8 = right_slot > 0u64 && right_slot <= program.locals.length && right_slot <= states.ranges.length && program.locals[right_slot - 1u64].is_param
                     && (pair.right_length || !program.locals[right_slot - 1u64].is_mutable);
-                let left_scalar: bool8 = !pair.left_length && left_valid && right_valid && program.locals[left_slot - 1u64].type_id == pair.carrier;
-                let right_scalar: bool8 = !pair.right_length && left_valid && right_valid && program.locals[right_slot - 1u64].type_id == pair.carrier;
+                let left_inner: u8 = match left_valid {
+                    true -> |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[left_slot - 1u64].type_id)),
+                    false -> 0u8
+                };
+                let right_inner: u8 = match right_valid {
+                    true -> |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[right_slot - 1u64].type_id)),
+                    false -> 0u8
+                };
+                let left_is_col: bool8 = left_inner == |lowered_types|::TY_KIND_SLICE || left_inner == |lowered_types|::TY_KIND_ARRAY;
+                let right_is_col: bool8 = right_inner == |lowered_types|::TY_KIND_SLICE || right_inner == |lowered_types|::TY_KIND_ARRAY;
+                let left_scalar: bool8 = left_valid && right_valid && ((pair.left_length && left_is_col && pair.carrier == |lowered_types|::TYPE_U64)
+                    || (!pair.left_length && program.locals[left_slot - 1u64].type_id == pair.carrier));
+                let right_scalar: bool8 = left_valid && right_valid && ((pair.right_length && right_is_col && pair.carrier == |lowered_types|::TYPE_U64)
+                    || (!pair.right_length && program.locals[right_slot - 1u64].type_id == pair.carrier));
                 let left_cur: |cverdict|::Interval = match left_valid && states.ranges[left_slot - 1u64].known {
                     true -> states.ranges[left_slot - 1u64],
                     false -> carrier

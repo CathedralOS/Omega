@@ -911,8 +911,8 @@ machine call_any_upper_bound_holds_direct(
                 let pstart: u64 = callee.param_start as u64;
                 let param_off: u64 = (up_local -| pstart) -| 1u64;
                 let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
-                let matched: bool8 = row.owner == callee_slot && up_local > pstart && param_off < (callee.param_count as u64) && arg_pos < (program.arg_count as u64)
-                    && arg_pos < program.args.length && program.args[arg_pos] != 0u32 && comparison_holds_direct(
+                let matched: bool8 = row.owner == callee_slot && row.offset == 0u64 && up_local > pstart && param_off < (callee.param_count as u64)
+                    && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && program.args[arg_pos] != 0u32 && comparison_holds_direct(
                     program,
                     facts,
                     workspace,
