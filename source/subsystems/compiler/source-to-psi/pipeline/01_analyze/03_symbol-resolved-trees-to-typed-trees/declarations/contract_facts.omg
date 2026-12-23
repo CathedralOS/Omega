@@ -19,15 +19,16 @@ machine type_predicates(
     clauses: @|machines|::ClausePage,
     facts: |rel|::PageHandleSpan,
     machine_contract: bool8,
+    stack: @mutable |work|::ExprWorkStack,
+    local_ctx: @mutable |work|::LocalTypeContext,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     transition facts.count > 0 {
         true -> {
-            mutable stack: |work|::ExprWorkStack;
             stack.len = 0;
-            mutable local_ctx: |work|::LocalTypeContext;
-            |work|::init_local_type_context(@mutable local_ctx);
-            type_predicate_facts(source, tables, resolved, parameters, clauses, facts, machine_contract, 0, 0, @mutable stack, @mutable local_ctx, typed);
+            |work|::init_local_type_context(local_ctx);
+            local_ctx.in_const_declaration = false;
+            type_predicate_facts(source, tables, resolved, parameters, clauses, facts, machine_contract, 0, 0, stack, local_ctx, typed);
         },
         false -> {}
     }
