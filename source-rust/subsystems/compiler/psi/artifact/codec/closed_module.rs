@@ -274,6 +274,10 @@ impl ClosedTerminalModule {
         &self.module
     }
 
+    pub fn module_arc(&self) -> Arc<TerminalModule> {
+        Arc::clone(&self.module)
+    }
+
     pub fn admit_psi_preparation(&self) -> Result<(), String> {
         self.synchronization.admit_preparation()
     }

@@ -2120,51 +2120,6 @@ pub(super) fn compile_product_for_extent_target(
     })?;
     drop(accepted_advisories);
 
-    let publish = |timings: &mut crate::CompileTimings| {
-        timings.record_scope(stages::EMIT_PSI, |timings| {
-            let mut prepared_pub =
-                checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
-                    checked.program(),
-                    terminal_codec::TerminalPublication::Portable,
-                )?;
-            if !selection_declarations.is_empty() {
-                let mut questions =
-                    semantic_vocabulary::source_selections::SelectionQuestions::default();
-                if let Ok(declarations) =
-                    arena::IdTable::from_rows(selection_declarations.into_iter().enumerate().map(
-                        |(idx, decl)| {
-                            (
-                                semantic_vocabulary::SelectionDeclarationId::new((idx as u64) + 1)
-                                    .expect("nonzero selection declaration id"),
-                                decl,
-                            )
-                        },
-                    ))
-                {
-                    questions.declarations = declarations;
-                    prepared_pub = prepared_pub.with_selection_questions(questions);
-                }
-            }
-            let mut produced = prepared_pub.publish(timings)?;
-            for export in &exports {
-                produced = produced.with_exported_machine(
-                    export.target.canonical_name(),
-                    &export.declaration_path,
-                    export.machine,
-                );
-            }
-            if !exported_data.is_empty() {
-                produced = produced.with_exported_data(exported_data);
-            }
-            let sealed = produced.into_portable_publication().map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "cannot seal portable Psi: {error}"
-                ))]
-            })?;
-            Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
-        })
-    };
-
     let publication = ProductStep::begin(
         timings,
         StageMeta::new(
@@ -2178,25 +2133,8 @@ pub(super) fn compile_product_for_extent_target(
         &collected_calls,
         &source.parsed.imports,
     );
-    let summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
-        Arc::clone(checked.program()),
-        terminal_codec::TerminalPublication::Portable,
-    )
-    .with_dependency_calls(dependency_calls);
-    let summary =
-        crate::publication::AcceptedTerminalSummary::new(summary, Arc::clone(&source.parsed.files));
-
     drop(publication);
 
-    let unsafe_services = timings.record_result(
-        StageMeta::new(
-            "Product/collect unsafe services",
-            "TerminalSummary",
-            "UnsafeServices",
-        ),
-        || Ok::<_, std::convert::Infallible>(summary.unsafe_services()),
-    );
-    let Ok(unsafe_services) = unsafe_services;
     // An executed optimization fixed this program's canonical identity before
     // publication. Without one, publication itself establishes the identity
     // that admission reads, so the verdict waits for the caller's request.
@@ -2207,32 +2145,116 @@ pub(super) fn compile_product_for_extent_target(
     } else {
         &[]
     };
-    let (psi, (settled_admissions, admission_time)) = worker_budget::join(
-        || publish(timings),
-        || {
-            let started = Instant::now();
-            let verdicts: Vec<(String, Result<(), Vec<Diagnostic>>)> = match &unsafe_services {
-                Ok(unsafe_services) => {
-                    let inputs = DependencyAdmissionInputs {
-                        summary: &summary,
-                        exports: &exports,
-                        providers: &prepared_product.providers,
-                        lowered_requirements: &lowered_requirements,
-                        reach_policy: &reach_policy,
-                        unsafe_services,
-                        targets: source.product.targets,
-                    };
-                    admitted_targets
-                        .iter()
-                        .map(|&target| (target.to_owned(), inputs.admit(&[target])))
-                        .collect()
-                }
-                // The unsafe-service refusal below ends this compilation.
-                Err(_) => Vec::new(),
-            };
-            (verdicts, started.elapsed())
-        },
+    let (_, program_arc, _) = checked.into_source_and_program();
+    let finish_publish = |mut prepared_pub: checked_program_to_psi::PreparedTerminalPublication,
+                          timings: &mut crate::CompileTimings| {
+        if !selection_declarations.is_empty() {
+            let mut questions =
+                semantic_vocabulary::source_selections::SelectionQuestions::default();
+            if let Ok(declarations) =
+                arena::IdTable::from_rows(selection_declarations.into_iter().enumerate().map(
+                    |(idx, decl)| {
+                        (
+                            semantic_vocabulary::SelectionDeclarationId::new((idx as u64) + 1)
+                                .expect("nonzero selection declaration id"),
+                            decl,
+                        )
+                    },
+                ))
+            {
+                questions.declarations = declarations;
+                prepared_pub = prepared_pub.with_selection_questions(questions);
+            }
+        }
+        let mut produced = prepared_pub.publish(timings)?;
+        for export in &exports {
+            produced = produced.with_exported_machine(
+                export.target.canonical_name(),
+                &export.declaration_path,
+                export.machine,
+            );
+        }
+        if !exported_data.is_empty() {
+            produced = produced.with_exported_data(exported_data);
+        }
+        let sealed = produced.into_portable_publication().map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "cannot seal portable Psi: {error}"
+            ))]
+        })?;
+        Ok::<_, Vec<Diagnostic>>(Arc::new(sealed))
+    };
+
+    let (psi, program_arc, published_module) = match Arc::try_unwrap(program_arc) {
+        Ok(program) => {
+            let (psi, remainder) = timings.record_scope(stages::EMIT_PSI, |timings| {
+                let (prepared_pub, remainder) =
+                    checked_program_to_psi::PreparedTerminalPublication::from_checked_program_owned(
+                        program,
+                        terminal_codec::TerminalPublication::Portable,
+                    )?;
+                let psi = finish_publish(prepared_pub, timings)?;
+                Ok::<_, Vec<Diagnostic>>((psi, remainder))
+            })?;
+            let published_module = psi.semantic_module_arc();
+            (Ok(psi), Arc::new(remainder), Some(published_module))
+        }
+        Err(program_arc) => {
+            let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
+                let prepared_pub =
+                    checked_program_to_psi::PreparedTerminalPublication::from_checked_program(
+                        &program_arc,
+                        terminal_codec::TerminalPublication::Portable,
+                    )?;
+                finish_publish(prepared_pub, timings)
+            });
+            (psi, program_arc, None)
+        }
+    };
+
+    let mut inner_summary = checked_program_to_psi::AcceptedTerminalSummary::from_checked_program(
+        program_arc,
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .with_dependency_calls(dependency_calls);
+    if let Some(module) = published_module {
+        inner_summary = inner_summary.with_published_module(module);
+    }
+    let summary = crate::publication::AcceptedTerminalSummary::new(
+        inner_summary,
+        Arc::clone(&source.parsed.files),
     );
+
+    let unsafe_services = timings.record_result(
+        StageMeta::new(
+            "Product/collect unsafe services",
+            "TerminalSummary",
+            "UnsafeServices",
+        ),
+        || Ok::<_, std::convert::Infallible>(summary.unsafe_services()),
+    );
+    let Ok(unsafe_services) = unsafe_services;
+    let started_admission = Instant::now();
+    let settled_admissions: Vec<(String, Result<(), Vec<Diagnostic>>)> = match &unsafe_services {
+        Ok(unsafe_services) => {
+            let inputs = DependencyAdmissionInputs {
+                summary: &summary,
+                exports: &exports,
+                providers: &prepared_product.providers,
+                lowered_requirements: &lowered_requirements,
+                reach_policy: &reach_policy,
+                unsafe_services,
+                targets: source.product.targets,
+            };
+            admitted_targets
+                .iter()
+                .map(|&target| (target.to_owned(), inputs.admit(&[target])))
+                .collect()
+        }
+        // The unsafe-service refusal below ends this compilation.
+        Err(_) => Vec::new(),
+    };
+    let admission_time = started_admission.elapsed();
     if !settled_admissions.is_empty() && timings.is_enabled() {
         timings.add_completed(
             StageMeta::new(

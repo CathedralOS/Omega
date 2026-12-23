@@ -146,6 +146,47 @@ impl CheckedProgram {
         self.prepare_for(self.elaboration.purpose)
     }
 
+    /// Moves `elaboration.module` directly into publication without cloning
+    /// the entire `TerminalModule`. Returns the remainder of `self` so
+    /// downstream summaries can still inspect `elaboration.sources`, `tables`,
+    /// `names`, and `calling_policy_requests` alongside the published `Arc`.
+    pub fn prepare_publication_owned(
+        mut self,
+    ) -> Result<(CheckedPublicationModule, Self), PublicationError> {
+        let purpose = self.elaboration.purpose;
+        if self.elaboration.purpose == PublicationPurpose::PackageReview
+            && purpose != self.elaboration.purpose
+        {
+            return Err(PublicationError::Semantic(
+                "a reviewed inventory cannot be published as a program".into(),
+            ));
+        }
+        validate(&self.elaboration)?;
+        let lowered_instructions = self.elaboration.lowered_instruction_count();
+        let pre_encoded = self
+            .pre_encoded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let module = std::mem::replace(
+            &mut self.elaboration.module,
+            terminal_psi::TerminalModule::declarations(),
+        );
+        let (prepared, semantic_facts) = finalize_publication_module(
+            purpose,
+            &[],
+            module,
+            self.seals.clone(),
+            self.optimization.as_ref(),
+            self.semantic_facts.as_ref(),
+            pre_encoded,
+            lowered_instructions,
+        )?;
+        let _ = self.cached_identity.set(prepared.module.identity());
+        self.semantic_facts = semantic_facts;
+        Ok((prepared, self))
+    }
+
     pub fn prepare_for(
         &self,
         purpose: PublicationPurpose,
@@ -200,7 +241,7 @@ impl CheckedProgram {
         let Some(existing) = &self.semantic_facts else {
             return CheckedSemanticFacts::default().account_publication_boundary(published);
         };
-        let mut module = self.elaboration.module.clone();
+        let mut module = clone_terminal_module(&self.elaboration.module);
         let (withheld, _) = withhold_unpublishable_guarantees(&mut module, true);
         if withheld.is_empty() {
             return existing.account_publication_boundary(published);
@@ -410,23 +451,17 @@ impl CheckedPublicationModule {
     }
 }
 
-fn prepare(
+#[allow(clippy::too_many_arguments)]
+fn finalize_publication_module(
     purpose: PublicationPurpose,
     waits: &[terminal_codec::BuildTransfer],
-    elaboration: &Elaboration,
+    mut module: terminal_psi::TerminalModule,
     seals: EvidenceSealList,
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
     semantic_facts: Option<&Arc<CheckedSemanticFacts>>,
     pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
-) -> Result<CheckedPublicationModule, PublicationError> {
-    if elaboration.purpose == PublicationPurpose::PackageReview && purpose != elaboration.purpose {
-        return Err(PublicationError::Semantic(
-            "a reviewed inventory cannot be published as a program".into(),
-        ));
-    }
-    validate(elaboration)?;
-    let lowered_instructions = elaboration.lowered_instruction_count();
-    let mut module = elaboration.module.clone();
+    lowered_instructions: u64,
+) -> Result<(CheckedPublicationModule, Option<Arc<CheckedSemanticFacts>>), PublicationError> {
     let (withheld, any_withheld) =
         withhold_unpublishable_guarantees(&mut module, semantic_facts.is_some());
     let semantic_facts = match (semantic_facts, withheld.is_empty()) {
@@ -452,7 +487,8 @@ fn prepare(
                 .map_err(PublicationError::Semantic)?;
         }
         PublicationPurpose::Program => {
-            terminal_codec::admit_psi_preparation(module.module())
+            module
+                .admit_psi_preparation()
                 .map_err(PublicationError::Semantic)?;
         }
         PublicationPurpose::PackageReview => {
@@ -465,14 +501,87 @@ fn prepare(
         module: module.identity(),
         seals,
     };
-    Ok(CheckedPublicationModule {
+    let retained_facts = semantic_facts.as_ref().map(Arc::clone);
+    Ok((
+        CheckedPublicationModule {
+            purpose,
+            module,
+            seals,
+            optimization: optimization.cloned(),
+            semantic_facts,
+            lowered_instructions,
+        },
+        retained_facts,
+    ))
+}
+
+fn prepare(
+    purpose: PublicationPurpose,
+    waits: &[terminal_codec::BuildTransfer],
+    elaboration: &Elaboration,
+    seals: EvidenceSealList,
+    optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
+    semantic_facts: Option<&Arc<CheckedSemanticFacts>>,
+    pre_encoded: Option<terminal_codec::PreEncodedTerminalModule>,
+) -> Result<CheckedPublicationModule, PublicationError> {
+    if elaboration.purpose == PublicationPurpose::PackageReview && purpose != elaboration.purpose {
+        return Err(PublicationError::Semantic(
+            "a reviewed inventory cannot be published as a program".into(),
+        ));
+    }
+    validate(elaboration)?;
+    let lowered_instructions = elaboration.lowered_instruction_count();
+    let module = clone_terminal_module(&elaboration.module);
+    let (prepared, _) = finalize_publication_module(
         purpose,
+        waits,
         module,
         seals,
-        optimization: optimization.cloned(),
+        optimization,
         semantic_facts,
+        pre_encoded,
         lowered_instructions,
-    })
+    )?;
+    Ok(prepared)
+}
+
+fn clone_terminal_module(module: &terminal_psi::TerminalModule) -> terminal_psi::TerminalModule {
+    if worker_budget::current_workers() <= 1 || module.machines.len() < 64 {
+        return module.clone();
+    }
+    use worker_budget::prelude::*;
+    // Run parallel clones sequentially to avoid nested rayon contention
+    // (mirroring `impl Drop for CheckedProgram`).
+    let machines = module.machines.par_iter().cloned().collect();
+    let unoptimized_behavior = module
+        .execution
+        .unoptimized_behavior
+        .par_iter()
+        .cloned()
+        .collect();
+    let execution = terminal_psi::ExecutionDeclarations {
+        callables: module.execution.callables.clone(),
+        packages: module.execution.packages.clone(),
+        unoptimized_behavior,
+        declaration_contracts: module.execution.declaration_contracts.clone(),
+        suspension_call_plan_count: module.execution.suspension_call_plan_count,
+        suspension_call_sites: module.execution.suspension_call_sites.clone(),
+        suspension_call_plans: module.execution.suspension_call_plans.clone(),
+        task_activation_demands: module.execution.task_activation_demands.clone(),
+    };
+    terminal_psi::TerminalModule {
+        vocabulary_marker: module.vocabulary_marker,
+        identities: module.identities.clone(),
+        entry: module.entry,
+        machines,
+        types: module.types.clone(),
+        scalars: module.scalars.clone(),
+        interfaces: module.interfaces.clone(),
+        access: module.access.clone(),
+        execution,
+        proofs: module.proofs.clone(),
+        layouts: module.layouts.clone(),
+    }
 }
 
 /// A guarantee that equates a call with a value built from earlier values,
@@ -526,21 +635,56 @@ pub fn withhold_unpublishable_guarantees(
     }
     let mut withheld = Vec::new();
     let mut any_withheld = false;
-    for machine in &mut module.machines {
-        let machine_id = machine.id;
-        machine.contract.ensures.retain(|clause| {
-            let keep = publishable(&clause.proposition);
-            if !keep {
-                any_withheld = true;
-                if record_withheld {
-                    withheld.push(WithheldGuaranteeFact {
-                        machine: machine_id,
-                        obligation: clause.obligation,
+    if worker_budget::current_workers() > 1 && module.machines.len() >= 64 {
+        use worker_budget::prelude::*;
+        let chunk_outcomes: Vec<(Vec<WithheldGuaranteeFact>, bool)> = module
+            .machines
+            .par_chunks_mut(128)
+            .map(|chunk| {
+                let mut local_withheld = Vec::new();
+                let mut local_any = false;
+                for machine in chunk {
+                    let machine_id = machine.id;
+                    machine.contract.ensures.retain(|clause| {
+                        let keep = publishable(&clause.proposition);
+                        if !keep {
+                            local_any = true;
+                            if record_withheld {
+                                local_withheld.push(WithheldGuaranteeFact {
+                                    machine: machine_id,
+                                    obligation: clause.obligation,
+                                });
+                            }
+                        }
+                        keep
                     });
                 }
+                (local_withheld, local_any)
+            })
+            .collect();
+        for (local_withheld, local_any) in chunk_outcomes {
+            any_withheld |= local_any;
+            if record_withheld && !local_withheld.is_empty() {
+                withheld.extend(local_withheld);
             }
-            keep
-        });
+        }
+    } else {
+        for machine in &mut module.machines {
+            let machine_id = machine.id;
+            machine.contract.ensures.retain(|clause| {
+                let keep = publishable(&clause.proposition);
+                if !keep {
+                    any_withheld = true;
+                    if record_withheld {
+                        withheld.push(WithheldGuaranteeFact {
+                            machine: machine_id,
+                            obligation: clause.obligation,
+                        });
+                    }
+                }
+                keep
+            });
+        }
     }
     for contract in &mut module.execution.declaration_contracts {
         contract.ensures.retain(|clause| {

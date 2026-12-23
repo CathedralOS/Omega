@@ -746,6 +746,69 @@ fn checked_build_requests(
     Ok(requests)
 }
 
+fn collect_build_transfers(
+    elaboration: &Elaboration,
+    build_requests: &[crate::TerminalBuildRequestCall],
+    companions: &ExtractedBuildCompanions,
+) -> Vec<terminal_codec::BuildTransfer> {
+    use terminal_codec::BuildTransfer;
+    let mut transfers: Vec<_> = build_requests
+        .iter()
+        .filter(|call| call.action == crate::TerminalBuildRequestOperation::PrepareDependency)
+        .map(|call| BuildTransfer::Wait(call.site))
+        .chain(
+            companions
+                .bindings
+                .iter()
+                .filter(|call| call.action == crate::TerminalBuildBindingOperation::AwaitProvider)
+                .map(|call| BuildTransfer::Wait(call.site)),
+        )
+        .collect();
+    // A declared suspension ceiling need not be exercised. Keep the exact
+    // synchronous request sites so the local host still has to own them.
+    if transfers.is_empty()
+        && let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = elaboration.module.entry
+        && elaboration
+            .module
+            .machine(entry)
+            .is_some_and(|body| body.published_may_suspend)
+    {
+        transfers.extend(
+            build_requests
+                .iter()
+                .map(|call| BuildTransfer::Request(call.site)),
+        );
+    }
+    transfers.sort_unstable_by_key(|transfer| {
+        let site = transfer.site();
+        (site.machine, site.operation, site.boundary)
+    });
+    transfers
+}
+
+fn collect_calling_locations(
+    elaboration: &Elaboration,
+) -> Vec<(
+    terminal_psi::TerminalIdentityIndex,
+    psi_publication_records::CallingRelationshipLocation,
+)> {
+    elaboration
+        .calling_policy_requests
+        .iter()
+        .filter_map(|row| {
+            let origin = row.origin.as_ref()?;
+            Some((
+                *row.request.declaration.as_ref().ok()?,
+                psi_publication_records::CallingRelationshipLocation {
+                    path: origin.path.clone(),
+                    line: origin.line,
+                    column: origin.column,
+                },
+            ))
+        })
+        .collect()
+}
+
 fn build_machine_provenance(
     elaboration: &Elaboration,
     entry: Option<semantic_vocabulary::MachineId>,
@@ -815,52 +878,19 @@ impl PreparedTerminalPublication {
         let elaboration = closure.elaboration();
         let build_requests = checked_build_requests(elaboration, kind)?;
         let companions = extract_build_companions(elaboration)?;
-        use terminal_codec::BuildTransfer;
-        let mut transfers: Vec<_> = build_requests
-            .iter()
-            .filter(|call| call.action == crate::TerminalBuildRequestOperation::PrepareDependency)
-            .map(|call| BuildTransfer::Wait(call.site))
-            .chain(
-                companions
-                    .bindings
-                    .iter()
-                    .filter(|call| {
-                        call.action == crate::TerminalBuildBindingOperation::AwaitProvider
-                    })
-                    .map(|call| BuildTransfer::Wait(call.site)),
-            )
-            .collect();
-        // A declared suspension ceiling need not be exercised. Keep the exact
-        // synchronous request sites so the local host still has to own them.
-        if transfers.is_empty()
-            && let Some(terminal_psi::TargetMachineCallable::Machine(entry)) =
-                elaboration.module.entry
-            && elaboration
-                .module
-                .machine(entry)
-                .is_some_and(|body| body.published_may_suspend)
-        {
-            transfers.extend(
-                build_requests
-                    .iter()
-                    .map(|call| BuildTransfer::Request(call.site)),
-            );
-        }
-        transfers.sort_unstable_by_key(|transfer| {
-            let site = transfer.site();
-            (site.machine, site.operation, site.boundary)
-        });
+        let transfers = collect_build_transfers(elaboration, &build_requests, &companions);
+        let entry = match elaboration.module.entry {
+            Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
+            Some(semantic_vocabulary::TargetMachineCallable::Boundary(_)) | None => None,
+        };
+        let provenance = build_machine_provenance(elaboration, entry)?;
+        let calling_locations = collect_calling_locations(elaboration);
         let prepared = if transfers.is_empty() {
             closure.prepare_publication()
         } else {
             closure.prepare_build_invocation(&transfers)
         };
         let module = prepared.map_err(publication_failure)?;
-        let entry = match elaboration.module.entry {
-            Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
-            _ => None,
-        };
-        let provenance = build_machine_provenance(elaboration, entry)?;
         Ok(Self {
             kind,
             module,
@@ -868,22 +898,60 @@ impl PreparedTerminalPublication {
             companions,
             selections: None,
             provenance,
-            calling_locations: elaboration
-                .calling_policy_requests
-                .iter()
-                .filter_map(|row| {
-                    let origin = row.origin.as_ref()?;
-                    Some((
-                        *row.request.declaration.as_ref().ok()?,
-                        psi_publication_records::CallingRelationshipLocation {
-                            path: origin.path.clone(),
-                            line: origin.line,
-                            column: origin.column,
-                        },
-                    ))
-                })
-                .collect(),
+            calling_locations,
         })
+    }
+
+    /// Zero-clone variant of [`Self::from_checked_program`] for sole owners:
+    /// moves `elaboration.module` directly into publication when there are no
+    /// Build transfer waits, returning the remaining `CheckedProgram` shell so
+    /// downstream summaries can borrow the published `Arc<TerminalModule>`.
+    pub fn from_checked_program_owned(
+        closure: CheckedProgram,
+        kind: terminal_codec::TerminalPublication,
+    ) -> Result<(Self, CheckedProgram), Vec<Diagnostic>> {
+        let (build_requests, companions, transfers, provenance, calling_locations) = {
+            let elaboration = closure.elaboration();
+            let build_requests = checked_build_requests(elaboration, kind)?;
+            let companions = extract_build_companions(elaboration)?;
+            let transfers = collect_build_transfers(elaboration, &build_requests, &companions);
+            let entry = match elaboration.module.entry {
+                Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
+                Some(semantic_vocabulary::TargetMachineCallable::Boundary(_)) | None => None,
+            };
+            let provenance = build_machine_provenance(elaboration, entry)?;
+            let calling_locations = collect_calling_locations(elaboration);
+            (
+                build_requests,
+                companions,
+                transfers,
+                provenance,
+                calling_locations,
+            )
+        };
+        let (module, remainder) = if transfers.is_empty() {
+            let (prepared, remainder) = closure
+                .prepare_publication_owned()
+                .map_err(publication_failure)?;
+            (prepared, remainder)
+        } else {
+            let prepared = closure
+                .prepare_build_invocation(&transfers)
+                .map_err(publication_failure)?;
+            (prepared, closure)
+        };
+        Ok((
+            Self {
+                kind,
+                module,
+                build_requests,
+                companions,
+                selections: None,
+                provenance,
+                calling_locations,
+            },
+            remainder,
+        ))
     }
 
     pub fn uses_build_filesystem(&self) -> bool {
@@ -1157,42 +1225,43 @@ pub fn boundary_requirements_declared_with_context(
     source: &(impl BoundaryRequirementSourceContext + ?Sized),
     elaboration: &terminal_check_tables::program::Elaboration,
 ) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
+    boundary_requirements_declared_with_module(source, &elaboration.module, elaboration)
+}
+
+fn boundary_requirements_declared_with_module(
+    source: &(impl BoundaryRequirementSourceContext + ?Sized),
+    module: &terminal_psi::TerminalModule,
+    elaboration: &terminal_check_tables::program::Elaboration,
+) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
     let lost = |detail: &str| {
         Diagnostic::error(format!(
             "cannot determine executable boundary supply: {detail}"
         ))
         .with_refusal_kind(diagnostics::PublicationRefusalKind::BoundarySupplyDeterminationFailed)
     };
-    if elaboration.module.interfaces.boundary_machines.len() != elaboration.boundaries.len() {
+    if module.interfaces.boundary_machines.len() != elaboration.boundaries.len() {
         return Err(lost(
             "differ from the requirements the module was lowered from",
         ));
     }
-    let generated_accessors =
-        crate::provider_supply::generated_accessor_boundaries(&elaboration.module);
+    let generated_accessors = crate::provider_supply::generated_accessor_boundaries(module);
     let mut declared = Vec::with_capacity(elaboration.boundaries.len());
     for (boundary, symbol) in elaboration.boundaries.iter() {
-        let declaration = elaboration
-            .module
+        let declaration = module
             .boundary_machine(boundary)
             .ok_or_else(|| lost("omit a requirement the module was lowered from"))?;
         if crate::provider_supply::is_direct_compiler_primitive(declaration)
             || generated_accessors.contains(boundary)
         {
             terminal_semantics::closed_conformances::validate_boundary_callable(
-                &elaboration.module,
+                module,
                 declaration,
             )
             .map_err(|reason| {
                 let identity = declaration
                     .declaration
                     .as_ref()
-                    .and_then(|checked| {
-                        elaboration
-                            .module
-                            .identities
-                            .text(checked.source.semantic_declaration)
-                    })
+                    .and_then(|checked| module.identities.text(checked.source.semantic_declaration))
                     .unwrap_or("missing declaration identity");
                 lost(&format!("{reason}: {identity}"))
             })?;
@@ -1400,6 +1469,7 @@ fn summary_unsafe_services(
 #[derive(Debug)]
 pub struct AcceptedTerminalSummary {
     closure: Arc<CheckedProgram>,
+    published_module: Option<Arc<terminal_psi::TerminalModule>>, // Set when publication moved `elaboration.module` out without cloning.
     publication: terminal_codec::TerminalPublication,
     symbol_spans: Vec<(symbols::SymbolHandle, source_text::SourceSpan)>,
     dependency_calls: Vec<lowered_source_publication::SourceDependencyCallSummary>,
@@ -1415,6 +1485,7 @@ impl AcceptedTerminalSummary {
     ) -> Self {
         Self {
             closure,
+            published_module: None,
             publication,
             symbol_spans: Vec::new(),
             dependency_calls: Vec::new(),
@@ -1422,6 +1493,11 @@ impl AcceptedTerminalSummary {
             build_backings: Vec::new(),
             source_selections: None,
         }
+    }
+
+    pub fn with_published_module(mut self, module: Arc<terminal_psi::TerminalModule>) -> Self {
+        self.published_module = Some(module);
+        self
     }
 
     pub fn with_symbol_spans(
@@ -1466,7 +1542,9 @@ impl AcceptedTerminalSummary {
     }
 
     pub fn module(&self) -> &terminal_psi::TerminalModule {
-        &self.closure.elaboration().module
+        self.published_module
+            .as_deref()
+            .unwrap_or(&self.closure.elaboration().module)
     }
 
     pub const fn publication(&self) -> terminal_codec::TerminalPublication {
@@ -1478,7 +1556,7 @@ impl AcceptedTerminalSummary {
     }
 
     pub fn entry(&self) -> Option<semantic_vocabulary::MachineId> {
-        match self.closure.elaboration().module.entry {
+        match self.module().entry {
             Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
             _ => None,
         }
@@ -1540,7 +1618,11 @@ impl AcceptedTerminalSummary {
         &self,
         context: &(impl BoundaryRequirementSourceContext + ?Sized),
     ) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
-        boundary_requirements_declared_with_context(context, self.closure.elaboration())
+        boundary_requirements_declared_with_module(
+            context,
+            self.module(),
+            self.closure.elaboration(),
+        )
     }
 
     pub fn boundary_call_reach(

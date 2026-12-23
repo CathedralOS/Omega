@@ -606,6 +606,10 @@ impl CanonicalTerminalArtifact {
         self.semantic_module.module()
     }
 
+    pub fn semantic_module_arc(&self) -> std::sync::Arc<TerminalModule> {
+        self.semantic_module.module_arc()
+    }
+
     pub fn admit_psi_preparation(&self) -> Result<(), String> {
         self.semantic_module.admit_psi_preparation()
     }
