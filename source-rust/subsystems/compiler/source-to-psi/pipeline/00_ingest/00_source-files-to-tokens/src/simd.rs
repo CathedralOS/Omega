@@ -49,6 +49,7 @@ pub(crate) static COMPACT_SHUFFLE_LUT: CompactShuffleLut = {
 };
 
 /// 256-entry popcount lookup table paired with [`COMPACT_SHUFFLE_LUT`].
+#[cfg(any(test, all(target_arch = "aarch64", target_endian = "little")))]
 pub(crate) static POPCNT_LUT: [u8; 256] = {
     let mut table = [0u8; 256];
     let mut mask = 0usize;
@@ -204,7 +205,7 @@ pub(crate) fn compact_and_fill_kinds(
     second_prefix_mask_128: &[u8; 128],
     fast_simd_kinds: FastSimdKinds,
     resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
-    mut resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
+    resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> usize {
     #[cfg(target_arch = "x86_64")]
     if !bytes.starts_with(b"\xEF\xBB\xBF")
@@ -246,51 +247,63 @@ pub(crate) fn compact_and_fill_kinds(
     );
 
     #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("avx2")
-        && std::is_x86_feature_detected!("bmi1")
-        && std::is_x86_feature_detected!("bmi2")
-        && std::is_x86_feature_detected!("popcnt")
     {
-        // SAFETY: AVX2, BMI1, BMI2, and POPCNT verified at runtime.
-        return unsafe {
-            crate::simd_avx2_pass2::fill_kinds_avx2(
-                bytes,
-                starts,
-                token_count,
-                kinds,
-                resolve_fast,
-                resolve_special,
-            )
-        };
+        let _ = fast_kind_with_special;
+        if std::is_x86_feature_detected!("avx2")
+            && std::is_x86_feature_detected!("bmi1")
+            && std::is_x86_feature_detected!("bmi2")
+            && std::is_x86_feature_detected!("popcnt")
+        {
+            // SAFETY: AVX2, BMI1, BMI2, and POPCNT verified at runtime.
+            return unsafe {
+                crate::simd_avx2_pass2::fill_kinds_avx2(
+                    bytes,
+                    starts,
+                    token_count,
+                    kinds,
+                    resolve_fast,
+                    resolve_special,
+                )
+            };
+        }
+        x86_64_impl::unsupported_x86_simd("AVX2 + BMI1 + BMI2 + POPCNT");
     }
 
-    #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("bmi2") {
-        // SAFETY: BMI2 verified at runtime.
-        return unsafe {
-            x86_64_impl::fill_kinds_4wide_bmi2(
-                bytes,
-                starts,
-                token_count,
-                kinds,
-                fast_kind_with_special,
-                resolve_fast,
-                resolve_special,
-            )
-        };
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        let mut resolve_special = resolve_special;
+        fill_kinds_4wide_generic(
+            bytes,
+            starts,
+            token_count,
+            kinds,
+            fast_kind_with_special,
+            resolve_fast,
+            &mut resolve_special,
+        )
     }
 
-    fill_kinds_4wide_generic(
-        bytes,
-        starts,
-        token_count,
-        kinds,
-        fast_kind_with_special,
-        resolve_fast,
-        &mut resolve_special,
-    )
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    )))]
+    {
+        let _ = (
+            bytes,
+            starts,
+            token_count,
+            kinds,
+            fast_kind_with_special,
+            resolve_fast,
+            resolve_special,
+        );
+        panic!(
+            "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are disabled"
+        );
+    }
 }
 
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[inline(always)]
 fn fill_kinds_4wide_generic(
     bytes: &[u8],
@@ -2741,25 +2754,24 @@ mod aarch64_impl {
 mod x86_64_impl {
     use super::{
         ASCII_CLASS_HI, ASCII_CLASS_LO, AlignedTable64, CLS_COLON, CLS_FLOAT_ADJ, CLS_FLOAT_PUNCT,
-        CLS_IDENT, CLS_MM, CLS_WS, COLON_BITS, COMPACT_SHUFFLE_LUT, DIGIT_BITS, FastScanState,
-        HI_TABLE, HI2_TABLE, IDENT_CONT_BITS, LO_TABLE, MAYBE_MULTI_BITS, POPCNT_LUT,
-        SOL_LO2_TABLE, SolChunkMasks, WS_BITS, ascii_class_byte, find_escaped,
+        CLS_IDENT, CLS_MM, CLS_WS, COLON_BITS, DIGIT_BITS, FastScanState, HI_TABLE, HI2_TABLE,
+        IDENT_CONT_BITS, LO_TABLE, MAYBE_MULTI_BITS, SOL_LO2_TABLE, SolChunkMasks, WS_BITS,
+        ascii_class_byte, find_escaped,
     };
     use std::arch::x86_64::{
-        __m128i, __m256i, __m512i, _mm_add_epi32, _mm_and_si128, _mm_clmulepi64_si128,
-        _mm_cmpeq_epi8, _mm_cvtsi128_si64, _mm_loadl_epi64, _mm_loadu_si128, _mm_movemask_epi8,
-        _mm_or_si128, _mm_set_epi8, _mm_set_epi64x, _mm_set1_epi8, _mm_set1_epi32,
-        _mm_setzero_si128, _mm_shuffle_epi8, _mm_srli_epi16, _mm_storeu_si128, _mm256_add_epi8,
-        _mm256_alignr_epi8, _mm256_and_si256, _mm256_broadcastsi128_si256, _mm256_cmpeq_epi8,
-        _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_or_si256,
-        _mm256_permute2x128_si256, _mm256_set1_epi8, _mm256_setzero_si256, _mm256_shuffle_epi8,
-        _mm256_slli_epi16, _mm256_srli_epi16, _mm512_add_epi32, _mm512_and_si512,
-        _mm512_cmpeq_epi8_mask, _mm512_cmpgt_epi8_mask, _mm512_cmplt_epu8_mask, _mm512_loadu_si512,
-        _mm512_mask_blend_epi8, _mm512_mask_mov_epi8, _mm512_maskz_compress_epi8,
-        _mm512_maskz_compress_epi32, _mm512_maskz_permutex2var_epi8, _mm512_maskz_permutexvar_epi8,
-        _mm512_movepi8_mask, _mm512_or_si512, _mm512_permutex2var_epi8, _mm512_set_epi32,
-        _mm512_set_epi64, _mm512_set1_epi8, _mm512_set1_epi32, _mm512_setzero_si512,
-        _mm512_storeu_si512, _mm512_sub_epi8, _mm512_test_epi8_mask, _pext_u64,
+        __m128i, __m256i, __m512i, _mm_clmulepi64_si128, _mm_cmpeq_epi8, _mm_cvtsi128_si64,
+        _mm_loadu_si128, _mm_movemask_epi8, _mm_or_si128, _mm_set_epi64x, _mm_set1_epi8,
+        _mm256_add_epi8, _mm256_alignr_epi8, _mm256_and_si256, _mm256_broadcastsi128_si256,
+        _mm256_cmpeq_epi8, _mm256_cmpgt_epi8, _mm256_loadu_si256, _mm256_movemask_epi8,
+        _mm256_or_si256, _mm256_permute2x128_si256, _mm256_set1_epi8, _mm256_setzero_si256,
+        _mm256_shuffle_epi8, _mm256_slli_epi16, _mm256_srli_epi16, _mm512_add_epi32,
+        _mm512_and_si512, _mm512_cmpeq_epi8_mask, _mm512_cmpgt_epi8_mask, _mm512_cmplt_epu8_mask,
+        _mm512_loadu_si512, _mm512_mask_blend_epi8, _mm512_mask_mov_epi8,
+        _mm512_maskz_compress_epi8, _mm512_maskz_compress_epi32, _mm512_maskz_permutex2var_epi8,
+        _mm512_maskz_permutexvar_epi8, _mm512_movepi8_mask, _mm512_or_si512,
+        _mm512_permutex2var_epi8, _mm512_set_epi32, _mm512_set_epi64, _mm512_set1_epi8,
+        _mm512_set1_epi32, _mm512_setzero_si512, _mm512_storeu_si512, _mm512_sub_epi8,
+        _mm512_test_epi8_mask, _pext_u64,
     };
 
     const OP_POLICY: u8 = 1 << 0;
@@ -2874,7 +2886,7 @@ mod x86_64_impl {
 
     #[cold]
     #[inline(never)]
-    fn unsupported_x86_simd(required: &str) -> ! {
+    pub(super) fn unsupported_x86_simd(required: &str) -> ! {
         panic!(
             "source-lexer requires x86-64 {required} SIMD (silent scalar fallback is forbidden)"
         );
@@ -4853,11 +4865,8 @@ mod x86_64_impl {
         if std::is_x86_feature_detected!("avx2") {
             // SAFETY: AVX2 checked at runtime; `chunk` is 64 bytes.
             unsafe { classify_chunk64_sol_avx2(chunk) }
-        } else if std::is_x86_feature_detected!("ssse3") {
-            // SAFETY: SSSE3 checked at runtime; `chunk` is 64 bytes.
-            unsafe { classify_chunk64_sol_ssse3(chunk) }
         } else {
-            unsupported_x86_simd("SSSE3 or AVX2")
+            unsupported_x86_simd("AVX2")
         }
     }
 
@@ -4933,78 +4942,13 @@ mod x86_64_impl {
         }
     }
 
-    #[target_feature(enable = "ssse3")]
-    unsafe fn classify_chunk64_sol_ssse3(chunk: &[u8; 64]) -> SolChunkMasks {
-        unsafe {
-            let ptr = chunk.as_ptr();
-            let lo_tbl = _mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>());
-            let hi_tbl = _mm_loadu_si128(HI_TABLE.as_ptr().cast::<__m128i>());
-            let lo2_tbl = _mm_loadu_si128(SOL_LO2_TABLE.as_ptr().cast::<__m128i>());
-            let hi2_tbl = _mm_loadu_si128(HI2_TABLE.as_ptr().cast::<__m128i>());
-            let nibble_mask = _mm_set1_epi8(0x0F);
-            let ws_bits = _mm_set1_epi8(WS_BITS as i8);
-            let id_bits = _mm_set1_epi8(IDENT_CONT_BITS as i8);
-            let dig_bits = _mm_set1_epi8(DIGIT_BITS as i8);
-            let mm_bits = _mm_set1_epi8(MAYBE_MULTI_BITS as i8);
-            let col_bits = _mm_set1_epi8(COLON_BITS as i8);
-            let zero = _mm_setzero_si128();
-
-            let mut ws = 0u64;
-            let mut ident_cont = 0u64;
-            let mut maybe_multi = 0u64;
-            let mut colon = 0u64;
-            let mut any_complex = zero;
-            let mut any_c = zero;
-
-            for lane in 0..4usize {
-                let v = _mm_loadu_si128(ptr.add(lane * 16).cast::<__m128i>());
-                let lo = _mm_and_si128(v, nibble_mask);
-                let hi = _mm_and_si128(_mm_srli_epi16::<4>(v), nibble_mask);
-                let c = _mm_and_si128(_mm_shuffle_epi8(lo_tbl, lo), _mm_shuffle_epi8(hi_tbl, hi));
-                let p = _mm_and_si128(_mm_shuffle_epi8(lo2_tbl, lo), _mm_shuffle_epi8(hi2_tbl, hi));
-                any_complex = _mm_or_si128(any_complex, _mm_cmpeq_epi8(_mm_or_si128(c, p), zero));
-                any_c = _mm_or_si128(any_c, c);
-
-                let sh = lane * 16;
-                ws |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(c, ws_bits), zero)) as u16)
-                    as u64)
-                    << sh;
-                ident_cont |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(c, id_bits), zero))
-                    as u16) as u64)
-                    << sh;
-                maybe_multi |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(p, mm_bits), zero))
-                    as u16) as u64)
-                    << sh;
-                colon |= (!(_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(c, col_bits), zero))
-                    as u16) as u64)
-                    << sh;
-            }
-
-            let has_digit = _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(any_c, dig_bits), zero))
-                as u16
-                != u16::MAX;
-
-            SolChunkMasks {
-                ws,
-                ident_cont,
-                maybe_multi,
-                colon,
-                has_complex: _mm_movemask_epi8(any_complex) != 0,
-                has_digit,
-            }
-        }
-    }
-
     #[inline(always)]
     pub(super) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
         if std::is_x86_feature_detected!("avx2") {
             // SAFETY: AVX2 checked at runtime; `chunk` is 64 bytes.
             unsafe { complex_mask64_avx2(chunk) }
-        } else if std::is_x86_feature_detected!("ssse3") {
-            // SAFETY: SSSE3 checked at runtime; `chunk` is 64 bytes.
-            unsafe { complex_mask64_ssse3(chunk) }
         } else {
-            unsupported_x86_simd("SSSE3 or AVX2")
+            unsupported_x86_simd("AVX2")
         }
     }
 
@@ -5060,35 +5004,6 @@ mod x86_64_impl {
         }
     }
 
-    #[target_feature(enable = "ssse3")]
-    unsafe fn complex_mask64_ssse3(chunk: &[u8; 64]) -> u64 {
-        unsafe {
-            let ptr = chunk.as_ptr();
-            let lo_tbl = _mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>());
-            let hi_tbl = _mm_loadu_si128(HI_TABLE.as_ptr().cast::<__m128i>());
-            let lo2_tbl = _mm_loadu_si128(SOL_LO2_TABLE.as_ptr().cast::<__m128i>());
-            let hi2_tbl = _mm_loadu_si128(HI2_TABLE.as_ptr().cast::<__m128i>());
-            let nibble_mask = _mm_set1_epi8(0x0F);
-            let zero = _mm_setzero_si128();
-            let mut mask = 0u64;
-            for lane in 0..4usize {
-                let v = _mm_loadu_si128(ptr.add(lane * 16).cast::<__m128i>());
-                let lo = _mm_and_si128(v, nibble_mask);
-                let hi = _mm_and_si128(_mm_srli_epi16::<4>(v), nibble_mask);
-                let k = _mm_cmpeq_epi8(
-                    _mm_or_si128(
-                        _mm_and_si128(_mm_shuffle_epi8(lo_tbl, lo), _mm_shuffle_epi8(hi_tbl, hi)),
-                        _mm_and_si128(_mm_shuffle_epi8(lo2_tbl, lo), _mm_shuffle_epi8(hi2_tbl, hi)),
-                    ),
-                    zero,
-                );
-                mask |= (_mm_movemask_epi8(k) as u16 as u64) << (lane * 16);
-            }
-            mask
-        }
-    }
-
-    /// AVX-512 VBMI2 (`vpcompressb`) + VBMI (`vpermi2b`) + BMI2 (`pext` + `shlx`) Stage 2b
     /// Fused AVX-512 VBMI2 + VBMI + BMI2 Stage 2a+2b pass: compacts `starts_masks` into `starts`
     /// via register `vpcompressd` inside the same 64-byte chunk loop that packs `first_bytes` and
     /// `second_bytes` into a ~2.5 KiB L1-resident tile, then flushes full 64-token ZMM vectors
@@ -5395,27 +5310,6 @@ mod x86_64_impl {
         }
     }
 
-    #[target_feature(enable = "bmi2")]
-    pub(super) unsafe fn fill_kinds_4wide_bmi2(
-        bytes: &[u8],
-        starts: &[u32],
-        token_count: usize,
-        kinds: &mut Vec<u8>,
-        fast_kind_with_special: &[u8; 256],
-        resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
-        mut resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
-    ) -> usize {
-        super::fill_kinds_4wide_generic(
-            bytes,
-            starts,
-            token_count,
-            kinds,
-            fast_kind_with_special,
-            resolve_fast,
-            &mut resolve_special,
-        )
-    }
-
     #[inline(always)]
     pub(super) unsafe fn compact_masks_raw(
         masks: &[u64],
@@ -5431,11 +5325,8 @@ mod x86_64_impl {
         {
             // SAFETY: AVX2, BMI1, and POPCNT verified at runtime; caller reserved `token_count + 17` slots.
             unsafe { crate::simd_avx2_pass2::compact_masks_raw_avx2(masks, base_offset, out) }
-        } else if std::is_x86_feature_detected!("ssse3") {
-            // SAFETY: SSSE3 verified at runtime; caller reserved `token_count + 17` slots.
-            unsafe { compact_masks_raw_ssse3(masks, base_offset, out) }
         } else {
-            unsupported_x86_simd("SSSE3 or AVX-512F")
+            unsupported_x86_simd("AVX-512F or AVX2 + BMI1 + POPCNT")
         }
     }
 
@@ -5488,52 +5379,13 @@ mod x86_64_impl {
         }
     }
 
-    #[target_feature(enable = "ssse3")]
-    unsafe fn compact_masks_raw_ssse3(masks: &[u64], base_offset: u32, mut out: *mut u32) -> usize {
-        unsafe {
-            let start = out;
-            let expand_lo =
-                _mm_set_epi8(-1, -1, -1, 3, -1, -1, -1, 2, -1, -1, -1, 1, -1, -1, -1, 0);
-            let expand_hi =
-                _mm_set_epi8(-1, -1, -1, 7, -1, -1, -1, 6, -1, -1, -1, 5, -1, -1, -1, 4);
-            let step_8 = _mm_set1_epi32(8);
-            let step_64 = _mm_set1_epi32(64);
-            let mut chunk_base = _mm_set1_epi32(base_offset as i32);
-            for &mask in masks {
-                if mask != 0 {
-                    let mut base = chunk_base;
-                    for &b in &mask.to_le_bytes() {
-                        if b != 0 {
-                            let lut = _mm_loadl_epi64(
-                                COMPACT_SHUFFLE_LUT
-                                    .0
-                                    .get_unchecked(b as usize)
-                                    .as_ptr()
-                                    .cast::<__m128i>(),
-                            );
-                            let lo = _mm_add_epi32(_mm_shuffle_epi8(lut, expand_lo), base);
-                            let hi = _mm_add_epi32(_mm_shuffle_epi8(lut, expand_hi), base);
-                            _mm_storeu_si128(out.cast::<__m128i>(), lo);
-                            _mm_storeu_si128(out.add(4).cast::<__m128i>(), hi);
-                            out = out.add(*POPCNT_LUT.get_unchecked(b as usize) as usize);
-                        }
-                        base = _mm_add_epi32(base, step_8);
-                    }
-                }
-                chunk_base = _mm_add_epi32(chunk_base, step_64);
-            }
-            out.offset_from(start) as usize
-        }
-    }
-
     #[inline(always)]
     pub(super) fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
         if std::is_x86_feature_detected!("avx2") {
             // SAFETY: AVX2 verified at runtime; 65-byte window supports overlapping 32-byte loads.
             unsafe { short_radix_prefix_mask_avx2(bytes) }
         } else {
-            // SAFETY: SSE2 is mandatory on x86_64; 65-byte window supports overlapping 16-byte loads.
-            unsafe { short_radix_prefix_mask_sse2(bytes) }
+            unsupported_x86_simd("AVX2")
         }
     }
 
@@ -5558,30 +5410,6 @@ mod x86_64_impl {
                 _mm256_movemask_epi8(starts) as u32 as u64
             };
             pair(0) | (pair(32) << 32)
-        }
-    }
-
-    #[inline(always)]
-    unsafe fn short_radix_prefix_mask_sse2(bytes: &[u8; 65]) -> u64 {
-        unsafe {
-            let ptr = bytes.as_ptr();
-            let zero = _mm_set1_epi8(b'0' as i8);
-            let case = _mm_set1_epi8(0x20);
-            let binary = _mm_set1_epi8(b'b' as i8);
-            let octal = _mm_set1_epi8(b'o' as i8);
-            let mut mask = 0u64;
-            for lane in 0..4usize {
-                let offset = lane * 16;
-                let first = _mm_loadu_si128(ptr.add(offset).cast::<__m128i>());
-                let next =
-                    _mm_or_si128(_mm_loadu_si128(ptr.add(offset + 1).cast::<__m128i>()), case);
-                let starts = _mm_and_si128(
-                    _mm_cmpeq_epi8(first, zero),
-                    _mm_or_si128(_mm_cmpeq_epi8(next, binary), _mm_cmpeq_epi8(next, octal)),
-                );
-                mask |= (_mm_movemask_epi8(starts) as u16 as u64) << offset;
-            }
-            mask
         }
     }
 
