@@ -7,6 +7,7 @@ use abstract_operations::{
     AbstractFunction, AbstractOperation, AbstractOperationPlan,
 };
 use diagnostics::Diagnostic;
+use language_core::sealed_intrinsics::CoreResidentOperation;
 use semantic_vocabulary::{
     BoundaryMachineId, IeeeFloatComparisonOperation, IeeeFloatFormat, IntegerSign, InvocationSite,
     MachineId, PlaceId, ScalarType, StructuralCaseId, StructuralTypeId, ValueId,
@@ -179,10 +180,16 @@ pub(super) fn lower_boundary_call_inner(
                 emit_nearest_ieee_float_arithmetic(ctx, operation, format, arguments, result, out)?;
                 return Ok(());
             }
+            target_vocabulary::CompilerBuiltinExecution::CoreResident(
+                operation @ (CoreResidentOperation::BorrowSlice
+                | CoreResidentOperation::BorrowSliceMut),
+            ) => {
+                return emit_resident_slice(ctx, operation, arguments, result, out);
+            }
             target_vocabulary::CompilerBuiltinExecution::CoreResident(_)
             | target_vocabulary::CompilerBuiltinExecution::CoreResidentPinnedFieldMut => {
                 return Err(vec![Diagnostic::error(
-                    "wasm target does not yet lower core::memory::resident operations",
+                    "wasm target does not yet lower this core::memory::resident operation",
                 )]);
             }
             target_vocabulary::CompilerBuiltinExecution::CoreEach(_) => {
@@ -290,6 +297,96 @@ pub(super) fn lower_boundary_call_inner(
             "wasm target cannot emit unadmitted boundary call {boundary:?} (zero ambient imports): decl={bm:?}"
         ))]);
     }
+    Ok(())
+}
+
+// The last three scalar operands describe the checked region. Only the
+// runtime base and element count belong in the two-word view descriptor.
+fn emit_resident_slice(
+    ctx: &mut FnLowerCtx<'_>,
+    operation: CoreResidentOperation,
+    arguments: &[ValueId],
+    result: Option<&AbstractBoundaryResult>,
+    out: &mut Vec<Instruction>,
+) -> Result<(), Vec<Diagnostic>> {
+    use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
+
+    let ([base, count, _, _, _], Some(AbstractBoundaryResult::Structural(view))) =
+        (arguments, result)
+    else {
+        return Err(vec![Diagnostic::error(
+            "resident slice requires a base, count, three region operands and a slice result",
+        )]);
+    };
+    let address = matches!(ctx.value_scalars.get(base),
+        Some(ScalarType::Integer(ty)) if ty.is_address());
+    let length = matches!(ctx.value_scalars.get(count),
+        Some(ScalarType::Integer(ty)) if ty.sign() == IntegerSign::Unsigned && ty.bits() == Some(64));
+    let (Some(&(pointer, address_ty)), Some(&(count_local, ValType::I64))) =
+        (ctx.value_locals.get(base), ctx.value_locals.get(count))
+    else {
+        return Err(vec![Diagnostic::error(
+            "resident slice operands have no compatible locals",
+        )]);
+    };
+    if !address || address_ty != ctx.addr_ty || !length {
+        return Err(vec![Diagnostic::error(
+            "resident slice requires an address and a u64 element count",
+        )]);
+    }
+    let shape = ctx
+        .body_plan
+        .structural_types
+        .iter()
+        .find(|decl| decl.id == view.structural_type)
+        .map(|decl| &decl.shape);
+    let access = match shape {
+        Some(
+            StructuralTypeShape::ElementView { access, .. }
+            | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }),
+        ) => *access,
+        _ => {
+            return Err(vec![Diagnostic::error(
+                "resident slice requires a borrowed view result",
+            )]);
+        }
+    };
+    if !matches!(
+        (operation, access),
+        (
+            CoreResidentOperation::BorrowSlice,
+            None | Some(StructuralAccess::SharedBorrow)
+        ) | (
+            CoreResidentOperation::BorrowSliceMut,
+            Some(StructuralAccess::MutableBorrow)
+        )
+    ) {
+        return Err(vec![Diagnostic::error(
+            "resident slice result has incompatible borrowing access",
+        )]);
+    }
+
+    ctx.place_types.insert(view.place, view.structural_type);
+    let descriptor = ctx.alloc_local(ctx.addr_ty);
+    ctx.record_place_ptr(view.place, out);
+    out.push(Instruction::LocalSet(descriptor));
+    let elements = if ctx.is_memory64 {
+        count_local
+    } else {
+        // Trap on an oversized count before either descriptor store.
+        let local = ctx.alloc_local(ctx.addr_ty);
+        ctx.push_value_as_addr(*count, out);
+        out.push(Instruction::LocalSet(local));
+        local
+    };
+    super::activation::emit_store_slice_field(
+        descriptor,
+        0,
+        pointer,
+        elements,
+        ctx.is_memory64,
+        out,
+    );
     Ok(())
 }
 
