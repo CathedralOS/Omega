@@ -43,9 +43,9 @@ machine check_family(
     // These contiguous suffixes carry no immediate. Check each complete
     // payload so a new selector cannot consume the next wire field.
     match {
-        (operation == 142 && selector >= 158 && selector <= 166) || (operation == 148 && selector >= 27 && selector <= 30) ->
+        (operation == 142 && selector >= 158 && selector <= 208) || (operation == 148 && selector >= 27 && selector <= 30) ->
             check_operands(operation, selector, 27),
-        (operation == 143 && selector >= 82 && selector <= 84) || (operation == 153 && selector >= 27 && selector <= 29) ->
+        (operation == 143 && ((selector >= 82 && selector <= 85) || selector == 87)) || (operation == 153 && selector >= 27 && selector <= 29) ->
             check_operands(operation, selector, 14),
         (operation == 149 && selector == 8) || (operation == 156 && selector == 9) -> check_operands(operation, selector, 40),
         _ -> {}
@@ -79,9 +79,21 @@ machine check_operands(
 public machine test_packed_integer_selectors()
     satisfies PackedSelectorTests::run
     crashes? Trap {
-    check_family(142, 166, 255);
-    check_family(143, 84, 255);
+    check_family(142, 208, 255);
+    check_family(143, 87, 255);
     check_family(156, 9, 255);
+
+    // Selector 86 (ShiftRightLogicalI16x16) carries a count byte in 0..=15.
+    mutable shift_bytes: [u8; 15];
+    shift_bytes[0] = 86;
+    shift_bytes[1] = 15;
+    shift_bytes[2] = 1;
+    shift_bytes[10] = |tags|::ACCESS_SHARED_BORROW;
+    mutable reader: |wire|::WireReader;
+    require_true(|body|::skip_operation_kind_payload_pub(@mutable reader, @shift_bytes[..], 143) == |codec|::CODEC_OK && reader.offset == 15);
+    reader.offset = 0;
+    shift_bytes[1] = 16;
+    require_true(|body|::skip_operation_kind_payload_pub(@mutable reader, @shift_bytes[..], 143) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }
 
 public machine test_packed_float_selectors()

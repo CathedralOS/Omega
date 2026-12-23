@@ -30,8 +30,8 @@ public machine read_selector(
     let value: u8 = selector.value;
     transition {
         selector.status != |codec|::CODEC_OK -> Operands { status: selector.status, .. },
-        tag == INTEGER_UNARY && value <= 84 -> Operands { status: read_unary_immediate(reader, bytes, value), count: 1 },
-        tag == INTEGER_BINARY && value <= 166 -> Operands {
+        tag == INTEGER_UNARY && value <= 87 -> Operands { status: read_unary_immediate(reader, bytes, value), count: 1 },
+        tag == INTEGER_BINARY && value <= 208 -> Operands {
                 status: read_binary_immediate(reader, bytes, value),
                 count: 2
             },
@@ -77,7 +77,7 @@ machine read_unary_immediate(
     selector: u8
 ) -> u8 {
     transition {
-        selector == 0 || selector == 23 || selector == 24 || selector == 29 || selector == 30 || selector == 37 || selector == 73 ->
+        selector == 0 || selector == 23 || selector == 24 || selector == 29 || selector == 30 || selector == 37 || selector == 73 || selector == 86 ->
             read_bounded_count(reader, bytes, 15),
         selector == 7 || selector == 15 || selector == 20 || selector == 21 || selector == 32 || selector == 33 || selector == 38 || selector == 71 ->
             read_bounded_count(reader, bytes, 31),

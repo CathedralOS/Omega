@@ -115,6 +115,8 @@ public const SCALAR_BIT_LEADING_ZEROS_U64: u8 = 2u8;
 public const SCALAR_BIT_LEADING_ZEROS_U32: u8 = 3u8;
 public const SCALAR_BIT_SWAP_BYTES_U64: u8 = 4u8;
 public const SCALAR_BIT_SWAP_BYTES_U32: u8 = 5u8;
+public const SCALAR_BIT_COUNT_ONES_U64: u8 = 6u8;
+public const SCALAR_BIT_COUNT_ONES_U32: u8 = 7u8;
 
 public const NATIVE_BORROW_SHARED_AT: u8 = 0u8;
 public const NATIVE_BORROW_MUTABLE_AT: u8 = 1u8;
@@ -477,6 +479,8 @@ public machine sealed_intrinsic_classify_bundled(
                 bytes_eq(declaration, "leading_zeros_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_LEADING_ZEROS_U32),
                 bytes_eq(declaration, "swap_bytes_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_SWAP_BYTES_U64),
                 bytes_eq(declaration, "swap_bytes_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_SWAP_BYTES_U32),
+                bytes_eq(declaration, "count_ones_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_COUNT_ONES_U64),
+                bytes_eq(declaration, "count_ones_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_COUNT_ONES_U32),
                 _ -> none_si()
             }
         },
