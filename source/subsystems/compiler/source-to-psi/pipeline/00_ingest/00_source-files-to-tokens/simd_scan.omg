@@ -1641,38 +1641,40 @@ public machine classify_chunk64_fast_avx2(
     requires src.length >= 72u64 && pos <= src.length - 72u64 && |x86|::cpu_supports(|x86|::Feature::Avx2) {
     let lo1: |simd|::Lanes<u8, 32> = |u8x32|::load(@C1_FAST_LO_BYTES_32);
     let hi1: |simd|::Lanes<u8, 32> = |u8x32|::load(@C1_FAST_HI_BYTES_32);
-    let lo2: |simd|::Lanes<u8, 32> = |u8x32|::load(@C2_FAST_LO_BYTES_32);
-    let hi2: |simd|::Lanes<u8, 32> = |u8x32|::load(@C2_FAST_HI_BYTES_32);
     let mask0f: |simd|::Lanes<u8, 32> = |u8x32|::splat(15u8);
     let zero: |simd|::Lanes<u8, 32> = |u8x32|::splat(0u8);
     let v_ws: |simd|::Lanes<u8, 32> = |u8x32|::splat(3u8);
-    let v_pf: |simd|::Lanes<u8, 32> = |u8x32|::splat(224u8);
 
+    // Phase 1: class-1 masks for both 32-byte halves, extracted straight to u64
+    // so `lo1`/`hi1`/`c1` die before loading `lo2`/`hi2` (keeps peak YMM <= 9).
     let v0: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(src, pos);
-    let v0_hr: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@v0);
     let lo_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0, @mask0f);
-    let hi_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0_hr, @mask0f);
+    let hi_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shift_right_words::<4u64>(@v0), @mask0f);
     let c1_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo1, @lo_0), @|u8x32|::shuffle_bytes(@hi1, @hi_0));
-    let c2_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo2, @lo_0), @|u8x32|::shuffle_bytes(@hi2, @hi_0));
+    let digits0: u64 = |u8x32|::to_bitmask(@c1_0) as u64;
+    let not_ws_or_id0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@c1_0, @zero)) as u64;
+    let not_ws0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_0, @v_ws), @zero)) as u64;
 
     let v1: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(src, pos + 32u64);
-    let v1_hr: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@v1);
     let lo_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1, @mask0f);
-    let hi_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1_hr, @mask0f);
+    let hi_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shift_right_words::<4u64>(@v1), @mask0f);
     let c1_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo1, @lo_1), @|u8x32|::shuffle_bytes(@hi1, @hi_1));
-    let c2_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo2, @lo_1), @|u8x32|::shuffle_bytes(@hi2, @hi_1));
+    let digits: u64 = digits0 | ((|u8x32|::to_bitmask(@c1_1) as u64) <<% 32u64);
+    let not_ws_or_id: u64 = not_ws_or_id0 | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@c1_1, @zero)) as u64) <<% 32u64);
+    let not_ws: u64 = not_ws0 | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_1, @v_ws), @zero)) as u64) <<% 32u64);
 
-    let digits: u64 = (|u8x32|::to_bitmask(@c1_0) as u64) | ((|u8x32|::to_bitmask(@c1_1) as u64) <<% 32u64);
-    let not_ws_or_id: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@c1_0, @zero)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@c1_1, @zero)) as u64) <<% 32u64);
-    let not_ws: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_0, @v_ws), @zero)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(
-        @|u8x32|::bit_and(@c1_1, @v_ws),
-        @zero
-    )) as u64) <<% 32u64);
-    let not_punct: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@c2_0, @zero)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@c2_1, @zero)) as u64) <<% 32u64);
-    let not_pf: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c2_0, @v_pf), @zero)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(
-        @|u8x32|::bit_and(@c2_1, @v_pf),
-        @zero
-    )) as u64) <<% 32u64);
+    // Phase 2: class-2 masks reusing `lo_0`/`hi_0`/`lo_1`/`hi_1` without keeping `c1` live.
+    let lo2: |simd|::Lanes<u8, 32> = |u8x32|::load(@C2_FAST_LO_BYTES_32);
+    let hi2: |simd|::Lanes<u8, 32> = |u8x32|::load(@C2_FAST_HI_BYTES_32);
+    let v_pf: |simd|::Lanes<u8, 32> = |u8x32|::splat(224u8);
+
+    let c2_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo2, @lo_0), @|u8x32|::shuffle_bytes(@hi2, @hi_0));
+    let not_punct0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@c2_0, @zero)) as u64;
+    let not_pf0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c2_0, @v_pf), @zero)) as u64;
+
+    let c2_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo2, @lo_1), @|u8x32|::shuffle_bytes(@hi2, @hi_1));
+    let not_punct: u64 = not_punct0 | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@c2_1, @zero)) as u64) <<% 32u64);
+    let not_pf: u64 = not_pf0 | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c2_1, @v_pf), @zero)) as u64) <<% 32u64);
 
     let ws: u64 = ~not_ws;
     let ident_cont: u64 = not_ws & (~not_ws_or_id);
@@ -1841,48 +1843,46 @@ public machine classify_chunk64_into_avx2(
     requires src.length >= 72u64 && pos <= src.length - 72u64 && |x86|::cpu_supports(|x86|::Feature::Avx2) {
     let lo1: |simd|::Lanes<u8, 32> = |u8x32|::load(@LO1_BYTES_32);
     let hi1: |simd|::Lanes<u8, 32> = |u8x32|::load(@HI1_BYTES_32);
-    let lo2: |simd|::Lanes<u8, 32> = |u8x32|::load(@LO2_BYTES_32);
-    let hi2: |simd|::Lanes<u8, 32> = |u8x32|::load(@HI2_BYTES_32);
     let mask0f: |simd|::Lanes<u8, 32> = |u8x32|::splat(15u8);
     let zero: |simd|::Lanes<u8, 32> = |u8x32|::splat(0u8);
     let v_ws: |simd|::Lanes<u8, 32> = |u8x32|::splat(3u8);
     let v_id: |simd|::Lanes<u8, 32> = |u8x32|::splat(60u8);
-    let v_mm: |simd|::Lanes<u8, 32> = |u8x32|::splat(224u8);
 
+    // Phase 1: class-1 masks straight to scalar u64 so `lo1`/`hi1`/`c1` die early.
     let v0: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(src, pos);
-    let v0_hr: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@v0);
     let lo_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0, @mask0f);
-    let hi_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0_hr, @mask0f);
+    let hi_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shift_right_words::<4u64>(@v0), @mask0f);
     let c1_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo1, @lo_0), @|u8x32|::shuffle_bytes(@hi1, @hi_0));
-    let c2_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo2, @lo_0), @|u8x32|::shuffle_bytes(@hi2, @hi_0));
+    let amp0: u64 = |u8x32|::to_bitmask(@c1_0) as u64;
     let c1_0_s1: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@c1_0, @c1_0);
-    let c1_0_s2: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@c1_0_s1, @c1_0_s1);
+    let colon0: u64 = |u8x32|::to_bitmask(@c1_0_s1) as u64;
+    let digits0: u64 = |u8x32|::to_bitmask(@|u8x32|::wrapping_add(@c1_0_s1, @c1_0_s1)) as u64;
+    let not_ws0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_0, @v_ws), @zero)) as u64;
+    let not_id0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_0, @v_id), @zero)) as u64;
 
     let v1: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(src, pos + 32u64);
-    let v1_hr: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@v1);
     let lo_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1, @mask0f);
-    let hi_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1_hr, @mask0f);
+    let hi_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shift_right_words::<4u64>(@v1), @mask0f);
     let c1_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo1, @lo_1), @|u8x32|::shuffle_bytes(@hi1, @hi_1));
-    let c2_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo2, @lo_1), @|u8x32|::shuffle_bytes(@hi2, @hi_1));
+    let amp: u64 = amp0 | ((|u8x32|::to_bitmask(@c1_1) as u64) <<% 32u64);
     let c1_1_s1: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@c1_1, @c1_1);
-    let c1_1_s2: |simd|::Lanes<u8, 32> = |u8x32|::wrapping_add(@c1_1_s1, @c1_1_s1);
+    let colon: u64 = colon0 | ((|u8x32|::to_bitmask(@c1_1_s1) as u64) <<% 32u64);
+    let digits: u64 = digits0 | ((|u8x32|::to_bitmask(@|u8x32|::wrapping_add(@c1_1_s1, @c1_1_s1)) as u64) <<% 32u64);
+    let not_ws: u64 = not_ws0 | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_1, @v_ws), @zero)) as u64) <<% 32u64);
+    let not_id: u64 = not_id0 | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_1, @v_id), @zero)) as u64) <<% 32u64);
 
-    let amp: u64 = (|u8x32|::to_bitmask(@c1_0) as u64) | ((|u8x32|::to_bitmask(@c1_1) as u64) <<% 32u64);
-    let colon: u64 = (|u8x32|::to_bitmask(@c1_0_s1) as u64) | ((|u8x32|::to_bitmask(@c1_1_s1) as u64) <<% 32u64);
-    let digits: u64 = (|u8x32|::to_bitmask(@c1_0_s2) as u64) | ((|u8x32|::to_bitmask(@c1_1_s2) as u64) <<% 32u64);
-    let not_ws: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_0, @v_ws), @zero)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(
-        @|u8x32|::bit_and(@c1_1, @v_ws),
-        @zero
-    )) as u64) <<% 32u64);
-    let not_id: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_0, @v_id), @zero)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(
-        @|u8x32|::bit_and(@c1_1, @v_id),
-        @zero
-    )) as u64) <<% 32u64);
-    let not_punct: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@c2_0, @zero)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@c2_1, @zero)) as u64) <<% 32u64);
-    let not_mm: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c2_0, @v_mm), @zero)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(
-        @|u8x32|::bit_and(@c2_1, @v_mm),
-        @zero
-    )) as u64) <<% 32u64);
+    // Phase 2: class-2 masks reusing `lo_0`/`hi_0`/`lo_1`/`hi_1`.
+    let lo2: |simd|::Lanes<u8, 32> = |u8x32|::load(@LO2_BYTES_32);
+    let hi2: |simd|::Lanes<u8, 32> = |u8x32|::load(@HI2_BYTES_32);
+    let v_mm: |simd|::Lanes<u8, 32> = |u8x32|::splat(224u8);
+
+    let c2_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo2, @lo_0), @|u8x32|::shuffle_bytes(@hi2, @hi_0));
+    let not_punct0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@c2_0, @zero)) as u64;
+    let not_mm0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c2_0, @v_mm), @zero)) as u64;
+
+    let c2_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo2, @lo_1), @|u8x32|::shuffle_bytes(@hi2, @hi_1));
+    let not_punct: u64 = not_punct0 | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@c2_1, @zero)) as u64) <<% 32u64);
+    let not_mm: u64 = not_mm0 | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c2_1, @v_mm), @zero)) as u64) <<% 32u64);
 
     let ws: u64 = ~not_ws;
     let ident_cont: u64 = ~not_id;
@@ -2262,137 +2262,12 @@ const OP_SECOND_HIGH_32: [u8; 32] = [
 
 // Pure-YMM lane-wise select using full-byte equality mask (0xFF or 0x00),
 // avoiding `mask.omg`'s scalar-lane `select_u8x32`.
-machine blend_eq_mask_u8x32(
-    eq_mask: @|simd|::Lanes<u8, 32>,
-    when_true: @|simd|::Lanes<u8, 32>,
-    when_false: @|simd|::Lanes<u8, 32>
-) -> |simd|::Lanes<u8, 32>
-    requires |x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let t_part: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(eq_mask, when_true);
-    let inv_mask: |simd|::Lanes<u8, 32> = |u8x32|::bit_not(eq_mask);
-    let f_part: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@inv_mask, when_false);
-    |u8x32|::bit_or(@t_part, @f_part)
-}
-
-machine operator_classes_u8x32(
-    v: @|simd|::Lanes<u8, 32>,
-    low_table: @|simd|::Lanes<u8, 32>,
-    high_table: @|simd|::Lanes<u8, 32>,
-    pipe_values: @|simd|::Lanes<u8, 32>,
-    nibble: @|simd|::Lanes<u8, 32>,
-    row_mask: @|simd|::Lanes<u8, 32>,
-    row_low_val: @|simd|::Lanes<u8, 32>,
-    row_high_val: @|simd|::Lanes<u8, 32>,
-    pipe_byte: @|simd|::Lanes<u8, 32>,
-    zero: @|simd|::Lanes<u8, 32>
-) -> |simd|::Lanes<u8, 32>
-    requires |x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let index: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(v, nibble);
-    let low_values: |simd|::Lanes<u8, 32> = |u8x32|::shuffle_bytes(low_table, @index);
-    let high_values: |simd|::Lanes<u8, 32> = |u8x32|::shuffle_bytes(high_table, @index);
-    let row: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(v, row_mask);
-    let low_row: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(@row, row_low_val);
-    let high_row: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(@row, row_high_val);
-    let pipe: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(v, pipe_byte);
-    let a: |simd|::Lanes<u8, 32> = blend_eq_mask_u8x32(@low_row, @low_values, zero);
-    let b: |simd|::Lanes<u8, 32> = blend_eq_mask_u8x32(@high_row, @high_values, @a);
-    blend_eq_mask_u8x32(@pipe, pipe_values, @b)
-}
-
-machine operator_masks32_avx2(
-    current: @|simd|::Lanes<u8, 32>,
-    next: @|simd|::Lanes<u8, 32>,
-    next2: @|simd|::Lanes<u8, 32>,
-    next_digits: u64
-) -> OperatorMasks
-    requires |x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let nibble: |simd|::Lanes<u8, 32> = |u8x32|::splat(15u8);
-    let row_mask: |simd|::Lanes<u8, 32> = |u8x32|::splat(240u8);
-    let row_low_val: |simd|::Lanes<u8, 32> = |u8x32|::splat(32u8);
-    let row_high_val: |simd|::Lanes<u8, 32> = |u8x32|::splat(48u8);
-    let pipe_byte: |simd|::Lanes<u8, 32> = |u8x32|::splat(124u8);
-    let zero: |simd|::Lanes<u8, 32> = |u8x32|::splat(0u8);
-    let first_low: |simd|::Lanes<u8, 32> = |u8x32|::load(@OP_FIRST_LOW_32);
-    let first_high: |simd|::Lanes<u8, 32> = |u8x32|::load(@OP_FIRST_HIGH_32);
-    let second_low: |simd|::Lanes<u8, 32> = |u8x32|::load(@OP_SECOND_LOW_32);
-    let second_high: |simd|::Lanes<u8, 32> = |u8x32|::load(@OP_SECOND_HIGH_32);
-    let first_pipe: |simd|::Lanes<u8, 32> = |u8x32|::splat(128u8);
-    let second_pipe: |simd|::Lanes<u8, 32> = |u8x32|::splat(130u8);
-
-    let first: |simd|::Lanes<u8, 32> = operator_classes_u8x32(
-        current,
-        @first_low,
-        @first_high,
-        @first_pipe,
-        @nibble,
-        @row_mask,
-        @row_low_val,
-        @row_high_val,
-        @pipe_byte,
-        @zero
-    );
-    let second: |simd|::Lanes<u8, 32> = operator_classes_u8x32(
-        next,
-        @second_low,
-        @second_high,
-        @second_pipe,
-        @nibble,
-        @row_mask,
-        @row_low_val,
-        @row_high_val,
-        @pipe_byte,
-        @zero
-    );
-    let third: |simd|::Lanes<u8, 32> = operator_classes_u8x32(
-        next2,
-        @second_low,
-        @second_high,
-        @second_pipe,
-        @nibble,
-        @row_mask,
-        @row_low_val,
-        @row_high_val,
-        @pipe_byte,
-        @zero
-    );
-    let pair_class: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@first, @second);
-
-    let range_bits: |simd|::Lanes<u8, 32> = |u8x32|::splat(32u8);
-    let shift_bits: |simd|::Lanes<u8, 32> = |u8x32|::splat(8u8);
-    let equals_bits: |simd|::Lanes<u8, 32> = |u8x32|::splat(1u8);
-    let policy_bits: |simd|::Lanes<u8, 32> = |u8x32|::splat(2u8);
-
-    let ranges: u64 = ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@pair_class, @range_bits), @zero)) as u64) ^ 4294967295u64);
-    let shifts: u64 = ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@pair_class, @shift_bits), @zero)) as u64) ^ 4294967295u64);
-    let third_equals: u64 = ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@third, @equals_bits), @zero)) as u64) ^ 4294967295u64);
-    let third_policy: u64 = ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@third, @policy_bits), @zero)) as u64) ^ 4294967295u64);
-
-    let slash: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(current, @|u8x32|::splat(47u8));
-    let next_slash: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(next, @|u8x32|::splat(47u8));
-    let next_star: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(next, @|u8x32|::splat(42u8));
-    let comments: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@slash, @|u8x32|::bit_or(@next_slash, @next_star));
-
-    let dot: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(current, @|u8x32|::splat(46u8));
-    let zero_byte: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(current, @|u8x32|::splat(48u8));
-    let folded_next: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(next, @row_low_val);
-    let binary: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(@folded_next, @|u8x32|::splat(98u8));
-    let octal: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(@folded_next, @|u8x32|::splat(111u8));
-    let short_radix: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@zero_byte, @|u8x32|::bit_or(@binary, @octal));
-
-    let folded_cur: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(current, @row_low_val);
-    let exponents: |simd|::Lanes<u8, 32> = |u8x32|::equal_mask(@folded_cur, @|u8x32|::splat(101u8));
-    let pairs: u64 = ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@pair_class, @zero)) as u64) ^ 4294967295u64);
-
-    OperatorMasks {
-        pairs: pairs,
-        triples: (ranges & third_equals) | (shifts & third_policy),
-        comments: |u8x32|::to_bitmask(@comments) as u64,
-        leading_float: (|u8x32|::to_bitmask(@dot) as u64) & (next_digits & 4294967295u64),
-        short_radix: |u8x32|::to_bitmask(@short_radix) as u64,
-        exponents: |u8x32|::to_bitmask(@exponents) as u64
-    }
-}
-
+// Leaf AVX2 operator classifier: zero helper calls, zero `@Lanes<u8, 32>`
+// cross-call arguments, zero intermediate `OperatorMasks` stack returns,
+// and half-0-then-half-1 streaming so `v1`/`v1_n1`/`v1_n2` are never live
+// alongside half 0. Reuses `dots` for `ranges` (`..`) to drop 2 `vpmovmskb`s.
+// Rows 0x20, 0x30, and byte 0x7c are mutually exclusive, so class selection
+// collapses to parallel `vpand` + `vpor` with no `bit_not` dependency chain.
 machine operator_masks64_from_slice_avx2(
     win: @[u8],
     pos: u64,
@@ -2404,25 +2279,139 @@ machine operator_masks64_from_slice_avx2(
         true -> 1u64 <<% 63u64,
         _ -> 0u64
     };
+    let carry_dot: u64 = match after == 46u8 {
+        true -> 1u64 <<% 63u64,
+        _ -> 0u64
+    };
     let next_digits: u64 = (digits >> 1u64) | carry;
 
+    let nibble: |simd|::Lanes<u8, 32> = |u8x32|::splat(15u8);
+    let row_mask: |simd|::Lanes<u8, 32> = |u8x32|::splat(240u8);
+    let row_low_val: |simd|::Lanes<u8, 32> = |u8x32|::splat(32u8);
+    let row_high_val: |simd|::Lanes<u8, 32> = |u8x32|::splat(48u8);
+    let pipe_byte: |simd|::Lanes<u8, 32> = |u8x32|::splat(124u8);
+    let zero: |simd|::Lanes<u8, 32> = |u8x32|::splat(0u8);
+
+    // Half 0: bytes 0..31 -> extract all scalar masks and drop v0/v0_n1/v0_n2.
     let v0: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(win, pos);
     let v0_n1: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(win, pos + 1u64);
-    let v0_n2: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(win, pos + 2u64);
-    let m0: OperatorMasks = operator_masks32_avx2(@v0, @v0_n1, @v0_n2, next_digits);
+    let comments0: u64 = |u8x32|::to_bitmask(@|u8x32|::bit_and(
+        @|u8x32|::equal_mask(@v0, @|u8x32|::splat(47u8)),
+        @|u8x32|::bit_or(@|u8x32|::equal_mask(@v0_n1, @|u8x32|::splat(47u8)), @|u8x32|::equal_mask(@v0_n1, @|u8x32|::splat(42u8)))
+    )) as u64;
+    let dots0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@v0, @|u8x32|::splat(46u8))) as u64;
+    let v0_fold_n: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(@v0_n1, @row_low_val);
+    let short_radix0: u64 = |u8x32|::to_bitmask(@|u8x32|::bit_and(
+        @|u8x32|::equal_mask(@v0, @|u8x32|::splat(48u8)),
+        @|u8x32|::bit_or(@|u8x32|::equal_mask(@v0_fold_n, @|u8x32|::splat(98u8)), @|u8x32|::equal_mask(@v0_fold_n, @|u8x32|::splat(111u8)))
+    )) as u64;
+    let exponents0: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_or(@v0, @row_low_val), @|u8x32|::splat(101u8))) as u64;
 
+    let first_low: |simd|::Lanes<u8, 32> = |u8x32|::load(@OP_FIRST_LOW_32);
+    let first_high: |simd|::Lanes<u8, 32> = |u8x32|::load(@OP_FIRST_HIGH_32);
+    let first_pipe: |simd|::Lanes<u8, 32> = |u8x32|::splat(128u8);
+    let second_low: |simd|::Lanes<u8, 32> = |u8x32|::load(@OP_SECOND_LOW_32);
+    let second_high: |simd|::Lanes<u8, 32> = |u8x32|::load(@OP_SECOND_HIGH_32);
+    let second_pipe: |simd|::Lanes<u8, 32> = |u8x32|::splat(130u8);
+
+    let f0_idx: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0, @nibble);
+    let f0_row: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0, @row_mask);
+    let f0_cls: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(
+        @|u8x32|::bit_or(
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@f0_row, @row_low_val), @|u8x32|::shuffle_bytes(@first_low, @f0_idx)),
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@f0_row, @row_high_val), @|u8x32|::shuffle_bytes(@first_high, @f0_idx))
+        ),
+        @|u8x32|::bit_and(@|u8x32|::equal_mask(@v0, @pipe_byte), @first_pipe)
+    );
+    let s0_idx: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0_n1, @nibble);
+    let s0_row: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0_n1, @row_mask);
+    let s0_cls: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(
+        @|u8x32|::bit_or(
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@s0_row, @row_low_val), @|u8x32|::shuffle_bytes(@second_low, @s0_idx)),
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@s0_row, @row_high_val), @|u8x32|::shuffle_bytes(@second_high, @s0_idx))
+        ),
+        @|u8x32|::bit_and(@|u8x32|::equal_mask(@v0_n1, @pipe_byte), @second_pipe)
+    );
+    let p0_cls: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@f0_cls, @s0_cls);
+    let pairs0: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@p0_cls, @zero)) as u64) ^ 4294967295u64;
+    let shifts0: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@p0_cls, @|u8x32|::splat(8u8)), @zero)) as u64) ^ 4294967295u64;
+
+    let v0_n2: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(win, pos + 2u64);
+    let t0_idx: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0_n2, @nibble);
+    let t0_row: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0_n2, @row_mask);
+    let t0_cls: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(
+        @|u8x32|::bit_or(
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@t0_row, @row_low_val), @|u8x32|::shuffle_bytes(@second_low, @t0_idx)),
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@t0_row, @row_high_val), @|u8x32|::shuffle_bytes(@second_high, @t0_idx))
+        ),
+        @|u8x32|::bit_and(@|u8x32|::equal_mask(@v0_n2, @pipe_byte), @second_pipe)
+    );
+    let teq0: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@t0_cls, @|u8x32|::splat(1u8)), @zero)) as u64) ^ 4294967295u64;
+    let tpol0: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@t0_cls, @|u8x32|::splat(2u8)), @zero)) as u64) ^ 4294967295u64;
+
+    // Half 1: bytes 32..63 -> v0/v0_n1/v0_n2 are dead.
     let v1: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(win, pos + 32u64);
     let v1_n1: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(win, pos + 33u64);
+    let comments1: u64 = |u8x32|::to_bitmask(@|u8x32|::bit_and(
+        @|u8x32|::equal_mask(@v1, @|u8x32|::splat(47u8)),
+        @|u8x32|::bit_or(@|u8x32|::equal_mask(@v1_n1, @|u8x32|::splat(47u8)), @|u8x32|::equal_mask(@v1_n1, @|u8x32|::splat(42u8)))
+    )) as u64;
+    let dots1: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@v1, @|u8x32|::splat(46u8))) as u64;
+    let v1_fold_n: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(@v1_n1, @row_low_val);
+    let short_radix1: u64 = |u8x32|::to_bitmask(@|u8x32|::bit_and(
+        @|u8x32|::equal_mask(@v1, @|u8x32|::splat(48u8)),
+        @|u8x32|::bit_or(@|u8x32|::equal_mask(@v1_fold_n, @|u8x32|::splat(98u8)), @|u8x32|::equal_mask(@v1_fold_n, @|u8x32|::splat(111u8)))
+    )) as u64;
+    let exponents1: u64 = |u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_or(@v1, @row_low_val), @|u8x32|::splat(101u8))) as u64;
+
+    let f1_idx: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1, @nibble);
+    let f1_row: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1, @row_mask);
+    let f1_cls: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(
+        @|u8x32|::bit_or(
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@f1_row, @row_low_val), @|u8x32|::shuffle_bytes(@first_low, @f1_idx)),
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@f1_row, @row_high_val), @|u8x32|::shuffle_bytes(@first_high, @f1_idx))
+        ),
+        @|u8x32|::bit_and(@|u8x32|::equal_mask(@v1, @pipe_byte), @first_pipe)
+    );
+    let s1_idx: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1_n1, @nibble);
+    let s1_row: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1_n1, @row_mask);
+    let s1_cls: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(
+        @|u8x32|::bit_or(
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@s1_row, @row_low_val), @|u8x32|::shuffle_bytes(@second_low, @s1_idx)),
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@s1_row, @row_high_val), @|u8x32|::shuffle_bytes(@second_high, @s1_idx))
+        ),
+        @|u8x32|::bit_and(@|u8x32|::equal_mask(@v1_n1, @pipe_byte), @second_pipe)
+    );
+    let p1_cls: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@f1_cls, @s1_cls);
+    let pairs1: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@p1_cls, @zero)) as u64) ^ 4294967295u64;
+    let shifts1: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@p1_cls, @|u8x32|::splat(8u8)), @zero)) as u64) ^ 4294967295u64;
+
     let v1_n2: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(win, pos + 34u64);
-    let m1: OperatorMasks = operator_masks32_avx2(@v1, @v1_n1, @v1_n2, next_digits >> 32u64);
+    let t1_idx: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1_n2, @nibble);
+    let t1_row: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1_n2, @row_mask);
+    let t1_cls: |simd|::Lanes<u8, 32> = |u8x32|::bit_or(
+        @|u8x32|::bit_or(
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@t1_row, @row_low_val), @|u8x32|::shuffle_bytes(@second_low, @t1_idx)),
+            @|u8x32|::bit_and(@|u8x32|::equal_mask(@t1_row, @row_high_val), @|u8x32|::shuffle_bytes(@second_high, @t1_idx))
+        ),
+        @|u8x32|::bit_and(@|u8x32|::equal_mask(@v1_n2, @pipe_byte), @second_pipe)
+    );
+    let teq1: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@t1_cls, @|u8x32|::splat(1u8)), @zero)) as u64) ^ 4294967295u64;
+    let tpol1: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@t1_cls, @|u8x32|::splat(2u8)), @zero)) as u64) ^ 4294967295u64;
+
+    let dots: u64 = dots0 | (dots1 <<% 32u64);
+    let ranges: u64 = dots & ((dots >> 1u64) | carry_dot);
+    let shifts: u64 = shifts0 | (shifts1 <<% 32u64);
+    let teq: u64 = teq0 | (teq1 <<% 32u64);
+    let tpol: u64 = tpol0 | (tpol1 <<% 32u64);
 
     OperatorMasks {
-        pairs: m0.pairs | (m1.pairs <<% 32u64),
-        triples: m0.triples | (m1.triples <<% 32u64),
-        comments: m0.comments | (m1.comments <<% 32u64),
-        leading_float: m0.leading_float | (m1.leading_float <<% 32u64),
-        short_radix: m0.short_radix | (m1.short_radix <<% 32u64),
-        exponents: m0.exponents | (m1.exponents <<% 32u64)
+        pairs: pairs0 | (pairs1 <<% 32u64),
+        triples: (ranges & teq) | (shifts & tpol),
+        comments: comments0 | (comments1 <<% 32u64),
+        leading_float: dots & next_digits,
+        short_radix: short_radix0 | (short_radix1 <<% 32u64),
+        exponents: exponents0 | (exponents1 <<% 32u64)
     }
 }
 
