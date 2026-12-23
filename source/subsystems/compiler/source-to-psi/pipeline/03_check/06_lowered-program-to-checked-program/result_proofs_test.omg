@@ -33,6 +33,11 @@ public trait LinearRelationGuardTests {
         crashes? Trap;
 }
 
+public trait CallBorrowedReturnRetirementTests {
+    machine run()
+        crashes? Trap;
+}
+
 machine require_ok(
     condition: bool8
 )
@@ -962,4 +967,133 @@ public machine test_unique_store_in_owning_machine()
     _ = |ir|::append_inst(@mutable program, end, |ir|::OP_STORE_LOCAL, carrier, copy, source, 0);
     require_ok(|bounds|::unique_immutable_init(@program, load) == load);
     require_ok(|bounds|::stable_local(@program, load) == copy);
+}
+
+machine build_call_borrowed_return_program(
+    program: @mutable |ir|::LoweredProgram
+) -> u32
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
+    let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
+    let mut_box: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_MUTABLE, 0);
+    let mut_inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, inner_ty, |types|::REF_ACCESS_MUTABLE, 0);
+    let shared_box: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_SHARED, 0);
+    |ir|::init_lowered_program(program);
+    program.records[0] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.records[1] = |ir|::SourceRecord::Fields { first: 1, count: 1 };
+    program.types.sym_types[9] = |types|::TYPE_U64;
+    program.types.sym_types[10] = inner_ty;
+    program.fields[0] = |ir|::SourceField { symbol: 10, type_id: |types|::TYPE_U64, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 11, type_id: inner_ty, .. };
+    program.field_count = 2;
+
+    // Machine 0 (run): storage local, borrow_box(@mutable storage), use_val(ret), @storage
+    let storage: u32 = |ir|::append_local(program, 20, box_ty, true, true);
+    let run_block: u32 = |ir|::append_block(program);
+    let storage_val: u32 = |ir|::append_inst(program, run_block, |ir|::OP_PARAM, box_ty, storage, 0, 0);
+    let borrow_storage: u32 = |ir|::append_inst(program, run_block, |ir|::OP_BORROW, mut_box, storage_val, |types|::REF_ACCESS_MUTABLE, 0);
+    require_ok(|ir|::append_arg(program, borrow_storage));
+    let call_borrow_box: u32 = |ir|::append_inst(program, run_block, |ir|::OP_CALL, mut_inner, 2, 0, 1);
+    require_ok(|ir|::append_arg(program, call_borrow_box));
+    _ = |ir|::append_inst(program, run_block, |ir|::OP_CALL, |types|::TYPE_UNIT, 3, 1, 1);
+    _ = |ir|::append_inst(program, run_block, |ir|::OP_BORROW, shared_box, storage_val, |types|::REF_ACCESS_SHARED, 0);
+    |ir|::set_block_terminator(program, run_block, |ir|::TERM_RETURN, 0, 0, 0, 0);
+
+    // Machine 1 (borrow_box): param b: @mutable Box -> @mutable Inner
+    let p_box: u32 = |ir|::append_local(program, 21, mut_box, true, false);
+    let bb_block: u32 = |ir|::append_block(program);
+    let p_box_val: u32 = |ir|::append_inst(program, bb_block, |ir|::OP_PARAM, mut_box, p_box, 0, 0);
+    let inner_field: u32 = |ir|::append_inst(program, bb_block, |ir|::OP_FIELD_READ, inner_ty, p_box_val, 0, 0);
+    let ret_ref: u32 = |ir|::append_inst(program, bb_block, |ir|::OP_BORROW, mut_inner, inner_field, |types|::REF_ACCESS_MUTABLE, 0);
+    |ir|::set_block_terminator(program, bb_block, |ir|::TERM_RETURN, ret_ref, 0, 0, 0);
+
+    // Machine 2 (use_val): param v: @mutable Inner -> unit
+    let uv_param: u32 = |ir|::append_local(program, 22, mut_inner, true, false);
+    let uv_block: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, uv_block, |ir|::OP_PARAM, mut_inner, uv_param, 0, 0);
+    |ir|::set_block_terminator(program, uv_block, |ir|::TERM_RETURN, 0, 0, 0, 0);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 30,
+        spec_id: 1,
+        param_start: 0,
+        param_count: 1,
+        local_start: 0,
+        local_count: 1,
+        return_type: |types|::TYPE_UNIT,
+        entry_block: run_block,
+        block_start: 0,
+        block_count: 1,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 31,
+        spec_id: 2,
+        param_start: 1,
+        param_count: 1,
+        local_start: 1,
+        local_count: 1,
+        return_type: mut_inner,
+        entry_block: bb_block,
+        block_start: 1,
+        block_count: 1,
+        ..
+    };
+    program.machines[2] = |ir|::LoweredMachine {
+        sym_id: 32,
+        spec_id: 3,
+        param_start: 2,
+        param_count: 1,
+        local_start: 2,
+        local_count: 1,
+        return_type: |types|::TYPE_UNIT,
+        entry_block: uv_block,
+        block_start: 2,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 3;
+    mut_inner
+}
+
+public machine test_single_use_call_borrowed_return_retires_loan()
+    satisfies CallBorrowedReturnRetirementTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    _ = build_call_borrowed_return_program(@mutable program);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_escaping_outer_return_keeps_call_borrowed_loan_active()
+    satisfies CallBorrowedReturnRetirementTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    let mut_inner: u32 = build_call_borrowed_return_program(@mutable program);
+    program.insts[3].type_id = mut_inner;
+    program.machines[2].return_type = mut_inner;
+    |ir|::set_block_terminator(@mutable program, 3, |ir|::TERM_RETURN, 9, 0, 0, 0);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
+public machine test_reused_peeled_call_result_is_refused()
+    satisfies CallBorrowedReturnRetirementTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    _ = build_call_borrowed_return_program(@mutable program);
+    program.insts[4] = |ir|::LoweredInst {
+        op: |ir|::OP_CALL,
+        type_id: |types|::TYPE_UNIT,
+        arg_a: 3,
+        arg_b: 1,
+        imm_u64: 1,
+        ..
+    };
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
