@@ -470,7 +470,7 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::CopyI64,
                 constraint: RegisterConstraintKey::instruction(0),
-                operands: vec![
+                operands: (vec![
                     selected_instructions::SelectedOperand {
                         operand: 0,
                         virtual_register: src,
@@ -489,10 +489,11 @@ mod tests {
                         tied_to: None,
                         early_clobber: false,
                     },
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: selected_instructions::SelectedInstructionProvenance::default(),
             }
         };

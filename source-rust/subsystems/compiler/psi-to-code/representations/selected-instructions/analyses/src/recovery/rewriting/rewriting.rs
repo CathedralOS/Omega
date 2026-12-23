@@ -239,15 +239,13 @@ pub fn instruction(
         id,
         kind,
         constraint: row.key,
-        operands: row
-            .operands
-            .iter()
-            .zip(registers)
-            .map(|(operand, register)| selected_operands::selected_operand(operand, *register))
-            .collect(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+        operands: selected_instructions::SelectedOperands::from_row_and_registers(
+            &row.operands,
+            registers,
+        ),
+        implicit_uses: row.implicit_uses.as_slice().into(),
+        implicit_defs: row.implicit_defs.as_slice().into(),
+        clobbers: row.clobbers.as_slice().into(),
         provenance: Default::default(),
     }
 }

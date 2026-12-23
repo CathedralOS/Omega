@@ -166,7 +166,7 @@ pub(crate) fn caller_and_callee(
                         target: SelectedCallTarget::Machine(callee_machine),
                     },
                     constraint: call_row.key,
-                    operands: vec![
+                    operands: (vec![
                         SelectedOperand {
                             operand: 0,
                             virtual_register: caller_arg,
@@ -185,10 +185,11 @@ pub(crate) fn caller_and_callee(
                             tied_to: None,
                             early_clobber: true,
                         },
-                    ],
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
+                    ])
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::from_data(
                         selected_instructions::SelectedInstructionProvenanceData {
                             operations: vec![caller_op],
@@ -201,10 +202,10 @@ pub(crate) fn caller_and_callee(
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: Vec::new(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: SelectedSuccessor {
@@ -228,7 +229,7 @@ pub(crate) fn caller_and_callee(
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::ReturnScalar,
                         constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: caller_ret,
                             access: RegisterOperandAccess::Use,
@@ -236,10 +237,11 @@ pub(crate) fn caller_and_callee(
                             fixed_view: Some(ret_view),
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: Vec::new(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        }])
+                        .into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: caller_ret_edge,
@@ -312,7 +314,7 @@ pub(crate) fn caller_and_callee(
                         byte_offset: 0,
                     },
                     constraint: keys.copy_i64,
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: callee_addr,
                         access: RegisterOperandAccess::Def,
@@ -320,10 +322,11 @@ pub(crate) fn caller_and_callee(
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
+                    }])
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::from_data(
                         selected_instructions::SelectedInstructionProvenanceData {
                             operations: vec![callee_op],
@@ -336,10 +339,10 @@ pub(crate) fn caller_and_callee(
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: Vec::new(),
-                        implicit_uses: Vec::new(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::from_data(
                             selected_instructions::SelectedInstructionProvenanceData {
                                 edges: vec![EdgeId::new(201).unwrap()],
@@ -371,7 +374,7 @@ pub(crate) fn caller_and_callee(
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::ReturnScalar,
                         constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: callee_param,
                             access: RegisterOperandAccess::Use,
@@ -379,10 +382,11 @@ pub(crate) fn caller_and_callee(
                             fixed_view: Some(ret_view),
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: Vec::new(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        }])
+                        .into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: callee_ret_edge,

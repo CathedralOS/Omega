@@ -53,10 +53,10 @@ mod tests {
             id: SelectedInstructionId(0),
             kind,
             constraint: RegisterConstraintKey::instruction(0),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         }
     }

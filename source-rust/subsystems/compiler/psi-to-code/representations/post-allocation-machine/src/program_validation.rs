@@ -236,10 +236,10 @@ mod tests {
             id: SelectedInstructionId(7),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: declaration.constraint,
-            operands: Vec::new(),
-            implicit_uses: constraint.implicit_uses.clone(),
-            implicit_defs: constraint.implicit_defs.clone(),
-            clobbers: constraint.clobbers.clone(),
+            operands: Default::default(),
+            implicit_uses: (constraint.implicit_uses.as_slice()).into(),
+            implicit_defs: (constraint.implicit_defs.as_slice()).into(),
+            clobbers: (constraint.clobbers.as_slice()).into(),
             provenance: Default::default(),
         };
         let alternative = declaration.alternatives[0].clone();

@@ -46,9 +46,9 @@ fn instruction(
                 early_clobber: operand.early_clobber,
             })
             .collect(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+        implicit_uses: row.implicit_uses.as_slice().into(),
+        implicit_defs: row.implicit_defs.as_slice().into(),
+        clobbers: row.clobbers.as_slice().into(),
         provenance: SelectedInstructionProvenance::default(),
     }
 }

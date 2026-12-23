@@ -574,10 +574,10 @@ impl<'env> EmitRows<'env> {
             id,
             kind: SelectedInstructionKind::CopyI64,
             constraint: self.copy_key,
-            operands: make_operands(self.copy_row, &[src, dst]),
-            implicit_uses: self.copy_row.implicit_uses.clone(),
-            implicit_defs: self.copy_row.implicit_defs.clone(),
-            clobbers: self.copy_row.clobbers.clone(),
+            operands: make_operands(self.copy_row, &[src, dst]).into(),
+            implicit_uses: self.copy_row.implicit_uses.as_slice().into(),
+            implicit_defs: self.copy_row.implicit_defs.as_slice().into(),
+            clobbers: self.copy_row.clobbers.as_slice().into(),
             provenance,
         }
     }
@@ -594,10 +594,10 @@ impl<'env> EmitRows<'env> {
             id,
             kind: SelectedInstructionKind::PackedCopy128Reg,
             constraint: key,
-            operands: make_operands(row, &[src, dst]),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+            operands: make_operands(row, &[src, dst]).into(),
+            implicit_uses: row.implicit_uses.as_slice().into(),
+            implicit_defs: row.implicit_defs.as_slice().into(),
+            clobbers: row.clobbers.as_slice().into(),
             provenance,
         })
     }
@@ -618,10 +618,10 @@ impl<'env> EmitRows<'env> {
                 id,
                 kind,
                 constraint: key,
-                operands: make_operands(row, regs),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                operands: make_operands(row, regs).into(),
+                implicit_uses: row.implicit_uses.as_slice().into(),
+                implicit_defs: row.implicit_defs.as_slice().into(),
+                clobbers: row.clobbers.as_slice().into(),
                 provenance,
             }
         };

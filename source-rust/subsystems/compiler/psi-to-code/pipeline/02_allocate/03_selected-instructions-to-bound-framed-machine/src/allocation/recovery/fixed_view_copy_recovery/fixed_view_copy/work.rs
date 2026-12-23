@@ -161,13 +161,14 @@ pub(crate) fn apply_fixed_view_copy(
             id: copy.copy_instruction,
             kind: selected_instructions::SelectedInstructionKind::CopyI64,
             constraint: copy.copy_constraint,
-            operands: vec![
+            operands: (vec![
                 selected_operand(&row.operands[0], copy.source_virtual_register),
                 selected_operand(&row.operands[1], copy.result_virtual_register),
-            ],
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: selected_instructions::SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     operations: Vec::new(),

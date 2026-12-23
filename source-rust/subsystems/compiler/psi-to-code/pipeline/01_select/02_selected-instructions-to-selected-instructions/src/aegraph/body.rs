@@ -1016,7 +1016,7 @@ mod tests {
                             value: IntegerValue::Unsigned(42),
                         },
                         constraint: keys.materialize_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(0),
                             access: RegisterOperandAccess::Def,
@@ -1024,10 +1024,11 @@ mod tests {
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: mat_row.implicit_uses.clone(),
-                        implicit_defs: mat_row.implicit_defs.clone(),
-                        clobbers: mat_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mat_row.clobbers.as_slice()).into(),
                         provenance: prov,
                     }],
                     terminator: SelectedTerminator::Return {
@@ -1035,10 +1036,10 @@ mod tests {
                             id: SelectedInstructionId(2),
                             kind: SelectedInstructionKind::ReturnUnit,
                             constraint: keys.return_unit,
-                            operands: Vec::new(),
-                            implicit_uses: Vec::new(),
-                            implicit_defs: Vec::new(),
-                            clobbers: Vec::new(),
+                            operands: Default::default(),
+                            implicit_uses: Default::default(),
+                            implicit_defs: Default::default(),
+                            clobbers: Default::default(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: EdgeId::new(1).unwrap(),
@@ -1169,7 +1170,7 @@ mod tests {
                             value: IntegerValue::Unsigned(7),
                         },
                         constraint: keys.materialize_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(1),
                             access: RegisterOperandAccess::Def,
@@ -1177,17 +1178,18 @@ mod tests {
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: mat_row.implicit_uses.clone(),
-                        implicit_defs: mat_row.implicit_defs.clone(),
-                        clobbers: mat_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mat_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     SelectedInstruction {
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::WrappingAddI64,
                         constraint: keys.add_i64,
-                        operands: vec![
+                        operands: (vec![
                             SelectedOperand {
                                 operand: 0,
                                 virtual_register: VirtualRegisterId(0),
@@ -1215,10 +1217,11 @@ mod tests {
                                 tied_to: None,
                                 early_clobber: false,
                             },
-                        ],
-                        implicit_uses: add_row.implicit_uses.clone(),
-                        implicit_defs: add_row.implicit_defs.clone(),
-                        clobbers: add_row.clobbers.clone(),
+                        ])
+                        .into(),
+                        implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                        clobbers: (add_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                 ],
@@ -1227,7 +1230,7 @@ mod tests {
                         id: SelectedInstructionId(3),
                         kind: SelectedInstructionKind::ReturnScalar,
                         constraint: keys.return_i64,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(2),
                             access: RegisterOperandAccess::Use,
@@ -1235,10 +1238,11 @@ mod tests {
                             fixed_view: ret_row.operands[0].fixed_view,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        }])
+                        .into(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(1).unwrap(),

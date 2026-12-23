@@ -7,7 +7,7 @@ use register_model::{
 };
 use selected_instructions::{
     SelectedConstraintKeys, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedOperand, VirtualRegisterId,
+    SelectedInstructionProvenance, VirtualRegisterId,
 };
 
 pub(crate) fn instruction(
@@ -37,23 +37,16 @@ pub(crate) fn instruction_from_row(
         id,
         kind,
         constraint: key,
-        operands: row
-            .operands
-            .iter()
-            .zip(registers)
-            .map(|(constraint, register)| SelectedOperand {
-                operand: constraint.operand,
-                virtual_register: *register,
-                access: constraint.access,
-                class: constraint.class,
-                fixed_view: constraint.fixed_view,
-                tied_to: constraint.tied_to,
-                early_clobber: constraint.early_clobber,
-            })
-            .collect(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+        operands: (selected_instructions::SelectedOperands::from_row_and_registers(
+            &row.operands,
+            registers,
+        ))
+        .into(),
+        implicit_uses: (selected_instructions::RegisterUnitList::from_slice(&row.implicit_uses))
+            .into(),
+        implicit_defs: (selected_instructions::RegisterUnitList::from_slice(&row.implicit_defs))
+            .into(),
+        clobbers: (selected_instructions::RegisterUnitList::from_slice(&row.clobbers)).into(),
         provenance,
     })
 }

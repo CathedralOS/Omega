@@ -23,10 +23,10 @@ fn instruction(id: u32, kind: SelectedInstructionKind) -> SelectedInstruction {
             family: register_model::RegisterConstraintFamily::Instruction,
             variant: 0,
         },
-        operands: Vec::new(),
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        operands: Default::default(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: Default::default(),
     }
 }

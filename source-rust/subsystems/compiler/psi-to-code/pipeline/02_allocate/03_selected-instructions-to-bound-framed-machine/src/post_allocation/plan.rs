@@ -734,10 +734,10 @@ mod tests {
                 family: RegisterConstraintFamily::Instruction,
                 variant: 0,
             },
-            operands: vec![],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: Default::default(),
         };
         let effects = super::InstructionMachineEffects {

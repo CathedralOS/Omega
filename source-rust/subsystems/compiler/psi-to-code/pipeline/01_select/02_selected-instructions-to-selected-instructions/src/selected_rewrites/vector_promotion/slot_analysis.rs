@@ -1004,10 +1004,10 @@ mod ptr_escape_worklist_tests {
                     id: SelectedInstructionId(id),
                     kind,
                     constraint: key,
-                    operands,
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: operands.into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: selected_instructions::SelectedInstructionProvenance::default(),
                 }
             };
@@ -1268,10 +1268,10 @@ mod ptr_escape_worklist_tests {
                     id: SelectedInstructionId(id),
                     kind,
                     constraint: key,
-                    operands,
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: operands.into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: selected_instructions::SelectedInstructionProvenance::default(),
                 }
             };

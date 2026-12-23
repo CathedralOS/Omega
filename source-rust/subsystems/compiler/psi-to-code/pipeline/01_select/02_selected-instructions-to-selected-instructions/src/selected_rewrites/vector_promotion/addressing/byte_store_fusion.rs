@@ -447,10 +447,10 @@ pub(super) fn fuse(
                 Kind::SwapBytesU32
             },
             constraint: keys.copy_i64,
-            operands: make_operands(reverse, &[plan.word, result]),
-            implicit_uses: reverse.implicit_uses.clone(),
-            implicit_defs: reverse.implicit_defs.clone(),
-            clobbers: reverse.clobbers.clone(),
+            operands: make_operands(reverse, &[plan.word, result]).into(),
+            implicit_uses: (reverse.implicit_uses.as_slice()).into(),
+            implicit_defs: (reverse.implicit_defs.as_slice()).into(),
+            clobbers: (reverse.clobbers.as_slice()).into(),
             provenance: Default::default(),
         };
         rows[last] = store;
@@ -511,9 +511,9 @@ mod tests {
             kind,
             constraint,
             operands,
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance,
         };
 
@@ -610,7 +610,8 @@ mod tests {
                             vec![
                                 mk_op(0, 1, RegisterOperandAccess::Use, false),
                                 mk_op(1, 10, RegisterOperandAccess::Def, false),
-                            ],
+                            ]
+                            .into(),
                             SelectedInstructionProvenance::default(),
                         ),
                         mk_inst(
@@ -623,7 +624,8 @@ mod tests {
                             vec![
                                 mk_op(0, 0, RegisterOperandAccess::Use, false),
                                 mk_op(1, 10, RegisterOperandAccess::Use, early_clobber_store),
-                            ],
+                            ]
+                            .into(),
                             store0_prov,
                         ),
                         mk_inst(
@@ -633,7 +635,8 @@ mod tests {
                             vec![
                                 mk_op(0, 1, RegisterOperandAccess::Use, false),
                                 mk_op(1, 11, RegisterOperandAccess::Def, false),
-                            ],
+                            ]
+                            .into(),
                             mid_prov,
                         ),
                         mk_inst(
@@ -646,7 +649,8 @@ mod tests {
                             vec![
                                 mk_op(0, 0, RegisterOperandAccess::Use, false),
                                 mk_op(1, 11, RegisterOperandAccess::Use, false),
-                            ],
+                            ]
+                            .into(),
                             store_prov.clone(),
                         ),
                         mk_inst(
@@ -656,7 +660,8 @@ mod tests {
                             vec![
                                 mk_op(0, 1, RegisterOperandAccess::Use, false),
                                 mk_op(1, 12, RegisterOperandAccess::Def, false),
-                            ],
+                            ]
+                            .into(),
                             SelectedInstructionProvenance::default(),
                         ),
                         mk_inst(
@@ -669,7 +674,8 @@ mod tests {
                             vec![
                                 mk_op(0, 0, RegisterOperandAccess::Use, false),
                                 mk_op(1, 12, RegisterOperandAccess::Use, false),
-                            ],
+                            ]
+                            .into(),
                             store_prov.clone(),
                         ),
                         mk_inst(
@@ -679,7 +685,8 @@ mod tests {
                             vec![
                                 mk_op(0, 1, RegisterOperandAccess::Use, false),
                                 mk_op(1, 13, RegisterOperandAccess::Def, false),
-                            ],
+                            ]
+                            .into(),
                             SelectedInstructionProvenance::default(),
                         ),
                         mk_inst(
@@ -692,7 +699,8 @@ mod tests {
                             vec![
                                 mk_op(0, 0, RegisterOperandAccess::Use, false),
                                 mk_op(1, 13, RegisterOperandAccess::Use, false),
-                            ],
+                            ]
+                            .into(),
                             store_prov,
                         ),
                     ],
@@ -701,7 +709,7 @@ mod tests {
                             99,
                             Kind::ReturnUnit,
                             keys.return_unit,
-                            vec![],
+                            vec![].into(),
                             SelectedInstructionProvenance::default(),
                         ),
                         psi_return_edge: EdgeId::new(1).unwrap(),

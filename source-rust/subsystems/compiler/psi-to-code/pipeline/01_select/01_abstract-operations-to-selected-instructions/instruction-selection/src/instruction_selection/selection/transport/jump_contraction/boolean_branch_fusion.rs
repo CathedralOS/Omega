@@ -1214,10 +1214,10 @@ pub(super) fn fuse_materialized_boolean_branches(
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: terminator_instruction(&block.terminator).constraint,
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let old_term = std::mem::replace(

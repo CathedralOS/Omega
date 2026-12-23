@@ -94,11 +94,11 @@ pub use instructions::{
     IeeeFloatBinaryOperation, IeeeFloatFormat, IeeeFloatIntegerCarrier, IeeeFloatRoundingDirection,
     IeeeFloatToIntegerDomain, InstructionEffect, InstructionSchedulingClass, InstructionSlotRef,
     IntegerWordExtension, MemoryEffect, PackedByteWidth, PackedDifferenceOp, PackedFloatReduceOp,
-    PackedIntReduceOp, PackedShuffleFastPattern, RematerializationClass, SelectArmTransform,
-    SelectI64Condition, SelectedCallTarget, SelectedImageAddressReference, SelectedInstruction,
-    SelectedInstructionKind, ShiftDirection, ShiftedAluOp, VectorMemoryRole, VectorOpMetadata,
-    VectorWidthBits, float_bit_transfer_properties, ieee_float_arithmetic_is_trapping,
-    instruction_position, is_float_bit_transfer,
+    PackedIntReduceOp, PackedShuffleFastPattern, RegisterUnitList, RematerializationClass,
+    SelectArmTransform, SelectI64Condition, SelectedCallTarget, SelectedImageAddressReference,
+    SelectedInstruction, SelectedInstructionKind, SelectedOperands, ShiftDirection, ShiftedAluOp,
+    VectorMemoryRole, VectorOpMetadata, VectorWidthBits, float_bit_transfer_properties,
+    ieee_float_arithmetic_is_trapping, instruction_position, is_float_bit_transfer,
 };
 pub use invariants::{
     SelectedFunctionInvariantError, SelectedInvariantScratch, verify_selected_function_invariants,

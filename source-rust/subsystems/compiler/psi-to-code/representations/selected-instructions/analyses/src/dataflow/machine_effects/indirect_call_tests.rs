@@ -44,7 +44,7 @@ pub(crate) fn selected_call(
             id,
             kind,
             constraint: row.key,
-            operands: row
+            operands: (row
                 .operands
                 .iter()
                 .map(|operand| SelectedOperand {
@@ -56,10 +56,11 @@ pub(crate) fn selected_call(
                     tied_to: operand.tied_to,
                     early_clobber: operand.early_clobber,
                 })
-                .collect(),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+                .collect::<Vec<_>>())
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
     let call_id = SelectedInstructionId(0);

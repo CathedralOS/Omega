@@ -61,10 +61,10 @@ fn selected_call(callee: MachineId) -> SelectedInstruction {
             family: RegisterConstraintFamily::Call,
             variant: 0,
         },
-        operands: Vec::new(),
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        operands: Default::default(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::default(),
     }
 }
@@ -295,10 +295,10 @@ fn fixture(instruction_count: u32) -> (SelectedFunction, ResolvedSelectedFunctio
                 },
                 variant: 0,
             },
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     operations: vec![OperationId::new(u64::from(ordinal) + 1).unwrap()],

@@ -153,9 +153,9 @@ mod tests {
             kind,
             constraint: key,
             operands,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance,
         };
         let op_id = OperationId::new(1).unwrap();
@@ -177,7 +177,7 @@ mod tests {
                     SelectedInstructionKind::MaterializeI64 {
                         value: semantic_vocabulary::IntegerValue::Unsigned(7),
                     },
-                    vec![op(0, 1, RegisterOperandAccess::Def)],
+                    vec![op(0, 1, RegisterOperandAccess::Def)].into(),
                     prod_prov,
                 ),
                 inst(
@@ -186,7 +186,8 @@ mod tests {
                     vec![
                         op(0, 0, RegisterOperandAccess::Use),
                         op(1, 2, RegisterOperandAccess::Def),
-                    ],
+                    ]
+                    .into(),
                     sep_prov,
                 ),
                 inst(
@@ -196,7 +197,8 @@ mod tests {
                         op(0, 1, RegisterOperandAccess::Use),
                         op(1, 2, RegisterOperandAccess::Use),
                         op(2, 3, RegisterOperandAccess::Def),
-                    ],
+                    ]
+                    .into(),
                     SelectedInstructionProvenance::default(),
                 ),
             ];

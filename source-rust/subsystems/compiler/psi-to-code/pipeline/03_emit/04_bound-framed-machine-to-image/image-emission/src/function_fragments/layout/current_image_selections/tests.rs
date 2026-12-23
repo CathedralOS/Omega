@@ -64,7 +64,7 @@ fn fixture() -> (PhysicalFunction, PlacedImageAddress, ScalarType) {
                 id: instruction,
                 kind: SelectedInstructionKind::ImageAddress { reference },
                 constraint: register_model::RegisterConstraintKey::instruction(0),
-                operands: vec![SelectedOperand {
+                operands: (vec![SelectedOperand {
                     operand: 0,
                     virtual_register: register,
                     access: RegisterOperandAccess::Def,
@@ -72,10 +72,11 @@ fn fixture() -> (PhysicalFunction, PlacedImageAddress, ScalarType) {
                     fixed_view: None,
                     tied_to: None,
                     early_clobber: false,
-                }],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                }])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::from_data(
                     selected_instructions::SelectedInstructionProvenanceData {
                         operations: vec![operation],
@@ -88,10 +89,10 @@ fn fixture() -> (PhysicalFunction, PlacedImageAddress, ScalarType) {
                     id: SelectedInstructionId(1),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: register_model::RegisterConstraintKey::ret(0),
-                    operands: Vec::new(),
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::from_data(
                         selected_instructions::SelectedInstructionProvenanceData {
                             edges: vec![EdgeId::new(1).unwrap()],

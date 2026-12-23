@@ -1330,7 +1330,7 @@ mod span_tests {
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::CopyI64,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: [RegisterOperandAccess::Use, RegisterOperandAccess::Def]
+                operands: ([RegisterOperandAccess::Use, RegisterOperandAccess::Def]
                     .into_iter()
                     .enumerate()
                     .map(|(i, access)| SelectedOperand {
@@ -1342,10 +1342,11 @@ mod span_tests {
                         tied_to: None,
                         early_clobber: false,
                     })
-                    .collect(),
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                    .collect::<Vec<_>>())
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             })
             .collect();
@@ -1483,7 +1484,7 @@ mod span_tests {
             id: SelectedInstructionId(id),
             kind: SelectedInstructionKind::CopyI64,
             constraint: RegisterConstraintKey::instruction(1),
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: reg,
                 access: RegisterOperandAccess::Use,
@@ -1491,10 +1492,11 @@ mod span_tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let mut ret = mk_inst(64, VirtualRegisterId(0));
@@ -1575,10 +1577,10 @@ mod span_tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands,
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                operands: operands.into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };
@@ -1697,10 +1699,10 @@ mod span_tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands,
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                operands: operands.into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };

@@ -782,10 +782,10 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: register_model::RegisterConstraintKey::instruction(1),
-                operands,
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: operands.into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };
@@ -821,12 +821,13 @@ mod tests {
             definition_site: None,
         };
         let mut b1_term = mk_inst(11, SelectedInstructionKind::Jump, Vec::new());
-        b1_term.clobbers = vec![
+        b1_term.clobbers = (vec![
             register_model::RegisterUnitId(0),
             register_model::RegisterUnitId(1),
             register_model::RegisterUnitId(2),
             register_model::RegisterUnitId(3),
-        ];
+        ])
+        .into();
         // B0 (defines r0) -> B1 (preheader with clobbering terminator) -> B2 (self-loop reading r0) -> B3 (return).
         let clobbering_preheader_fn = SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {

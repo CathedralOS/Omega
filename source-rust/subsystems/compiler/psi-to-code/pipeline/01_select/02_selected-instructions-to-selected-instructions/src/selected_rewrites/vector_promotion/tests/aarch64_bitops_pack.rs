@@ -27,10 +27,10 @@ fn fuse(ops: &[(K, [u32; 3])], multi_def: Option<u32>) -> SelectedInstruction {
                 id: SelectedInstructionId(i as u32),
                 kind: *kind,
                 constraint: key,
-                operands: cleanup::make_operands(row, &regs.map(VirtualRegisterId)),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                operands: cleanup::make_operands(row, &regs.map(VirtualRegisterId)).into(),
+                implicit_uses: row.implicit_uses.as_slice().into(),
+                implicit_defs: row.implicit_defs.as_slice().into(),
+                clobbers: row.clobbers.as_slice().into(),
                 provenance: Default::default(),
             }
         })
@@ -41,10 +41,11 @@ fn fuse(ops: &[(K, [u32; 3])], multi_def: Option<u32>) -> SelectedInstruction {
         id: SelectedInstructionId(3),
         kind: K::PackedStore128 { byte_offset: 0 },
         constraint: store_key,
-        operands: cleanup::make_operands(store, &[VirtualRegisterId(6), VirtualRegisterId(5)]),
-        implicit_uses: store.implicit_uses.clone(),
-        implicit_defs: store.implicit_defs.clone(),
-        clobbers: store.clobbers.clone(),
+        operands: cleanup::make_operands(store, &[VirtualRegisterId(6), VirtualRegisterId(5)])
+            .into(),
+        implicit_uses: store.implicit_uses.as_slice().into(),
+        implicit_defs: store.implicit_defs.as_slice().into(),
+        clobbers: store.clobbers.as_slice().into(),
         provenance: Default::default(),
     });
     let regs = (0..7)

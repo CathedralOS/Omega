@@ -1456,10 +1456,10 @@ mod component_tests {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::CopyI64,
             constraint: RegisterConstraintKey::instruction(0),
-            operands,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         }
     }

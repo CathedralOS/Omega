@@ -638,14 +638,15 @@ mod tests {
                     id: SelectedInstructionId(id),
                     kind,
                     constraint: key,
-                    operands: ops
+                    operands: (ops
                         .iter()
                         .enumerate()
                         .map(|(position, &vreg)| op_from(row, position, VirtualRegisterId(vreg)))
-                        .collect(),
-                    implicit_uses: row.implicit_uses.clone(),
-                    implicit_defs: row.implicit_defs.clone(),
-                    clobbers: row.clobbers.clone(),
+                        .collect::<Vec<_>>())
+                    .into(),
+                    implicit_uses: (row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (row.implicit_defs.as_slice()).into(),
+                    clobbers: (row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 }
             };

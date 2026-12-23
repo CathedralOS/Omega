@@ -207,10 +207,10 @@ fn rewrite_compare_to_ccmp(
                 nzcv,
             };
             inst.constraint = ccmp_imm_row.key;
-            inst.operands = make_operands(ccmp_imm_row, &[lhs]);
-            inst.implicit_uses = ccmp_imm_row.implicit_uses.clone();
-            inst.implicit_defs = ccmp_imm_row.implicit_defs.clone();
-            inst.clobbers = ccmp_imm_row.clobbers.clone();
+            inst.operands = make_operands(ccmp_imm_row, &[lhs]).into();
+            inst.implicit_uses = (ccmp_imm_row.implicit_uses.as_slice()).into();
+            inst.implicit_defs = (ccmp_imm_row.implicit_defs.as_slice()).into();
+            inst.clobbers = (ccmp_imm_row.clobbers.as_slice()).into();
         }
         CcmpForm::Reg { swap } => {
             let lhs = inst.operands[0].virtual_register;
@@ -221,10 +221,10 @@ fn rewrite_compare_to_ccmp(
                 nzcv,
             };
             inst.constraint = ccmp_reg_row.key;
-            inst.operands = make_operands(ccmp_reg_row, &ops);
-            inst.implicit_uses = ccmp_reg_row.implicit_uses.clone();
-            inst.implicit_defs = ccmp_reg_row.implicit_defs.clone();
-            inst.clobbers = ccmp_reg_row.clobbers.clone();
+            inst.operands = make_operands(ccmp_reg_row, &ops).into();
+            inst.implicit_uses = (ccmp_reg_row.implicit_uses.as_slice()).into();
+            inst.implicit_defs = (ccmp_reg_row.implicit_defs.as_slice()).into();
+            inst.clobbers = (ccmp_reg_row.clobbers.as_slice()).into();
         }
     }
 }
@@ -237,10 +237,10 @@ fn rewrite_select_to_materialize_boolean(
 ) {
     inst.kind = mat_kind;
     inst.constraint = mat_row.key;
-    inst.operands = make_operands(mat_row, &[dst]);
-    inst.implicit_uses = mat_row.implicit_uses.clone();
-    inst.implicit_defs = mat_row.implicit_defs.clone();
-    inst.clobbers = mat_row.clobbers.clone();
+    inst.operands = make_operands(mat_row, &[dst]).into();
+    inst.implicit_uses = (mat_row.implicit_uses.as_slice()).into();
+    inst.implicit_defs = (mat_row.implicit_defs.as_slice()).into();
+    inst.clobbers = (mat_row.clobbers.as_slice()).into();
 }
 
 fn nzcv_live_after(
@@ -985,7 +985,7 @@ mod tests {
                 immediate: IntegerValue::Unsigned(3),
             },
             constraint: RegisterConstraintKey::instruction(1),
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(0),
                 access: RegisterOperandAccess::Def,
@@ -993,10 +993,11 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         assert!(ccmp_form_for(&compare, SelectI64Condition::Equal, true).is_none());
@@ -1020,10 +1021,10 @@ mod tests {
                 id: SelectedInstructionId(1),
                 kind: SelectedInstructionKind::CompareI64Zero,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: Vec::new(),
-                implicit_uses: Vec::new(),
-                implicit_defs: vec![nzcv],
-                clobbers: Vec::new(),
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: ([nzcv]).into(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }],
             terminator: SelectedTerminator::Jump {
@@ -1031,10 +1032,10 @@ mod tests {
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::Jump,
                     constraint: RegisterConstraintKey::instruction(2),
-                    operands: Vec::new(),
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 successor: SelectedSuccessor {
@@ -1056,10 +1057,10 @@ mod tests {
                 id: SelectedInstructionId(3),
                 kind: SelectedInstructionKind::MaterializeBooleanEqual,
                 constraint: RegisterConstraintKey::instruction(3),
-                operands: Vec::new(),
-                implicit_uses: if reads { vec![nzcv] } else { Vec::new() },
-                implicit_defs: if reads { Vec::new() } else { vec![nzcv] },
-                clobbers: Vec::new(),
+                operands: Default::default(),
+                implicit_uses: (if reads { vec![nzcv] } else { Vec::new() }).into(),
+                implicit_defs: (if reads { Vec::new() } else { vec![nzcv] }).into(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }],
             terminator: SelectedTerminator::Return {
@@ -1067,10 +1068,10 @@ mod tests {
                     id: SelectedInstructionId(4),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: RegisterConstraintKey::instruction(4),
-                    operands: Vec::new(),
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: EdgeId::new(2).unwrap(),
@@ -1193,7 +1194,7 @@ mod tests {
                         value: IntegerValue::Signed(0),
                     },
                     constraint: RegisterConstraintKey::instruction(1),
-                    operands: vec![SelectedOperand {
+                    operands: (vec![SelectedOperand {
                         operand: 0,
                         virtual_register: VirtualRegisterId(4),
                         access: RegisterOperandAccess::Def,
@@ -1201,10 +1202,11 @@ mod tests {
                         fixed_view: None,
                         tied_to: None,
                         early_clobber: false,
-                    }],
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
+                    }])
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::Return {
@@ -1212,10 +1214,10 @@ mod tests {
                         id: SelectedInstructionId(7),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: RegisterConstraintKey::instruction(2),
-                        operands: Vec::new(),
-                        implicit_uses: Vec::new(),
-                        implicit_defs: Vec::new(),
-                        clobbers: Vec::new(),
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(1).unwrap(),
@@ -1264,10 +1266,10 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: key,
-                operands: make_operands(row, regs),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                operands: make_operands(row, regs).into(),
+                implicit_uses: (row.implicit_uses.as_slice()).into(),
+                implicit_defs: (row.implicit_defs.as_slice()).into(),
+                clobbers: (row.clobbers.as_slice()).into(),
                 provenance,
             };
 
@@ -1316,10 +1318,10 @@ mod tests {
                     id: SelectedInstructionId(4),
                     kind: SelectedInstructionKind::AtomicFence,
                     constraint: keys.jump,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 });
             }
@@ -1457,10 +1459,10 @@ mod tests {
                             id: SelectedInstructionId(9),
                             kind: SelectedInstructionKind::ReturnUnit,
                             constraint: keys.return_unit,
-                            operands: Vec::new(),
-                            implicit_uses: Vec::new(),
-                            implicit_defs: Vec::new(),
-                            clobbers: Vec::new(),
+                            operands: Default::default(),
+                            implicit_uses: Default::default(),
+                            implicit_defs: Default::default(),
+                            clobbers: Default::default(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: EdgeId::new(1).unwrap(),
@@ -1530,10 +1532,10 @@ mod tests {
                 id: SelectedInstructionId(99),
                 kind: SelectedInstructionKind::CopyI64,
                 constraint: keys.copy_i64,
-                operands: vec![],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: obl_prov,
             },
         );

@@ -139,10 +139,10 @@ fn control_instruction(
             family: RegisterConstraintFamily::Instruction,
             variant: 0,
         },
-        operands: Vec::new(),
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        operands: Default::default(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: crate::SelectedInstructionProvenance::from_data(
             crate::SelectedInstructionProvenanceData {
                 operations: vec![operation],
@@ -214,7 +214,7 @@ fn hosted_save_checks_the_last_store_before_a_direct_spill_reload() {
         ..registers[0].clone()
     });
     let output = block.instructions[1].operands[0];
-    store.operands = vec![
+    store.operands = [
         SelectedOperand {
             virtual_register: value,
             access: RegisterOperandAccess::Use,
@@ -226,7 +226,8 @@ fn hosted_save_checks_the_last_store_before_a_direct_spill_reload() {
             early_clobber: true,
             ..output
         },
-    ];
+    ]
+    .into();
     let mut first = store.clone();
     first.id = SelectedInstructionId(6);
     first.operands[0].virtual_register = VirtualRegisterId(0);
@@ -298,12 +299,12 @@ fn hosted_spill_reload() -> (
             early_clobber: false,
         }],
         implicit_uses: vec![register_model::RegisterUnitId(4)],
-        implicit_defs: Vec::new(),
+        implicit_defs: Default::default(),
         clobbers: vec![register_model::RegisterUnitId(5)],
     };
     load.constraint = row.key;
-    load.implicit_uses.clone_from(&row.implicit_uses);
-    load.clobbers.clone_from(&row.clobbers);
+    load.implicit_uses = row.implicit_uses.as_slice().into();
+    load.clobbers = row.clobbers.as_slice().into();
     load.operands.push(SelectedOperand {
         operand: 0,
         virtual_register: reload,
@@ -550,7 +551,7 @@ fn scalar_result_buffer_address_rejects_other_storage_and_false_lineage() {
             family: RegisterConstraintFamily::Instruction,
             variant: 0,
         },
-        operands: vec![SelectedOperand {
+        operands: (vec![SelectedOperand {
             operand: 0,
             virtual_register: register,
             access: RegisterOperandAccess::Def,
@@ -558,10 +559,11 @@ fn scalar_result_buffer_address_rejects_other_storage_and_false_lineage() {
             fixed_view: None,
             tied_to: None,
             early_clobber: false,
-        }],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        }])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: crate::SelectedInstructionProvenance::from_data(
             crate::SelectedInstructionProvenanceData {
                 operations: vec![operation],

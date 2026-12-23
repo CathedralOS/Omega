@@ -169,14 +169,15 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
         id: SelectedInstructionId(id),
         kind,
         constraint: key,
-        operands: ops
+        operands: (ops
             .iter()
             .enumerate()
             .map(|(i, &v)| op_from(row, i, v))
-            .collect(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+            .collect::<Vec<_>>())
+        .into(),
+        implicit_uses: (row.implicit_uses.as_slice()).into(),
+        implicit_defs: (row.implicit_defs.as_slice()).into(),
+        clobbers: (row.clobbers.as_slice()).into(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| SelectedTerminator::Jump {
@@ -184,10 +185,10 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
             id: SelectedInstructionId(id),
             kind: SelectedInstructionKind::Jump,
             constraint: jump_key,
-            operands: vec![],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         },
         successor: SelectedSuccessor {
@@ -233,10 +234,10 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: br_key,
-                    operands: vec![],
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: SelectedSuccessor {
@@ -321,10 +322,10 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
                     id: SelectedInstructionId(17),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: ret_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: EdgeId::new(5).unwrap(),
@@ -440,36 +441,38 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
                     byte_offset: 0,
                 },
                 constraint: fa_key,
-                operands: vec![op_from(fa_row, 0, local_ptr)],
-                implicit_uses: fa_row.implicit_uses.clone(),
-                implicit_defs: fa_row.implicit_defs.clone(),
-                clobbers: fa_row.clobbers.clone(),
+                operands: (vec![op_from(fa_row, 0, local_ptr)]).into(),
+                implicit_uses: (fa_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (fa_row.implicit_defs.as_slice()).into(),
+                clobbers: (fa_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(11),
                 kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
                 constraint: load128_key,
-                operands: vec![
+                operands: (vec![
                     op_from(load128_row, 0, local_ptr),
                     op_from(load128_row, 1, v_loaded),
-                ],
-                implicit_uses: load128_row.implicit_uses.clone(),
-                implicit_defs: load128_row.implicit_defs.clone(),
-                clobbers: load128_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
+                clobbers: (load128_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(12),
                 kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                 constraint: store128_key,
-                operands: vec![
+                operands: (vec![
                     op_from(store128_row, 0, dst_ptr),
                     op_from(store128_row, 1, v_loaded),
-                ],
-                implicit_uses: store128_row.implicit_uses.clone(),
-                implicit_defs: store128_row.implicit_defs.clone(),
-                clobbers: store128_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+                clobbers: (store128_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
         ];
@@ -478,13 +481,14 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
                 id: SelectedInstructionId(13),
                 kind: SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
                 constraint: store128_key,
-                operands: vec![
+                operands: (vec![
                     op_from(store128_row, 0, local_ptr),
                     op_from(store128_row, 1, v_loaded),
-                ],
-                implicit_uses: store128_row.implicit_uses.clone(),
-                implicit_defs: store128_row.implicit_defs.clone(),
-                clobbers: store128_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+                clobbers: (store128_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             });
         }
@@ -493,10 +497,10 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::Jump,
                 constraint: jump_key,
-                operands: vec![],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             successor: SelectedSuccessor {
@@ -538,10 +542,10 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: br_key,
-                        operands: vec![],
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: SelectedSuccessor {
@@ -581,10 +585,10 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
                         id: SelectedInstructionId(15),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: ret_key,
-                        operands: vec![],
-                        implicit_uses: vec![],
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(5).unwrap(),
@@ -709,10 +713,10 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             id: SelectedInstructionId(id),
             kind: SelectedInstructionKind::Jump,
             constraint: jump_key,
-            operands: vec![],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         },
         successor: SelectedSuccessor {
@@ -755,10 +759,10 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: br_key,
-                        operands: vec![],
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: SelectedSuccessor {
@@ -798,10 +802,10 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                         id: SelectedInstructionId(91),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: ret_key,
-                        operands: vec![],
-                        implicit_uses: vec![],
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(5).unwrap(),
@@ -861,26 +865,28 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                 id: SelectedInstructionId(10),
                 kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 constraint: load128_key,
-                operands: vec![
+                operands: (vec![
                     op_from(load128_row, 0, k_ptr),
                     op_from(load128_row, 1, v_load),
-                ],
-                implicit_uses: load128_row.implicit_uses.clone(),
-                implicit_defs: load128_row.implicit_defs.clone(),
-                clobbers: load128_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
+                clobbers: (load128_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(11),
                 kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                 constraint: store128_key,
-                operands: vec![
+                operands: (vec![
                     op_from(store128_row, 0, dst_ptr),
                     op_from(store128_row, 1, v_load),
-                ],
-                implicit_uses: store128_row.implicit_uses.clone(),
-                implicit_defs: store128_row.implicit_defs.clone(),
-                clobbers: store128_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+                clobbers: (store128_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
         ],
@@ -1111,10 +1117,10 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                     id,
                     kind,
                     constraint,
-                    operands: vec![op_from(row, 0, base), op_from(row, 1, value)],
-                    implicit_uses: row.implicit_uses.clone(),
-                    implicit_defs: row.implicit_defs.clone(),
-                    clobbers: row.clobbers.clone(),
+                    operands: (vec![op_from(row, 0, base), op_from(row, 1, value)]).into(),
+                    implicit_uses: (row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (row.implicit_defs.as_slice()).into(),
+                    clobbers: (row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 });
             }
@@ -1211,10 +1217,10 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                         id,
                         kind,
                         constraint,
-                        operands: vec![op_from(row, 0, base), op_from(row, 1, value)],
-                        implicit_uses: row.implicit_uses.clone(),
-                        implicit_defs: row.implicit_defs.clone(),
-                        clobbers: row.clobbers.clone(),
+                        operands: (vec![op_from(row, 0, base), op_from(row, 1, value)]).into(),
+                        implicit_uses: (row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (row.implicit_defs.as_slice()).into(),
+                        clobbers: (row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     }
                 };
@@ -1290,13 +1296,14 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                 id: SelectedInstructionId(10),
                 kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                 constraint: load128_key,
-                operands: vec![
+                operands: (vec![
                     op_from(load128_row, 0, k_ptr),
                     op_from(load128_row, 1, v_load),
-                ],
-                implicit_uses: load128_row.implicit_uses.clone(),
-                implicit_defs: load128_row.implicit_defs.clone(),
-                clobbers: load128_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
+                clobbers: (load128_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
@@ -1307,10 +1314,10 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                     ),
                 },
                 constraint: call_key,
-                operands: vec![],
-                implicit_uses: call_row.implicit_uses.clone(),
-                implicit_defs: call_row.implicit_defs.clone(),
-                clobbers: call_row.clobbers.clone(),
+                operands: Default::default(),
+                implicit_uses: (call_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (call_row.implicit_defs.as_slice()).into(),
+                clobbers: (call_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
         ],
@@ -1376,10 +1383,10 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                 byte_offset: idx * 16,
             },
             constraint: load128_key,
-            operands: vec![op_from(load128_row, 0, dst_ptr), op_from(load128_row, 1, v)],
-            implicit_uses: load128_row.implicit_uses.clone(),
-            implicit_defs: load128_row.implicit_defs.clone(),
-            clobbers: load128_row.clobbers.clone(),
+            operands: (vec![op_from(load128_row, 0, dst_ptr), op_from(load128_row, 1, v)]).into(),
+            implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
+            clobbers: (load128_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         });
         work_vecs.push(v);
@@ -1408,10 +1415,10 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                 byte_offset: idx * 16,
             },
             constraint: load128_key,
-            operands: vec![op_from(load128_row, 0, k_ptr), op_from(load128_row, 1, v_c)],
-            implicit_uses: load128_row.implicit_uses.clone(),
-            implicit_defs: load128_row.implicit_defs.clone(),
-            clobbers: load128_row.clobbers.clone(),
+            operands: (vec![op_from(load128_row, 0, k_ptr), op_from(load128_row, 1, v_c)]).into(),
+            implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
+            clobbers: (load128_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         });
 
@@ -1434,14 +1441,15 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             id: add_id,
             kind: SelectedInstructionKind::PackedAddI16x8Reg,
             constraint: add_key,
-            operands: vec![
+            operands: (vec![
                 op_from(add_row, 0, work_vecs[idx as usize]),
                 op_from(add_row, 1, v_c),
                 op_from(add_row, 2, v_sum),
-            ],
-            implicit_uses: add_row.implicit_uses.clone(),
-            implicit_defs: add_row.implicit_defs.clone(),
-            clobbers: add_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+            clobbers: (add_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         });
         let st_id = SelectedInstructionId(next_i);
@@ -1452,13 +1460,14 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                 byte_offset: idx * 16,
             },
             constraint: store128_key,
-            operands: vec![
+            operands: (vec![
                 op_from(store128_row, 0, dst_ptr),
                 op_from(store128_row, 1, v_sum),
-            ],
-            implicit_uses: store128_row.implicit_uses.clone(),
-            implicit_defs: store128_row.implicit_defs.clone(),
-            clobbers: store128_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+            clobbers: (store128_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         });
     }
@@ -1472,13 +1481,14 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                 byte_offset: (idx as u32) * 16,
             },
             constraint: store128_key,
-            operands: vec![
+            operands: (vec![
                 op_from(store128_row, 0, dst_ptr),
                 op_from(store128_row, 1, wv),
-            ],
-            implicit_uses: store128_row.implicit_uses.clone(),
-            implicit_defs: store128_row.implicit_defs.clone(),
-            clobbers: store128_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+            clobbers: (store128_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         });
     }
@@ -1799,210 +1809,225 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
             id: SelectedInstructionId(10),
             kind: SelectedInstructionKind::CopyI64,
             constraint: copy_key,
-            operands: vec![op_from(copy_row, 0, src_v), op_from(copy_row, 1, src_copy)],
-            implicit_uses: copy_row.implicit_uses.clone(),
-            implicit_defs: copy_row.implicit_defs.clone(),
-            clobbers: copy_row.clobbers.clone(),
+            operands: (vec![op_from(copy_row, 0, src_v), op_from(copy_row, 1, src_copy)]).into(),
+            implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
+            clobbers: (copy_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(11),
             kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
             constraint: load64_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load64_row, 0, src_copy),
                 op_from(load64_row, 1, src_ptr1),
-            ],
-            implicit_uses: load64_row.implicit_uses.clone(),
-            implicit_defs: load64_row.implicit_defs.clone(),
-            clobbers: load64_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+            clobbers: (load64_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(12),
             kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
             constraint: load64_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load64_row, 0, src_copy),
                 op_from(load64_row, 1, src_ptr2),
-            ],
-            implicit_uses: load64_row.implicit_uses.clone(),
-            implicit_defs: load64_row.implicit_defs.clone(),
-            clobbers: load64_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+            clobbers: (load64_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(13),
             kind: SelectedInstructionKind::ByteViewAddress,
             constraint: bva_key,
-            operands: vec![
+            operands: (vec![
                 op_from(bva_row, 0, src_ptr1),
                 op_from(bva_row, 1, idx_v),
                 op_from(bva_row, 2, src_addr1),
-            ],
-            implicit_uses: bva_row.implicit_uses.clone(),
-            implicit_defs: bva_row.implicit_defs.clone(),
-            clobbers: bva_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (bva_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (bva_row.implicit_defs.as_slice()).into(),
+            clobbers: (bva_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(14),
             kind: SelectedInstructionKind::ByteViewAddress,
             constraint: bva_key,
-            operands: vec![
+            operands: (vec![
                 op_from(bva_row, 0, src_ptr2),
                 op_from(bva_row, 1, idx_v),
                 op_from(bva_row, 2, src_addr2),
-            ],
-            implicit_uses: bva_row.implicit_uses.clone(),
-            implicit_defs: bva_row.implicit_defs.clone(),
-            clobbers: bva_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (bva_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (bva_row.implicit_defs.as_slice()).into(),
+            clobbers: (bva_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(15),
             kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
             constraint: load128_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load128_row, 0, src_addr1),
                 op_from(load128_row, 1, vec1),
-            ],
-            implicit_uses: load128_row.implicit_uses.clone(),
-            implicit_defs: load128_row.implicit_defs.clone(),
-            clobbers: load128_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
+            clobbers: (load128_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(16),
             kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
             constraint: load128_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load128_row, 0, src_addr2),
                 op_from(load128_row, 1, vec2),
-            ],
-            implicit_uses: load128_row.implicit_uses.clone(),
-            implicit_defs: load128_row.implicit_defs.clone(),
-            clobbers: load128_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
+            clobbers: (load128_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(17),
             kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
             constraint: load64_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load64_row, 0, dst_v),
                 op_from(load64_row, 1, dst_ptr1),
-            ],
-            implicit_uses: load64_row.implicit_uses.clone(),
-            implicit_defs: load64_row.implicit_defs.clone(),
-            clobbers: load64_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+            clobbers: (load64_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(18),
             kind: SelectedInstructionKind::Load64 { byte_offset: 8 },
             constraint: load64_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load64_row, 0, dst_v),
                 op_from(load64_row, 1, dst_len1),
-            ],
-            implicit_uses: load64_row.implicit_uses.clone(),
-            implicit_defs: load64_row.implicit_defs.clone(),
-            clobbers: load64_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+            clobbers: (load64_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(19),
             kind: SelectedInstructionKind::WrappingSubtractI64,
             constraint: sub_key,
-            operands: vec![
+            operands: (vec![
                 op_from(sub_row, 0, dst_len1),
                 op_from(sub_row, 1, idx_v),
                 op_from(sub_row, 2, dead_sub),
-            ],
-            implicit_uses: sub_row.implicit_uses.clone(),
-            implicit_defs: sub_row.implicit_defs.clone(),
-            clobbers: sub_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (sub_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (sub_row.implicit_defs.as_slice()).into(),
+            clobbers: (sub_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(20),
             kind: SelectedInstructionKind::ByteViewAddress,
             constraint: bva_key,
-            operands: vec![
+            operands: (vec![
                 op_from(bva_row, 0, dst_ptr1),
                 op_from(bva_row, 1, idx_v),
                 op_from(bva_row, 2, dst_addr1),
-            ],
-            implicit_uses: bva_row.implicit_uses.clone(),
-            implicit_defs: bva_row.implicit_defs.clone(),
-            clobbers: bva_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (bva_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (bva_row.implicit_defs.as_slice()).into(),
+            clobbers: (bva_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(21),
             kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
             constraint: store128_key,
-            operands: vec![
+            operands: (vec![
                 op_from(store128_row, 0, dst_addr1),
                 op_from(store128_row, 1, vec1),
-            ],
-            implicit_uses: store128_row.implicit_uses.clone(),
-            implicit_defs: store128_row.implicit_defs.clone(),
-            clobbers: store128_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+            clobbers: (store128_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(22),
             kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
             constraint: load64_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load64_row, 0, dst_v),
                 op_from(load64_row, 1, dst_ptr2),
-            ],
-            implicit_uses: load64_row.implicit_uses.clone(),
-            implicit_defs: load64_row.implicit_defs.clone(),
-            clobbers: load64_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+            clobbers: (load64_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(23),
             kind: SelectedInstructionKind::Load64 { byte_offset: 8 },
             constraint: load64_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load64_row, 0, dst_v),
                 op_from(load64_row, 1, dst_len2),
-            ],
-            implicit_uses: load64_row.implicit_uses.clone(),
-            implicit_defs: load64_row.implicit_defs.clone(),
-            clobbers: load64_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+            clobbers: (load64_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(24),
             kind: SelectedInstructionKind::ByteViewAddress,
             constraint: bva_key,
-            operands: vec![
+            operands: (vec![
                 op_from(bva_row, 0, dst_ptr2),
                 op_from(bva_row, 1, idx_v),
                 op_from(bva_row, 2, dst_addr2),
-            ],
-            implicit_uses: bva_row.implicit_uses.clone(),
-            implicit_defs: bva_row.implicit_defs.clone(),
-            clobbers: bva_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (bva_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (bva_row.implicit_defs.as_slice()).into(),
+            clobbers: (bva_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(25),
             kind: SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
             constraint: store128_key,
-            operands: vec![
+            operands: (vec![
                 op_from(store128_row, 0, dst_addr2),
                 op_from(store128_row, 1, vec2),
-            ],
-            implicit_uses: store128_row.implicit_uses.clone(),
-            implicit_defs: store128_row.implicit_defs.clone(),
-            clobbers: store128_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+            clobbers: (store128_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
     ];
@@ -2012,10 +2037,10 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
             id: SelectedInstructionId(id),
             kind: SelectedInstructionKind::Jump,
             constraint: jump_key,
-            operands: vec![],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         },
         successor: SelectedSuccessor {
@@ -2129,10 +2154,10 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: br_key,
-                    operands: vec![],
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: SelectedSuccessor {
@@ -2172,10 +2197,10 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
                     id: SelectedInstructionId(91),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: ret_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: EdgeId::new(5).unwrap(),
@@ -2405,26 +2430,28 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
             id: SelectedInstructionId(10),
             kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
             constraint: load64_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load64_row, 0, mut_ptr),
                 op_from(load64_row, 1, val_a),
-            ],
-            implicit_uses: load64_row.implicit_uses.clone(),
-            implicit_defs: load64_row.implicit_defs.clone(),
-            clobbers: load64_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+            clobbers: (load64_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
             id: SelectedInstructionId(11),
             kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
             constraint: load64_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load64_row, 0, view_ptr),
                 op_from(load64_row, 1, val_b),
-            ],
-            implicit_uses: load64_row.implicit_uses.clone(),
-            implicit_defs: load64_row.implicit_defs.clone(),
-            clobbers: load64_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+            clobbers: (load64_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         SelectedInstruction {
@@ -2434,13 +2461,14 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
                 byte_size: 8,
             },
             constraint: store_key,
-            operands: vec![
+            operands: (vec![
                 op_from(store_row, 0, view_ptr),
                 op_from(store_row, 1, val_b),
-            ],
-            implicit_uses: store_row.implicit_uses.clone(),
-            implicit_defs: store_row.implicit_defs.clone(),
-            clobbers: store_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (store_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (store_row.implicit_defs.as_slice()).into(),
+            clobbers: (store_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
     ];
@@ -2450,10 +2478,10 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
             id: SelectedInstructionId(id),
             kind: SelectedInstructionKind::Jump,
             constraint: jump_key,
-            operands: vec![],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         },
         successor: SelectedSuccessor {
@@ -2522,10 +2550,10 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: br_key,
-                    operands: vec![],
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: SelectedSuccessor {
@@ -2565,10 +2593,10 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
                     id: SelectedInstructionId(91),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: ret_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: EdgeId::new(5).unwrap(),
@@ -2723,14 +2751,15 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
-            operands: ops
+            operands: (ops
                 .iter()
                 .enumerate()
                 .map(|(i, &v)| op_from(row, i, v))
-                .collect(),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+                .collect::<Vec<_>>())
+            .into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let mk_jump = |id: u32, target: u32, src_blk: u64, edge: u64| SelectedTerminator::Jump {
@@ -2738,10 +2767,10 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::Jump,
                 constraint: jump_key,
-                operands: vec![],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             successor: SelectedSuccessor {
@@ -2823,10 +2852,10 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: br_key,
-                        operands: vec![],
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: SelectedSuccessor {
@@ -2866,10 +2895,10 @@ fn licm_hoists_rodata_byte_literal_image_address_and_packed_load128_across_store
                         id: SelectedInstructionId(91),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: ret_key,
-                        operands: vec![],
-                        implicit_uses: vec![],
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(5).unwrap(),
@@ -2996,10 +3025,10 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     id: SelectedInstructionId(inst_id),
                     kind: SelectedInstructionKind::Jump,
                     constraint: keys.jump,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 successor: SelectedSuccessor {
@@ -3019,13 +3048,14 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                 id: SelectedInstructionId(10),
                 kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 1 },
                 constraint: shl_imm_key,
-                operands: vec![
+                operands: (vec![
                     op_from(shl_imm_row, 0, v_stride),
                     op_from(shl_imm_row, 1, v_stride2),
-                ],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
@@ -3034,10 +3064,10 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     value: IntegerValue::Signed(3),
                 },
                 constraint: keys.materialize_i64,
-                operands: vec![op_from(mat_row, 0, v_three)],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                operands: (vec![op_from(mat_row, 0, v_three)]).into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
@@ -3047,14 +3077,15 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     accepted_fact: fact,
                 },
                 constraint: keys.multiply_i64,
-                operands: vec![
+                operands: (vec![
                     op_from(mul_row, 0, v_stride),
                     op_from(mul_row, 1, v_three),
                     op_from(mul_row, 2, v_stride3),
-                ],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::from_data(
                     SelectedInstructionProvenanceData {
                         obligations: vec![ob_mul],
@@ -3069,14 +3100,15 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     accepted_fact: fact,
                 },
                 constraint: keys.add_i64,
-                operands: vec![
+                operands: (vec![
                     op_from(add_row, 0, v_row_base),
                     op_from(add_row, 1, v_x),
                     op_from(add_row, 2, v_row_x),
-                ],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::from_data(
                     SelectedInstructionProvenanceData {
                         obligations: vec![ob_add],
@@ -3088,28 +3120,30 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                 id: SelectedInstructionId(14),
                 kind: SelectedInstructionKind::WrappingAddI64,
                 constraint: keys.add_i64,
-                operands: vec![
+                operands: (vec![
                     op_from(add_row, 0, v_row_x),
                     op_from(add_row, 1, v_stride2),
                     op_from(add_row, 2, v_chain),
-                ],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(15),
                 kind: SelectedInstructionKind::WrappingAddI64,
                 constraint: keys.add_i64,
-                operands: vec![
+                operands: (vec![
                     op_from(add_row, 0, v_chain),
                     op_from(add_row, 1, v_stride3),
                     op_from(add_row, 2, v_out),
-                ],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
         ];
@@ -3135,10 +3169,10 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::CompareI64Zero,
                     constraint: keys.compare_i64_zero,
-                    operands: vec![op_from(cmp_row, 0, v_cond)],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: (vec![op_from(cmp_row, 0, v_cond)]).into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 }],
                 terminator: SelectedTerminator::ConditionalBranch {
@@ -3146,10 +3180,10 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                         id: SelectedInstructionId(3),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: keys.conditional_branch,
-                        operands: vec![],
-                        implicit_uses: vec![],
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: SelectedSuccessor {
@@ -3189,10 +3223,10 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
                         id: SelectedInstructionId(91),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: keys.return_unit,
-                        operands: vec![],
-                        implicit_uses: vec![],
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(5).unwrap(),
@@ -3206,14 +3240,13 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
             let mut header_shift = func.clone();
             let mut shift = header_shift.blocks[2].instructions.remove(0);
             assert!(!cmp_row.implicit_defs.is_empty());
-            shift.clobbers.clone_from(&cmp_row.implicit_defs);
+            shift.clobbers = (cmp_row.implicit_defs).as_slice().into();
             let header = &mut header_shift.blocks[1].instructions;
-            header[0].implicit_defs.clone_from(&cmp_row.implicit_defs);
+            header[0].implicit_defs = (cmp_row.implicit_defs).as_slice().into();
             header.insert(0, shift);
             let mut live = header_shift.clone();
-            live.blocks[1].instructions[1]
-                .implicit_uses
-                .clone_from(&cmp_row.implicit_defs);
+            live.blocks[1].instructions[1].implicit_uses = cmp_row.implicit_defs.as_slice().into();
+
             assert!(!super::licm::hoist_scalar_bits(&mut live, &env, |_| false));
             let mut no_compare = header_shift.clone();
             no_compare.blocks[1].instructions[1].implicit_defs.clear();
@@ -3404,10 +3437,10 @@ fn licm_refuses_hoisting_local_escaped_via_cfg_edge_argument() {
                     byte_offset: 0,
                 },
                 constraint: fa_key,
-                operands: vec![op_from(fa_row, 0, ptr_x)],
-                implicit_uses: fa_row.implicit_uses.clone(),
-                implicit_defs: fa_row.implicit_defs.clone(),
-                clobbers: fa_row.clobbers.clone(),
+                operands: (vec![op_from(fa_row, 0, ptr_x)]).into(),
+                implicit_uses: (fa_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (fa_row.implicit_defs.as_slice()).into(),
+                clobbers: (fa_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             }],
             terminator: SelectedTerminator::Jump {
@@ -3415,10 +3448,10 @@ fn licm_refuses_hoisting_local_escaped_via_cfg_edge_argument() {
                     id: SelectedInstructionId(1),
                     kind: SelectedInstructionKind::Jump,
                     constraint: jump_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 successor: SelectedSuccessor {
@@ -3443,10 +3476,10 @@ fn licm_refuses_hoisting_local_escaped_via_cfg_edge_argument() {
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: br_key,
-                    operands: vec![],
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: SelectedSuccessor {
@@ -3480,26 +3513,28 @@ fn licm_refuses_hoisting_local_escaped_via_cfg_edge_argument() {
                     id: SelectedInstructionId(11),
                     kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                     constraint: store128_key,
-                    operands: vec![
+                    operands: (vec![
                         op_from(store128_row, 0, phi_ptr),
                         op_from(store128_row, 1, val_vec),
-                    ],
-                    implicit_uses: store128_row.implicit_uses.clone(),
-                    implicit_defs: store128_row.implicit_defs.clone(),
-                    clobbers: store128_row.clobbers.clone(),
+                    ])
+                    .into(),
+                    implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+                    clobbers: (store128_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 SelectedInstruction {
                     id: SelectedInstructionId(12),
                     kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
                     constraint: load64_key,
-                    operands: vec![
+                    operands: (vec![
                         op_from(load64_row, 0, ptr_x),
                         op_from(load64_row, 1, loaded),
-                    ],
-                    implicit_uses: load64_row.implicit_uses.clone(),
-                    implicit_defs: load64_row.implicit_defs.clone(),
-                    clobbers: load64_row.clobbers.clone(),
+                    ])
+                    .into(),
+                    implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+                    clobbers: (load64_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
             ],
@@ -3508,10 +3543,10 @@ fn licm_refuses_hoisting_local_escaped_via_cfg_edge_argument() {
                     id: SelectedInstructionId(3),
                     kind: SelectedInstructionKind::Jump,
                     constraint: jump_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 successor: SelectedSuccessor {
@@ -3546,10 +3581,10 @@ fn licm_refuses_hoisting_local_escaped_via_cfg_edge_argument() {
                     id: SelectedInstructionId(4),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: ret_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: EdgeId::new(5).unwrap(),
@@ -3696,10 +3731,10 @@ fn licm_refuses_hoisting_shared_borrow_across_unrostered_external_write() {
             id: SelectedInstructionId(id),
             kind: SelectedInstructionKind::Jump,
             constraint: jump_key,
-            operands: vec![],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         },
         successor: SelectedSuccessor {
@@ -3730,10 +3765,10 @@ fn licm_refuses_hoisting_shared_borrow_across_unrostered_external_write() {
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: br_key,
-                    operands: vec![],
-                    implicit_uses: br_row.implicit_uses.clone(),
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 when_nonzero: SelectedSuccessor {
@@ -3767,26 +3802,28 @@ fn licm_refuses_hoisting_shared_borrow_across_unrostered_external_write() {
                     id: SelectedInstructionId(10),
                     kind: SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
                     constraint: store128_key,
-                    operands: vec![
+                    operands: (vec![
                         op_from(store128_row, 0, ext_ptr),
                         op_from(store128_row, 1, val_vec),
-                    ],
-                    implicit_uses: store128_row.implicit_uses.clone(),
-                    implicit_defs: store128_row.implicit_defs.clone(),
-                    clobbers: store128_row.clobbers.clone(),
+                    ])
+                    .into(),
+                    implicit_uses: (store128_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (store128_row.implicit_defs.as_slice()).into(),
+                    clobbers: (store128_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 SelectedInstruction {
                     id: SelectedInstructionId(11),
                     kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                     constraint: load128_key,
-                    operands: vec![
+                    operands: (vec![
                         op_from(load128_row, 0, k_ptr),
                         op_from(load128_row, 1, v_loaded),
-                    ],
-                    implicit_uses: load128_row.implicit_uses.clone(),
-                    implicit_defs: load128_row.implicit_defs.clone(),
-                    clobbers: load128_row.clobbers.clone(),
+                    ])
+                    .into(),
+                    implicit_uses: (load128_row.implicit_uses.as_slice()).into(),
+                    implicit_defs: (load128_row.implicit_defs.as_slice()).into(),
+                    clobbers: (load128_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
             ],
@@ -3801,10 +3838,10 @@ fn licm_refuses_hoisting_shared_borrow_across_unrostered_external_write() {
                     id: SelectedInstructionId(4),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: ret_key,
-                    operands: vec![],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: EdgeId::new(5).unwrap(),
@@ -3887,14 +3924,15 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
         id: SelectedInstructionId(id),
         kind,
         constraint: key,
-        operands: ops
+        operands: (ops
             .iter()
             .enumerate()
             .map(|(i, &v)| op_from(row, i, v))
-            .collect(),
-        implicit_uses: row.implicit_uses.clone(),
-        implicit_defs: row.implicit_defs.clone(),
-        clobbers: row.clobbers.clone(),
+            .collect::<Vec<_>>())
+        .into(),
+        implicit_uses: (row.implicit_uses.as_slice()).into(),
+        implicit_defs: (row.implicit_defs.as_slice()).into(),
+        clobbers: (row.clobbers.as_slice()).into(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let mk_jump = |id: u32,
@@ -3908,10 +3946,10 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                 id: SelectedInstructionId(id),
                 kind: SelectedInstructionKind::Jump,
                 constraint: jump_key,
-                operands: vec![],
-                implicit_uses: vec![],
-                implicit_defs: vec![],
-                clobbers: vec![],
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             successor: SelectedSuccessor {
@@ -3931,10 +3969,10 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
             id: SelectedInstructionId(id),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: ret_key,
-            operands: vec![],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         },
         psi_return_edge: EdgeId::new(edge).unwrap(),
@@ -4208,10 +4246,10 @@ fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: br_key,
-                        operands: vec![],
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: SelectedSuccessor {
@@ -4514,26 +4552,28 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
                 id: SelectedInstructionId(10),
                 kind: SelectedInstructionKind::Load32 { byte_offset: 4 },
                 constraint: load32_key,
-                operands: vec![
+                operands: (vec![
                     op_from(load32_row, 0, struct_ptr),
                     op_from(load32_row, 1, loaded_field),
-                ],
-                implicit_uses: load32_row.implicit_uses.clone(),
-                implicit_defs: load32_row.implicit_defs.clone(),
-                clobbers: load32_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (load32_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (load32_row.implicit_defs.as_slice()).into(),
+                clobbers: (load32_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(11),
                 kind: SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
                 constraint: add_key,
-                operands: vec![
+                operands: (vec![
                     op_from(add_row, 0, loaded_field),
                     op_from(add_row, 1, incremented),
-                ],
-                implicit_uses: add_row.implicit_uses.clone(),
-                implicit_defs: add_row.implicit_defs.clone(),
-                clobbers: add_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                clobbers: (add_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
@@ -4543,13 +4583,14 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
                     byte_size: 4,
                 },
                 constraint: store_key,
-                operands: vec![
+                operands: (vec![
                     op_from(store_row, 0, struct_ptr),
                     op_from(store_row, 1, incremented),
-                ],
-                implicit_uses: store_row.implicit_uses.clone(),
-                implicit_defs: store_row.implicit_defs.clone(),
-                clobbers: store_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (store_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (store_row.implicit_defs.as_slice()).into(),
+                clobbers: (store_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             },
         ];
@@ -4558,13 +4599,14 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
                 id: SelectedInstructionId(15),
                 kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
                 constraint: load64_key,
-                operands: vec![
+                operands: (vec![
                     op_from(load64_row, 0, struct_ptr),
                     op_from(load64_row, 1, overlap_val),
-                ],
-                implicit_uses: load64_row.implicit_uses.clone(),
-                implicit_defs: load64_row.implicit_defs.clone(),
-                clobbers: load64_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (load64_row.implicit_defs.as_slice()).into(),
+                clobbers: (load64_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             });
         }
@@ -4572,10 +4614,10 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
             id: SelectedInstructionId(13),
             kind: SelectedInstructionKind::CompareI64Zero,
             constraint: cmp0_key,
-            operands: vec![op_from(cmp0_row, 0, incremented)],
-            implicit_uses: cmp0_row.implicit_uses.clone(),
-            implicit_defs: cmp0_row.implicit_defs.clone(),
-            clobbers: cmp0_row.clobbers.clone(),
+            operands: (vec![op_from(cmp0_row, 0, incremented)]).into(),
+            implicit_uses: (cmp0_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (cmp0_row.implicit_defs.as_slice()).into(),
+            clobbers: (cmp0_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         });
 
@@ -4628,10 +4670,10 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::Jump,
                         constraint: jump_key,
-                        operands: vec![],
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: mk_succ(1, 2, 1),
@@ -4646,10 +4688,10 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
                         id: SelectedInstructionId(14),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: br_key,
-                        operands: vec![],
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: br_row.implicit_defs.clone(),
-                        clobbers: br_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                        clobbers: (br_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: mk_succ(1, 2, 2),
@@ -4665,10 +4707,10 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
                         id: SelectedInstructionId(20),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: ret_key,
-                        operands: vec![],
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(4).unwrap(),
@@ -4902,26 +4944,28 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
             id: SelectedInstructionId(10),
             kind: SelectedInstructionKind::Load32 { byte_offset: 4 },
             constraint: load32_key,
-            operands: vec![
+            operands: (vec![
                 op_from(load32_row, 0, struct_ptr),
                 op_from(load32_row, 1, loaded_field),
-            ],
-            implicit_uses: load32_row.implicit_uses.clone(),
-            implicit_defs: load32_row.implicit_defs.clone(),
-            clobbers: load32_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (load32_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load32_row.implicit_defs.as_slice()).into(),
+            clobbers: (load32_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let add_inst = SelectedInstruction {
             id: SelectedInstructionId(11),
             kind: SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
             constraint: add_imm_key,
-            operands: vec![
+            operands: (vec![
                 op_from(add_imm_row, 0, loaded_field),
                 op_from(add_imm_row, 1, incremented),
-            ],
-            implicit_uses: add_imm_row.implicit_uses.clone(),
-            implicit_defs: add_imm_row.implicit_defs.clone(),
-            clobbers: add_imm_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (add_imm_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (add_imm_row.implicit_defs.as_slice()).into(),
+            clobbers: (add_imm_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let store_inst = SelectedInstruction {
@@ -4931,23 +4975,24 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
                 byte_size: 4,
             },
             constraint: store_key,
-            operands: vec![
+            operands: (vec![
                 op_from(store_row, 0, struct_ptr),
                 op_from(store_row, 1, incremented),
-            ],
-            implicit_uses: store_row.implicit_uses.clone(),
-            implicit_defs: store_row.implicit_defs.clone(),
-            clobbers: store_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (store_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (store_row.implicit_defs.as_slice()).into(),
+            clobbers: (store_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let cmp_inst = SelectedInstruction {
             id: SelectedInstructionId(13),
             kind: SelectedInstructionKind::CompareI64Zero,
             constraint: cmp0_key,
-            operands: vec![op_from(cmp0_row, 0, incremented)],
-            implicit_uses: cmp0_row.implicit_uses.clone(),
-            implicit_defs: cmp0_row.implicit_defs.clone(),
-            clobbers: cmp0_row.clobbers.clone(),
+            operands: (vec![op_from(cmp0_row, 0, incremented)]).into(),
+            implicit_uses: (cmp0_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (cmp0_row.implicit_defs.as_slice()).into(),
+            clobbers: (cmp0_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -4957,14 +5002,15 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
                 id: SelectedInstructionId(15),
                 kind: SelectedInstructionKind::WrappingAddI64,
                 constraint: add_key,
-                operands: vec![
+                operands: (vec![
                     op_from(add_row, 0, struct_ptr),
                     op_from(add_row, 1, incremented),
                     op_from(add_row, 2, derived_ptr),
-                ],
-                implicit_uses: add_row.implicit_uses.clone(),
-                implicit_defs: add_row.implicit_defs.clone(),
-                clobbers: add_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (add_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (add_row.implicit_defs.as_slice()).into(),
+                clobbers: (add_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             });
             body_insts.push(SelectedInstruction {
@@ -4974,13 +5020,14 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
                     byte_size: 4,
                 },
                 constraint: store_key,
-                operands: vec![
+                operands: (vec![
                     op_from(store_row, 0, derived_ptr),
                     op_from(store_row, 1, incremented),
-                ],
-                implicit_uses: store_row.implicit_uses.clone(),
-                implicit_defs: store_row.implicit_defs.clone(),
-                clobbers: store_row.clobbers.clone(),
+                ])
+                .into(),
+                implicit_uses: (store_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (store_row.implicit_defs.as_slice()).into(),
+                clobbers: (store_row.clobbers.as_slice()).into(),
                 provenance: SelectedInstructionProvenance::default(),
             });
         }
@@ -5073,10 +5120,10 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
                         id: SelectedInstructionId(1),
                         kind: SelectedInstructionKind::Jump,
                         constraint: jump_key,
-                        operands: vec![],
-                        implicit_uses: jump_row.implicit_uses.clone(),
-                        implicit_defs: jump_row.implicit_defs.clone(),
-                        clobbers: jump_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (jump_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (jump_row.implicit_defs.as_slice()).into(),
+                        clobbers: (jump_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: mk_succ(header_id, 2, 1),
@@ -5091,10 +5138,10 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
                         id: SelectedInstructionId(14),
                         kind: SelectedInstructionKind::ConditionalBranchNonZero,
                         constraint: br_key,
-                        operands: vec![],
-                        implicit_uses: br_row.implicit_uses.clone(),
-                        implicit_defs: br_row.implicit_defs.clone(),
-                        clobbers: br_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (br_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (br_row.implicit_defs.as_slice()).into(),
+                        clobbers: (br_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     when_nonzero: mk_succ(header_id, 2, 2),
@@ -5110,10 +5157,10 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
                         id: SelectedInstructionId(20),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: ret_key,
-                        operands: vec![],
-                        implicit_uses: ret_row.implicit_uses.clone(),
-                        implicit_defs: ret_row.implicit_defs.clone(),
-                        clobbers: ret_row.clobbers.clone(),
+                        operands: Default::default(),
+                        implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                        clobbers: (ret_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(4).unwrap(),

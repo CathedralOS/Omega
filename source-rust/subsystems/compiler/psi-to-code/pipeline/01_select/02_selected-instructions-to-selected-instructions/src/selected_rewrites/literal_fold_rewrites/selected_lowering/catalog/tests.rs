@@ -155,7 +155,7 @@ fn check_flag_readers(pair: SelectedInstructionPairRule) {
         let consumer = &mut function.blocks[0].instructions[0];
         consumer.kind = CompareI64;
         consumer.constraint = keys.compare_i64;
-        consumer.implicit_defs.clone_from(&comparison.implicit_defs);
+        consumer.implicit_defs = (comparison.implicit_defs).as_slice().into();
         assert!(!consumer.implicit_defs.is_empty());
         for operand in &mut consumer.operands {
             operand.access = RegisterOperandAccess::Use;
@@ -166,9 +166,9 @@ fn check_flag_readers(pair: SelectedInstructionPairRule) {
         let boolean = environment.constraint(keys.materialize_boolean).unwrap();
         reader.id = selected_instructions::SelectedInstructionId(3);
         reader.constraint = keys.materialize_boolean;
-        reader.implicit_uses.clone_from(&boolean.implicit_uses);
-        reader.implicit_defs.clone_from(&boolean.implicit_defs);
-        reader.clobbers.clone_from(&boolean.clobbers);
+        reader.implicit_uses = (boolean.implicit_uses).as_slice().into();
+        reader.implicit_defs = (boolean.implicit_defs).as_slice().into();
+        reader.clobbers = (boolean.clobbers).as_slice().into();
         reader.operands.remove(0);
         reader.operands[0].operand = 0;
         reader.operands[0].access = RegisterOperandAccess::Def;

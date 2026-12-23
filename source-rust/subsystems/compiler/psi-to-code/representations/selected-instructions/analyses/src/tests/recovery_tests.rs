@@ -80,7 +80,7 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
             id: SelectedInstructionId(2),
             kind: SelectedInstructionKind::CopyFloat64,
             constraint: copy_f64_key,
-            operands: vec![
+            operands: (vec![
                 SelectedOperand {
                     operand: 0,
                     virtual_register: v0,
@@ -99,10 +99,11 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
                     tied_to: None,
                     early_clobber: false,
                 },
-            ],
-            implicit_uses: copy_f64_row.implicit_uses.clone(),
-            implicit_defs: copy_f64_row.implicit_defs.clone(),
-            clobbers: copy_f64_row.clobbers.clone(),
+            ])
+            .into(),
+            implicit_uses: (copy_f64_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (copy_f64_row.implicit_defs.as_slice()).into(),
+            clobbers: (copy_f64_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
     );
@@ -111,7 +112,7 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
             id: SelectedInstructionId(3),
             kind: SelectedInstructionKind::ReturnScalar,
             constraint: ret_key,
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: v1,
                 class: d0.class,
@@ -119,10 +120,11 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
                 fixed_view: Some(d0.id),
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: ret_row.implicit_uses.clone(),
-            implicit_defs: ret_row.implicit_defs.clone(),
-            clobbers: ret_row.clobbers.clone(),
+            }])
+            .into(),
+            implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+            clobbers: (ret_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         },
         psi_return_edge: EdgeId::new(1).unwrap(),
@@ -196,10 +198,10 @@ fn reanalysis_refreshes_legality_after_an_allocator_policy_change() {
             id: selected_instructions::SelectedInstructionId(2),
             kind: selected_instructions::SelectedInstructionKind::AtomicFence,
             constraint: fence_constraint.key,
-            operands: Vec::new(),
-            implicit_uses: fence_constraint.implicit_uses.clone(),
-            implicit_defs: fence_constraint.implicit_defs.clone(),
-            clobbers: fence_constraint.clobbers.clone(),
+            operands: Default::default(),
+            implicit_uses: (fence_constraint.implicit_uses.as_slice()).into(),
+            implicit_defs: (fence_constraint.implicit_defs.as_slice()).into(),
+            clobbers: (fence_constraint.clobbers.as_slice()).into(),
             provenance: block.instructions[0].provenance.clone(),
         },
     );
@@ -451,10 +453,10 @@ fn rewritten_function_reanalysis_equals_a_fresh_analysis_and_carries_the_rest() 
             id: selected_instructions::SelectedInstructionId(2),
             kind: selected_instructions::SelectedInstructionKind::AtomicFence,
             constraint: fence_constraint.key,
-            operands: Vec::new(),
-            implicit_uses: fence_constraint.implicit_uses.clone(),
-            implicit_defs: fence_constraint.implicit_defs.clone(),
-            clobbers: fence_constraint.clobbers.clone(),
+            operands: Default::default(),
+            implicit_uses: (fence_constraint.implicit_uses.as_slice()).into(),
+            implicit_defs: (fence_constraint.implicit_defs.as_slice()).into(),
+            clobbers: (fence_constraint.clobbers.as_slice()).into(),
             provenance: block.instructions[0].provenance.clone(),
         },
     );

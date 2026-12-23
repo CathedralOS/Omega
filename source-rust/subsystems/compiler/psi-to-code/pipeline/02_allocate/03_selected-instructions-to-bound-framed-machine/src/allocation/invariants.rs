@@ -827,7 +827,7 @@ mod tests {
                 byte_offset: 0,
             },
             constraint: test_constraint(),
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(0),
                 access: RegisterOperandAccess::Def,
@@ -835,17 +835,18 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let inst1 = SelectedInstruction {
             id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::CopyI64,
             constraint: test_constraint(),
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(1),
                 access: RegisterOperandAccess::Def,
@@ -853,17 +854,18 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let inst2 = SelectedInstruction {
             id: SelectedInstructionId(2),
             kind: SelectedInstructionKind::WrappingAddI64,
             constraint: test_constraint(),
-            operands: vec![
+            operands: (vec![
                 SelectedOperand {
                     operand: 0,
                     virtual_register: VirtualRegisterId(0),
@@ -891,17 +893,18 @@ mod tests {
                     tied_to: None,
                     early_clobber: false,
                 },
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let ret = SelectedInstruction {
             id: SelectedInstructionId(3),
             kind: SelectedInstructionKind::ReturnScalar,
             constraint: test_constraint(),
-            operands: vec![SelectedOperand {
+            operands: (vec![SelectedOperand {
                 operand: 0,
                 virtual_register: VirtualRegisterId(0),
                 access: RegisterOperandAccess::Use,
@@ -909,10 +912,11 @@ mod tests {
                 fixed_view: None,
                 tied_to: None,
                 early_clobber: false,
-            }],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            }])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         SelectedFunction {
@@ -1182,10 +1186,10 @@ mod tests {
             id: SelectedInstructionId(id),
             kind,
             constraint: test_constraint(),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let clobbered_fn = SelectedFunction {
@@ -1334,10 +1338,10 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: test_constraint(),
-                operands,
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: operands.into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };
@@ -1512,10 +1516,10 @@ mod tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: test_constraint(),
-                operands,
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: operands.into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };

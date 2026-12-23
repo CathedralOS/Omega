@@ -408,10 +408,10 @@ mod tests {
             id: SelectedInstructionId(id),
             kind,
             constraint: register_model::RegisterConstraintKey::instruction(0),
-            operands: vec![],
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         }
     }

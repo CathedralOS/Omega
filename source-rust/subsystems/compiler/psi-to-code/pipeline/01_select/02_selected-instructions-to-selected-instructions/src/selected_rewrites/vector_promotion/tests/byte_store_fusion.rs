@@ -24,10 +24,10 @@ fn big_endian_stores(
             id: SelectedInstructionId(id),
             kind,
             constraint,
-            operands: cleanup::make_operands(row, &registers),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+            operands: (cleanup::make_operands(row, &registers)).into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: Default::default(),
         }
     };
@@ -251,7 +251,8 @@ fn fuses_indexed_first_byte_and_folded_siblings() {
     first.operands = cleanup::make_operands(
         environment.constraint(first.constraint).unwrap(),
         &[base, index, VirtualRegisterId(2)],
-    );
+    )
+    .into();
     for store in rows.iter_mut().skip(3).step_by(2) {
         store.operands[0].virtual_register = address;
     }
@@ -261,10 +262,10 @@ fn fuses_indexed_first_byte_and_folded_siblings() {
             id: sum_id,
             kind: Kind::WrappingAddI64,
             constraint: keys.add_i64,
-            operands: cleanup::make_operands(sum, &[base, index, address]),
-            implicit_uses: sum.implicit_uses.clone(),
-            implicit_defs: sum.implicit_defs.clone(),
-            clobbers: sum.clobbers.clone(),
+            operands: (cleanup::make_operands(sum, &[base, index, address])).into(),
+            implicit_uses: (sum.implicit_uses.as_slice()).into(),
+            implicit_defs: (sum.implicit_defs.as_slice()).into(),
+            clobbers: (sum.clobbers.as_slice()).into(),
             provenance: Default::default(),
         },
     );
@@ -393,10 +394,10 @@ fn repeated_descriptor_loads_must_come_from_the_same_untouched_slot() {
                 id,
                 kind,
                 constraint,
-                operands: cleanup::make_operands(row, &registers),
-                implicit_uses: row.implicit_uses.clone(),
-                implicit_defs: row.implicit_defs.clone(),
-                clobbers: row.clobbers.clone(),
+                operands: (cleanup::make_operands(row, &registers)).into(),
+                implicit_uses: (row.implicit_uses.as_slice()).into(),
+                implicit_defs: (row.implicit_defs.as_slice()).into(),
+                clobbers: (row.clobbers.as_slice()).into(),
                 provenance: Default::default(),
             },
         )
@@ -429,7 +430,8 @@ fn repeated_descriptor_loads_must_come_from_the_same_untouched_slot() {
         store.operands = cleanup::make_operands(
             environment.constraint(store.constraint).unwrap(),
             &[pointer, index, byte],
-        );
+        )
+        .into();
         output.push(store);
     }
     function.blocks[0].instructions = output;

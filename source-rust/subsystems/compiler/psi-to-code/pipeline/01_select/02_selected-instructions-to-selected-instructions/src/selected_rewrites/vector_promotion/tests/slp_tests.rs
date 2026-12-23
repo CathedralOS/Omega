@@ -33,10 +33,10 @@ fn scalar_map(
             id,
             kind,
             constraint: key,
-            operands: cleanup::make_operands(row, &operands),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+            operands: (cleanup::make_operands(row, &operands)).into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: Default::default(),
         });
         result
@@ -307,10 +307,11 @@ fn slp_nearest_float_keeps_lane_order() {
                     .iter()
                     .map(|operand| operand.virtual_register)
                     .collect::<Vec<_>>(),
-            );
-            binary.clobbers = row.clobbers.clone();
-            binary.implicit_defs = row.implicit_defs.clone();
-            binary.implicit_uses = row.implicit_uses.clone();
+            )
+            .into();
+            binary.clobbers = (row.clobbers.clone()).into();
+            binary.implicit_defs = (row.implicit_defs.clone()).into();
+            binary.implicit_uses = (row.implicit_uses.clone()).into();
         }
         run(&mut function, &environment, features);
         let rows = &function.blocks[0].instructions;
@@ -343,10 +344,10 @@ fn slp_call_inside_pack_is_a_barrier() {
                 ),
             },
             constraint,
-            operands: vec![],
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+            operands: Default::default(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: Default::default(),
         },
     );

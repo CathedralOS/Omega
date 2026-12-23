@@ -1291,10 +1291,10 @@ mod tests {
             id: SelectedInstructionId(id),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: RegisterConstraintKey::instruction(2),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         }
     }
@@ -1357,13 +1357,14 @@ mod tests {
             id: SelectedInstructionId(0),
             kind: extension_kind,
             constraint: RegisterConstraintKey::instruction(1),
-            operands: vec![
+            operands: (vec![
                 operand_use(0, VirtualRegisterId(0)),
                 operand_def(1, VirtualRegisterId(1)),
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: fused_provenance,
         };
         build_selected_function(
@@ -1636,49 +1637,52 @@ mod tests {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::CopyI64,
             constraint: RegisterConstraintKey::instruction(1),
-            operands: vec![
+            operands: (vec![
                 operand_use(0, VirtualRegisterId(0)),
                 operand_def(1, VirtualRegisterId(1)),
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let hop_two = SelectedInstruction {
             id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::CopyI64,
             constraint: RegisterConstraintKey::instruction(1),
-            operands: vec![
+            operands: (vec![
                 operand_use(0, VirtualRegisterId(1)),
                 operand_def(1, VirtualRegisterId(2)),
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let mismatched_extend = SelectedInstruction {
             id: SelectedInstructionId(2),
             kind: SelectedInstructionKind::SignExtendI8,
             constraint: RegisterConstraintKey::instruction(1),
-            operands: vec![
+            operands: (vec![
                 operand_use(0, VirtualRegisterId(0)),
                 operand_def(1, VirtualRegisterId(3)),
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let jump_instruction = SelectedInstruction {
             id: SelectedInstructionId(3),
             kind: SelectedInstructionKind::Jump,
             constraint: RegisterConstraintKey::instruction(3),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let selected_function = build_selected_function(
@@ -2043,79 +2047,85 @@ mod tests {
                 id: SelectedInstructionId(0),
                 kind: SelectedInstructionKind::WrappingAddI64,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(0)),
                     operand_use(1, VirtualRegisterId(0)),
                     operand_def(2, VirtualRegisterId(1)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(1),
                 kind: SelectedInstructionKind::ZeroExtendU8,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(1)),
                     operand_def(1, VirtualRegisterId(2)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(2),
                 kind: SelectedInstructionKind::BitwiseNotI64,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(0)),
                     operand_def(1, VirtualRegisterId(3)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(3),
                 kind: SelectedInstructionKind::ZeroExtendU8,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(3)),
                     operand_def(1, VirtualRegisterId(4)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(4),
                 kind: SelectedInstructionKind::Load8 { byte_offset: 0 },
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(0)),
                     operand_def(1, VirtualRegisterId(5)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(5),
                 kind: SelectedInstructionKind::SignExtendI8,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(5)),
                     operand_def(1, VirtualRegisterId(6)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
@@ -2127,14 +2137,15 @@ mod tests {
                     },
                 },
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(0)),
                     operand_use(1, VirtualRegisterId(0)),
                     operand_def(2, VirtualRegisterId(7)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: trap_provenance.clone(),
             },
             SelectedInstruction {
@@ -2146,27 +2157,29 @@ mod tests {
                     },
                 },
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(7)),
                     operand_use(1, VirtualRegisterId(0)),
                     operand_def(2, VirtualRegisterId(8)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: trap_provenance,
             },
             SelectedInstruction {
                 id: SelectedInstructionId(8),
                 kind: SelectedInstructionKind::CopyI64,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(7)),
                     operand_def(1, VirtualRegisterId(9)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
         ];
@@ -2400,10 +2413,10 @@ mod tests {
             id: SelectedInstructionId(0),
             kind: SelectedInstructionKind::ConditionalBranchU64LessThan,
             constraint: RegisterConstraintKey::instruction(1),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
 
@@ -2585,13 +2598,14 @@ mod tests {
             id: SelectedInstructionId(2),
             kind: SelectedInstructionKind::CopyI64,
             constraint: RegisterConstraintKey::instruction(3),
-            operands: vec![
+            operands: (vec![
                 operand_use(0, VirtualRegisterId(1)),
                 operand_def(1, VirtualRegisterId(1)),
-            ],
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            ])
+            .into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         function.blocks[0].instructions.push(second_write);
@@ -2789,14 +2803,15 @@ mod tests {
                 id: SelectedInstructionId(0),
                 kind: SelectedInstructionKind::WrappingAddI64,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(0)),
                     operand_use(1, VirtualRegisterId(0)),
                     operand_def(2, VirtualRegisterId(1)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::from_data(
                     SelectedInstructionProvenanceData {
                         operations: vec![saturating_operation],
@@ -2811,26 +2826,28 @@ mod tests {
                 id: SelectedInstructionId(1),
                 kind: SelectedInstructionKind::CopyI64,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(0)),
                     operand_def(1, VirtualRegisterId(2)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
             SelectedInstruction {
                 id: SelectedInstructionId(2),
                 kind: SelectedInstructionKind::ZeroExtendU8,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands: vec![
+                operands: (vec![
                     operand_use(0, VirtualRegisterId(2)),
                     operand_def(1, VirtualRegisterId(3)),
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             },
         ];

@@ -19,10 +19,10 @@ fn function() -> SelectedFunction {
             family: register_model::RegisterConstraintFamily::Instruction,
             variant: 0,
         },
-        operands: Vec::new(),
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        operands: Default::default(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![operation],
@@ -227,7 +227,7 @@ fn edge_use_and_single_occurrence_checks_cover_borrowed_case_pointer() {
             family: register_model::RegisterConstraintFamily::Instruction,
             variant: 0,
         },
-        operands: vec![SelectedOperand {
+        operands: (vec![SelectedOperand {
             operand: 0,
             virtual_register: target,
             class: register_model::RegisterClassId(0),
@@ -235,10 +235,11 @@ fn edge_use_and_single_occurrence_checks_cover_borrowed_case_pointer() {
             fixed_view: None,
             tied_to: None,
             early_clobber: false,
-        }],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        }])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: Default::default(),
     });
 
@@ -359,7 +360,7 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
                 id: load_inst_id,
                 kind: SelectedInstructionKind::Load64 { byte_offset: 8 },
                 constraint,
-                operands: vec![
+                operands: (vec![
                     SelectedOperand {
                         operand: 0,
                         virtual_register: addr_reg,
@@ -378,17 +379,18 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
                         tied_to: None,
                         early_clobber: false,
                     },
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: edge_provenance.clone(),
             },
             SelectedInstruction {
                 id: conv_inst_id,
                 kind: SelectedInstructionKind::BitsToFloat64,
                 constraint,
-                operands: vec![
+                operands: (vec![
                     SelectedOperand {
                         operand: 0,
                         virtual_register: loaded_reg,
@@ -407,10 +409,11 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
                         tied_to: None,
                         early_clobber: false,
                     },
-                ],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                ])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: edge_provenance,
             },
         ],
@@ -419,10 +422,10 @@ fn case_payload_observed_source_unwraps_bits_to_float64_and_rejects_mismatches()
                 id: SelectedInstructionId(2),
                 kind: SelectedInstructionKind::Jump,
                 constraint,
-                operands: Vec::new(),
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: Default::default(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: Default::default(),
             },
             successor: successor.clone(),

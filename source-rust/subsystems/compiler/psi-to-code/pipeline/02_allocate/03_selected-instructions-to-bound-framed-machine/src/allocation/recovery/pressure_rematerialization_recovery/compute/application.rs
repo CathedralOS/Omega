@@ -41,13 +41,14 @@ pub(crate) fn apply(
             value: action.value,
         },
         constraint: action.materialize_constraint,
-        operands: vec![selected_structure::operand(
+        operands: (vec![selected_structure::operand(
             &row.operands[0],
             action.result_virtual_register,
-        )],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        )])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 values: vec![action.source_value],

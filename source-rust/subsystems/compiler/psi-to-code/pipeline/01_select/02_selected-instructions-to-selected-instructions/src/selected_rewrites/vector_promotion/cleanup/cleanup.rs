@@ -725,9 +725,9 @@ pub(super) fn fold_boolean_branches(
                 instruction.kind = SelectedInstructionKind::ConditionalBranchNonZero;
                 instruction.constraint = keys.conditional_branch;
                 instruction.operands.clear();
-                instruction.implicit_uses = cb_row.implicit_uses.clone();
-                instruction.implicit_defs = cb_row.implicit_defs.clone();
-                instruction.clobbers = cb_row.clobbers.clone();
+                instruction.implicit_uses = (cb_row.implicit_uses.as_slice()).into();
+                instruction.implicit_defs = (cb_row.implicit_defs.as_slice()).into();
+                instruction.clobbers = (cb_row.clobbers.as_slice()).into();
             }
             let invert_branch = match plan {
                 BooleanBranchFoldPlan::KeepEqual { invert_branch } => invert_branch,
@@ -4641,9 +4641,9 @@ mod liveness_worklist_tests {
             kind,
             constraint,
             operands,
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let build_func = |escape_kind: u8| -> SelectedFunction {
@@ -4722,7 +4722,7 @@ mod liveness_worklist_tests {
                                     byte_offset: 0,
                                 },
                                 keys.copy_i64,
-                                vec![mk_op(0, ptr_v, RegisterOperandAccess::Def)],
+                                vec![mk_op(0, ptr_v, RegisterOperandAccess::Def)].into(),
                             ),
                             mk_inst(
                                 1,
@@ -4734,7 +4734,8 @@ mod liveness_worklist_tests {
                                 vec![
                                     mk_op(0, ptr_v, RegisterOperandAccess::Use),
                                     mk_op(1, lo_v, RegisterOperandAccess::Use),
-                                ],
+                                ]
+                                .into(),
                             ),
                             mk_inst(
                                 2,
@@ -4746,7 +4747,8 @@ mod liveness_worklist_tests {
                                 vec![
                                     mk_op(0, ptr_v, RegisterOperandAccess::Use),
                                     mk_op(1, hi_v, RegisterOperandAccess::Use),
-                                ],
+                                ]
+                                .into(),
                             ),
                             mk_inst(
                                 3,
@@ -4755,7 +4757,8 @@ mod liveness_worklist_tests {
                                 vec![
                                     mk_op(0, ptr_v, RegisterOperandAccess::Use),
                                     mk_op(1, load_v, RegisterOperandAccess::Def),
-                                ],
+                                ]
+                                .into(),
                             ),
                         ],
                         terminator: SelectedTerminator::Jump {
@@ -4763,7 +4766,7 @@ mod liveness_worklist_tests {
                                 4,
                                 SelectedInstructionKind::Jump,
                                 keys.jump,
-                                vec![],
+                                vec![].into(),
                             ),
                             successor: selected_instructions::SelectedSuccessor {
                                 block: SelectedBlockId(1),
@@ -4786,7 +4789,7 @@ mod liveness_worklist_tests {
                                 5,
                                 SelectedInstructionKind::ReturnUnit,
                                 keys.return_unit,
-                                vec![],
+                                vec![].into(),
                             ),
                             psi_return_edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
                         },
@@ -4866,9 +4869,9 @@ mod liveness_worklist_tests {
             kind,
             constraint: keys.copy_i64,
             operands,
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::default(),
         };
         let mut func = SelectedFunction {
@@ -4907,7 +4910,8 @@ mod liveness_worklist_tests {
                         vec![
                             mk_op(0, ptr_v, RegisterOperandAccess::Use),
                             mk_op(1, val_v, RegisterOperandAccess::Use),
-                        ],
+                        ]
+                        .into(),
                     ),
                     // Store `ptr_v` itself as the value into an unrelated pointer `dst_v`.
                     mk_inst(
@@ -4919,11 +4923,16 @@ mod liveness_worklist_tests {
                         vec![
                             mk_op(0, dst_v, RegisterOperandAccess::Use),
                             mk_op(1, ptr_v, RegisterOperandAccess::Use),
-                        ],
+                        ]
+                        .into(),
                     ),
                 ],
                 terminator: SelectedTerminator::Return {
-                    instruction: mk_inst(2, SelectedInstructionKind::ReturnUnit, vec![]),
+                    instruction: mk_inst(
+                        2,
+                        SelectedInstructionKind::ReturnUnit,
+                        Default::default(),
+                    ),
                     psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
                 },
             }]
@@ -5079,7 +5088,7 @@ mod liveness_worklist_tests {
                 id: SelectedInstructionId(1),
                 kind: SelectedInstructionKind::CompareI64Zero,
                 constraint: keys.compare_i64_zero,
-                operands: vec![SelectedOperand {
+                operands: (vec![SelectedOperand {
                     operand: 0,
                     virtual_register: VirtualRegisterId(0),
                     access: RegisterOperandAccess::Use,
@@ -5087,10 +5096,11 @@ mod liveness_worklist_tests {
                     fixed_view: None,
                     tied_to: None,
                     early_clobber: false,
-                }],
-                implicit_uses: vec![],
-                implicit_defs: flag_units.clone(),
-                clobbers: vec![],
+                }])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: (flag_units.clone()).into(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }];
             if insert_non_flag_clobber {
@@ -5098,7 +5108,7 @@ mod liveness_worklist_tests {
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::CopyI64,
                     constraint: keys.copy_i64,
-                    operands: vec![
+                    operands: (vec![
                         SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(0),
@@ -5117,10 +5127,11 @@ mod liveness_worklist_tests {
                             tied_to: None,
                             early_clobber: false,
                         },
-                    ],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![non_flag_unit],
-                    clobbers: vec![],
+                    ])
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: ([non_flag_unit]).into(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 });
             }
@@ -5133,10 +5144,10 @@ mod liveness_worklist_tests {
                         id: SelectedInstructionId(3),
                         kind: SelectedInstructionKind::Jump,
                         constraint: keys.jump,
-                        operands: vec![],
-                        implicit_uses: vec![],
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        operands: Default::default(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     successor: SelectedSuccessor {
@@ -5159,7 +5170,7 @@ mod liveness_worklist_tests {
                         id: SelectedInstructionId(4),
                         kind: SelectedInstructionKind::MaterializeBooleanEqual,
                         constraint: keys.materialize_boolean,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(2),
                             access: RegisterOperandAccess::Def,
@@ -5167,10 +5178,11 @@ mod liveness_worklist_tests {
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: flag_units.clone(),
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        }])
+                        .into(),
+                        implicit_uses: (flag_units.clone()).into(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     }
                 } else {
@@ -5178,7 +5190,7 @@ mod liveness_worklist_tests {
                         id: SelectedInstructionId(4),
                         kind: SelectedInstructionKind::CompareI64Zero,
                         constraint: keys.compare_i64_zero,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(0),
                             access: RegisterOperandAccess::Use,
@@ -5186,10 +5198,11 @@ mod liveness_worklist_tests {
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: vec![],
-                        implicit_defs: flag_units.clone(),
-                        clobbers: vec![],
+                        }])
+                        .into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: (flag_units.clone()).into(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     }
                 }],
@@ -5198,7 +5211,7 @@ mod liveness_worklist_tests {
                         id: SelectedInstructionId(5),
                         kind: SelectedInstructionKind::ReturnUnit,
                         constraint: keys.return_unit,
-                        operands: vec![SelectedOperand {
+                        operands: (vec![SelectedOperand {
                             operand: 0,
                             virtual_register: VirtualRegisterId(2),
                             access: RegisterOperandAccess::Use,
@@ -5206,10 +5219,11 @@ mod liveness_worklist_tests {
                             fixed_view: None,
                             tied_to: None,
                             early_clobber: false,
-                        }],
-                        implicit_uses: vec![],
-                        implicit_defs: vec![],
-                        clobbers: vec![],
+                        }])
+                        .into(),
+                        implicit_uses: Default::default(),
+                        implicit_defs: Default::default(),
+                        clobbers: Default::default(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     psi_return_edge: EdgeId::new(2).unwrap(),
@@ -5349,10 +5363,10 @@ mod liveness_worklist_tests {
                     id: SelectedInstructionId(1),
                     kind: SelectedInstructionKind::CopyI64,
                     constraint: keys.copy_i64,
-                    operands: vec![use_op(0, v_abi_frag), def_op(1, v_field_copy)],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: (vec![use_op(0, v_abi_frag), def_op(1, v_field_copy)]).into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 // CopyI64 from EntryParameter (param_value) -> InstructionResult (param_copy_value)
@@ -5360,10 +5374,10 @@ mod liveness_worklist_tests {
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::CopyI64,
                     constraint: keys.copy_i64,
-                    operands: vec![use_op(0, v_entry_param), def_op(1, v_param_copy)],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: (vec![use_op(0, v_entry_param), def_op(1, v_param_copy)]).into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 // ExactAddI64(v_field_copy, v_param_copy -> v_exact_sum):
@@ -5376,14 +5390,15 @@ mod liveness_worklist_tests {
                         accepted_fact: AcceptedObligationFactIdentity::from_bytes([7u8; 32]),
                     },
                     constraint: keys.add_i64,
-                    operands: vec![
+                    operands: (vec![
                         use_op(0, v_field_copy),
                         use_op(1, v_param_copy),
                         def_op(2, v_exact_sum),
-                    ],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    ])
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 // Non-exact BitwiseXorI64(v_field_copy, v_exact_sum -> v_wrap_sum):
@@ -5392,14 +5407,15 @@ mod liveness_worklist_tests {
                     id: SelectedInstructionId(4),
                     kind: SelectedInstructionKind::BitwiseXorI64,
                     constraint: keys.add_i64,
-                    operands: vec![
+                    operands: (vec![
                         use_op(0, v_field_copy),
                         use_op(1, v_exact_sum),
                         def_op(2, v_wrap_sum),
-                    ],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    ])
+                    .into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
             ],
@@ -5408,10 +5424,10 @@ mod liveness_worklist_tests {
                     id: SelectedInstructionId(5),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: keys.return_unit,
-                    operands: vec![use_op(0, v_wrap_sum)],
-                    implicit_uses: vec![],
-                    implicit_defs: vec![],
-                    clobbers: vec![],
+                    operands: (vec![use_op(0, v_wrap_sum)]).into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 },
                 psi_return_edge: EdgeId::new(1).unwrap(),
@@ -5595,7 +5611,7 @@ mod liveness_worklist_tests {
                 id: SelectedInstructionId(1),
                 kind: SelectedInstructionKind::CompareI64Zero,
                 constraint: keys.compare_i64_zero,
-                operands: vec![SelectedOperand {
+                operands: (vec![SelectedOperand {
                     operand: 0,
                     virtual_register: VirtualRegisterId(0),
                     access: RegisterOperandAccess::Use,
@@ -5603,10 +5619,11 @@ mod liveness_worklist_tests {
                     fixed_view: None,
                     tied_to: None,
                     early_clobber: false,
-                }],
-                implicit_uses: cmp0_row.implicit_uses.clone(),
-                implicit_defs: cmp0_row.implicit_defs.clone(),
-                clobbers: cmp0_row.clobbers.clone(),
+                }])
+                .into(),
+                implicit_uses: (cmp0_row.implicit_uses.as_slice()).into(),
+                implicit_defs: (cmp0_row.implicit_defs.as_slice()).into(),
+                clobbers: (cmp0_row.clobbers.as_slice()).into(),
                 provenance: cmp_prov,
             }];
             if with_fence {
@@ -5614,10 +5631,10 @@ mod liveness_worklist_tests {
                     id: SelectedInstructionId(2),
                     kind: SelectedInstructionKind::AtomicFence,
                     constraint: keys.jump,
-                    operands: Vec::new(),
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: SelectedInstructionProvenance::default(),
                 });
             }
@@ -5656,10 +5673,10 @@ mod liveness_worklist_tests {
                             id: SelectedInstructionId(3),
                             kind: SelectedInstructionKind::ReturnUnit,
                             constraint: keys.return_unit,
-                            operands: Vec::new(),
-                            implicit_uses: Vec::new(),
-                            implicit_defs: Vec::new(),
-                            clobbers: Vec::new(),
+                            operands: Default::default(),
+                            implicit_uses: Default::default(),
+                            implicit_defs: Default::default(),
+                            clobbers: Default::default(),
                             provenance: SelectedInstructionProvenance::default(),
                         },
                         psi_return_edge: EdgeId::new(1).unwrap(),
@@ -5773,7 +5790,7 @@ mod liveness_worklist_tests {
                                 id: SelectedInstructionId(1),
                                 kind: SelectedInstructionKind::CompareI64,
                                 constraint: keys.compare_i64,
-                                operands: vec![
+                                operands: (vec![
                                     SelectedOperand {
                                         operand: 0,
                                         virtual_register: v_a,
@@ -5792,17 +5809,18 @@ mod liveness_worklist_tests {
                                         tied_to: None,
                                         early_clobber: false,
                                     },
-                                ],
-                                implicit_uses: cmp_row.implicit_uses.clone(),
-                                implicit_defs: cmp_row.implicit_defs.clone(),
-                                clobbers: cmp_row.clobbers.clone(),
+                                ])
+                                .into(),
+                                implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                                clobbers: (cmp_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                             SelectedInstruction {
                                 id: SelectedInstructionId(2),
                                 kind: mat_kind,
                                 constraint: keys.materialize_boolean,
-                                operands: vec![SelectedOperand {
+                                operands: (vec![SelectedOperand {
                                     operand: 0,
                                     virtual_register: v_flag,
                                     access: RegisterOperandAccess::Def,
@@ -5810,17 +5828,18 @@ mod liveness_worklist_tests {
                                     fixed_view: None,
                                     tied_to: None,
                                     early_clobber: false,
-                                }],
-                                implicit_uses: mat_row.implicit_uses.clone(),
-                                implicit_defs: mat_row.implicit_defs.clone(),
-                                clobbers: mat_row.clobbers.clone(),
+                                }])
+                                .into(),
+                                implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                                clobbers: (mat_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                             SelectedInstruction {
                                 id: SelectedInstructionId(3),
                                 kind: SelectedInstructionKind::CompareI64Zero,
                                 constraint: keys.compare_i64_zero,
-                                operands: vec![SelectedOperand {
+                                operands: (vec![SelectedOperand {
                                     operand: 0,
                                     virtual_register: v_flag,
                                     access: RegisterOperandAccess::Use,
@@ -5828,10 +5847,11 @@ mod liveness_worklist_tests {
                                     fixed_view: None,
                                     tied_to: None,
                                     early_clobber: false,
-                                }],
-                                implicit_uses: cmp0_row.implicit_uses.clone(),
-                                implicit_defs: cmp0_row.implicit_defs.clone(),
-                                clobbers: cmp0_row.clobbers.clone(),
+                                }])
+                                .into(),
+                                implicit_uses: (cmp0_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (cmp0_row.implicit_defs.as_slice()).into(),
+                                clobbers: (cmp0_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                         ],
@@ -5840,10 +5860,10 @@ mod liveness_worklist_tests {
                                 id: SelectedInstructionId(4),
                                 kind: SelectedInstructionKind::ConditionalBranchNonZero,
                                 constraint: keys.conditional_branch,
-                                operands: Vec::new(),
-                                implicit_uses: cb_row.implicit_uses.clone(),
-                                implicit_defs: cb_row.implicit_defs.clone(),
-                                clobbers: cb_row.clobbers.clone(),
+                                operands: Default::default(),
+                                implicit_uses: (cb_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (cb_row.implicit_defs.as_slice()).into(),
+                                clobbers: (cb_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                             when_nonzero: SelectedSuccessor {
@@ -5877,10 +5897,10 @@ mod liveness_worklist_tests {
                                 id: SelectedInstructionId(5),
                                 kind: SelectedInstructionKind::ReturnUnit,
                                 constraint: keys.return_unit,
-                                operands: Vec::new(),
-                                implicit_uses: ret_row.implicit_uses.clone(),
-                                implicit_defs: ret_row.implicit_defs.clone(),
-                                clobbers: ret_row.clobbers.clone(),
+                                operands: Default::default(),
+                                implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                                clobbers: (ret_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                             psi_return_edge: EdgeId::new(2).unwrap(),
@@ -5895,10 +5915,10 @@ mod liveness_worklist_tests {
                                 id: SelectedInstructionId(6),
                                 kind: SelectedInstructionKind::ReturnUnit,
                                 constraint: keys.return_unit,
-                                operands: Vec::new(),
-                                implicit_uses: ret_row.implicit_uses.clone(),
-                                implicit_defs: ret_row.implicit_defs.clone(),
-                                clobbers: ret_row.clobbers.clone(),
+                                operands: Default::default(),
+                                implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+                                implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+                                clobbers: (ret_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             },
                             psi_return_edge: EdgeId::new(3).unwrap(),
@@ -5972,10 +5992,10 @@ mod liveness_worklist_tests {
                 id: SelectedInstructionId(id),
                 kind,
                 constraint: RegisterConstraintKey::instruction(1),
-                operands,
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                operands: operands.into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: SelectedInstructionProvenance::default(),
             }
         };

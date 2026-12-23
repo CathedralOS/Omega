@@ -630,7 +630,7 @@ fn scalar_exit_rejoins_float_type_class_and_abi_home() {
                 id: SelectedInstructionId(1),
                 kind: SelectedInstructionKind::ReturnScalar,
                 constraint: environment.selected_keys().return_float[0],
-                operands: vec![SelectedOperand {
+                operands: (vec![SelectedOperand {
                     operand: 0,
                     virtual_register: VirtualRegisterId(0),
                     access: RegisterOperandAccess::Use,
@@ -638,10 +638,11 @@ fn scalar_exit_rejoins_float_type_class_and_abi_home() {
                     fixed_view: Some(floating.id),
                     tied_to: None,
                     early_clobber: false,
-                }],
-                implicit_uses: Vec::new(),
-                implicit_defs: Vec::new(),
-                clobbers: Vec::new(),
+                }])
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
                 provenance: Default::default(),
             };
             assert_eq!(

@@ -1908,9 +1908,9 @@ pub(super) fn build_inst(
         kind,
         constraint: key,
         operands,
-        implicit_uses: constraint_row.implicit_uses.clone(),
-        implicit_defs: constraint_row.implicit_defs.clone(),
-        clobbers: constraint_row.clobbers.clone(),
+        implicit_uses: constraint_row.implicit_uses.as_slice().into(),
+        implicit_defs: constraint_row.implicit_defs.as_slice().into(),
+        clobbers: constraint_row.clobbers.as_slice().into(),
         provenance,
     })
 }

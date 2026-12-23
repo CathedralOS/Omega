@@ -28,10 +28,10 @@ impl Fixture<'_> {
             id: SelectedInstructionId(position),
             kind,
             constraint: key,
-            operands: make_operands(row, &registers),
-            implicit_uses: row.implicit_uses.clone(),
-            implicit_defs: row.implicit_defs.clone(),
-            clobbers: row.clobbers.clone(),
+            operands: make_operands(row, &registers).into(),
+            implicit_uses: (row.implicit_uses.as_slice()).into(),
+            implicit_defs: (row.implicit_defs.as_slice()).into(),
+            clobbers: (row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         });
         result

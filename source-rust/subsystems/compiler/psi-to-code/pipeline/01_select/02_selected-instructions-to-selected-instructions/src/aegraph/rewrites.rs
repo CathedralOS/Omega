@@ -2132,7 +2132,7 @@ mod tests {
                         fixed_view: op.fixed_view,
                         tied_to: op.tied_to,
                     })
-                    .collect()
+                    .collect::<Vec<_>>()
             };
 
             let build_case = |cond: SelectI64Condition, true_const: u64, false_const: u64| {
@@ -2145,10 +2145,10 @@ mod tests {
                             )),
                         },
                         constraint: keys.materialize_i64,
-                        operands: make_ops(mat_row, &[VirtualRegisterId(2)]),
-                        implicit_uses: mat_row.implicit_uses.clone(),
-                        implicit_defs: mat_row.implicit_defs.clone(),
-                        clobbers: mat_row.clobbers.clone(),
+                        operands: (make_ops(mat_row, &[VirtualRegisterId(2)])).into(),
+                        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mat_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     SelectedInstruction {
@@ -2159,37 +2159,42 @@ mod tests {
                             )),
                         },
                         constraint: keys.materialize_i64,
-                        operands: make_ops(mat_row, &[VirtualRegisterId(3)]),
-                        implicit_uses: mat_row.implicit_uses.clone(),
-                        implicit_defs: mat_row.implicit_defs.clone(),
-                        clobbers: mat_row.clobbers.clone(),
+                        operands: (make_ops(mat_row, &[VirtualRegisterId(3)])).into(),
+                        implicit_uses: (mat_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (mat_row.implicit_defs.as_slice()).into(),
+                        clobbers: (mat_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     SelectedInstruction {
                         id: SelectedInstructionId(2),
                         kind: SelectedInstructionKind::CompareI64,
                         constraint: keys.compare_i64,
-                        operands: make_ops(cmp_row, &[VirtualRegisterId(0), VirtualRegisterId(1)]),
-                        implicit_uses: cmp_row.implicit_uses.clone(),
-                        implicit_defs: cmp_row.implicit_defs.clone(),
-                        clobbers: cmp_row.clobbers.clone(),
+                        operands: (make_ops(
+                            cmp_row,
+                            &[VirtualRegisterId(0), VirtualRegisterId(1)],
+                        ))
+                        .into(),
+                        implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
+                        clobbers: (cmp_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                     SelectedInstruction {
                         id: SelectedInstructionId(3),
                         kind: SelectedInstructionKind::SelectI64 { condition: cond },
                         constraint: keys.select_i64.unwrap(),
-                        operands: make_ops(
+                        operands: (make_ops(
                             select_row,
                             &[
                                 VirtualRegisterId(2),
                                 VirtualRegisterId(3),
                                 VirtualRegisterId(4),
                             ],
-                        ),
-                        implicit_uses: select_row.implicit_uses.clone(),
-                        implicit_defs: select_row.implicit_defs.clone(),
-                        clobbers: select_row.clobbers.clone(),
+                        ))
+                        .into(),
+                        implicit_uses: (select_row.implicit_uses.as_slice()).into(),
+                        implicit_defs: (select_row.implicit_defs.as_slice()).into(),
+                        clobbers: (select_row.clobbers.as_slice()).into(),
                         provenance: SelectedInstructionProvenance::default(),
                     },
                 ];

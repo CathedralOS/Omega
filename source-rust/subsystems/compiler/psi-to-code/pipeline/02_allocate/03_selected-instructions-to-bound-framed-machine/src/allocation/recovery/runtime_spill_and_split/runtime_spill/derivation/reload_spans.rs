@@ -751,10 +751,10 @@ mod cursor_tests {
             id: SelectedInstructionId(1),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: ret_row.key,
-            operands: Vec::new(),
-            implicit_uses: ret_row.implicit_uses.clone(),
-            implicit_defs: ret_row.implicit_defs.clone(),
-            clobbers: ret_row.clobbers.clone(),
+            operands: Default::default(),
+            implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
+            clobbers: (ret_row.clobbers.as_slice()).into(),
             provenance: Default::default(),
         };
         let mut clobber_inst = crate::allocation::rewrites::instruction(
@@ -767,7 +767,7 @@ mod cursor_tests {
         // UnitWriteCrossing check must stay on the populated bitmask path rather than
         // falling back to empty Vecs.
         let last_view_unit = model.views[usize::from(last_view.0)].units[0];
-        clobber_inst.clobbers = vec![last_view_unit, register_model::RegisterUnitId(300)];
+        clobber_inst.clobbers = (vec![last_view_unit, register_model::RegisterUnitId(300)]).into();
 
         let make_fn = |virtual_registers: Vec<VirtualRegister>| SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {

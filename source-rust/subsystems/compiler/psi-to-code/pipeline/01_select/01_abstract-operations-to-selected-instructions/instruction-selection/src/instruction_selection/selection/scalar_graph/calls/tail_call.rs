@@ -595,9 +595,9 @@ pub(crate) fn promote_with_register_flags(
         };
         tail_inst.constraint = tail_key;
         tail_inst.operands.truncate(expected_inputs);
-        tail_inst.implicit_uses = tail_constraint.implicit_uses;
-        tail_inst.implicit_defs = tail_constraint.implicit_defs;
-        tail_inst.clobbers = tail_constraint.clobbers;
+        tail_inst.implicit_uses = (tail_constraint.implicit_uses).into();
+        tail_inst.implicit_defs = (tail_constraint.implicit_defs).into();
+        tail_inst.clobbers = (tail_constraint.clobbers).into();
         tail_inst.provenance = partitioned.tail;
 
         if let Some(updated_prev) = relocated_prev_provenance {
@@ -844,10 +844,10 @@ mod tests {
             id: selected_instructions::SelectedInstructionId(0),
             kind,
             constraint: register_model::RegisterConstraintKey::instruction(0),
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance,
         };
 

@@ -332,8 +332,8 @@ fn replace_operands(
     regs: &[VirtualRegisterId],
 ) {
     inst.constraint = key;
-    inst.operands = make_operands(row, regs);
-    inst.implicit_uses.clone_from(&row.implicit_uses);
-    inst.implicit_defs.clone_from(&row.implicit_defs);
-    inst.clobbers.clone_from(&row.clobbers);
+    inst.operands = make_operands(row, regs).into();
+    inst.implicit_uses = (row.implicit_uses).as_slice().into();
+    inst.implicit_defs = (row.implicit_defs).as_slice().into();
+    inst.clobbers = (row.clobbers).as_slice().into();
 }

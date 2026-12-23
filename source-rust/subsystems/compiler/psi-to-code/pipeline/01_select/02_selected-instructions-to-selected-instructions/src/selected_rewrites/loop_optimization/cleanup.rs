@@ -371,10 +371,10 @@ fn emit_widened_loop_returning_blocks(
             id: inst_id,
             kind: spec.kind_256,
             constraint: spec.constraint_key,
-            operands,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: original.provenance.clone(),
         });
     }
@@ -643,9 +643,9 @@ fn build_instruction(
         kind,
         constraint: key,
         operands,
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance,
     })
 }

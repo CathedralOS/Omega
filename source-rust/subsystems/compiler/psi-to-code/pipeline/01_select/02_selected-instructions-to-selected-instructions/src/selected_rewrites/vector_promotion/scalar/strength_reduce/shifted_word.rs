@@ -353,9 +353,9 @@ mod tests {
             kind,
             constraint: key,
             operands,
-            implicit_uses: vec![],
-            implicit_defs: vec![],
-            clobbers: vec![],
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance,
         };
         let op_id = OperationId::new(1).unwrap();
@@ -385,10 +385,11 @@ mod tests {
                         mk_op(0, 0, RegisterOperandAccess::Use, None),
                         mk_op(1, 1, RegisterOperandAccess::Use, None),
                         mk_op(2, 2, RegisterOperandAccess::Def, None),
-                    ],
+                    ]
+                    .into(),
                     prod_prov,
                 ),
-                mk_inst(2, mid_kind, vec![], mid_prov),
+                mk_inst(2, mid_kind, Default::default(), mid_prov),
                 mk_inst(
                     3,
                     SelectedInstructionKind::CompareI64Zero,
@@ -397,7 +398,8 @@ mod tests {
                         2,
                         RegisterOperandAccess::Use,
                         fixed_test.then_some(register_model::RegisterViewId(0)),
-                    )],
+                    )]
+                    .into(),
                     SelectedInstructionProvenance::default(),
                 ),
             ]

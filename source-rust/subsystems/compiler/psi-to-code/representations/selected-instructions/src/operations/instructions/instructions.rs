@@ -23,19 +23,23 @@
 
 mod effect_introspection;
 mod evex;
+mod operand_list;
 mod scheduling_class;
 mod slot_introspection;
+mod unit_list;
 mod vector_metadata;
 pub use effect_introspection::{InstructionEffect, MemoryEffect, RematerializationClass};
+pub use operand_list::SelectedOperands;
 pub use scheduling_class::InstructionSchedulingClass;
 pub use slot_introspection::{FrameSlotAccess, FrameSlotAccessKind, InstructionSlotRef};
+pub use unit_list::RegisterUnitList;
 pub use vector_metadata::{VectorMemoryRole, VectorOpMetadata, VectorWidthBits};
 
 use crate::SaturatingCarrier;
 use crate::{MachineAlternativeFamily, MachineAlternativeKey};
 use crate::{SelectedInstructionId, SelectedInstructionProvenance, SelectedOperand};
 use optimization_core::AcceptedObligationFactIdentity;
-use register_model::{RegisterConstraintKey, RegisterUnitId};
+use register_model::RegisterConstraintKey;
 use semantic_vocabulary::{IntegerValue, MachineId, ObligationId, OperationId, PlaceId};
 
 /// Shift direction for x86-64 BMI2 3-operand variable shifts (`shlx`/`shrx`/`sarx`).
@@ -198,10 +202,10 @@ pub struct SelectedInstruction {
     pub id: SelectedInstructionId,
     pub kind: SelectedInstructionKind,
     pub constraint: RegisterConstraintKey, // Key into the target's register-constraint catalog row.
-    pub operands: Vec<SelectedOperand>,    // Ordered by dense `operand` index `0..operands.len()`.
-    pub implicit_uses: Vec<RegisterUnitId>,
-    pub implicit_defs: Vec<RegisterUnitId>,
-    pub clobbers: Vec<RegisterUnitId>,
+    pub operands: SelectedOperands,        // Ordered by dense `operand` index `0..operands.len()`.
+    pub implicit_uses: RegisterUnitList,
+    pub implicit_defs: RegisterUnitList,
+    pub clobbers: RegisterUnitList,
     pub provenance: SelectedInstructionProvenance,
 }
 

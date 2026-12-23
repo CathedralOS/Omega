@@ -59,7 +59,7 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
         id: first_load_id,
         kind: SelectedInstructionKind::Load64 { byte_offset: 16 },
         constraint: load64_key,
-        operands: vec![
+        operands: (vec![
             selected_instructions::SelectedOperand {
                 operand: 0,
                 virtual_register: ptr_vreg,
@@ -78,10 +78,11 @@ fn load_reuse_matches_identical_read_and_rejects_mismatched_place_or_offset() {
                 tied_to: None,
                 early_clobber: false,
             },
-        ],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        ])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let function = SelectedFunction {
@@ -227,7 +228,7 @@ fn inlined_callee_access_with_colliding_place_id_never_reuses_or_skips_write_int
         id: load_id,
         kind: SelectedInstructionKind::Load64 { byte_offset: 8 },
         constraint: load64_key,
-        operands: vec![
+        operands: (vec![
             selected_instructions::SelectedOperand {
                 operand: 0,
                 virtual_register: ptr_vreg,
@@ -246,10 +247,11 @@ fn inlined_callee_access_with_colliding_place_id_never_reuses_or_skips_write_int
                 tied_to: None,
                 early_clobber: false,
             },
-        ],
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        ])
+        .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::default(),
     };
     let inlined_read = SelectedMemoryAccess {

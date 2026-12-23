@@ -230,10 +230,10 @@ pub(crate) fn emit_interleaved_loop(
                     id: inst_id,
                     kind,
                     constraint: key,
-                    operands,
-                    implicit_uses: Vec::new(),
-                    implicit_defs: Vec::new(),
-                    clobbers: Vec::new(),
+                    operands: operands.into(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
                     provenance: original.provenance.clone(),
                 });
             }
@@ -298,7 +298,7 @@ pub(crate) fn emit_interleaved_loop(
                     id: inst_id,
                     kind,
                     constraint: original.constraint,
-                    operands,
+                    operands: operands.into(),
                     implicit_uses: original.implicit_uses.clone(),
                     implicit_defs: original.implicit_defs.clone(),
                     clobbers: original.clobbers.clone(),
@@ -604,9 +604,9 @@ fn build_instruction(
         kind,
         constraint: key,
         operands,
-        implicit_uses: Vec::new(),
-        implicit_defs: Vec::new(),
-        clobbers: Vec::new(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: Default::default(),
         provenance,
     })
 }

@@ -2733,9 +2733,9 @@ pub(crate) fn fuse_compare_zero_branches(
         term.kind = new_kind;
         term.constraint = branch_if_zero_key;
         term.operands = cmp.operands;
-        term.implicit_uses = implicit_uses.clone();
-        term.implicit_defs = implicit_defs.clone();
-        term.clobbers = clobbers.clone();
+        term.implicit_uses = (implicit_uses.clone()).into();
+        term.implicit_defs = (implicit_defs.clone()).into();
+        term.clobbers = (clobbers.clone()).into();
         term.provenance = merged_prov;
         any_fused = true;
     }
@@ -3029,7 +3029,7 @@ fn fuse_multiply_add_inner(
                             let dst_inst = &mut block.instructions[j];
                             dst_inst.kind = SelectedInstructionKind::MultiplyAddI64;
                             dst_inst.constraint = madd_key;
-                            dst_inst.operands = vec![
+                            dst_inst.operands = [
                                 selected_instructions::SelectedOperand {
                                     operand: 0,
                                     ..lhs_op
@@ -3043,10 +3043,11 @@ fn fuse_multiply_add_inner(
                                     ..addend_op
                                 },
                                 selected_instructions::SelectedOperand { operand: 3, ..a2 },
-                            ];
-                            dst_inst.implicit_uses = implicit_uses.clone();
-                            dst_inst.implicit_defs = implicit_defs.clone();
-                            dst_inst.clobbers = clobbers.clone();
+                            ]
+                            .into();
+                            dst_inst.implicit_uses = (implicit_uses.clone()).into();
+                            dst_inst.implicit_defs = (implicit_defs.clone()).into();
+                            dst_inst.clobbers = (clobbers.clone()).into();
                             dst_inst.provenance = merged_prov;
                             rehomed_scratch_defs.push((dst_inst.id, a2.virtual_register));
                             deleted[i] = true;
@@ -4013,7 +4014,7 @@ fn fuse_rotate_right_inner(
                 SelectedInstructionKind::RotateRightI64Immediate { shift: ror_shift }
             };
             dst_inst.constraint = ror_key;
-            dst_inst.operands = vec![
+            dst_inst.operands = [
                 selected_instructions::SelectedOperand {
                     operand: 0,
                     ..ror_src_op
@@ -4022,10 +4023,11 @@ fn fuse_rotate_right_inner(
                     operand: 1,
                     ..target_dst
                 },
-            ];
-            dst_inst.implicit_uses = implicit_uses.clone();
-            dst_inst.implicit_defs = implicit_defs.clone();
-            dst_inst.clobbers = clobbers.clone();
+            ]
+            .into();
+            dst_inst.implicit_uses = (implicit_uses.clone()).into();
+            dst_inst.implicit_defs = (implicit_defs.clone()).into();
+            dst_inst.clobbers = (clobbers.clone()).into();
             dst_inst.provenance = merged_prov;
             rehomed_scratch_defs.push((dst_inst.id, target_dst.virtual_register));
             if del0 {
