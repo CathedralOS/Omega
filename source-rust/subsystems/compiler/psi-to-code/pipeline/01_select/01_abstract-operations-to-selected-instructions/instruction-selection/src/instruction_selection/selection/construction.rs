@@ -36,11 +36,37 @@ pub(super) fn build_plan(
     let catalog = environment.constraints();
     let constraints = &environment.selected_keys();
     require_key_rows(constraints, catalog)?;
+    // Deduplicate borrowed catalog slice descriptors once so worker `map_init`
+    // builds per-thread `NativeGeometries` from the unique catalog set instead
+    // of rescanning every function on every thread.
+    let mut unique_catalogs = Vec::new();
+    for source in &target.scalar_functions {
+        let entry = source.native_layout_inputs();
+        let key = (
+            entry.0.as_ptr() as usize,
+            entry.0.len(),
+            entry.1.owned_sequences.as_ptr() as usize,
+            entry.1.owned_sequences.len(),
+            entry.1.package_witnesses.as_ptr() as usize,
+            entry.1.package_witnesses.len(),
+            entry.1.execution_owners.as_ptr() as usize,
+            entry.1.execution_owners.len(),
+            entry.1.disable_x86_64_internal_vector128,
+        );
+        if unique_catalogs
+            .last()
+            .is_some_and(|&(prev_key, _)| prev_key == key)
+        {
+            continue;
+        }
+        unique_catalogs.push((key, entry));
+    }
+    if unique_catalogs.len() > 1 {
+        unique_catalogs.sort_unstable_by_key(|&(key, _)| key);
+        unique_catalogs.dedup_by_key(|(key, _)| *key);
+    }
     let native_geometry = crate::instruction_selection::native_geometry::NativeGeometries::new(
-        target
-            .scalar_functions
-            .iter()
-            .map(|source| source.native_layout_inputs()),
+        unique_catalogs.iter().map(|&(_, entry)| entry),
         target.target,
     )
     .map_err(|_| SelectedInstructionError::custody())?;
@@ -48,7 +74,7 @@ pub(super) fn build_plan(
         target,
         legalized.callable_invocations(),
     )?;
-    let external_entries = collect_external_entry_machines(legalized);
+    let (dispatch, external_entries) = scan_entry_and_dispatch_facts(legalized);
     let base_contracts = selected_instructions::SelectedProgramContracts::new(
         target.borrowed_storage_layouts.clone(),
         target.profile,
@@ -62,26 +88,6 @@ pub(super) fn build_plan(
     .with_auto_vectorization(legalized.allow_auto_vectorize)
     .with_proved_value_ranges(target.proved_value_ranges.clone())
     .with_entry_exclusions(external_entries, legalized.callable_invocations());
-    // Explicit wide operations also need caller proofs when loop vectorization is off.
-    let dispatch = target.target.architecture == target::Architecture::X86_64
-        && target.scalar_functions.iter().any(|function| {
-            function.blocks.iter().any(|block| {
-                block.instructions.iter().any(|row| {
-                    let legalized_operations::LegalizedScalarInstructionKind::RegisterAccess {
-                        event, ..
-                    } = row.kind else {
-                        return false;
-                    };
-                    matches!(
-                        event.operation(),
-                        terminal_psi::RegisterOperation::CpuFeatureProbe(target::CpuFeature::X86_64(feature))
-                            if target::X86FeatureSet::from_feature(feature)
-                                .with_implied()
-                                .contains(target::X86TargetFeature::Avx)
-                    )
-                })
-            })
-        });
     let mut selection = *legalized;
     let defer_loops = dispatch
         && legalized.allow_auto_vectorize
@@ -97,10 +103,7 @@ pub(super) fn build_plan(
             .map_init(
                 || {
                     crate::instruction_selection::native_geometry::NativeGeometries::new(
-                        target
-                            .scalar_functions
-                            .iter()
-                            .map(|source| source.native_layout_inputs()),
+                        unique_catalogs.iter().map(|&(_, entry)| entry),
                         target.target,
                     )
                     .expect("native geometries already validated")
@@ -261,12 +264,14 @@ pub(super) fn build_plan(
 }
 
 /// Selection also excludes installation handlers and address-taken machines
-/// from the direct-call convention. The contracts add execution roots.
-fn collect_external_entry_machines(
+/// from the direct-call convention, and checks whether explicit AVX feature
+/// probes require caller proofs before wide reselection.
+fn scan_entry_and_dispatch_facts(
     legalized: &BoundExecutionPlan<'_>,
-) -> Vec<semantic_vocabulary::MachineId> {
+) -> (bool, Vec<semantic_vocabulary::MachineId>) {
     use legalized_operations::LegalizedScalarInstructionKind;
     let target = legalized.plan();
+    let check_avx_probe = target.target.architecture == target::Architecture::X86_64;
     let mut entries = vec![target.entry];
     let installations = legalized.installations();
     if let Some(entry) = installations.installed_entry {
@@ -283,7 +288,9 @@ fn collect_external_entry_machines(
     for &(machine, _) in &target.installation_operations {
         entries.push(machine);
     }
-    for function in &target.scalar_functions {
+    let scan_function = |function: &legalized_operations::LegalizedScalarFunction| {
+        let mut has_avx_probe = false;
+        let mut local_entries = Vec::new();
         for block in &function.blocks {
             for instruction in &block.instructions {
                 #[allow(
@@ -295,12 +302,46 @@ fn collect_external_entry_machines(
                     | LegalizedScalarInstructionKind::EstablishNativeCodeLayout {
                         machine, ..
                     } => {
-                        entries.push(machine);
+                        local_entries.push(machine);
+                    }
+                    LegalizedScalarInstructionKind::RegisterAccess { event, .. }
+                        if check_avx_probe && !has_avx_probe =>
+                    {
+                        if matches!(
+                            event.operation(),
+                            terminal_psi::RegisterOperation::CpuFeatureProbe(
+                                target::CpuFeature::X86_64(feature)
+                            ) if target::X86FeatureSet::from_feature(feature)
+                                .with_implied()
+                                .contains(target::X86TargetFeature::Avx)
+                        ) {
+                            has_avx_probe = true;
+                        }
                     }
                     _ => {}
                 }
             }
         }
+        (has_avx_probe, local_entries)
+    };
+    let mut has_avx_probe = false;
+    if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2 {
+        use worker_budget::prelude::*;
+        let results: Vec<_> = target
+            .scalar_functions
+            .par_iter()
+            .map(scan_function)
+            .collect();
+        for (found_probe, local_entries) in results {
+            has_avx_probe |= found_probe;
+            entries.extend(local_entries);
+        }
+    } else {
+        for function in &target.scalar_functions {
+            let (found_probe, local_entries) = scan_function(function);
+            has_avx_probe |= found_probe;
+            entries.extend(local_entries);
+        }
     }
-    entries
+    (has_avx_probe, entries)
 }

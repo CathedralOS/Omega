@@ -3,6 +3,7 @@
 // during target lowering.
 
 use std::ops::Deref;
+use std::sync::Arc;
 
 use abstract_operations::StructuralTypeCatalog;
 use arena::NonDenseIdentities;
@@ -19,10 +20,21 @@ use terminal_psi::{
 
 use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
 
+/// Immutable, `Sync`-shareable summaries derived once from the structural type
+/// catalog so per-thread `StructuralTypeLookup` instances avoid recomputing
+/// `leaf_types` and the `reference_bearing_types` transitive closure.
+#[derive(Clone)]
+pub(crate) struct SharedTypeFacts<'a> {
+    leaf_types: Arc<[&'a StructuralTypeDeclaration]>,
+    reference_bearing_types: Arc<DenseIdSet<StructuralTypeId>>,
+    borrowed_layouts_sorted: bool,
+    carriers: TargetCarrierLayout,
+}
+
 pub(crate) struct StructuralTypeLookup<'a> {
     layouts: StructuralLayouts<'a>,
-    leaf_types: Vec<&'a StructuralTypeDeclaration>, // Filtered subset of primitive scalar and byte-sequence declarations for fast leaf lookup.
-    reference_bearing_types: DenseIdSet<StructuralTypeId>, // Precomputed transitive closure of types containing a reference, type parameter, or borrowing opaque.
+    leaf_types: Arc<[&'a StructuralTypeDeclaration]>, // Filtered subset of primitive scalar and byte-sequence declarations shared across worker threads.
+    reference_bearing_types: Arc<DenseIdSet<StructuralTypeId>>, // Precomputed transitive closure shared across worker threads.
     pub(crate) projections: legalized_operations::native_geometry::NativeGeometry<'a>,
     borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
     borrowed_layouts_sorted: bool, // True when `borrowed_layouts` is sorted by `structural_type`, enabling binary search.
@@ -161,7 +173,7 @@ impl<'a> StructuralTypeLookup<'a> {
     ) -> Result<Self, NonDenseIdentities> {
         let layouts =
             StructuralLayouts::with_storage_inputs(source.iter(), source.storage_inputs())?;
-        let leaf_types = layouts
+        let leaf_types: Arc<[&'a StructuralTypeDeclaration]> = layouts
             .values()
             .copied()
             .filter(|declaration| {
@@ -170,10 +182,11 @@ impl<'a> StructuralTypeLookup<'a> {
                     StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::ByteSequence(_)
                 )
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         let borrowed_layouts_sorted =
             borrowed_layouts.is_sorted_by_key(|layout| layout.structural_type);
-        let reference_bearing_types = compute_reference_bearing_types(&layouts);
+        let reference_bearing_types = Arc::new(compute_reference_bearing_types(&layouts));
         Ok(Self {
             layouts,
             leaf_types,
@@ -188,6 +201,44 @@ impl<'a> StructuralTypeLookup<'a> {
             borrowed_layouts,
             borrowed_layouts_sorted,
             carriers: runtime_abi::target_carrier_layout(target),
+            verified,
+        })
+    }
+
+    pub(crate) fn shared_facts(&self) -> SharedTypeFacts<'a> {
+        SharedTypeFacts {
+            leaf_types: Arc::clone(&self.leaf_types),
+            reference_bearing_types: Arc::clone(&self.reference_bearing_types),
+            borrowed_layouts_sorted: self.borrowed_layouts_sorted,
+            carriers: self.carriers,
+        }
+    }
+
+    /// Creates a thread-local lookup sharing immutable type summaries from an
+    /// already-validated `StructuralTypeLookup`, avoiding redundant graph builds.
+    pub(crate) fn with_shared_facts(
+        source: &'a StructuralTypeCatalog,
+        target: NativeTarget,
+        verified: Option<&'a verified_optimization_input::AdmittedLoweringFacts>,
+        borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
+        shared: &SharedTypeFacts<'a>,
+    ) -> Result<Self, NonDenseIdentities> {
+        let layouts =
+            StructuralLayouts::with_storage_inputs(source.iter(), source.storage_inputs())?;
+        Ok(Self {
+            layouts,
+            leaf_types: Arc::clone(&shared.leaf_types),
+            reference_bearing_types: Arc::clone(&shared.reference_bearing_types),
+            projections:
+                legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
+                    source,
+                    source.storage_inputs(),
+                    target,
+                )?,
+            catalog: source,
+            borrowed_layouts,
+            borrowed_layouts_sorted: shared.borrowed_layouts_sorted,
+            carriers: shared.carriers,
             verified,
         })
     }
