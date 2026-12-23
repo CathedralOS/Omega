@@ -4507,8 +4507,8 @@ fn lower_from_side_tables_internal(
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
     let domains = access::declarations(&mut context, &signatures, entry)?;
-    if let Some(sources) = sources {
-        declarations::qualify_cleanup_owners(&mut context, sources, entry)?;
+    if context.sources.is_some() {
+        declarations::qualify_cleanup_owners(&mut context, entry)?;
     }
     access::separate_boundary_grants(&context, &domains, &mut signatures)?;
     let mut unused_domain_checks: Vec<(MachineId, &str, source_text::SourceSpan)> = Vec::new();
@@ -4611,22 +4611,10 @@ fn lower_from_side_tables_internal(
             .unwrap_or("entry");
         // A static callable argument selects a distinct concrete entry. Keep
         // the nominal root unique even when several applications are published.
-        let mut nominal = sources
-            .map(|sources| {
-                if context.sources.is_some() {
-                    context.nominal_source(
-                        machine.name.source_span().source_id,
-                        name,
-                        plan.machine_id,
-                    )
-                } else {
-                    declarations::nominal_source(
-                        sources,
-                        machine.name.source_span().source_id,
-                        name,
-                        plan.machine_id,
-                    )
-                }
+        let mut nominal = context
+            .sources
+            .map(|_| {
+                context.nominal_source(machine.name.source_span().source_id, name, plan.machine_id)
             })
             .transpose()?;
         if let (Some(owner), context::MachineSource::Item(item)) = (&mut nominal, plan.source)
@@ -4647,25 +4635,16 @@ fn lower_from_side_tables_internal(
                 Intrinsic::Sha256Message2 => Round::Sha256Message2,
             });
         }
-        if let (Some(owner), Some(files), Some(spec)) = (&mut nominal, sources, plan.spec_id)
+        if let (Some(owner), Some(spec)) = (&mut nominal, plan.spec_id)
             && let [argument] = context.prepared.specialization_type_args(spec)
             && let Some(selected) = context.static_machine_source(*argument)
             && let Some(callee) = context.machine_decl(selected)
         {
-            let argument = if context.sources.is_some() {
-                context.nominal_source(
-                    callee.name.source_span().source_id,
-                    callee.name.as_str(context.syntax),
-                    plan.machine_id,
-                )?
-            } else {
-                declarations::nominal_source(
-                    files,
-                    callee.name.source_span().source_id,
-                    callee.name.as_str(context.syntax),
-                    plan.machine_id,
-                )?
-            };
+            let argument = context.nominal_source(
+                callee.name.source_span().source_id,
+                callee.name.as_str(context.syntax),
+                plan.machine_id,
+            )?;
             owner
                 .path
                 .push_str(&format!("::<{}>", argument.identity(None)));
