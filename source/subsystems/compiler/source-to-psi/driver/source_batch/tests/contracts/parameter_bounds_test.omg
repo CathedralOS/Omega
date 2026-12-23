@@ -3133,3 +3133,39 @@ public machine test_guarded_projected_differences()
         @mutable workspace
     );
 }
+
+public machine test_immutable_field_window_bounds()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@xs[start..start + size]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@xs[start..size + start]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@xs[other..start + size]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@xs[start..start + other]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], ys: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition start <= xs.length && size <= xs.length - start { true -> { take(@ys[start..start + size]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Span { case Range(start: u64, size: u64, other: u64); case None; } machine take(bytes: @[u8]) {} machine window(xs: @[u8], span: Span) { match span { Span::None -> {}, Span::Range { start, size, other } -> { transition other <= xs.length && size <= xs.length - start { true -> { take(@xs[start..start + size]); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+}

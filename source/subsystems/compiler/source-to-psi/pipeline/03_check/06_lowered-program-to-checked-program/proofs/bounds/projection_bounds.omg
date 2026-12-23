@@ -435,31 +435,6 @@ public machine selected_element(
     }
 }
 
-// An integer field of a single immutable record value is stable across
-// calls and joins. An immutable reference can still point to changing data.
-machine fixed_field(
-    program: @|ir|::LoweredProgram,
-    left: |ir|::LoweredInst,
-    right: |ir|::LoweredInst
-) -> bool8 {
-    let id: u64 = left.arg_a as u64;
-    transition {
-        id == 0 || id > program.insts.length || |types|::type_kind(@program.types.pool, left.type_id) != |types|::TY_KIND_INT -> false,
-        _ -> {
-            let producer: |ir|::LoweredInst = program.insts[id - 1];
-            let kind: u8 = |types|::type_kind(@program.types.pool, producer.type_id);
-            let local: u64 = |bounds|::loaded_local(program, left.arg_a) as u64;
-            transition {
-                kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
-                producer.op == |ir|::OP_CALL || producer.op == |ir|::OP_STRUCT_INIT || producer.op == |ir|::OP_CASE_INIT -> left.arg_a == right.arg_a,
-                local == 0 || local > program.locals.length || local != (|bounds|::loaded_local(program, right.arg_a) as u64) -> false,
-                _ ->
-                    !program.locals[local - 1].is_mutable && (program.locals[local - 1].is_param || |bounds|::unique_immutable_init(program, left.arg_a) != left.arg_a)
-            }
-        }
-    }
-}
-
 // Compare the entire path, including the owning case and each selector.
 // field is the outermost ordinary field ordinal plus one, or zero.
 machine same_path(
@@ -502,7 +477,7 @@ machine same_path(
                         true -> (x.arg_b as u64) + 1,
                         false -> 0
                     };
-                    transition fixed_field(program, x, y) {
+                    transition |bounds|::fixed_field(program, x, y) {
                         true -> true,
                         false -> same_path(program, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
                     }

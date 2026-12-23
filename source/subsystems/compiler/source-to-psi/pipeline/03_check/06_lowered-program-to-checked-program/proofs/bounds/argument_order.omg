@@ -142,11 +142,8 @@ machine guarded(
     strict: bool8
 ) -> bool8 {
     mutable search: Search = Search { .. };
-    let start: Step = Step { read: Read { id: left, length: left_length }, strict: false };
-    let goal: Step = Step {
-        read: Read { id: right, length: right_length },
-        strict: strict
-    };
+    let start: Step = Step { read: argument(program, left, left_length), strict: false };
+    let goal: Step = Step { read: argument(program, right, right_length), strict: strict };
     left != 0 && right != 0 && follow(program, branches, history, path, start, goal, @mutable search, 0)
 }
 
@@ -214,6 +211,19 @@ machine extend(
                 }
             }
         }
+    }
+}
+
+// A length may arrive either as the collection for a length
+// contract, or as a scalar read in a comparison or arithmetic step.
+machine argument(
+    program: @|ir|::LoweredProgram,
+    id: u32,
+    length: bool8
+) -> Read {
+    match length {
+        true -> Read { id: id, length: true },
+        false -> read(program, id)
     }
 }
 

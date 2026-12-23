@@ -141,11 +141,13 @@ public machine window(
         positive,
         negative
     ) || |projection_order|::at_most(program, history, stop_unwrapped as u32, instruction.arg_a, true, branches, positive, negative);
-    let sum_delta: u32 = match stop_is_sum && start.local != 0u32 && start.delta == 0i128 {
+    // For an exact sum, removing the very same start leaves the
+    // other addend as the size. Keep the full projection identity.
+    let sum_delta: u32 = match stop_is_sum && instruction.arg_b != 0 {
         true ->
             match {
-                |bounds|::stable_local(program, stop_sum_a) == start.local -> stop_sum_b,
-                |bounds|::stable_local(program, stop_sum_b) == start.local -> stop_sum_a,
+                |projection|::same_path(program, history, instruction.arg_b, stop_sum_a, 0, program.insts.length) -> stop_sum_b,
+                |projection|::same_path(program, history, instruction.arg_b, stop_sum_b, 0, program.insts.length) -> stop_sum_a,
                 _ -> 0u32
             },
         false -> 0u32
