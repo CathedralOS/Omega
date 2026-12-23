@@ -687,8 +687,14 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b as u64
                             ) || |scalar_facts|::fits_distance(@mutable workspace.calls, program, verdict, inst.type_id, inst.arg_b, inst.arg_a as u64)
-                                || |guards|::difference_bound_fits_sum(program, facts, machine_idx, inst.type_id, inst.arg_a, inst.arg_b) || step_fits
-                                || |record_index|::bounded_sum(
+                                || |guards|::difference_bound_fits_sum(program, facts, machine_idx, inst.type_id, inst.arg_a, inst.arg_b) || |guards|::established_no_wrap_fits_sum(
+                                program,
+                                workspace,
+                                block_local_slot,
+                                inst.arg_a,
+                                inst.arg_b,
+                                true
+                            ) || step_fits || |record_index|::bounded_sum(
                                 program,
                                 facts,
                                 machine_idx,
@@ -2078,6 +2084,7 @@ machine check_instruction(
                                                 false -> {}
                                             };
                                             |result_checks|::apply_call_deref_ensures(program, callee, callee_slot, inst.arg_b, states);
+                                            |guards|::record_call_ensures_no_wrap(program, callee_id, inst, block_local_slot, workspace);
                                         },
                                         false -> {}
                                     };
