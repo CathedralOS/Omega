@@ -719,7 +719,9 @@ pub(crate) fn lower_terminator(
             provenance.edges.push(*psi_edge);
             Ok(TargetControlTerminator::ReturnStructural {
                 psi_edge: *psi_edge,
-                source: target_operations::TargetStructuralReturnSource::Home(home.clone()),
+                source: target_operations::TargetStructuralReturnSource::Home(
+                    home.as_ref().clone(),
+                ),
                 cleanup_actions,
             })
         }

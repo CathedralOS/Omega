@@ -269,7 +269,8 @@ fn project_function_taking(
                 })
             })
             .collect::<Result<_, LegalizationError>>()?;
-        let terminator = crate::preparation::legalization::control::project(
+        let stolen_terminator = result_transfer::steal_terminator_vectors(&mut block.terminator);
+        let mut terminator = crate::preparation::legalization::control::project(
             function.machine,
             block,
             function
@@ -280,6 +281,9 @@ fn project_function_taking(
             obligation_facts,
             types,
         )?;
+        if let Some(stolen) = stolen_terminator {
+            result_transfer::restore_terminator_vectors(&mut terminator, stolen);
+        }
         let structural_parameters = std::mem::take(&mut block.structural_parameters).into();
         blocks.push(legalized_operations::LegalizedScalarBlock {
             id: block.block,

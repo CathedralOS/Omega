@@ -109,18 +109,44 @@ pub(crate) fn retain(
         // takes ownership of its placements during the contract walk.
         target.scalar_abi = scalar_abis.remove(&target.machine);
         target.mixed_structural_scalar_abi = mixed_abis.remove(&target.machine);
+    }
+    let build_contract = |((source, optimized), target): (
+        (
+            &abstract_operations::AbstractFunction,
+            &optimization_unit::PsiOptimizationFunction,
+        ),
+        &mut target_operations::TargetFunction,
+    )| {
         let has_storage = target.mixed_structural_scalar_abi.is_some()
             || !target.graph.parameters.is_empty()
             || !optimized.declared_places.is_empty()
             || !source.block_entry_claims.is_empty();
-        target.structural_contract = has_storage.then(|| TargetStructuralContract {
-            parameters: source.structural_parameters.clone(),
-            places: optimized.structural_places.clone(),
-            entry_claims: source.entry_claims.clone(),
-            block_entry_claims: source.block_entry_claims.clone(),
-            published_service_ceiling: source.published_service_ceiling.clone(),
-            result: source.result.structural().cloned(),
-        });
+        if has_storage {
+            target.structural_contract = Some(TargetStructuralContract {
+                parameters: source.structural_parameters.clone(),
+                places: optimized.structural_places.clone(),
+                entry_claims: source.entry_claims.clone(),
+                block_entry_claims: source.block_entry_claims.clone(),
+                published_service_ceiling: source.published_service_ceiling.clone(),
+                result: source.result.structural().cloned(),
+            });
+        }
+    };
+    if worker_budget::current_workers() > 1 && target.functions.len() >= 16 {
+        use worker_budget::prelude::*;
+        source
+            .functions
+            .par_iter()
+            .zip(unit.functions.par_iter())
+            .zip(target.functions.par_iter_mut())
+            .for_each(build_contract);
+    } else {
+        source
+            .functions
+            .iter()
+            .zip(&unit.functions)
+            .zip(&mut target.functions)
+            .for_each(build_contract);
     }
     Ok(())
 }

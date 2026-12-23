@@ -697,7 +697,7 @@ pub(crate) fn lower_operation(
                 super::aggregate_results::home(*psi_operation, result, structural_types)?;
             site.live
                 .structural_homes
-                .insert(result.place, result_home.clone());
+                .insert(result.place, std::sync::Arc::new(result_home.clone()));
             site.operations
                 .push(TargetUnitOperation::EstablishNativeCodeLayout {
                     psi_operation: *psi_operation,
@@ -917,7 +917,7 @@ pub(crate) fn lower_operation(
             if site
                 .live
                 .structural_homes
-                .insert(*destination, home)
+                .insert(*destination, std::sync::Arc::new(home))
                 .is_some()
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
@@ -1226,7 +1226,7 @@ pub(crate) fn lower_operation(
                         if site
                             .live
                             .structural_homes
-                            .insert(home.place(), home.clone())
+                            .insert(home.place(), std::sync::Arc::new(home.clone()))
                             .is_some()
                         {
                             return Err(LoweringError::unsupported_control_flow(

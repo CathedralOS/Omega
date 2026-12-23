@@ -23,7 +23,10 @@ pub(crate) fn lower_field_store(
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
-    structural_homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    structural_homes: &DenseIdMap<
+        PlaceId,
+        std::sync::Arc<target_operations::TargetStructuralHomeRequirement>,
+    >,
     reference_destination: Option<
         crate::target_lowering::control_flow::references::ReferentProjection,
     >,

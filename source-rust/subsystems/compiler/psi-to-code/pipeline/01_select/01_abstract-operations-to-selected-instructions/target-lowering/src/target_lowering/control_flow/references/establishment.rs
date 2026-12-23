@@ -223,7 +223,8 @@ pub(crate) fn establish_trusted(
         }
         _ => return Err(invalid()),
     };
-    live.structural_homes.insert(result.place, result_home);
+    live.structural_homes
+        .insert(result.place, std::sync::Arc::new(result_home));
     operations.push(targeted);
     provenance.operations.push(psi_operation);
     Ok(())
@@ -319,7 +320,7 @@ pub(crate) fn establish(
     );
     let result_home = super::super::aggregate_results::home(*psi_operation, result, types)?;
     live.structural_homes
-        .insert(result.place, result_home.clone());
+        .insert(result.place, std::sync::Arc::new(result_home.clone()));
     operations.push(TargetUnitOperation::EstablishReference {
         psi_operation: *psi_operation,
         result_home,
@@ -394,7 +395,7 @@ pub(crate) fn establish_fixed_array_view(
     );
     let result_home = super::super::aggregate_results::home(*psi_operation, result, types)?;
     live.structural_homes
-        .insert(result.place, result_home.clone());
+        .insert(result.place, std::sync::Arc::new(result_home.clone()));
     operations.push(TargetUnitOperation::ElementViewFixedArray {
         psi_operation: *psi_operation,
         result_home,
@@ -491,7 +492,7 @@ pub(crate) fn establish_access(
         },
     );
     live.structural_homes
-        .insert(result.place, result_home.clone());
+        .insert(result.place, std::sync::Arc::new(result_home.clone()));
     operations.push(TargetUnitOperation::EstablishAccessReference {
         psi_operation: *psi_operation,
         result_home,

@@ -314,3 +314,148 @@ pub(super) fn restore_result_vectors(kind: &mut Legalized, stolen: StolenResultV
     let slot = destination.expect("restored result metadata matches its projected variant");
     stolen.restore_into(slot);
 }
+
+pub(super) struct StolenParameterVectors {
+    qualifications: Vec<StructuralDomainId>,
+    projected_qualifications: Vec<StructuralPathQualification>,
+}
+
+impl StolenParameterVectors {
+    fn is_empty(&self) -> bool {
+        self.qualifications.is_empty() && self.projected_qualifications.is_empty()
+    }
+
+    fn take_from(declaration: &mut terminal_psi::StructuralParameterDeclaration) -> Option<Self> {
+        let stolen = Self {
+            qualifications: std::mem::take(&mut declaration.qualifications),
+            projected_qualifications: std::mem::take(&mut declaration.projected_qualifications),
+        };
+        (!stolen.is_empty()).then_some(stolen)
+    }
+
+    fn restore_into(self, declaration: &mut terminal_psi::StructuralParameterDeclaration) {
+        debug_assert!(declaration.qualifications.is_empty());
+        debug_assert!(declaration.projected_qualifications.is_empty());
+        declaration.qualifications = self.qualifications;
+        declaration.projected_qualifications = self.projected_qualifications;
+    }
+}
+
+pub(super) enum StolenTerminatorVectors {
+    Result(StolenResultVectors),
+    Parameter(StolenParameterVectors),
+}
+
+fn steal_home_origin(origin: &mut TargetStructuralHomeOrigin) -> Option<StolenTerminatorVectors> {
+    match origin {
+        TargetStructuralHomeOrigin::OperationResult { result, .. } => {
+            StolenResultVectors::take_from(result).map(StolenTerminatorVectors::Result)
+        }
+        TargetStructuralHomeOrigin::BlockParameter { declaration, .. } => {
+            StolenParameterVectors::take_from(declaration).map(StolenTerminatorVectors::Parameter)
+        }
+    }
+}
+
+fn restore_case_source(
+    source: &mut legalized_operations::LegalizedStructuralCaseSource,
+    stolen: StolenTerminatorVectors,
+) {
+    match (source, stolen) {
+        (
+            legalized_operations::LegalizedStructuralCaseSource::OperationResult { result, .. },
+            StolenTerminatorVectors::Result(vectors),
+        ) => {
+            vectors.restore_into(result);
+        }
+        (
+            legalized_operations::LegalizedStructuralCaseSource::BlockParameter {
+                declaration, ..
+            },
+            StolenTerminatorVectors::Parameter(vectors),
+        ) => {
+            vectors.restore_into(declaration);
+        }
+        (
+            legalized_operations::LegalizedStructuralCaseSource::OperationResult { .. }
+            | legalized_operations::LegalizedStructuralCaseSource::BlockParameter { .. }
+            | legalized_operations::LegalizedStructuralCaseSource::Parameter { .. }
+            | legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter { .. },
+            StolenTerminatorVectors::Result(_) | StolenTerminatorVectors::Parameter(_),
+        ) => {
+            unreachable!("terminator metadata transfer kind must match projected case source");
+        }
+    }
+}
+
+pub(super) fn steal_terminator_vectors(
+    terminator: &mut target_operations::TargetControlTerminator,
+) -> Option<StolenTerminatorVectors> {
+    use target_operations::{
+        TargetControlTerminator as Terminator, TargetStructuralCaseSource as CaseSource,
+        TargetStructuralReturnSource as ReturnSource,
+    };
+    match terminator {
+        Terminator::ReturnStructural {
+            source: ReturnSource::Home(home),
+            ..
+        } => steal_home_origin(&mut home.origin),
+        Terminator::ReturnStructural {
+            source: ReturnSource::SharedDescriptor { .. } | ReturnSource::Parameter(_),
+            ..
+        } => None,
+        Terminator::StructuralCase {
+            source: CaseSource::Home(home),
+            ..
+        } => steal_home_origin(&mut home.origin),
+        Terminator::StructuralCase {
+            source: CaseSource::BorrowedBlockParameter { parameter, .. },
+            ..
+        } => StolenParameterVectors::take_from(parameter).map(StolenTerminatorVectors::Parameter),
+        Terminator::StructuralCase {
+            source: CaseSource::Parameter { .. } | CaseSource::BorrowedParameter { .. },
+            ..
+        } => None,
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. }
+        | Terminator::ReturnScalar { .. }
+        | Terminator::Return { .. }
+        | Terminator::Jump { .. }
+        | Terminator::Conditional { .. } => None,
+    }
+}
+
+pub(super) fn restore_terminator_vectors(
+    terminator: &mut legalized_operations::LegalizedScalarTerminator,
+    stolen: StolenTerminatorVectors,
+) {
+    use legalized_operations::{
+        LegalizedScalarReturnValue as ReturnValue, LegalizedScalarTerminator as Terminator,
+    };
+    match terminator {
+        Terminator::Return(returned) | Terminator::ReturnCleanup { returned, .. } => {
+            match &mut returned.value {
+                ReturnValue::Structural { source } => restore_case_source(source, stolen),
+                ReturnValue::Unit
+                | ReturnValue::Value { .. }
+                | ReturnValue::SharedDescriptor { .. }
+                | ReturnValue::StructuralParameter { .. } => {
+                    unreachable!("stolen terminator vectors require a structural return value");
+                }
+            }
+        }
+        Terminator::StructuralCase { source, .. } => restore_case_source(source, stolen),
+        Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. }
+        | Terminator::ExternalCompletion { .. }
+        | Terminator::Crash { .. }
+        | Terminator::PrivilegeExit { .. }
+        | Terminator::Jump { .. }
+        | Terminator::Conditional { .. } => {
+            unreachable!("stolen terminator vectors require Return or StructuralCase");
+        }
+    }
+}

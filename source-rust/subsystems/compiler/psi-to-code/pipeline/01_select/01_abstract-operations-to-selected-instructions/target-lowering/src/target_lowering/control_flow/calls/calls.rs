@@ -476,7 +476,7 @@ fn land_result(
             };
             if live
                 .structural_homes
-                .insert(result.place, result_home.clone())
+                .insert(result.place, std::sync::Arc::new(result_home.clone()))
                 .is_some()
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));

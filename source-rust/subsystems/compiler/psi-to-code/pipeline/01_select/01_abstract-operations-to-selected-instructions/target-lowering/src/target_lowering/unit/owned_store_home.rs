@@ -6,7 +6,7 @@ use target_operations::{TargetStructuralHomeOrigin, TargetStructuralHomeRequirem
 use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
 pub(crate) fn block_home<'homes>(
-    homes: &'homes DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    homes: &'homes DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
     block: BlockId,
     parameter: &StructuralParameterDeclaration,
 ) -> Option<&'homes TargetStructuralHomeRequirement> {

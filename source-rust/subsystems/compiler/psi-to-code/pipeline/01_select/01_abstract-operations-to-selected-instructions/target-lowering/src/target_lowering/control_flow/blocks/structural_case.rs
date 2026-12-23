@@ -97,7 +97,7 @@ fn case_source(
     source: PlaceId,
 ) -> Result<TargetStructuralCaseSource, LoweringError> {
     if let Some(home) = live.structural_homes.get(&source) {
-        return Ok(TargetStructuralCaseSource::Home(home.clone()));
+        return Ok(TargetStructuralCaseSource::Home(home.as_ref().clone()));
     }
     if live.address_joins.contains(source) || live.block_views.contains(source) {
         let parameter = function

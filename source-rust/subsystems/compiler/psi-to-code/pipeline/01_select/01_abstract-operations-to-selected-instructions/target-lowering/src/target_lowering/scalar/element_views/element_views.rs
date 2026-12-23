@@ -45,7 +45,7 @@ mod establishment;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ElementViewBackings<'a> {
-    pub(crate) homes: &'a DenseIdMap<PlaceId, TargetStructuralHomeRequirement>, // Dominating structural homes live at the current block position.
+    pub(crate) homes: &'a DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>, // Dominating structural homes live at the current block position.
     views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>, // Live view descriptors mapped to their sole producing op and declared type.
     address_joins: &'a IdSet<PlaceId>, // Block parameters that join borrowed storage addresses across CFG edges.
     pub(crate) selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
@@ -53,7 +53,7 @@ pub(crate) struct ElementViewBackings<'a> {
 
 impl<'a> ElementViewBackings<'a> {
     pub(crate) fn new(
-        homes: &'a DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+        homes: &'a DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
         views: &'a DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
         address_joins: &'a IdSet<PlaceId>,
         selectors: crate::target_lowering::control_flow::scalar_sources::ScalarSources<'a>,
@@ -896,7 +896,7 @@ pub(crate) fn resolve_element_view(
 /// local home that holds the claim, which stays in place while they are lent.
 pub(super) fn activation_claim_backing(
     structural_types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
     place: PlaceId,
 ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
     let home = homes.get(&place)?;
@@ -924,7 +924,7 @@ pub(super) fn activation_claim_backing(
 
 fn live_aggregate_backing(
     structural_types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
     place: PlaceId,
 ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
     let home = homes.get(&place)?;

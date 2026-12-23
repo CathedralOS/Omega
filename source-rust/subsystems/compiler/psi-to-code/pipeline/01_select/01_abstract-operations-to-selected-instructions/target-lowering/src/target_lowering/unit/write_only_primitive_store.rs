@@ -21,7 +21,10 @@ pub(crate) fn lower_write_only_primitive_store(
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
-    structural_homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    structural_homes: &DenseIdMap<
+        PlaceId,
+        std::sync::Arc<target_operations::TargetStructuralHomeRequirement>,
+    >,
     scalar_values: &DenseIdMap<ValueId, KnownUnitInteger>,
     boolean_constants: &DenseIdMap<ValueId, (OperationId, bool, semantic_vocabulary::ScalarType)>,
     ieee_float_constants: &DenseIdMap<ValueId, (OperationId, IeeeFloatValue)>,

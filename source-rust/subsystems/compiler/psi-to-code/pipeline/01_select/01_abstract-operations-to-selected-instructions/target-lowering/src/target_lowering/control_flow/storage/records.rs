@@ -402,7 +402,7 @@ pub(crate) fn establish(
     }
     super::references::relocate_leaves(live, Some(result.place), relocations, moved_leaves);
     live.structural_homes
-        .insert(result.place, result_home.clone());
+        .insert(result.place, std::sync::Arc::new(result_home.clone()));
     operations.push(if let Some(elements) = elements {
         TargetUnitOperation::EstablishStructuralArray {
             psi_operation: *psi_operation,
