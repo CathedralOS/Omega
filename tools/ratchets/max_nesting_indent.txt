@@ -1549,7 +1549,6 @@
 96 source/subsystems/source/analysis/model.omg
 96 source/subsystems/source/analysis/wire/encode.omg
 64 source/subsystems/source/complexity/inputs_and_estimate.omg
-168 source/subsystems/source/complexity/paths.omg
 80 source/subsystems/source/complexity/report.omg
 56 source/subsystems/source/format/printer.omg
 52 source/subsystems/source/format/scan.omg
