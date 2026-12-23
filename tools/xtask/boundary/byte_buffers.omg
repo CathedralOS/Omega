@@ -1,6 +1,7 @@
 // Self-contained byte-slice, exact `OsPageMemory` buffers, and geometrically grown
 // `PagedBytes` slab chains for `tools/xtask/boundary/` (PerfAware No-Vec).
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -79,21 +80,29 @@ public machine copy_bytes<'destination_life, 'source_life>(
     machine copy_step<'destination_life, 'source_life>(
         destination: @'destination_life mutable [u8],
         source_bytes: @'source_life [u8],
-        index: u64,
-        remaining: u64
+        offset: u64,
+        total: u64
     )
-        requires remaining <= destination.length
-            && index <= destination.length - remaining
-            && remaining <= source_bytes.length
-            && index <= source_bytes.length - remaining
+        requires total <= destination.length && total <= source_bytes.length && offset <= total
         reaches none
-        terminates by remaining {
-        transition remaining > 0u64 {
-            true -> {
-                destination[index] = source_bytes[index];
-                copy_step(destination, source_bytes, index + 1u64, remaining - 1u64)
+        terminates by total - offset {
+        transition {
+            total >= 32u64 && offset <= total - 32u64 -> {
+                |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source_bytes, offset));
+                |byte_obs|::store_u64_le(destination, offset + 8u64, |byte_obs|::load_u64_le(source_bytes, offset + 8u64));
+                |byte_obs|::store_u64_le(destination, offset + 16u64, |byte_obs|::load_u64_le(source_bytes, offset + 16u64));
+                |byte_obs|::store_u64_le(destination, offset + 24u64, |byte_obs|::load_u64_le(source_bytes, offset + 24u64));
+                copy_step(destination, source_bytes, offset + 32u64, total)
             },
-            false -> {}
+            total >= 8u64 && offset <= total - 8u64 -> {
+                |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source_bytes, offset));
+                copy_step(destination, source_bytes, offset + 8u64, total)
+            },
+            offset < total -> {
+                destination[offset] = source_bytes[offset];
+                copy_step(destination, source_bytes, offset + 1u64, total)
+            },
+            _ -> {}
         }
     }
 }
@@ -109,27 +118,37 @@ public machine copy_bytes_at<'destination_life, 'source_life>(
         false -> 0u64,
         true -> {
             let count: u64 = min_u64(destination.length - destination_offset, source_bytes.length);
-            copy_step(destination, destination_offset, source_bytes, 0u64, count);
+            copy_step(@mutable destination[destination_offset..destination_offset + count], source_bytes, 0u64, count);
             count
         }
     }
 
     machine copy_step<'destination_life, 'source_life>(
-        destination: @'destination_life mutable [u8],
-        destination_offset: u64,
+        dst_window: @'destination_life mutable [u8],
         source_bytes: @'source_life [u8],
-        index: u64,
+        offset: u64,
         total: u64
     )
-        requires destination_offset <= destination.length && total <= destination.length - destination_offset && total <= source_bytes.length && index <= total
+        requires total <= dst_window.length && total <= source_bytes.length && offset <= total
         reaches none
-        terminates by total - index {
-        transition index < total {
-            true -> {
-                destination[destination_offset + index] = source_bytes[index];
-                copy_step(destination, destination_offset, source_bytes, index + 1u64, total)
+        terminates by total - offset {
+        transition {
+            total >= 32u64 && offset <= total - 32u64 -> {
+                |byte_obs|::store_u64_le(dst_window, offset, |byte_obs|::load_u64_le(source_bytes, offset));
+                |byte_obs|::store_u64_le(dst_window, offset + 8u64, |byte_obs|::load_u64_le(source_bytes, offset + 8u64));
+                |byte_obs|::store_u64_le(dst_window, offset + 16u64, |byte_obs|::load_u64_le(source_bytes, offset + 16u64));
+                |byte_obs|::store_u64_le(dst_window, offset + 24u64, |byte_obs|::load_u64_le(source_bytes, offset + 24u64));
+                copy_step(dst_window, source_bytes, offset + 32u64, total)
             },
-            false -> {}
+            total >= 8u64 && offset <= total - 8u64 -> {
+                |byte_obs|::store_u64_le(dst_window, offset, |byte_obs|::load_u64_le(source_bytes, offset));
+                copy_step(dst_window, source_bytes, offset + 8u64, total)
+            },
+            offset < total -> {
+                dst_window[offset] = source_bytes[offset];
+                copy_step(dst_window, source_bytes, offset + 1u64, total)
+            },
+            _ -> {}
         }
     }
 }
@@ -141,25 +160,40 @@ public machine slice_equal(
     reaches none {
     transition left.length == right.length {
         false -> false,
-        true -> step(left, right, 0u64, left.length)
+        true -> step(left, right, 0u64)
     }
 
     machine step(
         left: @[u8],
         right: @[u8],
-        index: u64,
-        remaining: u64
+        offset: u64
     ) -> bool8
-        requires remaining <= left.length && index == left.length - remaining && left.length == right.length
+        requires left.length == right.length && offset <= left.length
         reaches none
-        terminates by remaining {
-        transition remaining > 0u64 {
-            false -> true,
-            true ->
-                match left[index] == right[index] {
-                    false -> false,
-                    true -> step(left, right, index + 1u64, remaining - 1u64)
-                }
+        terminates by left.length - offset {
+        transition {
+            left.length >= 32u64 && offset <= left.length - 32u64 ->
+                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) && |byte_obs|::load_u64_le(left, offset + 8u64) == |byte_obs|::load_u64_le(
+                        right,
+                        offset + 8u64
+                    ) && |byte_obs|::load_u64_le(left, offset + 16u64) == |byte_obs|::load_u64_le(right, offset + 16u64) && |byte_obs|::load_u64_le(
+                        left,
+                        offset + 24u64
+                    ) == |byte_obs|::load_u64_le(right, offset + 24u64) {
+                    true -> step(left, right, offset + 32u64),
+                    false -> false
+                },
+            left.length >= 8u64 && offset <= left.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
+                    true -> step(left, right, offset + 8u64),
+                    false -> false
+                },
+            offset < left.length ->
+                match left[offset] == right[offset] {
+                    true -> step(left, right, offset + 1u64),
+                    false -> false
+                },
+            _ -> true
         }
     }
 }
