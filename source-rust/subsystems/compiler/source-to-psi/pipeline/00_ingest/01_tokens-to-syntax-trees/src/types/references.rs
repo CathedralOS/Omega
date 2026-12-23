@@ -339,6 +339,15 @@ pub(crate) struct TypeParser {
     pending_checkpoints: Vec<syntax_trees::SyntaxAppendCheckpoint>, // Side stack keeping large checkpoints out of `TypeFrame`.
 }
 
+impl TypeParser {
+    pub(crate) fn clear_scratch(&mut self) {
+        self.frames.clear();
+        self.pending_arguments.clear();
+        self.pending_constraints.clear();
+        self.pending_checkpoints.clear();
+    }
+}
+
 #[cold]
 #[inline(never)]
 fn take_nested_type_parser(file: &crate::FileContext<'_>) -> Box<TypeParser> {
