@@ -1343,19 +1343,6 @@ public machine eval_prop_into(
     }
 }
 
-public machine eval_prop(
-    nodes: @[PropNode],
-    node_count: u64,
-    children: @[u64],
-    prop_id: u64,
-    bytes: @[u64],
-    byte_len: u64
-) -> bool8
-    requires byte_len <= bytes.length {
-    mutable vals: [bool8; 512];
-    eval_prop_into(nodes, node_count, children, prop_id, bytes, byte_len, @mutable vals[..])
-}
-
 // Reference oracle for `ByteSequencePredicate::holds_for` on `bytes[0..byte_len]`.
 machine oracle_ascii_loop(
     bytes: @[u64],

@@ -275,16 +275,6 @@ public machine classify_mathematical_expr_with_scratch(
     math_unary_fast_loop(nodes, arms, root_idx, stack, classify_step_budget(nodes.length, arms.length))
 }
 
-// Mirrors Program::mathematical with a zero-stack root/unary fast path.
-public machine classify_mathematical_expr(
-    nodes: @[ClauseExprRow],
-    arms: @[u64],
-    root_idx: u64
-) -> ClassifyResult {
-    mutable stack: [u64; 64];
-    classify_mathematical_expr_with_scratch(nodes, arms, root_idx, @mutable stack[..])
-}
-
 machine rational_stack_loop(
     nodes: @[ClauseExprRow],
     arms: @[u64],
@@ -427,16 +417,6 @@ public machine classify_rational_expr_with_scratch(
     stack: @mutable [u64]
 ) -> ClassifyResult {
     rational_unary_fast_loop(nodes, arms, root_idx, stack, classify_step_budget(nodes.length, arms.length))
-}
-
-// Mirrors Program::is_rational_expression with a zero-stack root/unary fast path.
-public machine classify_rational_expr(
-    nodes: @[ClauseExprRow],
-    arms: @[u64],
-    root_idx: u64
-) -> ClassifyResult {
-    mutable stack: [u64; 64];
-    classify_rational_expr_with_scratch(nodes, arms, root_idx, @mutable stack[..])
 }
 
 // Mirrors Program::numeric_comparison_clause validation.

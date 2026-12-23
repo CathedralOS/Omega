@@ -457,34 +457,6 @@ public machine check_identity_type_application_with_scratch(
     }
 }
 
-// Mirrors Program::check_identity_type_application with a zero-stack fast path
-// for non-generic Named roots (legacy 16-slot stack wrapper).
-public machine check_identity_type_application(
-    refs: @[TypeRefRow],
-    arg_refs: @[u64],
-    root_idx: u64,
-    scope_syms: @[u64],
-    bindings: @[BindingRow],
-    call_source_id: u64,
-    call_end: u64,
-    head_end: u64,
-    selections: @[SelectionSpanRow]
-) -> IdentityTypeCheckResult {
-    mutable stack: [u64; 16];
-    check_identity_type_application_with_scratch(
-        refs,
-        arg_refs,
-        root_idx,
-        scope_syms,
-        bindings,
-        call_source_id,
-        call_end,
-        head_end,
-        selections,
-        @mutable stack[..]
-    )
-}
-
 // Mirrors the !applied early check in Program::identity_in_template before
 // building substitution arrays.
 public machine identity_template_should_substitute(

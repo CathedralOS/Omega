@@ -127,36 +127,75 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     regs[0u64] = r0;
     regs[1u64] = r1;
 
+    mutable stack: [|rl|::WorkFrame; 16];
+    mutable members: [|rl|::MemberEntry; 8];
+
     // Requirement mode allows BorrowingOpaque sibling while retaining Reference leaf.
-    let req_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 3u64, regs, 2u64, true, true);
+    let req_sum: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+        @types[..],
+        3u64,
+        @regs[..],
+        2u64,
+        true,
+        true,
+        @mutable stack[..],
+        @mutable members[..]
+    );
     assert_true(req_sum.status == |rl|::rl_ok());
     assert_true(req_sum.known);
     assert_true(req_sum.saw_borrowing_opaque);
     assert_true(req_sum.member_count == 1u64);
-    assert_true(|rl|::region_key_eq(req_sum.members[0u64].region, r0));
-    assert_true(req_sum.members[0u64].path.seg_kind[0u64] == |rl|::seg_case());
-    assert_true(req_sum.members[0u64].path.seg_id[0u64] == 10u64);
+    assert_true(|rl|::region_key_eq(members[0u64].region, r0));
+    assert_true(members[0u64].path.seg_kind[0u64] == |rl|::seg_case());
+    assert_true(members[0u64].path.seg_id[0u64] == 10u64);
 
     // Ordinary mode refuses BorrowingOpaque (known=false).
-    let ord_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 3u64, regs, 2u64, false, false);
+    let ord_sum: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+        @types[..],
+        3u64,
+        @regs[..],
+        2u64,
+        false,
+        false,
+        @mutable stack[..],
+        @mutable members[..]
+    );
     assert_true(ord_sum.status == |rl|::rl_ok());
     assert_true(!ord_sum.known);
     assert_true(ord_sum.saw_borrowing_opaque);
 
     // Input mode (allow_rigid=true, allow_borrowing_opaque=false) records BorrowingOpaque as MutableBorrow.
-    let inp_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 3u64, regs, 2u64, false, true);
+    let inp_sum: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+        @types[..],
+        3u64,
+        @regs[..],
+        2u64,
+        false,
+        true,
+        @mutable stack[..],
+        @mutable members[..]
+    );
     assert_true(inp_sum.status == |rl|::rl_ok());
     assert_true(inp_sum.known);
     assert_true(inp_sum.member_count == 2u64);
-    assert_true(inp_sum.members[1u64].access == |rl|::access_mutable());
+    assert_true(members[1u64].access == |rl|::access_mutable());
 
     // Record with erased lifetime retains uncarried own region as SharedBorrow.
-    let erased_rec: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 4u64, regs, 1u64, false, false);
+    let erased_rec: |rl|::FrontierWalkSliceResult = |rl|::walk_frontier_slice(
+        @types[..],
+        4u64,
+        @regs[..],
+        1u64,
+        false,
+        false,
+        @mutable stack[..],
+        @mutable members[..]
+    );
     assert_true(erased_rec.status == |rl|::rl_ok());
     assert_true(erased_rec.known);
     assert_true(erased_rec.member_count == 1u64);
-    assert_true(|rl|::region_key_eq(erased_rec.members[0u64].region, r0));
-    assert_true(erased_rec.members[0u64].access == |rl|::access_shared());
+    assert_true(|rl|::region_key_eq(members[0u64].region, r0));
+    assert_true(members[0u64].access == |rl|::access_shared());
 }
 
 public machine test_declared_reference_outputs_and_anchors()
@@ -191,19 +230,20 @@ public machine test_declared_reference_outputs_and_anchors()
         path: |rl|::empty_path()
     };
 
-    let ok: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots[..], 1u64, @inputs[..], 2u64);
+    mutable outputs: [|rl|::RefOutputEntry; 8];
+    let ok: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(@slots[..], 1u64, @inputs[..], 2u64, @mutable outputs[..]);
     assert_true(ok.status == |rl|::rl_ok());
     assert_true(ok.count == 1u64);
-    assert_true(ok.outputs[0u64].dep_count == 1u64);
+    assert_true(outputs[0u64].dep_count == 1u64);
 
     // Without readable anchor (only WriteOnlyBorrow stored slot), fails closed.
-    let no_anchor: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots[..], 1u64, @inputs[..], 1u64);
+    let no_anchor: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(@slots[..], 1u64, @inputs[..], 1u64, @mutable outputs[..]);
     assert_true(no_anchor.status == |rl|::err_no_readable_anchor());
 
     // Duplicate stored lifetime for same family path fails with err_no_unique_lifetime.
     mutable dup_inputs: [|rl|::InputDependency; 8] = inputs;
     dup_inputs[1u64] = inputs[0u64];
-    let dup: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots[..], 1u64, @dup_inputs[..], 2u64);
+    let dup: |rl|::RefOutputsSliceResult = |rl|::declared_reference_outputs_slice(@slots[..], 1u64, @dup_inputs[..], 2u64, @mutable outputs[..]);
     assert_true(dup.status == |rl|::err_no_unique_lifetime());
 }
 
@@ -525,11 +565,7 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     assert_true(|rl|::region_key_eq(member_buf[20u64].region, r2));
     assert_true(|rl|::region_key_eq(member_buf[21u64].region, r3));
 
-    // Negative twins: legacy walk_frontier and undersized stack/members slices fail closed.
-    let legacy_walk: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 8u64, root_regs, 4u64, false, false);
-    assert_true(legacy_walk.status == |rl|::err_capacity());
-    assert_true(!legacy_walk.known);
-
+    // Negative twins: undersized stack/members slices fail closed.
     let small_stack_walk: |rl|::FrontierWalkSliceResult = |entry|::walk_frontier_slice(
         @types[..],
         8u64,
@@ -568,11 +604,8 @@ public machine test_result_lifetimes_unbounded_slices_and_fail_closed_bounds()
     assert_true(outs_ok.count == 12u64);
     assert_true(check_ref_outputs(@out_entries[..], 0u64, 12u64));
 
-    // Negative twins: legacy wrapper and undersized output slice fail closed with err_capacity
+    // Negative twin: undersized output slice fails closed with err_capacity
     // instead of silently skipping slots >= 8.
-    let legacy_outs: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots[..], 12u64, @inputs[..], 24u64);
-    assert_true(legacy_outs.status == |rl|::err_capacity());
-
     let small_outs: |rl|::RefOutputsSliceResult = |entry|::declared_reference_outputs_slice(
         @slots[..],
         12u64,

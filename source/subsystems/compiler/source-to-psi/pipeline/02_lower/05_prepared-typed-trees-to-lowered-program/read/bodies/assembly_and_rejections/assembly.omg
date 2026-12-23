@@ -774,44 +774,6 @@ public machine find_first_unranked_cyclic_block_scc_into(
     find_first_unranked_cyclic_step(0u64, block_count, reachable, has_ranking, @on_cycle[..])
 }
 
-public machine find_first_unranked_cyclic_block_scc(
-    block_count: u64,
-    reachable: @[bool8],
-    has_ranking: @[bool8],
-    succ_offsets: @[u32],
-    succ_targets: @[u32]
-) -> u64
-    requires block_count <= 64u64
-    requires block_count <= reachable.length
-    requires block_count <= has_ranking.length
-    requires block_count + 1u64 <= succ_offsets.length
-    requires succ_targets.length <= 4096u64
-    ensures result <= block_count {
-    mutable disc: [u64; 64];
-    mutable low: [u64; 64];
-    mutable on_stack: [bool8; 64];
-    mutable on_cycle: [bool8; 64];
-    mutable tarjan_stack: [u64; 64];
-    mutable dfs_nodes: [u64; 64];
-    mutable dfs_edges: [u64; 64];
-    mutable scc_members: [u64; 64];
-    find_first_unranked_cyclic_block_scc_into(
-        block_count,
-        reachable,
-        has_ranking,
-        succ_offsets,
-        succ_targets,
-        @mutable disc[..],
-        @mutable low[..],
-        @mutable on_stack[..],
-        @mutable on_cycle[..],
-        @mutable tarjan_stack[..],
-        @mutable dfs_nodes[..],
-        @mutable dfs_edges[..],
-        @mutable scc_members[..]
-    )
-}
-
 machine init_assembly_must_init_step(
     block_index: u64,
     block_count: u64,
