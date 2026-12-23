@@ -385,7 +385,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
         operation: OperationId,
         arguments: &[TerminalScalarValue],
         structural_operands: &[terminal_psi::StructuralArgument],
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<Option<TerminalExecutionStatus>, TerminalEffectRejection> {
         let pending = self
             .pending

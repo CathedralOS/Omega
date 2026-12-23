@@ -132,7 +132,7 @@ fn scalar_leaf_inputs(operation: &OperationKind) -> Option<ScalarLeafInputs> {
 
 pub(crate) fn value_term(
     value: ValueId,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<ScalarTerm, OperationSemanticError> {
     value_types
         .value_type(value)
@@ -176,7 +176,7 @@ fn validate_operand_shape(
     schema: GoalFreeScalarLeafSchema,
     inputs: ScalarLeafInputs,
     result_type: ScalarType,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<ValidatedLeafOperands, OperationSemanticError> {
     let type_of = |value: ValueId| {
         value_types
@@ -472,7 +472,7 @@ impl GoalFreeScalarLeafSemantics {
 /// without constructing its denotation. Other operations have their own rules.
 pub fn validate_goal_free_scalar_leaf_types(
     operation: &Operation,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<(), OperationSemanticError> {
     checked_goal_free_scalar_leaf(operation, value_types).map(|_| ())
 }
@@ -486,7 +486,7 @@ struct CheckedGoalFreeScalarLeaf<'operation> {
 
 fn checked_goal_free_scalar_leaf<'operation>(
     operation: &'operation Operation,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<Option<CheckedGoalFreeScalarLeaf<'operation>>, OperationSemanticError> {
     let row = operation_semantic_row(&operation.kind)?;
     let Some(schema) = row.goal_free_scalar_leaf else {
@@ -511,7 +511,7 @@ fn checked_goal_free_scalar_leaf<'operation>(
 
 pub fn goal_free_scalar_leaf_semantics(
     operation: &Operation,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<Option<GoalFreeScalarLeafSemantics>, OperationSemanticError> {
     let Some(CheckedGoalFreeScalarLeaf {
         tag,
@@ -534,7 +534,7 @@ pub fn goal_free_scalar_leaf_semantics(
 
 pub(crate) fn goal_free_scalar_leaf_denotation(
     operation: &Operation,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<Option<ScalarTerm>, OperationSemanticError> {
     let Some(CheckedGoalFreeScalarLeaf {
         tag,

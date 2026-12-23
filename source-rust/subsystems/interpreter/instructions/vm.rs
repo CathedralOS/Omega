@@ -5102,7 +5102,7 @@ impl TerminalExecution<'_> {
         &mut self,
         edge: &FastEdge,
         terminator: &Terminator,
-        meter: &mut dyn terminal_work::ExecutionMeter,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
         if !self.linear_homes.is_empty() {
             return Ok(None);
@@ -5560,7 +5560,7 @@ impl TerminalExecution<'_> {
         has_primitive_locals: bool,
         cleanup_actions: &[FastCleanupAction],
         terminator: &Terminator,
-        meter: &mut dyn terminal_work::ExecutionMeter,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
         if self.entry_results.is_some()
             || self.scalar_entry_checks.is_some()
@@ -5647,7 +5647,7 @@ impl TerminalExecution<'_> {
         has_primitive_locals: bool,
         cleanup_actions: &[FastCleanupAction],
         terminator: &Terminator,
-        meter: &mut dyn terminal_work::ExecutionMeter,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
         if self.entry_results.is_some()
             || self.scalar_entry_checks.is_some()

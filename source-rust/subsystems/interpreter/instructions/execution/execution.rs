@@ -123,7 +123,7 @@ macro_rules! dispatch_operations {
 impl<H: TerminalEffectHandler> crate::embedding::instance::CertifiedStep<'_, '_, '_, H> {
     pub(crate) fn dispatch(
         self,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminalExecutionStatus, TerminalInterpretError> {
         let (execution, handler, components) = self.into_parts();
         execution.resume_with_components(meter, handler, components)
@@ -136,7 +136,7 @@ impl<'artifact> TerminalExecution<'artifact> {
     #[cfg(test)]
     pub(crate) fn resume(
         &mut self,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
         handler: &mut impl TerminalEffectHandler,
     ) -> Result<TerminalExecutionStatus, TerminalInterpretError> {
         self.resume_with_components(meter, handler, &mut ComponentBindings::new())
@@ -144,7 +144,7 @@ impl<'artifact> TerminalExecution<'artifact> {
 
     fn resume_with_components(
         &mut self,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
         handler: &mut impl TerminalEffectHandler,
         components: &mut ComponentBindings<'_, 'artifact>,
     ) -> Result<TerminalExecutionStatus, TerminalInterpretError> {
@@ -201,7 +201,7 @@ impl<'artifact> TerminalExecution<'artifact> {
 
     fn resume_operations(
         &mut self,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
         handler: &mut impl TerminalEffectHandler,
         components: &mut ComponentBindings<'_, 'artifact>,
     ) -> Result<TerminalExecutionStatus, TerminalInterpretError> {

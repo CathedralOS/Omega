@@ -493,7 +493,7 @@ use terms::{bound_mathematical, bound_term, connective};
 /// does not know would be a silent change of meaning.
 pub fn substitute_clause<Error: From<&'static str>>(
     proposition: &Proposition,
-    bindings: &mut dyn ClauseBindings<Error = Error>,
+    bindings: &mut (impl ClauseBindings<Error = Error> + ?Sized),
 ) -> Result<Proposition, Error> {
     substitute_clause_with_computation_names(proposition, bindings, &[])
 }
@@ -503,7 +503,7 @@ pub fn substitute_clause<Error: From<&'static str>>(
 /// by source term. A whole computation can cross even when its operands cannot.
 pub fn substitute_clause_with_computation_names<Error: From<&'static str>>(
     proposition: &Proposition,
-    bindings: &mut dyn ClauseBindings<Error = Error>,
+    bindings: &mut (impl ClauseBindings<Error = Error> + ?Sized),
     computation_names: &[(ScalarTerm, ScalarTerm)],
 ) -> Result<Proposition, Error> {
     Ok(match proposition {

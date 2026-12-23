@@ -1562,9 +1562,10 @@ impl<'m> ModuleAnalyses<'m> {
     /// `DescriptorSlotKind::BorrowedStorage` produce identical write frames).
     pub(crate) fn borrowed_storage_write_frame_rows(
         &self,
-        unreadable: &dyn Fn(
-            DescriptorGraphError,
-        ) -> Result<(), crate::borrowed_storage::WriteFrameError>,
+        unreadable: &(
+             impl Fn(DescriptorGraphError) -> Result<(), crate::borrowed_storage::WriteFrameError>
+             + ?Sized
+         ),
     ) -> Result<DescriptorRows<'_>, crate::borrowed_storage::WriteFrameError> {
         let kind = DescriptorSlotKind::BorrowedStorage;
         let family = self.family(kind);
@@ -1645,9 +1646,10 @@ impl<'m> ModuleAnalyses<'m> {
     pub(crate) fn borrowed_storage_write_frame_rows_for(
         &self,
         included_slots: &[usize],
-        unreadable: &dyn Fn(
-            DescriptorGraphError,
-        ) -> Result<(), crate::borrowed_storage::WriteFrameError>,
+        unreadable: &(
+             impl Fn(DescriptorGraphError) -> Result<(), crate::borrowed_storage::WriteFrameError>
+             + ?Sized
+         ),
     ) -> Result<DescriptorRows<'_>, crate::borrowed_storage::WriteFrameError> {
         let kind = DescriptorSlotKind::BorrowedStorage;
         let family = self.family(kind);

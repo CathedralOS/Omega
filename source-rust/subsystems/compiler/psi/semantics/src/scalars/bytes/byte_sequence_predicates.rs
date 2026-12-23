@@ -1604,7 +1604,7 @@ impl ScalarConstants {
 pub fn scalar_operation_origin(
     operation: &Operation,
     value: semantic_vocabulary::ValueId,
-    types: &dyn crate::ValueTypes,
+    types: &(impl crate::ValueTypes + ?Sized),
 ) -> Option<ScalarConstantOrigin> {
     let result = operation.result.scalar_ref()?;
     if result.id != value || types.value_type(value) != Some(result.scalar_type) {
@@ -1922,7 +1922,7 @@ impl<'machine> MachineScalarIndex<'machine> {
     fn computed_origin(
         &self,
         value: semantic_vocabulary::ValueId,
-        types: &dyn crate::ValueTypes,
+        types: &(impl crate::ValueTypes + ?Sized),
     ) -> Option<ScalarConstantOrigin> {
         let mut definitions = self.definitions(value);
         if let Some(operation) = definitions.next() {
