@@ -805,3 +805,59 @@ machine check_ssa_use_at_terminator(
         }
     };
 }
+
+// Record the incoming predecessor effect markers for a forward DAG join whose
+// predecessors differed. Any unchecked predecessor (e.g. a loop back-edge) or
+// fan-in exceeding `MAX_HISTORY_JOIN_PREDS` leaves `join_pred_count == 0`,
+// making the join an opaque barrier.
+machine record_block_join_history(
+    block_local_slot: u64,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace
+)
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    let expected: u32 = (|lpir|::MAX_LOWERED_INSTS + block_local_slot + 1u64) as u32;
+    let begin: u64 = workspace.pred_offsets[block_local_slot];
+    let end: u64 = workspace.pred_offsets[block_local_slot + 1u64];
+    let base_slot: u64 = block_local_slot *| |projection_bounds|::MAX_HISTORY_JOIN_PREDS;
+    workspace.history.join_pred_count[block_local_slot] = 0u8;
+    match workspace.dominators[block_local_slot].effect == expected && begin < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
+        false -> {},
+        true -> {
+            let pcount: u64 = end - begin;
+            let ok: bool8 = pcount >= 2u64 && pcount <= |projection_bounds|::MAX_HISTORY_JOIN_PREDS && base_slot <= workspace.history.join_preds.length
+                && pcount <= workspace.history.join_preds.length - base_slot && copy_join_preds(workspace, begin, pcount, base_slot, 0u64);
+            match ok {
+                true -> {
+                    workspace.history.join_pred_count[block_local_slot] = pcount as u8;
+                },
+                false -> {}
+            };
+        }
+    };
+
+    machine copy_join_preds(
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+        begin: u64,
+        pcount: u64,
+        base_slot: u64,
+        offset: u64
+    ) -> bool8
+        requires begin <= |check_workspace|::MAX_MACHINE_EDGES && pcount <= |check_workspace|::MAX_MACHINE_EDGES - begin
+        requires base_slot <= workspace.history.join_preds.length && pcount <= workspace.history.join_preds.length - base_slot
+        requires offset <= pcount
+        terminates by pcount - offset {
+        transition offset >= pcount {
+            true -> true,
+            false -> {
+                let pred: u64 = workspace.pred_sources[begin + offset];
+                transition pred < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[pred] {
+                    false -> false,
+                    true -> {
+                        workspace.history.join_preds[base_slot + offset] = workspace.dominators[pred].effect;
+                        copy_join_preds(workspace, begin, pcount, base_slot, offset + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

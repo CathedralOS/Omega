@@ -259,6 +259,7 @@ machine reset_machine_workspace(
                 workspace.normal_entry[block_index] = false;
                 workspace.normal_exit[block_index] = false;
                 workspace.known_taken[block_index] = 0u32;
+                workspace.history.join_pred_count[block_index] = 0u8;
                 clear_blocks(workspace, block_index + 1u64, limit)
             },
             false -> {}
