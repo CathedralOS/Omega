@@ -125,16 +125,27 @@ machine check_block(
                 },
                 blk.terminator_kind == |lpir|::TERM_RETURN -> {
                     let routes: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
-                    match workspace.normal_path && (!|result_checks|::proves_result(program, facts, states, machine_idx, blk.term_val_a, verdict)
-                            || !|result_checks|::proves_deref_ensures(program, machine_idx, states) || machine_idx == 0 || !|result_fields|::proves(
+                    match workspace.normal_path && (!|result_checks|::proves_result(
+                            program,
+                            facts,
+                            states,
+                            machine_idx,
+                            block_id,
+                            block_local_slot,
+                            blk.term_val_a,
+                            workspace,
+                            verdict
+                        ) || !|result_checks|::proves_deref_ensures(program, machine_idx, states) || machine_idx == 0 || !|result_fields|::proves(
                             program,
                             facts,
                             (machine_idx as u64) - 1,
                             blk
                         ) || !|result_checks|::proves_ensures_comparisons(program, facts, machine_idx) || !|result_checks|::proves_ensures_field_bounds(
                             program,
+                            facts,
                             machine_idx,
                             block_id,
+                            block_local_slot,
                             blk,
                             workspace,
                             verdict
