@@ -1057,6 +1057,88 @@ machine clear_si_ops(
     }
 }
 
+// Exercise association checking through admission, with no registered callbacks.
+machine admit_helpers(
+    reached: @[|si|::OperationSite],
+    boundaries: @[|si|::BoundaryDecl],
+    operations: @[|si|::ModuleOperation],
+    helpers: @[|si|::AdmittedHelperRow],
+    boundary_index: @mutable [|si|::SiKeyIndex],
+    reached_scratch: @mutable [|si|::OperationSite],
+    covered: @mutable [|si|::OperationSite]
+) -> u32 {
+    let registrations: [|si|::CheckedRegistration; 0] = [];
+    let callbacks: [|si|::CheckedCallback; 0] = [];
+    let proposals: [|si|::InstalledInterruptProposal; 0] = [];
+    let entries: [|ce|::AdmittedEntry; 0] = [];
+    let parameters: [|ce|::EntryParameterSpec; 0] = [];
+    let registrars: [|si|::SelectedRegistrar; 0] = [];
+    let binders: [|si|::RegistrarBinder; 0] = [];
+    mutable op_indices: [|si|::SiSiteIndex; 64];
+    mutable reg_indices: [|si|::SiSiteIndex; 0];
+    mutable cb_indices: [|si|::SiCallbackIndex; 0];
+    mutable apps: [|si|::SiKeyIndex; 0];
+    mutable placements: [|si|::SiKeyIndex; 0];
+    let result: |si|::AdmitSummary = |si|::admit_static_interrupts(
+        777,
+        |si|::InstallationPlan { plan_psi: 777, .. },
+        reached,
+        boundaries,
+        operations,
+        @registrations[..],
+        @callbacks[..],
+        helpers,
+        @proposals[..],
+        @entries[..],
+        @parameters[..],
+        @registrars[..],
+        @binders[..],
+        boundary_index,
+        reached_scratch,
+        covered,
+        @mutable op_indices[..],
+        @mutable reg_indices[..],
+        @mutable cb_indices[..],
+        @mutable apps[..],
+        @mutable placements[..]
+    );
+    result.status
+}
+
+public machine test_repeated_reached_sites()
+    satisfies StaticInterruptsTests::run
+    crashes? Trap
+    reaches none {
+    mutable sites: [|si|::OperationSite; 80];
+    fill(@mutable sites[..], 0);
+    mutable ordered: [|si|::OperationSite; 80];
+    let boundaries: [|si|::BoundaryDecl; 0] = [];
+    let operations: [|si|::ModuleOperation; 0] = [];
+    let helpers: [|si|::AdmittedHelperRow; 0] = [];
+    mutable indices: [|si|::SiKeyIndex; 0];
+    mutable covered: [|si|::OperationSite; 0];
+    require_true(admit_helpers(@sites[..], @boundaries[..], @operations[..], @helpers[..], @mutable indices[..], @mutable ordered[..79], @mutable covered[..]) == |si|::SI_ERR_CAPACITY);
+    require_true(admit_helpers(@sites[..], @boundaries[..], @operations[..], @helpers[..], @mutable indices[..], @mutable ordered[..], @mutable covered[..]) == |si|::SI_OK);
+    require_true(ordered[0].machine_id == 1 && ordered[0].operation_id == 10);
+    require_true(ordered[39].machine_id == 10 && ordered[39].operation_id == 13);
+
+    machine fill(
+        sites: @mutable [|si|::OperationSite],
+        i: u64
+    )
+        requires i <= 80 && sites.length == 80
+        terminates by 80 - i {
+        transition i < 80 {
+            false -> {},
+            true -> {
+                let key: u64 = (79 - i) % 40;
+                sites[i] = |si|::OperationSite { machine_id: 1 + key / 4, operation_id: 10 + key % 4 };
+                fill(sites, i + 1)
+            }
+        }
+    }
+}
+
 public machine test_helper_associations_and_settle()
     satisfies StaticInterruptsTests::run
     crashes? Trap
@@ -1071,11 +1153,11 @@ public machine test_helper_associations_and_settle()
     fill_si_fixture(@mutable bounds[..], @mutable scopes[..], @mutable helpers[..], @mutable mod_ops[..], @mutable reached[..], @mutable plan_ops[..], 0);
     fill_extra_ops(@mutable mod_ops[..], @mutable plan_ops[..], 0);
 
-    // 1. Strictly-sorted zero-scratch fast path for require_helper_associations
+    // 1. Strictly-sorted zero-scratch fast path for helper admission
     mutable empty_b_idx: [|si|::SiKeyIndex; 0];
     mutable empty_reached_scratch: [|si|::OperationSite; 0];
     mutable empty_covered_scratch: [|si|::OperationSite; 0];
-    let h_sorted_status: u32 = |si|::require_helper_associations(
+    let h_sorted_status: u32 = admit_helpers(
         @reached[..],
         @bounds[..],
         @mod_ops[..],
@@ -1119,7 +1201,7 @@ public machine test_helper_associations_and_settle()
     mutable b_idx_scratch: [|si|::SiKeyIndex; 48];
     mutable r_scratch: [|si|::OperationSite; 48];
     mutable c_scratch: [|si|::OperationSite; 24];
-    let h_unsorted_status: u32 = |si|::require_helper_associations(
+    let h_unsorted_status: u32 = admit_helpers(
         @rev_reached[..],
         @rev_bounds[..],
         @mod_ops[..],
@@ -1169,7 +1251,7 @@ public machine test_helper_associations_and_settle()
     // 5a. Uncovered reached helper
     mutable uncovered_helpers: [|si|::AdmittedHelperRow; 24] = rev_helpers;
     uncovered_helpers[1].operation_id = 9999;
-    require_true(|si|::require_helper_associations(
+    require_true(admit_helpers(
         @rev_reached[..],
         @rev_bounds[..],
         @mod_ops[..],

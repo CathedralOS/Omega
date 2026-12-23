@@ -138,25 +138,10 @@ public machine test_prepared_interrupt_helpers_and_refusals()
     require_true(|iih|::prepare_installed_interrupt_helpers(99, 99, @helpers[..], 1, @bad_ops[..], 2, @regs[..], 1, @cbs[..], 1).status == |iih|::ERR_INVALID_INPUT);
 }
 
-public machine test_reached_operations_and_sync_provider_adapters()
+public machine test_sync_provider_adapters()
     satisfies InstalledInterruptHelpersTests::run
     crashes? Trap
     reaches none {
-    mutable raw: [|iih|::OperationSite; 16];
-    raw[0] = |iih|::OperationSite { machine_id: 3, op_id: 2 };
-    raw[1] = |iih|::OperationSite { machine_id: 1, op_id: 5 };
-    raw[2] = |iih|::OperationSite { machine_id: 3, op_id: 2 };
-    raw[3] = |iih|::OperationSite { machine_id: 1, op_id: 1 };
-
-    let reached: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw[..], 4);
-    require_true(reached.status == |iih|::IIH_OK && reached.count == 3);
-    require_true(reached.sites[0].machine_id == 1 && reached.sites[0].op_id == 1);
-    require_true(reached.sites[1].machine_id == 1 && reached.sites[1].op_id == 5);
-    require_true(reached.sites[2].machine_id == 3 && reached.sites[2].op_id == 2);
-
-    let reached_over: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw[..], 17);
-    require_true(reached_over.status == |iih|::ERR_CAPACITY && reached_over.count == 0);
-
     // ProgramProviderContext checks.
     let ctx: |iih|::ProgramProviderContext = |iih|::ProgramProviderContext { psi: 10, profile: 2, selected_plans_digest: 555 };
     require_true(|iih|::require_program_provider_context(ctx, 10, 2, 555) == |iih|::IIH_OK);
@@ -313,25 +298,19 @@ machine init_unbounded_helpers_80(
     }
 }
 
-machine init_reached_and_sync_80(
-    raw_sites: @mutable [|iih|::OperationSite],
+machine init_sync_80(
     target_machines: @mutable [u64],
     installed: @mutable [|iih|::BoundaryCallPair],
     idx: u64
 )
-    requires 80u64 <= raw_sites.length && 80u64 <= target_machines.length && 80u64 <= installed.length && idx <= 80u64
+    requires 80u64 <= target_machines.length && 80u64 <= installed.length && idx <= 80u64
     terminates by 80u64 - idx {
     transition idx < 80u64 {
         true -> {
             let rev: u64 = 79u64 - idx;
-            let mod40: u64 = rev % 40u64;
-            raw_sites[idx] = |iih|::OperationSite {
-                machine_id: 1u64 + mod40 / 4u64,
-                op_id: 10u64 + (mod40 % 4u64)
-            };
             target_machines[idx] = 1000u64 + rev;
             installed[idx] = |iih|::BoundaryCallPair { boundary_id: 100u64 + idx, machine_id: 1000u64 + idx };
-            init_reached_and_sync_80(raw_sites, target_machines, installed, idx + 1u64)
+            init_sync_80(target_machines, installed, idx + 1u64)
         },
         false -> {}
     }
@@ -402,20 +381,9 @@ public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
         @mutable answers[..]
     ).status == |iih|::ERR_CAPACITY);
 
-    // Unbounded collect_reached_operations: 80 unsorted sites with 2x duplicates -> 40 sorted unique sites.
-    mutable raw_sites: [|iih|::OperationSite; 80];
     mutable target_machines: [u64; 80];
     mutable installed: [|iih|::BoundaryCallPair; 80];
-    init_reached_and_sync_80(@mutable raw_sites[..], @mutable target_machines[..], @mutable installed[..], 0u64);
-
-    mutable out_sites: [|iih|::OperationSite; 80];
-    let reached: |iih|::UnboundedReachedResult = |iih|::collect_reached_operations_unbounded(@raw_sites[..], @mutable out_sites[..]);
-    require_true(reached.status == |iih|::IIH_OK && reached.count == 40u64);
-    require_true(out_sites[0u64].machine_id == 1u64 && out_sites[0u64].op_id == 10u64);
-    require_true(out_sites[39u64].machine_id == 10u64 && out_sites[39u64].op_id == 13u64);
-
-    mutable small_sites: [|iih|::OperationSite; 79];
-    require_true(|iih|::collect_reached_operations_unbounded(@raw_sites[..], @mutable small_sites[..]).status == |iih|::ERR_CAPACITY);
+    init_sync_80(@mutable target_machines[..], @mutable installed[..], 0u64);
 
     // Unbounded build_synchronous_provider_calls: 80 unsorted targets + 80 installed + bridge override on boundary 100.
     let bridge: |iih|::BoundaryCallPair = |iih|::BoundaryCallPair { boundary_id: 100u64, machine_id: 9999u64 };
@@ -475,36 +443,4 @@ public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
         @mutable target_scratch[..],
         @mutable out_calls[..]
     ).status == |iih|::ERR_GRAPH_TARGET_MEMBER_ABSENT);
-}
-
-public machine test_bounded_reached_operations_heapsort_dedup()
-    satisfies InstalledInterruptHelpersTests::run
-    crashes? Trap
-    reaches none {
-    mutable raw: [|iih|::OperationSite; 16];
-    fill_bounded_sites(@mutable raw[..], 0u64);
-    let res: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw[..], 16u64);
-    require_true(res.status == |iih|::IIH_OK && res.count == 8u64);
-    require_true(res.sites[0u64].machine_id == 1u64 && res.sites[0u64].op_id == 10u64);
-    require_true(res.sites[7u64].machine_id == 8u64 && res.sites[7u64].op_id == 80u64);
-
-    // Fail-closed twin: count > MAX_OPS returns ERR_CAPACITY.
-    let over: |iih|::ReachedOperations = |iih|::collect_reached_operations(@raw[..], 17u64);
-    require_true(over.status == |iih|::ERR_CAPACITY);
-
-    machine fill_bounded_sites(
-        arr: @mutable [|iih|::OperationSite],
-        i: u64
-    )
-        requires i <= 16u64 && arr.length == 16u64
-        terminates by 16u64 - i {
-        transition i < 16u64 {
-            false -> {},
-            true -> {
-                let key: u64 = 8u64 - (i % 8u64);
-                arr[i] = |iih|::OperationSite { machine_id: key, op_id: key * 10u64 };
-                fill_bounded_sites(arr, i + 1u64)
-            }
-        }
-    }
 }

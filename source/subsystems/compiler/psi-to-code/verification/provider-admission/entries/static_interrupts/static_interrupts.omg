@@ -1684,8 +1684,6 @@ machine check_reached_helpers(
     operations: @[ModuleOperation],
     item_index: u64,
     reached: @[OperationSite],
-    reached_direct: bool8,
-    reached_sorted: @[OperationSite],
     boundaries: @[BoundaryDecl],
     bounds_direct: bool8,
     boundary_indices: @[SiKeyIndex],
@@ -1694,10 +1692,7 @@ machine check_reached_helpers(
     covered_sorted: @[OperationSite],
     covered_count: u64
 ) -> u32
-    requires item_index <= operations.length
-        && (reached_direct || reached.length <= reached_sorted.length)
-        && (bounds_direct || boundaries.length <= boundary_indices.length)
-        && covered_count <= covered_sorted.length
+    requires item_index <= operations.length && (bounds_direct || boundaries.length <= boundary_indices.length) && covered_count <= covered_sorted.length
     terminates by operations.length - item_index {
     transition item_index < operations.length {
         true -> {
@@ -1711,8 +1706,6 @@ machine check_reached_helpers(
                                 operations,
                                 item_index + 1,
                                 reached,
-                                reached_direct,
-                                reached_sorted,
                                 boundaries,
                                 bounds_direct,
                                 boundary_indices,
@@ -1726,18 +1719,13 @@ machine check_reached_helpers(
                                 machine_id: operation_record.machine_id,
                                 operation_id: operation_record.operation_id
                             };
-                            let is_reached: bool8 = match reached_direct {
-                                true -> binary_search_operation_site(reached, 0, reached.length, site),
-                                _ -> binary_search_operation_site(reached_sorted, 0, reached.length, site)
-                            };
+                            let is_reached: bool8 = site_is_reached(reached, site);
                             match !is_reached {
                                 true ->
                                     check_reached_helpers(
                                         operations,
                                         item_index + 1,
                                         reached,
-                                        reached_direct,
-                                        reached_sorted,
                                         boundaries,
                                         bounds_direct,
                                         boundary_indices,
@@ -1754,8 +1742,6 @@ machine check_reached_helpers(
                                                 operations,
                                                 item_index + 1,
                                                 reached,
-                                                reached_direct,
-                                                reached_sorted,
                                                 boundaries,
                                                 bounds_direct,
                                                 boundary_indices,
@@ -1775,8 +1761,6 @@ machine check_reached_helpers(
                                                                 operations,
                                                                 item_index + 1,
                                                                 reached,
-                                                                reached_direct,
-                                                                reached_sorted,
                                                                 boundaries,
                                                                 bounds_direct,
                                                                 boundary_indices,
@@ -1797,8 +1781,6 @@ machine check_reached_helpers(
                                                                         operations,
                                                                         item_index + 1,
                                                                         reached,
-                                                                        reached_direct,
-                                                                        reached_sorted,
                                                                         boundaries,
                                                                         bounds_direct,
                                                                         boundary_indices,
@@ -1823,13 +1805,12 @@ machine check_reached_helpers(
     }
 }
 
-public machine require_helper_associations(
+machine require_helper_associations(
     reached: @[OperationSite],
     boundaries: @[BoundaryDecl],
     operations: @[ModuleOperation],
     helpers: @[AdmittedHelperRow],
     boundary_index_scratch: @mutable [SiKeyIndex],
-    reached_scratch: @mutable [OperationSite],
     covered_scratch: @mutable [OperationSite]
 ) -> u32 {
     let boundary_count: u64 = boundaries.length;
@@ -1860,58 +1841,37 @@ public machine require_helper_associations(
                     match reached_count == 0 || !has_non_install_static_interrupt_boundary(boundaries, 0, boundary_count) {
                         true -> SI_OK,
                         _ -> {
-                            let reached_direct: bool8 = operation_sites_are_sorted(reached, 0, reached_count);
-                            let reached_ok: bool8 = match reached_direct {
+                            let helpers_direct: bool8 = helpers_strictly_sorted_sites(helpers, 0, helper_count);
+                            mutable covered_len: u64 = 0;
+                            let covered_ok: bool8 = match helpers_direct {
                                 true -> true,
                                 _ ->
-                                    match reached_scratch.length < reached_count {
+                                    match covered_scratch.length < helper_count {
                                         true -> false,
                                         _ -> {
-                                            copy_operation_sites(reached, reached_scratch, 0, reached_count);
-                                            heapsort_operation_sites(reached_scratch, reached_count);
+                                            fill_covered_loop(helpers, covered_scratch, 0, helper_count);
+                                            heapsort_operation_sites(covered_scratch, helper_count);
+                                            covered_len = deduplicate_operation_sites(covered_scratch, 0, 0, helper_count);
                                             true
                                         }
                                     }
                             };
-                            match !reached_ok {
+                            let final_covered_count: u64 = covered_len;
+                            match !covered_ok || final_covered_count > covered_scratch.length || (!bounds_direct && boundary_count > boundary_index_scratch.length) {
                                 true -> SI_ERR_CAPACITY,
-                                _ -> {
-                                    let helpers_direct: bool8 = helpers_strictly_sorted_sites(helpers, 0, helper_count);
-                                    mutable covered_len: u64 = 0;
-                                    let covered_ok: bool8 = match helpers_direct {
-                                        true -> true,
-                                        _ ->
-                                            match covered_scratch.length < helper_count {
-                                                true -> false,
-                                                _ -> {
-                                                    fill_covered_loop(helpers, covered_scratch, 0, helper_count);
-                                                    heapsort_operation_sites(covered_scratch, helper_count);
-                                                    covered_len = deduplicate_operation_sites(covered_scratch, 0, 0, helper_count);
-                                                    true
-                                                }
-                                            }
-                                    };
-                                    let final_covered_count: u64 = covered_len;
-                                    match !covered_ok || final_covered_count > covered_scratch.length || (!bounds_direct && boundary_count > boundary_index_scratch.length)
-                                            || (!reached_direct && reached_count > reached_scratch.length) {
-                                        true -> SI_ERR_CAPACITY,
-                                        _ ->
-                                            check_reached_helpers(
-                                                operations,
-                                                0,
-                                                reached,
-                                                reached_direct,
-                                                reached_scratch,
-                                                boundaries,
-                                                bounds_direct,
-                                                boundary_index_scratch,
-                                                helpers,
-                                                helpers_direct,
-                                                covered_scratch,
-                                                final_covered_count
-                                            )
-                                    }
-                                }
+                                _ ->
+                                    check_reached_helpers(
+                                        operations,
+                                        0,
+                                        reached,
+                                        boundaries,
+                                        bounds_direct,
+                                        boundary_index_scratch,
+                                        helpers,
+                                        helpers_direct,
+                                        covered_scratch,
+                                        final_covered_count
+                                    )
                             }
                         }
                     }
@@ -2700,26 +2660,17 @@ machine lookup_callback_row(
 
 machine site_is_reached(
     reached: @[OperationSite],
-    reached_direct: bool8,
-    reached_sorted: @[OperationSite],
     target_site: OperationSite
-) -> bool8
-    requires reached_direct || reached.length <= reached_sorted.length {
-    match reached_direct {
-        true -> binary_search_operation_site(reached, 0u64, reached.length, target_site),
-        _ -> binary_search_operation_site(reached_sorted, 0u64, reached.length, target_site)
-    }
+) -> bool8 {
+    binary_search_operation_site(reached, 0u64, reached.length, target_site)
 }
 
 machine any_registration_reached(
     registrations: @[CheckedRegistration],
     registration_index: u64,
-    reached: @[OperationSite],
-    reached_direct: bool8,
-    reached_sorted: @[OperationSite]
+    reached: @[OperationSite]
 ) -> bool8
     requires registration_index <= registrations.length
-    requires reached_direct || reached.length <= reached_sorted.length
     terminates by registrations.length - registration_index {
     transition registration_index < registrations.length {
         true -> {
@@ -2727,9 +2678,9 @@ machine any_registration_reached(
                 machine_id: registrations[registration_index].machine_id,
                 operation_id: registrations[registration_index].operation_id
             };
-            match site_is_reached(reached, reached_direct, reached_sorted, site) {
+            match site_is_reached(reached, site) {
                 true -> true,
-                _ -> any_registration_reached(registrations, registration_index + 1u64, reached, reached_direct, reached_sorted)
+                _ -> any_registration_reached(registrations, registration_index + 1u64, reached)
             }
         },
         _ -> false
@@ -2769,8 +2720,6 @@ machine check_single_proposal(
     callbacks_direct: bool8,
     cb_indices: @[SiCallbackIndex],
     reached: @[OperationSite],
-    reached_direct: bool8,
-    reached_sorted: @[OperationSite],
     entries: @[|ce|::AdmittedEntry],
     parameters: @[|ce|::EntryParameterSpec],
     registrars: @[SelectedRegistrar],
@@ -2778,8 +2727,7 @@ machine check_single_proposal(
 ) -> u32
     requires operations_direct || operations.length <= op_indices.length
     requires registrations_direct || registrations.length <= reg_indices.length
-    requires callbacks_direct || callbacks.length <= cb_indices.length
-    requires reached_direct || reached.length <= reached_sorted.length {
+    requires callbacks_direct || callbacks.length <= cb_indices.length {
     // All three rows have independent keys. Selection in one table cannot
     // stand in for an operation, callback or private occurrence in another.
     let site: OperationSite = OperationSite {
@@ -2808,7 +2756,7 @@ machine check_single_proposal(
                     SI_ERR_OCCURRENCE_CHANGED,
                 occurrence.entry_param_count != proposal.entry_param_count || !same_parameters(parameters, occurrence.entry_param_start, proposal.entry_param_start, proposal.entry_param_count, 0) ->
                     SI_ERR_OCCURRENCE_CHANGED,
-                !site_is_reached(reached, reached_direct, reached_sorted, site) && occurrence.thunk_entry_machine != plan_entry -> SI_ERR_UNREACHED_NON_ENTRY,
+                !site_is_reached(reached, site) && occurrence.thunk_entry_machine != plan_entry -> SI_ERR_UNREACHED_NON_ENTRY,
                 _ -> check_materialization(registrations[r], callback, proposal.materialization, registrars, binders)
             }
         }
@@ -2874,8 +2822,6 @@ machine verify_proposals_loop(
     callbacks_direct: bool8,
     cb_indices: @[SiCallbackIndex],
     reached: @[OperationSite],
-    reached_direct: bool8,
-    reached_sorted: @[OperationSite],
     entries: @[|ce|::AdmittedEntry],
     parameters: @[|ce|::EntryParameterSpec],
     registrars: @[SelectedRegistrar],
@@ -2888,7 +2834,6 @@ machine verify_proposals_loop(
     requires operations_direct || operations.length <= op_indices.length
     requires registrations_direct || registrations.length <= reg_indices.length
     requires callbacks_direct || callbacks.length <= cb_indices.length
-    requires reached_direct || reached.length <= reached_sorted.length
     terminates by proposals.length - proposal_index {
     transition proposal_index < proposals.length {
         true -> {
@@ -2908,8 +2853,6 @@ machine verify_proposals_loop(
                 callbacks_direct,
                 cb_indices,
                 reached,
-                reached_direct,
-                reached_sorted,
                 entries,
                 parameters,
                 registrars,
@@ -2935,8 +2878,6 @@ machine verify_proposals_loop(
                         callbacks_direct,
                         cb_indices,
                         reached,
-                        reached_direct,
-                        reached_sorted,
                         entries,
                         parameters,
                         registrars,
@@ -2973,13 +2914,10 @@ machine check_reached_handlers_complete(
     callbacks: @[CheckedCallback],
     i: u64,
     reached: @[OperationSite],
-    reached_direct: bool8,
-    reached_sorted: @[OperationSite],
     proposals: @[InstalledInterruptProposal],
     apps: @[SiKeyIndex]
 ) -> u32
     requires i <= callbacks.length
-    requires reached_direct || reached.length <= reached_sorted.length
     terminates by callbacks.length - i {
     transition i < callbacks.length {
         false -> SI_OK,
@@ -2990,8 +2928,8 @@ machine check_reached_handlers_complete(
                 operation_id: callback.operation_id
             };
             transition {
-                site_is_reached(reached, reached_direct, reached_sorted, site) && !covers_callback(callback, proposals, apps) -> SI_ERR_MISSING_REACHED_HANDLER,
-                _ -> check_reached_handlers_complete(callbacks, i + 1, reached, reached_direct, reached_sorted, proposals, apps)
+                site_is_reached(reached, site) && !covers_callback(callback, proposals, apps) -> SI_ERR_MISSING_REACHED_HANDLER,
+                _ -> check_reached_handlers_complete(callbacks, i + 1, reached, proposals, apps)
             }
         }
     }
@@ -3025,7 +2963,7 @@ public data InstallationPlan [copy] {
 public machine admit_static_interrupts(
     artifact_psi: u64,
     plan: InstallationPlan,
-    reached: @[OperationSite],
+    sites: @[OperationSite],
     boundaries: @[BoundaryDecl],
     operations: @[ModuleOperation],
     registrations: @[CheckedRegistration],
@@ -3045,241 +2983,234 @@ public machine admit_static_interrupts(
     admitted_applications_out: @mutable [SiKeyIndex],
     admitted_placements_out: @mutable [SiKeyIndex]
 ) -> AdmitSummary {
-    let plan_psi: u64 = plan.plan_psi;
-    let plan_entry: u64 = plan.plan_entry;
-    let is_wasm: bool8 = plan.is_wasm;
-    mutable summary: AdmitSummary;
+    // A sorted plan can be searched directly. For a shuffled plan, build
+    // one ordered set shared by helper, registration and handler checks.
+    transition {
+        operation_sites_are_sorted(sites, 0, sites.length) ->
+            admit_reached(
+                artifact_psi,
+                plan,
+                sites,
+                boundaries,
+                operations,
+                registrations,
+                callbacks,
+                helpers,
+                proposals,
+                entries,
+                parameters,
+                registrars,
+                binders,
+                boundary_index_scratch,
+                covered_scratch,
+                operation_index_scratch,
+                registration_index_scratch,
+                callback_index_scratch,
+                admitted_applications_out,
+                admitted_placements_out
+            ),
+        sites.length > reached_scratch.length -> AdmitSummary { status: SI_ERR_CAPACITY, .. },
+        _ -> {
+            let count: u64 = collect_reached_operations(sites, reached_scratch);
+            admit_reached(
+                artifact_psi,
+                plan,
+                @reached_scratch[..count],
+                boundaries,
+                operations,
+                registrations,
+                callbacks,
+                helpers,
+                proposals,
+                entries,
+                parameters,
+                registrars,
+                binders,
+                boundary_index_scratch,
+                covered_scratch,
+                operation_index_scratch,
+                registration_index_scratch,
+                callback_index_scratch,
+                admitted_applications_out,
+                admitted_placements_out
+            )
+        }
+    }
+}
+
+machine collect_reached_operations(
+    sites: @[OperationSite],
+    scratch: @mutable [OperationSite]
+) -> u64
+    requires sites.length <= scratch.length
+    ensures result <= scratch.length {
+    copy_operation_sites(sites, scratch, 0, sites.length);
+    heapsort_operation_sites(scratch, sites.length);
+    deduplicate_operation_sites(scratch, 0, 0, sites.length)
+}
+
+machine admit_reached(
+    artifact_psi: u64,
+    plan: InstallationPlan,
+    reached: @[OperationSite],
+    boundaries: @[BoundaryDecl],
+    operations: @[ModuleOperation],
+    registrations: @[CheckedRegistration],
+    callbacks: @[CheckedCallback],
+    helpers: @[AdmittedHelperRow],
+    proposals: @[InstalledInterruptProposal],
+    entries: @[|ce|::AdmittedEntry],
+    parameters: @[|ce|::EntryParameterSpec],
+    registrars: @[SelectedRegistrar],
+    binders: @[RegistrarBinder],
+    boundary_index_scratch: @mutable [SiKeyIndex],
+    covered_scratch: @mutable [OperationSite],
+    operation_index_scratch: @mutable [SiSiteIndex],
+    registration_index_scratch: @mutable [SiSiteIndex],
+    callback_index_scratch: @mutable [SiCallbackIndex],
+    admitted_applications_out: @mutable [SiKeyIndex],
+    admitted_placements_out: @mutable [SiKeyIndex]
+) -> AdmitSummary {
     let helper_status: u32 = match valid_registrations(registrations, 0) {
         false -> SI_ERR_INVALID_KIND,
-        true -> require_helper_associations(reached, boundaries, operations, helpers, boundary_index_scratch, reached_scratch, covered_scratch)
+        true -> require_helper_associations(reached, boundaries, operations, helpers, boundary_index_scratch, covered_scratch)
     };
-    transition helper_status != SI_OK {
-        true -> {
-            summary.status = helper_status;
-            summary
-        },
-        _ ->
-            match plan_psi != artifact_psi {
-                true -> {
-                    summary.status = SI_ERR_PROGRAM_MISMATCH;
-                    summary
-                },
+    transition {
+        helper_status != SI_OK -> AdmitSummary { status: helper_status, .. },
+        plan.plan_psi != artifact_psi -> AdmitSummary { status: SI_ERR_PROGRAM_MISMATCH, .. },
+        helpers.length == 0 && proposals.length == 0 && !any_registration_reached(registrations, 0, reached) -> AdmitSummary { status: SI_OK, .. },
+        plan.is_wasm -> AdmitSummary { status: SI_ERR_WASM_UNSUPPORTED, .. },
+        _ -> {
+            let operation_count: u64 = operations.length;
+            let operations_direct: bool8 = operation_count <= 1u64 || operations_are_sorted(operations, 1u64, operation_count);
+            let operations_status: u32 = match operations_direct {
+                true ->
+                    match operation_count > 1u64 && operations_have_duplicate_site(operations, 1u64, operation_count) {
+                        true -> SI_ERR_DUPLICATE_OPERATION,
+                        _ -> SI_OK
+                    },
+                _ ->
+                    match operation_index_scratch.length < operation_count {
+                        true -> SI_ERR_CAPACITY,
+                        _ -> {
+                            fill_operation_indices(operations, operation_index_scratch, 0u64, operation_count);
+                            heapsort_site_indices(operation_index_scratch, operation_count);
+                            match site_indices_have_duplicate(@operation_index_scratch[..], 0u64, operation_count) {
+                                true -> SI_ERR_DUPLICATE_OPERATION,
+                                _ -> SI_OK
+                            }
+                        }
+                    }
+            };
+            match {
+                operations_status != SI_OK -> AdmitSummary { status: operations_status, .. },
                 _ -> {
-                    let reached_count: u64 = reached.length;
-                    let reached_direct: bool8 = reached_count <= 1u64 || operation_sites_are_sorted(reached, 1u64, reached_count);
-                    let reached_ok: bool8 = match reached_direct {
-                        true -> true,
+                    let registration_count: u64 = registrations.length;
+                    let registrations_direct: bool8 = registration_count <= 1u64 || registrations_are_sorted(registrations, 1u64, registration_count);
+                    let registrations_status: u32 = match registrations_direct {
+                        true ->
+                            match registration_count > 1u64 && registrations_have_duplicate_site(registrations, 1u64, registration_count) {
+                                true -> SI_ERR_DUPLICATE_REGISTRATION,
+                                _ -> SI_OK
+                            },
                         _ ->
-                            match reached_scratch.length < reached_count {
-                                true -> false,
+                            match registration_index_scratch.length < registration_count {
+                                true -> SI_ERR_CAPACITY,
                                 _ -> {
-                                    copy_operation_sites(reached, reached_scratch, 0u64, reached_count);
-                                    heapsort_operation_sites(reached_scratch, reached_count);
-                                    true
+                                    fill_registration_indices(registrations, registration_index_scratch, 0u64, registration_count);
+                                    heapsort_site_indices(registration_index_scratch, registration_count);
+                                    match site_indices_have_duplicate(@registration_index_scratch[..], 0u64, registration_count) {
+                                        true -> SI_ERR_DUPLICATE_REGISTRATION,
+                                        _ -> SI_OK
+                                    }
                                 }
                             }
                     };
-                    match !reached_ok || (!reached_direct && reached_count > reached_scratch.length) {
-                        true -> {
-                            summary.status = SI_ERR_CAPACITY;
-                            summary
-                        },
-                        _ ->
-                            match helpers.length == 0u64 && proposals.length == 0u64 && !any_registration_reached(
-                                    registrations,
-                                    0u64,
-                                    reached,
-                                    reached_direct,
-                                    @reached_scratch[..]
-                                ) {
-                                true -> {
-                                    summary.status = SI_OK;
-                                    summary
-                                },
+                    match {
+                        registrations_status != SI_OK -> AdmitSummary { status: registrations_status, .. },
+                        _ -> {
+                            let callback_count: u64 = callbacks.length;
+                            let callbacks_direct: bool8 = callback_count <= 1u64 || callbacks_are_sorted(callbacks, 1u64, callback_count);
+                            let callbacks_status: u32 = match callbacks_direct {
+                                true ->
+                                    match callback_count > 1u64 && callbacks_have_duplicate_key(callbacks, 1u64, callback_count) {
+                                        true -> SI_ERR_DUPLICATE_CALLBACK,
+                                        _ -> SI_OK
+                                    },
                                 _ ->
-                                    match is_wasm {
-                                        true -> {
-                                            summary.status = SI_ERR_WASM_UNSUPPORTED;
-                                            summary
-                                        },
+                                    match callback_index_scratch.length < callback_count {
+                                        true -> SI_ERR_CAPACITY,
                                         _ -> {
-                                            let operation_count: u64 = operations.length;
-                                            let operations_direct: bool8 = operation_count <= 1u64 || operations_are_sorted(operations, 1u64, operation_count);
-                                            let operations_status: u32 = match operations_direct {
-                                                true ->
-                                                    match operation_count > 1u64 && operations_have_duplicate_site(operations, 1u64, operation_count) {
-                                                        true -> SI_ERR_DUPLICATE_OPERATION,
-                                                        _ -> SI_OK
-                                                    },
-                                                _ ->
-                                                    match operation_index_scratch.length < operation_count {
-                                                        true -> SI_ERR_CAPACITY,
-                                                        _ -> {
-                                                            fill_operation_indices(operations, operation_index_scratch, 0u64, operation_count);
-                                                            heapsort_site_indices(operation_index_scratch, operation_count);
-                                                            match site_indices_have_duplicate(@operation_index_scratch[..], 0u64, operation_count) {
-                                                                true -> SI_ERR_DUPLICATE_OPERATION,
-                                                                _ -> SI_OK
-                                                            }
-                                                        }
-                                                    }
-                                            };
-                                            match operations_status != SI_OK || (!operations_direct && operation_count > operation_index_scratch.length) {
-                                                true -> {
-                                                    summary.status = operations_status;
-                                                    summary
-                                                },
-                                                _ -> {
-                                                    let registration_count: u64 = registrations.length;
-                                                    let registrations_direct: bool8 = registration_count <= 1u64 || registrations_are_sorted(
-                                                        registrations,
-                                                        1u64,
-                                                        registration_count
-                                                    );
-                                                    let registrations_status: u32 = match registrations_direct {
-                                                        true ->
-                                                            match registration_count > 1u64 && registrations_have_duplicate_site(
-                                                                    registrations,
-                                                                    1u64,
-                                                                    registration_count
-                                                                ) {
-                                                                true -> SI_ERR_DUPLICATE_REGISTRATION,
-                                                                _ -> SI_OK
-                                                            },
-                                                        _ ->
-                                                            match registration_index_scratch.length < registration_count {
-                                                                true -> SI_ERR_CAPACITY,
-                                                                _ -> {
-                                                                    fill_registration_indices(
-                                                                        registrations,
-                                                                        registration_index_scratch,
-                                                                        0u64,
-                                                                        registration_count
-                                                                    );
-                                                                    heapsort_site_indices(registration_index_scratch, registration_count);
-                                                                    match site_indices_have_duplicate(@registration_index_scratch[..], 0u64, registration_count) {
-                                                                        true -> SI_ERR_DUPLICATE_REGISTRATION,
-                                                                        _ -> SI_OK
-                                                                    }
-                                                                }
-                                                            }
-                                                    };
-                                                    match registrations_status != SI_OK || (!registrations_direct && registration_count > registration_index_scratch.length) {
-                                                        true -> {
-                                                            summary.status = registrations_status;
-                                                            summary
-                                                        },
-                                                        _ -> {
-                                                            let callback_count: u64 = callbacks.length;
-                                                            let callbacks_direct: bool8 = callback_count <= 1u64 || callbacks_are_sorted(
-                                                                callbacks,
-                                                                1u64,
-                                                                callback_count
-                                                            );
-                                                            let callbacks_status: u32 = match callbacks_direct {
-                                                                true ->
-                                                                    match callback_count > 1u64 && callbacks_have_duplicate_key(callbacks, 1u64, callback_count) {
-                                                                        true -> SI_ERR_DUPLICATE_CALLBACK,
-                                                                        _ -> SI_OK
-                                                                    },
-                                                                _ ->
-                                                                    match callback_index_scratch.length < callback_count {
-                                                                        true -> SI_ERR_CAPACITY,
-                                                                        _ -> {
-                                                                            fill_callback_indices(callbacks, callback_index_scratch, 0u64, callback_count);
-                                                                            heapsort_callback_indices(callback_index_scratch, callback_count);
-                                                                            match callback_indices_have_duplicate(
-                                                                                    @callback_index_scratch[..],
-                                                                                    0u64,
-                                                                                    callback_count
-                                                                                ) {
-                                                                                true -> SI_ERR_DUPLICATE_CALLBACK,
-                                                                                _ -> SI_OK
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            };
-                                                            match callbacks_status != SI_OK || (!callbacks_direct && callback_count > callback_index_scratch.length) {
-                                                                true -> {
-                                                                    summary.status = callbacks_status;
-                                                                    summary
-                                                                },
-                                                                _ ->
-                                                                    match proposals.length > admitted_applications_out.length || proposals.length > admitted_placements_out.length {
-                                                                        true -> {
-                                                                            summary.status = SI_ERR_CAPACITY;
-                                                                            summary
-                                                                        },
-                                                                        _ -> {
-                                                                            let proposal_status: u32 = verify_proposals_loop(
-                                                                                plan_psi,
-                                                                                plan_entry,
-                                                                                proposals,
-                                                                                0u64,
-                                                                                operations,
-                                                                                operations_direct,
-                                                                                @operation_index_scratch[..],
-                                                                                registrations,
-                                                                                registrations_direct,
-                                                                                @registration_index_scratch[..],
-                                                                                callbacks,
-                                                                                callbacks_direct,
-                                                                                @callback_index_scratch[..],
-                                                                                reached,
-                                                                                reached_direct,
-                                                                                @reached_scratch[..],
-                                                                                entries,
-                                                                                parameters,
-                                                                                registrars,
-                                                                                binders,
-                                                                                admitted_applications_out,
-                                                                                admitted_placements_out
-                                                                            );
-                                                                            match proposal_status != SI_OK {
-                                                                                true -> {
-                                                                                    summary.status = proposal_status;
-                                                                                    summary
-                                                                                },
-                                                                                _ -> {
-                                                                                    let n: u64 = proposals.length;
-                                                                                    heapsort_key_indices(admitted_applications_out, n);
-                                                                                    heapsort_key_indices(admitted_placements_out, n);
-                                                                                    let complete_status: u32 = match {
-                                                                                        key_indices_have_duplicate(@admitted_applications_out[..], 0, n) || key_indices_have_duplicate(@admitted_placements_out[..], 0, n) ->
-                                                                                            SI_ERR_DUPLICATE_APP_OR_PLACEMENT,
-                                                                                        _ ->
-                                                                                            check_reached_handlers_complete(
-                                                                                                callbacks,
-                                                                                                0,
-                                                                                                reached,
-                                                                                                reached_direct,
-                                                                                                @reached_scratch[..],
-                                                                                                proposals,
-                                                                                                @admitted_applications_out[..n]
-                                                                                            )
-                                                                                    };
-                                                                                    summary.status = complete_status;
-                                                                                    match complete_status == SI_OK {
-                                                                                        true -> {
-                                                                                            summary.admitted_count = n;
-                                                                                        },
-                                                                                        _ -> {}
-                                                                                    };
-                                                                                    summary
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                            fill_callback_indices(callbacks, callback_index_scratch, 0u64, callback_count);
+                                            heapsort_callback_indices(callback_index_scratch, callback_count);
+                                            match callback_indices_have_duplicate(@callback_index_scratch[..], 0u64, callback_count) {
+                                                true -> SI_ERR_DUPLICATE_CALLBACK,
+                                                _ -> SI_OK
                                             }
                                         }
                                     }
+                            };
+                            match {
+                                callbacks_status != SI_OK -> AdmitSummary { status: callbacks_status, .. },
+                                _ -> {
+                                    match proposals.length > admitted_applications_out.length || proposals.length > admitted_placements_out.length {
+                                        true -> AdmitSummary { status: SI_ERR_CAPACITY, .. },
+                                        false -> {
+                                            let status: u32 = verify_proposals_loop(
+                                                plan.plan_psi,
+                                                plan.plan_entry,
+                                                proposals,
+                                                0,
+                                                operations,
+                                                operations_direct,
+                                                @operation_index_scratch[..],
+                                                registrations,
+                                                registrations_direct,
+                                                @registration_index_scratch[..],
+                                                callbacks,
+                                                callbacks_direct,
+                                                @callback_index_scratch[..],
+                                                reached,
+                                                entries,
+                                                parameters,
+                                                registrars,
+                                                binders,
+                                                admitted_applications_out,
+                                                admitted_placements_out
+                                            );
+                                            match status != SI_OK {
+                                                true -> AdmitSummary { status: status, .. },
+                                                false -> finish_admission(callbacks, reached, proposals, admitted_applications_out, admitted_placements_out)
+                                            }
+                                        }
+                                    }
+                                }
                             }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+machine finish_admission(
+    callbacks: @[CheckedCallback],
+    reached: @[OperationSite],
+    proposals: @[InstalledInterruptProposal],
+    applications: @mutable [SiKeyIndex],
+    placements: @mutable [SiKeyIndex]
+) -> AdmitSummary
+    requires proposals.length <= applications.length && proposals.length <= placements.length {
+    let n: u64 = proposals.length;
+    heapsort_key_indices(applications, n);
+    heapsort_key_indices(placements, n);
+    let status: u32 = match key_indices_have_duplicate(@applications[..], 0, n) || key_indices_have_duplicate(@placements[..], 0, n) {
+        true -> SI_ERR_DUPLICATE_APP_OR_PLACEMENT,
+        false -> check_reached_handlers_complete(callbacks, 0, reached, proposals, @applications[..n])
+    };
+    transition status == SI_OK {
+        true -> AdmitSummary { status: SI_OK, admitted_count: n },
+        false -> AdmitSummary { status: status, .. }
     }
 }
