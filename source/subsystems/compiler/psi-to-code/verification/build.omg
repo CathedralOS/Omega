@@ -20,6 +20,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "native-bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "numeric-intrinsics" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/installation/provider_installation_and_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-correspondence" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "published-objects" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-publication" }));

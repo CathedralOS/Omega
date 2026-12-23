@@ -4,13 +4,13 @@ public const MAX_ROWS: u64 = 16;
 public const MAX_CALLING: u64 = 16;
 
 // Provider installation status codes.
-public const PI_OK: u64 = 0;
-public const PI_ERR_PSI_MISMATCH: u64 = 1;
-public const PI_ERR_INVALID_CATALOG: u64 = 2;
-public const PI_ERR_MISSING_SELECTED: u64 = 3;
-public const PI_ERR_SELECTED_MISMATCH: u64 = 4;
-public const PI_ERR_AMBIGUOUS_SELECTED: u64 = 5;
-public const PI_ERR_CAPACITY: u64 = 6;
+public const PI_OK: u32 = 0;
+public const PI_ERR_PSI_MISMATCH: u32 = 1;
+public const PI_ERR_INVALID_CATALOG: u32 = 2;
+public const PI_ERR_MISSING_SELECTED: u32 = 3;
+public const PI_ERR_SELECTED_MISMATCH: u32 = 4;
+public const PI_ERR_AMBIGUOUS_SELECTED: u32 = 5;
+public const PI_ERR_CAPACITY: u32 = 6;
 
 // Native binding kind tags.
 public const NB_IMPORT: u64 = 1;
@@ -257,13 +257,13 @@ machine choose(
 }
 
 public data InstallSummary [copy] {
-    status: u64;
+    status: u32;
     selection_count: u64;
     error_boundary: u64;
 }
 
 machine refused(
-    status: u64,
+    status: u32,
     boundary: u64
 ) -> InstallSummary {
     InstallSummary { status: status, error_boundary: boundary, selection_count: 0 }
