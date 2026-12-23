@@ -1073,41 +1073,6 @@ public machine selected_checked_invocation_rows_slices(
     }
 }
 
-public machine selected_checked_invocation_rows(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
-    receiver_reqs: @[u64],
-    candidates: @[ProviderCandidateConformance],
-    req_groups: @[ProviderInstanceRequirementGroup],
-    req_instances: @[RequiredProviderInstance],
-    callables: @[ProofCallableAssociation],
-    headers: @[ProofCallableHeader],
-    scratch: @mutable SelectionScratch,
-    out_inv_rows: @mutable [SelectedCheckedInvocationRow],
-    out_inv_row_count: @mutable u64,
-    out_cands: @mutable [SelectedCheckedInvocationCandidate],
-    out_cand_count: @mutable u64
-) -> u8 {
-    selected_checked_invocation_rows_slices(
-        plans,
-        rows,
-        receivers,
-        receiver_reqs,
-        candidates,
-        req_groups,
-        req_instances,
-        callables,
-        headers,
-        @mutable scratch.proj_rows[..],
-        @mutable scratch.proj_positions[..],
-        out_inv_rows,
-        out_inv_row_count,
-        out_cands,
-        out_cand_count
-    )
-}
-
 public machine installation_eq(
     a: ProviderInstallationSelection,
     b: ProviderInstallationSelection
@@ -1620,33 +1585,6 @@ public machine checked_candidate_roster_slices(
     }
 }
 
-public machine checked_candidate_roster(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
-    receiver_reqs: @[u64],
-    candidates: @[ProviderCandidateConformance],
-    req_groups: @[ProviderInstanceRequirementGroup],
-    req_instances: @[RequiredProviderInstance],
-    scratch: @mutable SelectionScratch,
-    out_installs: @mutable [ProviderInstallationSelection],
-    out_count: @mutable u64
-) -> u8 {
-    checked_candidate_roster_slices(
-        plans,
-        rows,
-        receivers,
-        receiver_reqs,
-        candidates,
-        req_groups,
-        req_instances,
-        @mutable scratch.proj_rows[..],
-        @mutable scratch.proj_positions[..],
-        out_installs,
-        out_count
-    )
-}
-
 public machine selected_checked_installations_slices(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
@@ -1686,33 +1624,6 @@ public machine selected_checked_installations_slices(
             st
         }
     }
-}
-
-public machine selected_checked_installations(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
-    receiver_reqs: @[u64],
-    candidates: @[ProviderCandidateConformance],
-    req_groups: @[ProviderInstanceRequirementGroup],
-    req_instances: @[RequiredProviderInstance],
-    scratch: @mutable SelectionScratch,
-    out_installs: @mutable [ProviderInstallationSelection],
-    out_count: @mutable u64
-) -> u8 {
-    selected_checked_installations_slices(
-        plans,
-        rows,
-        receivers,
-        receiver_reqs,
-        candidates,
-        req_groups,
-        req_instances,
-        @mutable scratch.proj_rows[..],
-        @mutable scratch.proj_positions[..],
-        out_installs,
-        out_count
-    )
 }
 
 machine close_specs_positions_loop(
@@ -1959,31 +1870,4 @@ public machine close_checked_provider_specializations_slices(
         },
         _ -> st
     }
-}
-
-public machine close_checked_provider_specializations(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
-    receiver_reqs: @[u64],
-    candidates: @[ProviderCandidateConformance],
-    req_groups: @[ProviderInstanceRequirementGroup],
-    req_instances: @[RequiredProviderInstance],
-    scratch: @mutable SelectionScratch,
-    out_specs: @mutable [SelectedRequirementSpecialization],
-    out_count: @mutable u64
-) -> u8 {
-    close_checked_provider_specializations_slices(
-        plans,
-        rows,
-        receivers,
-        receiver_reqs,
-        candidates,
-        req_groups,
-        req_instances,
-        @mutable scratch.proj_rows[..],
-        @mutable scratch.proj_positions[..],
-        out_specs,
-        out_count
-    )
 }
