@@ -492,9 +492,21 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                     ) {
                         Ok(slot) => self.canonical_local_roots[slot].2.clone(),
                         Err(slot) => {
-                            let resolved =
-                                ExternalLocalLineage::canonicalize(&root, context.clone())
-                                    .map_err(|error| error.to_string())?;
+                            let resolved = match build_consent::source_acquisition::capture::canonicalize_in_workspace(&root)
+                                .and_then(|canonical| {
+                                    canonical.to_str().map(|text| {
+                                        ExternalLocalLineage::from_canonical_path(
+                                            text.to_owned(),
+                                            context.clone(),
+                                        )
+                                    })
+                                }) {
+                                Some(Ok(lineage)) => lineage,
+                                Some(Err(_)) | None => {
+                                    ExternalLocalLineage::canonicalize(&root, context.clone())
+                                        .map_err(|error| error.to_string())?
+                                }
+                            };
                             self.canonical_local_roots
                                 .insert(slot, (root.clone(), context.clone(), resolved.clone()));
                             resolved

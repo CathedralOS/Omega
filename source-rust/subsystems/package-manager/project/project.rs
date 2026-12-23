@@ -1312,15 +1312,25 @@ fn open_products_with(
     purpose: OpenPurpose<'_>,
 ) -> Result<OpenedRoot, Vec<diagnostics::Diagnostic>> {
     build_consent::source_acquisition::capture::reads::with_source_reads_or_current(|| {
-        open_products_with_scoped(
-            input,
-            profiles,
-            offline,
-            timings,
-            build_directory,
-            root_inputs,
-            purpose,
-        )
+        build_consent::source_acquisition::capture::with_workspace_tree_or_current(|| {
+            let opened = open_products_with_scoped(
+                input,
+                profiles,
+                offline,
+                timings,
+                build_directory,
+                root_inputs,
+                purpose,
+            )?;
+            build_consent::source_acquisition::capture::verify_current_workspace_tree().map_err(
+                |error| {
+                    vec![Diagnostic::error(error.to_string()).with_refusal_kind(
+                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                    )]
+                },
+            )?;
+            Ok(opened)
+        })
     })
 }
 

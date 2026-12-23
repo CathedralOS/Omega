@@ -75,6 +75,13 @@ impl SourceCaptureRequest {
         }
     }
 
+    pub(crate) fn is_entire_tree(&self) -> bool {
+        matches!(
+            self.entries.as_slice(),
+            [(path, SourceCaptureObligation::Required)] if path.is_empty()
+        )
+    }
+
     pub fn new(
         entries: impl IntoIterator<Item = (Vec<u8>, SourceCaptureObligation)>,
     ) -> Result<Self, String> {

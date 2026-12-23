@@ -325,7 +325,7 @@ fn read_opened_file_bounded(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn read_opened_file_bytes(
+pub(crate) fn read_opened_file_bytes(
     file: &mut platform_custody::capability::fs::File,
     metadata: &platform_custody::capability::fs::Metadata,
     display_path: &Path,
@@ -479,7 +479,7 @@ pub(crate) struct CapturedEntryObservation {
     pub(crate) metadata: platform_custody::capability::fs::Metadata,
 }
 
-fn require_unchanged_source_file(
+pub(crate) fn require_unchanged_source_file(
     initial: &platform_custody::capability::fs::Metadata,
     observed: &platform_custody::capability::fs::Metadata,
     display_path: &Path,
@@ -539,14 +539,14 @@ pub(crate) fn require_same_entry(
 }
 
 #[cfg(unix)]
-fn capability_metadata_is_executable(
+pub(crate) fn capability_metadata_is_executable(
     metadata: &platform_custody::capability::fs::Metadata,
 ) -> bool {
     metadata.mode() & 0o111 != 0
 }
 
 #[cfg(not(unix))]
-fn capability_metadata_is_executable(
+pub(crate) fn capability_metadata_is_executable(
     _metadata: &platform_custody::capability::fs::Metadata,
 ) -> bool {
     false

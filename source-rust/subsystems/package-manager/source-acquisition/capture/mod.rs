@@ -14,6 +14,9 @@ pub mod read_accounting;
 pub mod reads;
 mod tree;
 
+pub use crate::source_acquisition::tree::capture::workspace_arena::{
+    canonicalize_in_workspace, verify_current_workspace_tree, with_workspace_tree_or_current,
+};
 pub use filesystem::SourceFileSystem;
 pub use tree::{CapturedSourceNode, CapturedSourceTree, VerifiedContentDigest};
 

@@ -852,7 +852,7 @@ fn process_child(
 }
 
 #[cfg(unix)]
-fn join_canonical_child_bytes(
+pub(super) fn join_canonical_child_bytes(
     parent_bytes: &[u8],
     _child_path: &Path,
     leaf_name: &OsStr,
@@ -871,7 +871,7 @@ fn join_canonical_child_bytes(
 }
 
 #[cfg(not(unix))]
-fn join_canonical_child_bytes(
+pub(super) fn join_canonical_child_bytes(
     _parent_bytes: &[u8],
     child_path: &Path,
     _leaf_name: &OsStr,
@@ -893,7 +893,7 @@ fn path_is_excluded(policy: SourceTreePolicy, path: &Path) -> bool {
     components.any(|component| component.as_os_str() == ".git")
 }
 
-fn native_capture_path_is_canonical(path: &[u8]) -> bool {
+pub(super) fn native_capture_path_is_canonical(path: &[u8]) -> bool {
     #[cfg(unix)]
     {
         if path.is_empty() {
