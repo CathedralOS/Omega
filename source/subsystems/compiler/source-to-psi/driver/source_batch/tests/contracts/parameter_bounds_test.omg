@@ -2803,3 +2803,86 @@ public machine test_joined_record_arguments()
         @mutable workspace
     );
 }
+
+public machine test_ordered_field_arguments()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let bad: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x <= y {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.a <= r.b { true -> { take(r.a, r.b); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x < y {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.a <= r.b { true -> { take(r.a, r.b); }, false -> {} } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x < y {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.a < r.b { true -> { take(r.a, r.b); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x <= y {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.b >= r.c && r.c >= r.a { true -> { take(r.a, r.b); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x < y {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.c >= r.a && r.c <= r.b { true -> { take(r.a, r.b); }, false -> {} } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x < y {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.c > r.a && r.c <= r.b { true -> { take(r.a, r.b); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x <= y {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.a <= r.c && other.c <= r.b { true -> { take(r.a, r.b); }, false -> {} } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, s: @[u8]) requires x <= s.length {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.a <= r.c && r.c <= s.length { true -> { take(r.a, s); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, s: @[u8]) requires x <= s.length {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.a <= r.c && r.c <= s.length { true -> { take(r.b, s); }, false -> {} } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x <= y {} machine run(input: R, other: R, s: @[u8]) { mutable r: R = input; transition r.a <= r.b { true -> { r.b = 0; take(r.a, r.b); }, false -> {} } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x <= y {} machine run(input: R, other: R, s: @[u8]) { mutable r: R = input; transition r.a <= r.b { true -> { r.c = 0; take(r.a, r.b); }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x <= y {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.a <= r.c && r.c <= r.a { true -> { take(r.a, r.b); }, false -> {} } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine take(x: u64, y: u64) requires x <= y {} machine run(input: R, other: R, s: @[u8]) { let r: R = input; transition r.a <= r.b || r.c <= r.b { true -> { take(r.a, r.b); }, false -> {} } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine observe(x: @[u8]) {} machine take(n: u64, bytes: @[u8]) requires n <= bytes.length {} machine run(r: R, s: @[u8], other: @[u8]) { transition { r.a > r.b || r.b > r.c || r.c > s.length -> {}, _ -> { observe(s); take(r.a, s); } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { a: u64; b: u64; c: u64; } machine observe(x: @[u8]) {} machine take(n: u64, bytes: @[u8]) requires n <= bytes.length {} machine run(r: R, s: @[u8], other: @[u8]) { transition { r.a > r.b || r.b > r.c || r.c > s.length -> {}, _ -> { observe(s); take(r.a, other); } } }",
+        bad,
+        @mutable workspace
+    );
+}
