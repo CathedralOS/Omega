@@ -62,10 +62,10 @@ public data Checkpoint [copy] {
 
 public data Page {
     used: Checkpoint;
-    graphs: [AuthoredAssembly; 128];
-    blocks: [Block; 256];
-    instructions: [Instruction; 512];
-    operands: [|rel|::PageHandle; 1536];
+    graphs: [AuthoredAssembly; 256];
+    blocks: [Block; 512];
+    instructions: [Instruction; 1024];
+    operands: [|rel|::PageHandle; 3072];
     facts: [Fact; 256];
     registers: [RegisterBinding; 512];
 }
