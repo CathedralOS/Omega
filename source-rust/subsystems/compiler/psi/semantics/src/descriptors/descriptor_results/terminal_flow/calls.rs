@@ -586,13 +586,7 @@ impl FlowAdapter<'_> {
                 step.may_escape = false;
             }
         }
-        let mut declarations = self
-            .module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .filter(|declaration| declaration.id == boundary);
-        if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
+        if let Some(declaration) = self.module.boundary_machine(boundary) {
             if let Some(call) = preparation {
                 insert_invocation(&mut self.graph.calls, position, call)?;
             } else if let Some(shape) = park
@@ -892,7 +886,6 @@ impl FlowAdapter<'_> {
         result: Option<&terminal_psi::StructuralOperationResult>,
         actuals: &[StructuralArgument],
     ) -> bool {
-        let types = &self.module.types.structural_types;
         let indexed = self.zeroed_cases.types();
         !declaration.reference_outputs.is_empty()
             // A result holds caller loans only in descriptor slots. When the
@@ -906,8 +899,8 @@ impl FlowAdapter<'_> {
                         .slots_indexed(indexed, result.place, result.structural_type)
                         .is_some_and(|slots| {
                             slots.is_empty()
-                                || crate::boundary_result_slots(
-                                    types,
+                                || crate::references::boundary_results::boundary_result_slots_indexed(
+                                    indexed,
                                     declaration,
                                     self.slot_kind,
                                     result,

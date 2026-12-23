@@ -374,6 +374,25 @@ pub fn decomposition(
     current: semantic_vocabulary::MachineId,
     subject: &terminal_psi::StructuralArgument,
 ) -> Result<semantic_vocabulary::StructuralTypeId, &'static str> {
+    let machine = module
+        .machine(current)
+        .ok_or("decomposition machine is absent")?;
+    decomposition_with(module.types.structural_types.iter(), machine, subject)
+}
+
+pub(crate) fn decomposition_indexed<'t>(
+    types: &'t crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'t>,
+    machine: &TerminalMachine,
+    subject: &terminal_psi::StructuralArgument,
+) -> Result<semantic_vocabulary::StructuralTypeId, &'static str> {
+    decomposition_with(types, machine, subject)
+}
+
+fn decomposition_with<'t>(
+    types: impl crate::StructuralDeclarations<'t>,
+    machine: &TerminalMachine,
+    subject: &terminal_psi::StructuralArgument,
+) -> Result<semantic_vocabulary::StructuralTypeId, &'static str> {
     use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape};
     if subject.access != StructuralAccess::Owned
         || subject.path.contains(&StructuralPathSegment::Referent)
@@ -387,18 +406,11 @@ pub fn decomposition(
     {
         return Err("runtime-indexed nominal decomposition is not served");
     }
-    let machine = module
-        .machine(current)
-        .ok_or("decomposition machine is absent")?;
     let root = machine
         .structural_place_type(subject.place)
         .ok_or("decomposition subject has no exact declared type")?;
-    let declaration = crate::runtime_structural_path_tip(
-        module.types.structural_types.iter(),
-        root,
-        &subject.path,
-    )
-    .ok_or("decomposition subject has no exact component shape")?;
+    let declaration = crate::runtime_structural_path_tip(types, root, &subject.path)
+        .ok_or("decomposition subject has no exact component shape")?;
     let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("nominal decomposition of a non-record is not served");
     };
@@ -417,7 +429,7 @@ pub fn decomposition(
         if selection.declaration.identity() != declaration.identity {
             return Err("decomposition carrier declaration relation is not served");
         }
-        decomposition_authorized(selection, current)?;
+        decomposition_authorized(selection, machine.id)?;
     }
     Ok(declaration.id)
 }
