@@ -8,7 +8,7 @@ use legalized_operations::{
     LegalizedScalarReturnValue, LegalizedScalarSuccessor, LegalizedScalarTerminator,
     LegalizedStructuralCaseSource,
 };
-use optimization_unit::{AcceptedObligationFact, PsiProvenance};
+use optimization_unit::PsiProvenance;
 use semantic_vocabulary::{EdgeId, MachineId};
 use target_operations::{
     TargetControlBlock, TargetControlTerminator, TargetStructuralHomeOrigin,
@@ -32,13 +32,14 @@ fn home_source(origin: &TargetStructuralHomeOrigin) -> LegalizedStructuralCaseSo
     }
 }
 
-fn bindings(
+fn bindings<'facts>(
     machine: MachineId,
     edge: EdgeId,
     semantic: &[abstract_operations::AbstractStructuralBinding],
     indices: &[Vec<target_operations::TargetStructuralRuntimeIndex>],
-    facts: &[AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
 ) -> Result<Vec<legalized_operations::LegalizedStructuralBinding>, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     if semantic.len() != indices.len() {
         return Err(LegalizationError::custody());
     }
@@ -59,11 +60,12 @@ fn bindings(
         .collect()
 }
 
-fn successor(
+fn successor<'facts>(
     machine: MachineId,
     edge: &target_operations::TargetControlSuccessor,
-    facts: &[AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
 ) -> Result<LegalizedScalarSuccessor, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     Ok(LegalizedScalarSuccessor {
         edge: edge.psi_edge,
         target: edge.target,
@@ -80,12 +82,13 @@ fn successor(
     })
 }
 
-fn structural_arguments(
+fn structural_arguments<'facts>(
     machine: MachineId,
     edge: EdgeId,
     arguments: &[target_operations::TargetStructuralArgument],
-    facts: &[AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
 ) -> Result<Vec<LegalizedScalarArgument>, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     arguments
         .iter()
         .map(|target| {
@@ -107,13 +110,14 @@ fn structural_arguments(
         .collect()
 }
 
-pub(crate) fn project(
+pub(crate) fn project<'facts>(
     machine: MachineId,
     block: &TargetControlBlock,
     parameters: &[terminal_psi::StructuralParameterDeclaration],
-    facts: &[AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     types: &crate::preparation::native_geometry::ModuleTypes,
 ) -> Result<LegalizedScalarTerminator, LegalizationError> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let metadata = &block.terminator_metadata;
     let returned = |edge, value| {
         LegalizedScalarTerminator::Return(LegalizedScalarReturn {

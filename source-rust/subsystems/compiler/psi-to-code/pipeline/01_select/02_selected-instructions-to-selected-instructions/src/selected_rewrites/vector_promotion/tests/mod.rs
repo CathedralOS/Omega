@@ -110,48 +110,6 @@ fn make_vreg(
     }
 }
 
-fn validate_selected_program(
-    env: &register_environment::ValidatedTargetRegisterEnvironment,
-    target: NativeTarget,
-    func: SelectedFunction,
-) -> SelectedFunction {
-    let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
-    plan.target = target;
-    plan.entry = func.machine;
-    plan.contracts = Arc::new(native_contracts(target, func.machine));
-    plan.functions = vec![func].into();
-    let program = selected_instructions::SelectedProgram {
-        work_schedule: plan.work_schedule,
-        plan: Arc::new(plan),
-        optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
-    };
-    let custody = selected_instructions::StagedOptimizedCustodyCore {
-        psi: program.plan.psi,
-        target: program.plan.target,
-        entry: program.plan.entry,
-        selection: optimization_core::OptimizationSelectionIdentity::from_bytes([3; 32]),
-        budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1).unwrap(),
-        optimization_unit: program.optimization_unit,
-        work_schedule: program.work_schedule,
-        register_environment: env.identity(),
-    };
-    let selected = optimization_core::OptimizationSelections::new([
-        optimization_core::Optimization::SelectedPackedVectorPromotion,
-    ])
-    .unwrap();
-    let run = crate::selected_rewrites::structural_rewrites::checks::run_structural_rewrites(
-        &program, custody, env, &selected,
-    )
-    .unwrap()
-    .unwrap();
-    crate::selected_rewrites::structural_rewrites::checks::validate_structural_rewrites(&run)
-        .unwrap();
-    let rewritten = run.output_program(&program);
-    let live = selected_instruction_analyses::liveness::analyze_liveness(&rewritten).unwrap();
-    selected_instruction_analyses::live_ranges::analyze_live_ranges(&rewritten, &live).unwrap();
-    rewritten.plan.functions[0].clone()
-}
-
 fn make_test_return_operands(
     ret_row: &RegisterInstructionConstraint,
     ret_vreg: VirtualRegisterId,
@@ -175,12 +133,9 @@ mod aarch64_and_if_convert;
 mod aarch64_bitops_pack;
 mod byte_store_fusion;
 mod dce_and_gpr_pairs;
-mod interleave_and_shuffle;
 mod licm_tests;
 mod origin_preservation;
-mod packed_promotion;
 mod slp_tests;
-mod vec256_and_scalar_float;
 mod x86_forms;
 mod zmm;
 

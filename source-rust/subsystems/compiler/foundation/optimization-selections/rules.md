@@ -67,7 +67,7 @@ There is no debug/release bundle and no `O0`, `O1`, `O2`, or `O3` alias.
 | `SelectedStoredLoadForwarding` | PreAllocation | Target-independent | Experimental | `--disable-optimization SelectedStoredLoadForwarding` | Required |
 | `UnsignedPowerOfTwoRemainderMask` | TargetOperations | Target-independent | Default | `--disable-optimization UnsignedPowerOfTwoRemainderMask` | Required |
 | `X86ScaledIndexedLoad` | TargetOperations | x86-64 | Experimental | `--disable-optimization X86ScaledIndexedLoad` | Required |
-| `SelectedAcyclicCallInlining` | SelectedLowering | Target-independent | Default | `--disable-optimization SelectedAcyclicCallInlining` | Required |
+| `SelectedAcyclicCallInlining` | TargetOperations | Target-independent | Default | `--disable-optimization SelectedAcyclicCallInlining` | Required |
 | `SelectedPackedVectorPromotion` | SelectedLowering | Target-independent | Default | `--disable-optimization SelectedPackedVectorPromotion` | Required |
 | `X86ThreadDirectBranches` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ThreadDirectBranches` | Required |
 | `X86ElideFallthroughJumps` | FunctionRelativeLayout | x86-64 | Experimental | `--disable-optimization X86ElideFallthroughJumps` | Required |

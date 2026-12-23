@@ -338,6 +338,7 @@ fn only_the_same_borrowed_pointer_may_return_to_its_header_slot() {
                 id: local,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(local),
             });
         let slot = FrameStorageSlotId::Local(local);
         let provenance = function.blocks[0].instructions[0].provenance.clone();

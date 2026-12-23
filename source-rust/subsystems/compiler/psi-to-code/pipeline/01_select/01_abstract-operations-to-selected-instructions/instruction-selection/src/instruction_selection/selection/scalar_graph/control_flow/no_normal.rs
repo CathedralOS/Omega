@@ -109,6 +109,7 @@ pub(crate) fn build(
                     id: slot,
                     byte_size: placement.shape.byte_size,
                     alignment: placement.shape.alignment,
+                    reason: selected_instructions::StackSlotReason::EdgeTransferScratch(*psi_edge),
                 });
             let class = builder.class;
             let pointer = scratch(builder, class, integer, 0)?;

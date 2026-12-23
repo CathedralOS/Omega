@@ -50,6 +50,7 @@ pub(crate) mod interrupts;
 pub(crate) mod references;
 pub(crate) mod scalars;
 pub(crate) mod storage;
+pub(crate) mod vector_ssa;
 pub(crate) mod views_and_bytes;
 
 pub(crate) use aggregates::{
@@ -115,7 +116,9 @@ pub(crate) struct Transport {
     pub(crate) views: Vec<ByteViewHomes>,  // Kept sorted by `place` for binary search.
     pub(crate) element_views: Vec<ElementViewHomes>, // Kept sorted by `place` for binary search.
     pub(crate) fragments: Vec<TransportFragment>, // Register-held sub-word or vector slices.
-    pub(crate) packed_vectors: Vec<(PlaceId, VirtualRegisterId, u32)>, // (place, vreg, byte_width) for local-only 128-bit SIMD results.
+    pub(crate) packed_vectors: Vec<vector_ssa::PackedVectorChunk>, // Register-resident 16/32/64-byte SIMD chunks by `(place, byte_offset)`.
+    pub(crate) vector_ssa: vector_ssa::VectorSsaPlan,
+    pub(crate) escaped_address_places: Vec<PlaceId>,
     // Frame slots, call contracts, and provenance logs emitted for downstream stages.
     pub slots: Vec<SelectedOutgoingArgumentSlot>,
     pub local_slots: Vec<selected_instructions::SelectedLocalStorageSlot>,
@@ -142,6 +145,57 @@ pub(crate) struct OwnedCopy {
 }
 
 impl Transport {
+    pub(crate) fn packed_vector_chunk(
+        &self,
+        place: PlaceId,
+        byte_offset: u32,
+        byte_width: u32,
+    ) -> Option<VirtualRegisterId> {
+        self.packed_vectors
+            .iter()
+            .find(|chunk| {
+                chunk.place == place
+                    && chunk.byte_offset == byte_offset
+                    && chunk.byte_width == byte_width
+            })
+            .map(|chunk| chunk.register)
+    }
+
+    pub(crate) fn has_packed_vector(&self, place: PlaceId) -> bool {
+        self.packed_vectors.iter().any(|chunk| chunk.place == place)
+    }
+
+    pub(crate) fn push_packed_vector(
+        &mut self,
+        place: PlaceId,
+        byte_offset: u32,
+        byte_width: u32,
+        register: VirtualRegisterId,
+    ) {
+        self.packed_vectors.push(vector_ssa::PackedVectorChunk {
+            place,
+            byte_offset,
+            byte_width,
+            register,
+        });
+    }
+
+    pub(crate) fn forward_packed_vectors(&mut self, source: PlaceId, destination: PlaceId) -> bool {
+        let existing_len = self.packed_vectors.len();
+        let mut forwarded = false;
+        for index in 0..existing_len {
+            let chunk = self.packed_vectors[index];
+            if chunk.place == source {
+                self.packed_vectors.push(vector_ssa::PackedVectorChunk {
+                    place: destination,
+                    ..chunk
+                });
+                forwarded = true;
+            }
+        }
+        forwarded
+    }
+
     pub(crate) fn slice_words(&self, place: PlaceId) -> Option<[VirtualRegisterId; 2]> {
         self.direct_slices
             .iter()
@@ -157,11 +211,17 @@ impl Transport {
         alignment: u16,
     ) -> selected_instructions::LocalStorageSlotId {
         let id = selected_instructions::LocalStorageSlotId::Structural { operation, place };
+        let reason = if self.escaped_address_places.binary_search(&place).is_ok() {
+            selected_instructions::StackSlotReason::EscapedAddress(place)
+        } else {
+            selected_instructions::StackSlotReason::NonRegisterAggregate(place)
+        };
         self.local_slots
             .push(selected_instructions::SelectedLocalStorageSlot {
                 id,
                 byte_size,
                 alignment,
+                reason,
             });
         id
     }

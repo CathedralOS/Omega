@@ -263,6 +263,25 @@ pub(crate) fn apply_runtime_spills_batch(
                         id: admitted.assignment.private,
                         byte_size,
                         alignment,
+                        reason: match admitted.assignment.private {
+                            LocalStorageSlotId::Spill { register } => {
+                                selected_instructions::StackSlotReason::RegisterSpill(register)
+                            }
+                            LocalStorageSlotId::InvocationResult { .. }
+                            | LocalStorageSlotId::InvocationArgument { .. }
+                            | LocalStorageSlotId::StructuralParameter { .. }
+                            | LocalStorageSlotId::StructuralBlockParameter { .. }
+                            | LocalStorageSlotId::Structural { .. }
+                            | LocalStorageSlotId::StructuralCallArgument { .. }
+                            | LocalStorageSlotId::EdgeSnapshot { .. }
+                            | LocalStorageSlotId::Boundary { .. }
+                            | LocalStorageSlotId::BoundaryResult { .. }
+                            | LocalStorageSlotId::WideScalar { .. }
+                            | LocalStorageSlotId::WideScratch { .. }
+                            | LocalStorageSlotId::Inlined { .. } => {
+                                return Err(RuntimeSpillError::UnsupportedValue);
+                            }
+                        },
                     });
                 }
             }
@@ -916,6 +935,25 @@ pub(crate) fn apply_runtime_spill(
                         id: admitted.assignment.private,
                         byte_size,
                         alignment,
+                        reason: match admitted.assignment.private {
+                            LocalStorageSlotId::Spill { register } => {
+                                selected_instructions::StackSlotReason::RegisterSpill(register)
+                            }
+                            LocalStorageSlotId::InvocationResult { .. }
+                            | LocalStorageSlotId::InvocationArgument { .. }
+                            | LocalStorageSlotId::StructuralParameter { .. }
+                            | LocalStorageSlotId::StructuralBlockParameter { .. }
+                            | LocalStorageSlotId::Structural { .. }
+                            | LocalStorageSlotId::StructuralCallArgument { .. }
+                            | LocalStorageSlotId::EdgeSnapshot { .. }
+                            | LocalStorageSlotId::Boundary { .. }
+                            | LocalStorageSlotId::BoundaryResult { .. }
+                            | LocalStorageSlotId::WideScalar { .. }
+                            | LocalStorageSlotId::WideScratch { .. }
+                            | LocalStorageSlotId::Inlined { .. } => {
+                                return Err(RuntimeSpillError::UnsupportedValue);
+                            }
+                        },
                     });
                 }
                 let mut next_instruction = admitted.first_instruction;

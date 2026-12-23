@@ -140,7 +140,7 @@ fn compare_preserves_operand_order_for_live_flag_readers() {
 }
 
 fn check_flag_readers(pair: SelectedInstructionPairRule) {
-    use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+    use crate::selected_rewrites::test_support::caller_and_callee;
     use register_environment::baseline_target_register_environment;
     use register_model::RegisterOperandAccess;
     use selected_instructions::SelectedInstructionKind::*;
@@ -325,7 +325,7 @@ fn indexed_load_preserves_one_byte_read_and_faults() {
 
 #[test]
 fn division_and_remainder_require_the_correct_fault_discharge() {
-    use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+    use crate::selected_rewrites::test_support::caller_and_callee;
     use Optimization::*;
     use register_environment::baseline_target_register_environment;
     use selected_instructions::{

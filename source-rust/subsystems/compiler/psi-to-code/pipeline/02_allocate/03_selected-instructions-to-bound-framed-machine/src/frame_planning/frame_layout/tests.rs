@@ -422,6 +422,12 @@ fn owned_overaligned_homes_keep_fixed_x64_stack_geometry() {
             },
             byte_size: 64,
             alignment: 64,
+            reason: selected_instructions::StackSlotReason::for_test_slot(
+                LocalStorageSlotId::Structural {
+                    operation: OperationId::new(12).unwrap(),
+                    place: PlaceId::new(1).unwrap(),
+                },
+            ),
         };
         let layout = frame(
             &environment,
@@ -553,6 +559,7 @@ fn activation_locals_are_not_outgoing_abi_storage_on_any_host() {
         id,
         byte_size: 24,
         alignment: 8,
+        reason: selected_instructions::StackSlotReason::for_test_slot(id),
     };
     for target in [
         NativeTarget::windows_x64(),
@@ -672,6 +679,12 @@ fn large_frames_commit_through_an_exact_probe_roster() {
         },
         byte_size: 5_000,
         alignment: 8,
+        reason: selected_instructions::StackSlotReason::for_test_slot(
+            selected_instructions::LocalStorageSlotId::Structural {
+                operation: semantic_vocabulary::OperationId::new(7).unwrap(),
+                place: semantic_vocabulary::PlaceId::new(11).unwrap(),
+            },
+        ),
     };
     for (target, abi, interval, touches) in [
         t!(NativeTarget::linux_x64() => SystemVAMD64 => 4_096_u64 => 2_u32),
@@ -734,6 +747,12 @@ fn frames_past_the_shared_displacement_reach_are_refused_by_name() {
                         },
                         byte_size,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(
+                            selected_instructions::LocalStorageSlotId::Structural {
+                                operation: semantic_vocabulary::OperationId::new(7).unwrap(),
+                                place: semantic_vocabulary::PlaceId::new(11).unwrap(),
+                            },
+                        ),
                     }],
                 ),
             )
@@ -815,6 +834,12 @@ fn red_zone_residency_requires_leaf_spill_only_sysv_storage() {
         },
         byte_size: 8,
         alignment: 8,
+        reason: selected_instructions::StackSlotReason::for_test_slot(
+            selected_instructions::LocalStorageSlotId::Structural {
+                operation: semantic_vocabulary::OperationId::new(7).unwrap(),
+                place: semantic_vocabulary::PlaceId::new(11).unwrap(),
+            },
+        ),
     };
     let sysv =
         register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
@@ -917,6 +942,11 @@ fn red_zone_residency_requires_leaf_spill_only_sysv_storage() {
         },
         byte_size: 16,
         alignment: 16,
+        reason: selected_instructions::StackSlotReason::for_test_slot(
+            selected_instructions::LocalStorageSlotId::Spill {
+                register: selected_instructions::VirtualRegisterId(0),
+            },
+        ),
     };
     let layout_16 = frame(
         &sysv,
@@ -934,6 +964,11 @@ fn red_zone_residency_requires_leaf_spill_only_sysv_storage() {
         },
         byte_size: 32,
         alignment: 32,
+        reason: selected_instructions::StackSlotReason::for_test_slot(
+            selected_instructions::LocalStorageSlotId::Spill {
+                register: selected_instructions::VirtualRegisterId(0),
+            },
+        ),
     };
     let layout_32 = frame(
         &sysv,
@@ -1256,6 +1291,12 @@ fn arm64_disjoint_arrays_use_one_reservation() {
         },
         byte_size: 384,
         alignment: 16,
+        reason: selected_instructions::StackSlotReason::for_test_slot(
+            selected_instructions::LocalStorageSlotId::Structural {
+                operation: semantic_vocabulary::OperationId::new(n).unwrap(),
+                place: semantic_vocabulary::PlaceId::new(n).unwrap(),
+            },
+        ),
     });
     let layout = |overlays: &[u32]| {
         function_layout(
@@ -1372,12 +1413,14 @@ fn x86_64_top_aligns_callee_saved_gprs_across_parities_and_keeps_win64_xmm_align
 }
 
 fn spill(register: u32) -> selected_instructions::SelectedLocalStorageSlot {
+    let slot = selected_instructions::LocalStorageSlotId::Spill {
+        register: selected_instructions::VirtualRegisterId(register),
+    };
     selected_instructions::SelectedLocalStorageSlot {
-        id: selected_instructions::LocalStorageSlotId::Spill {
-            register: selected_instructions::VirtualRegisterId(register),
-        },
+        id: slot,
         byte_size: 8,
         alignment: 8,
+        reason: selected_instructions::StackSlotReason::for_test_slot(slot),
     }
 }
 

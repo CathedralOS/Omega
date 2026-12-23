@@ -268,7 +268,7 @@ optimization_vocabulary! {
     SelectedStoredLoadForwarding = 46 => PreAllocation,
     UnsignedPowerOfTwoRemainderMask = 47 => TargetOperations,
     X86ScaledIndexedLoad = 48 => TargetOperations,
-    SelectedAcyclicCallInlining = 49 => SelectedLowering,
+    SelectedAcyclicCallInlining = 49 => TargetOperations,
     SelectedPackedVectorPromotion = 50 => SelectedLowering,
     X86ThreadDirectBranches = 51 => FunctionRelativeLayout,
     X86ElideFallthroughJumps = 52 => FunctionRelativeLayout,

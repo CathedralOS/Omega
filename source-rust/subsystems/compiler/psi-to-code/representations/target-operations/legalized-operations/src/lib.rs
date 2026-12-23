@@ -89,6 +89,11 @@ pub struct LegalizedOperationPlan {
     /// model can omit query output; instruction selection cannot consume it.
     pub execution: Option<target_vocabulary::NativeExecutionFacts>,
     pub proved_value_ranges: operation_evidence::value_ranges::ProvedValueRanges,
+    pub place_facts: Vec<(MachineId, Vec<operation_operands::place_facts::PlaceFact>)>,
+    pub inlined_origins: Vec<(
+        MachineId,
+        operation_operands::place_facts::InlinedProvenanceOrigins,
+    )>,
 }
 
 impl PartialEq for LegalizedOperationPlan {
@@ -110,10 +115,32 @@ impl PartialEq for LegalizedOperationPlan {
             && self.proved_value_ranges == other.proved_value_ranges
             && self.invariant_scalar_parameters == other.invariant_scalar_parameters
             && self.scalar_functions == other.scalar_functions
+            && self.place_facts == other.place_facts
+            && self.inlined_origins == other.inlined_origins
     }
 }
 
 impl LegalizedOperationPlan {
+    pub fn place_facts_for(
+        &self,
+        machine: MachineId,
+    ) -> &[operation_operands::place_facts::PlaceFact] {
+        self.place_facts
+            .binary_search_by_key(&machine, |(id, _)| *id)
+            .ok()
+            .map_or(&[], |index| self.place_facts[index].1.as_slice())
+    }
+
+    pub fn inlined_origins_for(
+        &self,
+        machine: MachineId,
+    ) -> Option<&operation_operands::place_facts::InlinedProvenanceOrigins> {
+        self.inlined_origins
+            .binary_search_by_key(&machine, |(id, _)| *id)
+            .ok()
+            .map(|index| &self.inlined_origins[index].1)
+    }
+
     /// Translate a checked operand once. Legalization never eliminates the
     /// root of an entry in this table.
     pub fn legalized_scalar_value(&self, machine: MachineId, value: ValueId) -> ValueId {

@@ -19,9 +19,9 @@ pub(crate) mod call_instructions;
 
 pub(crate) mod storage_instructions;
 
-pub(crate) fn project_reference(
+pub(crate) fn project_reference<'a>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'a>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
     use target_operations::TargetUnitOperation as Target;
@@ -55,6 +55,7 @@ pub(crate) fn project_reference(
         } => (*psi_operation, result_home, indices),
         _ => return Err(Error::custody()),
     };
+    let facts = facts.into();
     let (_, result) = home
         .operation_result()
         .filter(|(defining, _)| *defining == operation)
@@ -113,11 +114,12 @@ pub(crate) fn project_reference(
 
 /// A fixed-array reference into a view keeps its result home, the
 /// measured length and the proof that the length equals the extent.
-pub(crate) fn project_fixed_array(
+pub(crate) fn project_fixed_array<'a>(
     machine: semantic_vocabulary::MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'a>>,
     targeted: &target_operations::TargetUnitOperation,
 ) -> Result<LegalizedScalarInstructionKind, LegalizationError> {
+    let facts = facts.into();
     let target_operations::TargetUnitOperation::ElementViewFixedArray {
         psi_operation,
         result_home,

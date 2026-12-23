@@ -1939,7 +1939,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
     let obligation_mem_insts: DenseIdSet<SelectedInstructionId> = function
         .memory_accesses
         .iter()
-        .filter(|a| super::external_coalescing::is_obligation_memory_role(&a.role))
+        .filter(|a| super::is_obligation_memory_role(&a.role))
         .map(|a| a.instruction)
         .collect();
     let multi_def_vregs: DenseIdSet<VirtualRegisterId> =
@@ -3279,7 +3279,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
                     next_inst_id += 1;
                     let sel_vreg = VirtualRegisterId(next_vreg_id);
                     next_vreg_id += 1;
-                    let sv = alloc_value_id(&mut next_value_id);
+                    let sv = new_bindings[bi].semantic.parameter;
                     new_vregs.push(VirtualRegister {
                         id: sel_vreg,
                         scalar_type,
@@ -3332,7 +3332,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
             next_inst_id += 1;
             let sel_vreg = VirtualRegisterId(next_vreg_id);
             next_vreg_id += 1;
-            let sv = alloc_value_id(&mut next_value_id);
+            let sv = new_bindings[bi].semantic.parameter;
             new_vregs.push(VirtualRegister {
                 id: sel_vreg,
                 scalar_type,
@@ -3880,6 +3880,7 @@ fn direct_local_ranges_disjoint(
 #[cfg(test)]
 mod subst_target_set_tests {
     use super::*;
+    use operation_operands::values::ValueBinding;
 
     #[test]
     fn resolved_subst_targets_tracks_chain_endpoints_in_linear_time() {
@@ -5287,6 +5288,9 @@ mod subst_target_set_tests {
                         id: LocalStorageSlotId::Spill { register: param_v },
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(
+                            LocalStorageSlotId::Spill { register: param_v },
+                        ),
                     });
             }
             func

@@ -26,6 +26,8 @@ pub struct AbstractFunction {
     /// Blocks own their operation sequences; there is no second flat partition to reconstruct.
     /// Canonical order is strictly increasing block identity.
     pub blocks: Vec<AbstractBlock>,
+    pub place_facts: Vec<crate::PlaceFact>,
+    pub inlined_origins: crate::InlinedProvenanceOrigins,
 }
 
 macro_rules! structural_parameter_accessor {
@@ -41,6 +43,13 @@ macro_rules! structural_parameter_accessor {
 structural_parameter_accessor!(AbstractFunction);
 
 impl AbstractFunction {
+    pub fn place_fact(&self, place: PlaceId) -> Option<&crate::PlaceFact> {
+        self.place_facts
+            .binary_search_by_key(&place, |entry| entry.place)
+            .ok()
+            .map(|index| &self.place_facts[index])
+    }
+
     pub fn operations(&self) -> impl Iterator<Item = &AbstractOperation> {
         self.blocks.iter().flat_map(|block| &block.operations)
     }
@@ -184,6 +193,8 @@ mod tests {
                 block(2, vec![parameter(30, 0), parameter(40, 1)]),
                 block(5, vec![parameter(50, 1)]),
             ],
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         };
         assert_eq!(
             function.arrival_parameter(place(10)),

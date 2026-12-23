@@ -113,6 +113,11 @@ pub use calls::{
     AbstractBoundaryResult, AbstractCallSignature, AbstractCallTarget,
     AbstractStructuralCallResult, StructuralCallFormal, StructuralCallResult, call_source,
 };
+pub mod place_facts;
+pub use place_facts::{
+    InlinedBlockOrigin, InlinedEdgeOrigin, InlinedOperationOrigin, InlinedProvenanceOrigins,
+    PlaceFact, PlaceRegisterClass, classify_structural_type, compute_function_place_facts,
+};
 pub mod control_flow;
 pub use control_flow::{
     AbstractBlock, AbstractFunction, AbstractStructuralBinding,

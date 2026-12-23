@@ -71,7 +71,6 @@ impl StructuralRewrite {
             .clone()
             .with_selected_value_ranges(retained);
         let graph = match self {
-            Self::AcyclicCallInlining => Some(InputCallGraph::new(input)),
             Self::ScalarCleanup
             | Self::PackedVectorPromotion
             | Self::GraphSearch(_)
@@ -108,7 +107,7 @@ impl StructuralRewrite {
             })
             .collect();
         if !new_specialized_clones.is_empty() {
-            if self != Self::AcyclicCallInlining {
+            if true {
                 return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
             }
             for record in &new_specialized_clones {
@@ -127,10 +126,7 @@ impl StructuralRewrite {
             || input.work_schedule != output.work_schedule
             || input.target != output.target
             || input.entry != output.entry
-            || (self != Self::AcyclicCallInlining
-                && input.functions.len() != output.functions.len())
-            || (self == Self::AcyclicCallInlining
-                && output.functions.len() > input.functions.len() + new_specialized_clones.len())
+            || input.functions.len() != output.functions.len()
         {
             return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
         }
@@ -254,15 +250,6 @@ impl StructuralRewriteRun {
             .last()
             .expect("a structural rewrite run has at least one step")
             .output
-    }
-
-    /// The rewritten program under the input program's identities.
-    pub(crate) fn output_program(&self, input: &SelectedProgram) -> SelectedProgram {
-        SelectedProgram {
-            plan: Arc::clone(self.output()),
-            optimization_unit: input.optimization_unit,
-            work_schedule: input.work_schedule,
-        }
     }
 }
 
@@ -456,6 +443,10 @@ struct InputCallGraph {
 }
 
 impl InputCallGraph {
+    #[allow(
+        dead_code,
+        reason = "retained for structural call-graph validation helpers"
+    )]
     fn new(plan: &SelectedInstructionPlan) -> Self {
         let function_count = plan.functions.len();
         let mut positions: Vec<(MachineId, usize)> = Vec::with_capacity(function_count);

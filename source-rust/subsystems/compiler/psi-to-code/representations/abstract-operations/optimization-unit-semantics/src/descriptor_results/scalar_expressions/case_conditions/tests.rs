@@ -68,6 +68,8 @@ fn function(
         block_entry_claims: Vec::new(),
         published_service_ceiling: Vec::new(),
         blocks,
+        place_facts: Vec::new(),
+        inlined_origins: Default::default(),
     }
 }
 

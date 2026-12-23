@@ -645,7 +645,7 @@ pub(crate) fn reaching_events(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+    use crate::selected_rewrites::test_support::caller_and_callee;
     use optimization_core::OptimizationWorkBudget;
     use register_environment::baseline_target_register_environment;
     use selected_instruction_analyses::rewriting::instruction;

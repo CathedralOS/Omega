@@ -531,6 +531,22 @@ pub(crate) fn establish(
             .push((established.place, pointer));
         return Ok(());
     }
+    if let Some(vec_spec) = builder.transport.vector_ssa.spec(established.place)
+        && shape.byte_size == vec_spec.total_bytes
+        && !elements.is_empty()
+        && elements.iter().all(|&e| e == elements[0])
+        && let Some((_, lane_width)) = storage.element_offset(0)
+        && super::super::vector_ssa::emit_splat_into_packed_vectors(
+            builder,
+            row,
+            established.place,
+            vec_spec,
+            elements[0],
+            lane_width,
+        )?
+    {
+        return Ok(());
+    }
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
         established.place,

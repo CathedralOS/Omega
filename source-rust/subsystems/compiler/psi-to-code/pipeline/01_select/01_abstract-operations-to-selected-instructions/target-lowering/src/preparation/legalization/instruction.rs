@@ -14,14 +14,15 @@ use target_operations::{
     TargetScalarExpression as Scalar, TargetUnitOperation as Operation,
 };
 
-pub(crate) fn project(
+pub(crate) fn project<'a>(
     machine: MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'a>>,
     types: &crate::preparation::native_geometry::ModuleTypes,
     native: &target_operations::TargetOperationPlan,
     geometry: &crate::preparation::native_geometry::NativeGeometry<'_>,
     instruction: &target_operations::TargetInstruction,
 ) -> Result<legalized_operations::LegalizedScalarInstruction, Error> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let source = instruction.source.as_ref().ok_or_else(|| {
         Error::instruction_metadata("ordinary target instruction has no retained source metadata")
     })?;
@@ -878,12 +879,13 @@ fn result(
         .ok_or_else(Error::custody)
 }
 
-fn argument_indices<const COUNT: usize>(
+fn argument_indices<'facts, const COUNT: usize>(
     machine: MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     operation: OperationId,
     selectors: &[Vec<target_operations::TargetStructuralRuntimeIndex>; COUNT],
 ) -> Result<[Vec<legalized_operations::LegalizedRuntimeIndexOperand>; COUNT], Error> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let mut indices = std::array::from_fn(|_| Vec::new());
     for (selectors, indices) in selectors.iter().zip(&mut indices) {
         *indices = retained_operands(facts, machine, operation, selectors)?;
@@ -920,15 +922,16 @@ fn boolean_operand(expression: &Boolean) -> Result<ValueId, Error> {
     }
 }
 
-fn scalar(
+fn scalar<'facts>(
     machine: MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     types: &crate::preparation::native_geometry::ModuleTypes,
     operation: OperationId,
     scalar_type: ScalarType,
     expression: &Scalar,
     row: &Operation,
 ) -> Result<Kind, Error> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     let fact = |obligation| {
         crate::preparation::legalization::obligations::retained_fact(
             facts, machine, operation, obligation,
@@ -1155,15 +1158,16 @@ fn scalar(
     })
 }
 
-fn arithmetic_instruction(
+fn arithmetic_instruction<'facts>(
     machine: MachineId,
-    facts: &[optimization_unit::AcceptedObligationFact],
+    facts: impl Into<crate::preparation::legalization::obligations::ObligationFacts<'facts>>,
     operation: OperationId,
     scalar_type: ScalarType,
     arithmetic: abstract_operations::IntegerArithmetic,
     left: ValueId,
     right: ValueId,
 ) -> Result<Kind, Error> {
+    let facts: crate::preparation::legalization::obligations::ObligationFacts<'_> = facts.into();
     use abstract_operations::{
         IntegerArithmeticOperator as Operator, IntegerOverflowPolicy as Policy,
     };
@@ -1334,6 +1338,8 @@ mod tests {
             borrowed_storage_layouts: Default::default(),
             publication: Default::default(),
             proved_value_ranges: Default::default(),
+            place_facts: Vec::new(),
+            inlined_origins: Vec::new(),
         };
         let geometry =
             crate::preparation::native_geometry::NativeGeometry::new(&[], target.target).unwrap();
@@ -1455,6 +1461,8 @@ mod tests {
             borrowed_storage_layouts: Default::default(),
             publication: Default::default(),
             proved_value_ranges: Default::default(),
+            place_facts: Vec::new(),
+            inlined_origins: Vec::new(),
         };
         let geometry =
             crate::preparation::native_geometry::NativeGeometry::new(&[], target.target).unwrap();

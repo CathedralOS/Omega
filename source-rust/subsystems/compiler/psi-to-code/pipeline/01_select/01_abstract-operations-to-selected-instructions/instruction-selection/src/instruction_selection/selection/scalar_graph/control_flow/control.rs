@@ -837,20 +837,73 @@ fn successor_with_known_condition(
         .block_index(next.target)
         .and_then(|index| selected_positions.get(index).copied())
         .ok_or(SelectedInstructionError::custody())?;
-    let successor = SelectedSuccessor {
-        structural_case: None,
-        role: selected_instructions::SelectedSuccessorRole::Semantic,
-        psi_edge: Some(next.edge),
-        block: SelectedBlockId(
-            u32::try_from(position).map_err(|_| SelectedInstructionError::custody())?,
-        ),
-        source_target: next.target,
-        structural_bindings: next
-            .structural_bindings
-            .iter()
-            .map(|binding| {
-                let semantic = &binding.semantic;
-                let projection = if let Some((_, parameter)) =
+    let mut promoted_vector_bindings: Vec<selected_instructions::SelectedValueBinding> = Vec::new();
+    let mut structural_bindings = Vec::with_capacity(next.structural_bindings.len());
+    for binding in &next.structural_bindings {
+        let semantic = &binding.semantic;
+        if let Some(promoted) = builder
+            .transport
+            .vector_ssa
+            .block_parameter(next.target, semantic.parameter)
+            .copied()
+        {
+            let chunk_count = usize::from(promoted.chunk_count);
+            let mut arg_regs = [VirtualRegisterId(0); 2];
+            if builder.transport.has_packed_vector(semantic.argument.place) {
+                for (chunk_idx, slot) in arg_regs.iter_mut().take(chunk_count).enumerate() {
+                    let cursor = (chunk_idx as u32) * promoted.spec.chunk_bytes;
+                    *slot = builder
+                        .transport
+                        .packed_vector_chunk(
+                            semantic.argument.place,
+                            cursor,
+                            promoted.spec.chunk_bytes,
+                        )
+                        .ok_or_else(SelectedInstructionError::custody)?;
+                }
+            } else {
+                let root_ptr = builder
+                    .transport
+                    .pointers
+                    .iter()
+                    .find(|(place, _)| *place == semantic.argument.place)
+                    .map(|(_, ptr)| *ptr)
+                    .ok_or_else(SelectedInstructionError::custody)?;
+                arg_regs = super::super::structural::vector_ssa::load_chunks_from_memory(
+                    builder,
+                    selected_instructions::SelectedMemoryAccessOrigin::Edge(next.edge),
+                    SelectedInstructionProvenance::from_data(
+                        selected_instructions::SelectedInstructionProvenanceData {
+                            edges: vec![next.edge],
+                            ..Default::default()
+                        },
+                    ),
+                    semantic.argument.place,
+                    root_ptr,
+                    0,
+                    promoted.spec,
+                )?;
+            }
+            let scalar_type = super::super::structural::vector_ssa::vector_scalar_type(
+                promoted.spec.chunk_bytes,
+            )?;
+            for chunk_idx in 0..chunk_count {
+                let (param_value, param_vreg) = promoted.chunks[chunk_idx];
+                promoted_vector_bindings.push(selected_instructions::SelectedValueBinding {
+                    semantic: operation_operands::values::ValueBinding {
+                        parameter: param_value,
+                        argument: param_value,
+                        scalar_type,
+                    },
+                    transport: SelectedValueTransport::Registers {
+                        argument: arg_regs[chunk_idx],
+                        parameter: param_vreg,
+                    },
+                });
+            }
+            continue;
+        }
+        let projection = if let Some((_, parameter)) =
                     crate::instruction_selection::selection::address_join_input::join(source, semantic.parameter)
                 {
                     crate::instruction_selection::selection::address_join_input::projection(
@@ -886,16 +939,15 @@ fn successor_with_known_condition(
                         "structural edge argument has no transport from its retained source storage",
                     )
                 })?;
-                let (transport, source_indices) =
-                    project_block_storage(builder, next.edge, semantic.argument.place, projection)?;
-                Ok(selected_instructions::SelectedStructuralBinding {
-                    semantic: semantic.clone(),
-                    transport,
-                    source_indices,
-                })
-            })
-            .collect::<Result<Vec<_>, SelectedInstructionError>>()?,
-        bindings: next
+        let (transport, source_indices) =
+            project_block_storage(builder, next.edge, semantic.argument.place, projection)?;
+        structural_bindings.push(selected_instructions::SelectedStructuralBinding {
+            semantic: semantic.clone(),
+            transport,
+            source_indices,
+        });
+    }
+    let mut bindings: Vec<selected_instructions::SelectedValueBinding> = next
             .bindings
             .iter()
             .map(|semantic| {
@@ -1035,7 +1087,18 @@ fn successor_with_known_condition(
                     transport,
                 })
             })
-            .collect::<Result<Vec<_>, SelectedInstructionError>>()?,
+            .collect::<Result<Vec<_>, SelectedInstructionError>>()?;
+    bindings.extend(promoted_vector_bindings);
+    let successor = SelectedSuccessor {
+        structural_case: None,
+        role: selected_instructions::SelectedSuccessorRole::Semantic,
+        psi_edge: Some(next.edge),
+        block: SelectedBlockId(
+            u32::try_from(position).map_err(|_| SelectedInstructionError::custody())?,
+        ),
+        source_target: next.target,
+        structural_bindings,
+        bindings,
         work: next.work.clone(),
     };
     if preparation_start < builder.instructions.len() {

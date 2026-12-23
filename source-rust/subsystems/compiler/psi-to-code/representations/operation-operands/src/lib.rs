@@ -21,3 +21,5 @@ pub mod calls;
 pub mod integer_arithmetic;
 pub mod structural_stores;
 pub mod values;
+
+pub mod place_facts;

@@ -4364,6 +4364,8 @@ mod tests {
             block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
             blocks,
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         }
     }
 
@@ -5112,6 +5114,8 @@ mod tests {
                     },
                 ],
             }],
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         };
 
         let f_l1 = AbstractFunction {
@@ -5311,6 +5315,8 @@ mod tests {
                     ],
                 },
             ],
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         };
 
         let mut l2_body_ops = Vec::new();
@@ -5506,6 +5512,8 @@ mod tests {
                     }],
                 },
             ],
+            place_facts: Vec::new(),
+            inlined_origins: Default::default(),
         };
 
         vec![f_entry, f_l1, f_l2]

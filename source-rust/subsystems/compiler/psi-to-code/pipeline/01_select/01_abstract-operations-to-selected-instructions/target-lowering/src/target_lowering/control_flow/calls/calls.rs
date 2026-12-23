@@ -503,6 +503,7 @@ fn land_result(
                     function.machine,
                     call.psi_operation,
                     result.place,
+                    &function.inlined_origins,
                 )?,
             }
         }

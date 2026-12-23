@@ -296,6 +296,18 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
             .collect(),
         functions,
         proved_value_ranges: plan.proved_value_ranges.clone(),
+        place_facts: plan
+            .functions
+            .iter()
+            .filter(|function| !function.place_facts.is_empty())
+            .map(|function| (function.machine, function.place_facts.clone()))
+            .collect(),
+        inlined_origins: plan
+            .functions
+            .iter()
+            .filter(|function| !function.inlined_origins.is_empty())
+            .map(|function| (function.machine, function.inlined_origins.clone()))
+            .collect(),
     };
     super::function_contract::retain(
         plan,

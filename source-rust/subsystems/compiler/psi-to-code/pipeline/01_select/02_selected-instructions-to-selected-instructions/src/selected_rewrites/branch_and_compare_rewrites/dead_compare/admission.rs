@@ -747,7 +747,7 @@ mod tests {
     #[test]
     fn shadowed_compare_refuses_self_only_shadow_in_unreachable_cycle() {
         use crate::selected_rewrites::SelectedProgramRef;
-        use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+        use crate::selected_rewrites::test_support::caller_and_callee;
         use optimization_core::OptimizationWorkBudget;
         use register_environment::baseline_target_register_environment;
         use selected_instruction_analyses::rewriting::instruction;
@@ -822,7 +822,7 @@ mod tests {
     #[test]
     fn compare_removal_refuses_work_obligations_and_edge_provenance() {
         use crate::selected_rewrites::SelectedProgramRef;
-        use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+        use crate::selected_rewrites::test_support::caller_and_callee;
         use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
         use optimization_core::OptimizationWorkBudget;
         use register_environment::baseline_target_register_environment;
