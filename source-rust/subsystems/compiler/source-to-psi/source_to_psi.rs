@@ -72,7 +72,7 @@ pub use lowered_program_to_checked_program::{AutomaticDischargeMode, warm_intege
 pub use source_declarations::source_selections::RootBinding;
 pub use source_declarations::source_selections::WireCompatibilityDemand;
 
-use representations::{declaration_selection, source_inputs, source_state, source_symbols};
+use representations::{declaration_selection, source_inputs, source_symbols};
 
 use compile_product::{ProductEntry, ProductSourceInputs};
 use diagnostics::{Diagnostic, DriverRefusalKind};

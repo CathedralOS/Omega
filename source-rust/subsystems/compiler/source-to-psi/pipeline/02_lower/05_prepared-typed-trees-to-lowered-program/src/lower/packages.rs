@@ -2,13 +2,13 @@
 // callback invocations to the emitted machine operations in `TerminalPackageCatalog`.
 use super::Lowering;
 use crate::read::field_openings::FieldOpening;
-use crate::source_state::package_openings::PackageOpeningHandle;
 use arena::IdTable;
 use semantic_vocabulary::{OperationId, StructuralFieldId, StructuralTypeId, ValueId};
 use terminal_check_tables::Checked;
 use terminal_psi::{
     StructuralArgument, TerminalPackageEvent, TerminalPackageOpening, TerminalPackageSite,
 };
+use typed_trees::package_openings::PackageOpeningHandle;
 
 #[derive(Default)]
 pub(super) struct PackageUses {

@@ -2,9 +2,7 @@
 
 use super::reflection::{LayoutCase, LayoutSchema};
 use crate::compile_time_invocations::BuildTimeValue as Value;
-use crate::source_state::{
-    PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
-};
+use typed_trees::{PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind};
 
 // @Volatile: Must match the fixed array capacities declared in core's `Schema`
 // and `SchemaCase` records (and the 64-entry check in `validation.rs`).

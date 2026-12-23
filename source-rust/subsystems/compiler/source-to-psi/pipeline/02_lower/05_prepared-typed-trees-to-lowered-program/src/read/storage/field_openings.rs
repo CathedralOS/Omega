@@ -2,8 +2,8 @@
 // package opening handle and witness types so lowering can attach them to the
 // materialized structural operation.
 use crate::SourceOrigin;
-use crate::source_state::package_openings::PackageOpeningHandle;
 use semantic_vocabulary::{MachineId, StructuralTypeId};
+use typed_trees::package_openings::PackageOpeningHandle;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FieldOpening {

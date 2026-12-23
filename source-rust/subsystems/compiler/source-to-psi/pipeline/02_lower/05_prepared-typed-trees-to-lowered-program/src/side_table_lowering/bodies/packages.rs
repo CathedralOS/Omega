@@ -3,8 +3,8 @@
 // Stage 06 checks projections and calls against the same opening.
 use super::*;
 use crate::read::field_openings::FieldOpening;
-use crate::source_state::package_openings::PackageOpeningHandle;
 use semantic_vocabulary::StructuralTypeId;
+use typed_trees::package_openings::PackageOpeningHandle;
 use typed_trees::side_table::TypeKind;
 
 impl BodyLowerer<'_, '_> {
