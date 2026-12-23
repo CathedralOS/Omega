@@ -477,6 +477,7 @@ fn recover_single_function_pass(
     let mut current_facts = initial_facts;
     let mut batch_indices: Vec<Option<BatchFunctionIndex>> = Vec::new();
     let mut batch_index_scratch = super::candidates::BatchFunctionIndexScratch::default();
+    let mut reanalysis_scratch = selected_instruction_analyses::ReanalysisScratch::default();
     let mut rosters: Vec<Option<FunctionRoster>> = Vec::new();
     // Spill, split, and rematerialization rewrites only change instructions
     // inside existing blocks, never blocks or CFG edges, so block dominance
@@ -1074,12 +1075,13 @@ fn recover_single_function_pass(
                     for index in batch_indices.drain(..).flatten() {
                         batch_index_scratch.recycle(index);
                     }
-                    let unsealed = reanalyze_unsealed(
+                    let unsealed = reanalyze_unsealed_with_scratch(
                         environment,
                         availability,
                         &analysis_source.selected(),
                         &current_facts,
                         &selected,
+                        &mut reanalysis_scratch,
                     )?;
                     match home_reuse.probe_all(
                         environment.identity(),
@@ -1217,12 +1219,13 @@ fn recover_single_function_pass(
                             bounded_already = Some(crossing);
                         }
                         Ok((crossing, true)) => {
-                            let probe = reanalyze_unsealed(
+                            let probe = reanalyze_unsealed_with_scratch(
                                 environment,
                                 availability,
                                 &analysis_source.selected(),
                                 &current_facts,
                                 &SelectedProgramRef::new(&crossing),
+                                &mut reanalysis_scratch,
                             )?;
                             match home_reuse.probe_all(
                                 environment.identity(),
@@ -1597,12 +1600,13 @@ fn recover_single_function_pass(
         let (unsealed, probe_result) = if let Some((unsealed, pressure)) = reused_pressure {
             (unsealed, Err(pressure))
         } else {
-            let unsealed = reanalyze_unsealed(
+            let unsealed = reanalyze_unsealed_with_scratch(
                 environment,
                 availability,
                 &analysis_source.selected(),
                 &current_facts,
                 &rewrite.selected(),
+                &mut reanalysis_scratch,
             )?;
             let probe_result = home_reuse.probe_all(
                 environment.identity(),

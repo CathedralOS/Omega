@@ -13,6 +13,13 @@ use crate::{
     live_ranges, liveness,
 };
 
+/// Caller-owned reusable workspace for incremental recovery reanalysis across spill rounds.
+#[derive(Default)]
+pub struct ReanalysisScratch {
+    flow: liveness::compute::FlowScratch,
+    from_flow: live_ranges::compute::FromFlowScratch,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecoveryReanalysisError {
     Liveness(LivenessError),
@@ -442,7 +449,34 @@ impl UnsealedRecoveryFacts {
         physical: &register_model::ValidatedPhysicalRegisterModel,
         reservations: &register_model::ValidatedRegisterReservationProfile,
     ) -> Result<Self, RecoveryReanalysisError> {
-        self.reanalyze_functions(previous, selected, availability, physical, reservations)
+        let mut scratch = ReanalysisScratch::default();
+        self.reanalyze_functions(
+            previous,
+            selected,
+            availability,
+            physical,
+            reservations,
+            &mut scratch,
+        )
+    }
+
+    pub fn reanalyze_changed_functions_with_scratch(
+        &self,
+        previous: &impl SelectedProgramView,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        physical: &register_model::ValidatedPhysicalRegisterModel,
+        reservations: &register_model::ValidatedRegisterReservationProfile,
+        scratch: &mut ReanalysisScratch,
+    ) -> Result<Self, RecoveryReanalysisError> {
+        self.reanalyze_functions(
+            previous,
+            selected,
+            availability,
+            physical,
+            reservations,
+            scratch,
+        )
     }
 
     fn reanalyze_functions(
@@ -452,6 +486,7 @@ impl UnsealedRecoveryFacts {
         availability: &ValidatedAllocatorAvailability,
         physical: &register_model::ValidatedPhysicalRegisterModel,
         reservations: &register_model::ValidatedRegisterReservationProfile,
+        scratch: &mut ReanalysisScratch,
     ) -> Result<Self, RecoveryReanalysisError> {
         if !self.belongs_to(previous)
             || availability.receipt().physical() != physical.identity()
@@ -487,7 +522,7 @@ impl UnsealedRecoveryFacts {
             legality_functions: Vec::with_capacity(count),
             legality_carried_from_anchor: Vec::with_capacity(count),
         };
-        let analyze = |index: usize| {
+        let analyze = |index: usize, scratch: &mut ReanalysisScratch| {
             let function = &next_plan.functions[index];
             let abi = next_plan.contracts.function_abi(function.machine);
             let function_unchanged = (prev_plan
@@ -508,11 +543,20 @@ impl UnsealedRecoveryFacts {
                     Arc::clone(&self.range_functions[index]),
                 )
             } else {
-                let flow = liveness::compute::compute_function_flow_compact(index, function)
-                    .map_err(RecoveryReanalysisError::Liveness)?;
-                let ranges =
-                    live_ranges::compute::compute_function_from_flow(index, function, &flow, abi)
-                        .map_err(RecoveryReanalysisError::Ranges)?;
+                let flow = liveness::compute::compute_function_flow_compact_with_scratch(
+                    index,
+                    function,
+                    &mut scratch.flow,
+                )
+                .map_err(RecoveryReanalysisError::Liveness)?;
+                let ranges = live_ranges::compute::compute_function_from_flow_with_scratch(
+                    index,
+                    function,
+                    &flow,
+                    abi,
+                    &mut scratch.from_flow,
+                )
+                .map_err(RecoveryReanalysisError::Ranges)?;
                 let placeholder = selected_instructions::FunctionLiveness {
                     machine: function.machine,
                     entry_definitions: Vec::new(),
@@ -582,12 +626,14 @@ impl UnsealedRecoveryFacts {
             let mut indexed: Vec<_> = order
                 .into_par_iter()
                 .with_max_len(1)
-                .map(|index| (index, analyze(index)))
+                .map_init(ReanalysisScratch::default, |worker_scratch, index| {
+                    (index, analyze(index, worker_scratch))
+                })
                 .collect();
             indexed.sort_unstable_by_key(|(index, _)| *index);
             indexed.into_iter().map(|(_, result)| result).collect()
         } else {
-            (0..count).map(analyze).collect()
+            (0..count).map(|index| analyze(index, scratch)).collect()
         };
         for result in functions {
             let (liveness, materialized, ranges, range_carried, legality, legality_carried) =
@@ -1051,6 +1097,7 @@ pub fn reanalyze_rewritten_functions(
             availability,
             environment.physical(),
             environment.reservations(),
+            &mut ReanalysisScratch::default(),
         )?
         .seal(
             previous,

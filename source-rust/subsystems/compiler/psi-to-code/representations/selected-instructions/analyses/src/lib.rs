@@ -130,7 +130,7 @@ pub use recovery_classification::{
     RecoveryClassificationError, ValidatedRecoveryClassifications, classify_pressure_recovery,
 };
 pub use recovery_reanalysis::{
-    NoCandidateViewsSite, PartialLegalityRecoveryFacts, RecoveryReanalysisError,
+    NoCandidateViewsSite, PartialLegalityRecoveryFacts, ReanalysisScratch, RecoveryReanalysisError,
     UnsealedRecoveryFacts, reanalyze_rewritten_functions, reanalyze_single_function_legality,
 };
 pub use selected_analysis_facts::SelectedOptimizationRecord;

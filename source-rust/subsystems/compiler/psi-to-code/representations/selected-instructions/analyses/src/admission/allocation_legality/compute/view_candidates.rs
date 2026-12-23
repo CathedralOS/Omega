@@ -33,6 +33,9 @@ pub(super) struct CandidateViews<'a> {
     base: &'a ViewSet,
     arch_units: Vec<&'a ArchitecturalUnitLiveRange>,
     boundaries: Vec<LiveRangePoint>,
+    cell_masks: Vec<RegisterMask>,
+    mask_views: Vec<(RegisterMask, Arc<[RegisterViewId]>)>,
+    write_mask_views: Vec<(RegisterMask, Arc<[RegisterViewId]>)>,
     cells: Vec<CellCandidates>,
     write_cells: Vec<CellCandidates>,
     singleton_views: Vec<Option<Arc<[RegisterViewId]>>>,
@@ -67,6 +70,12 @@ impl<'a> CandidateViews<'a> {
         }
         boundaries.dedup();
         let cell_count = boundaries.len() + 1;
+        let cell_masks = if base.masks.is_some() {
+            build_disjoint_cell_masks(function, &arch_units, &boundaries)
+        } else {
+            Vec::new()
+        };
+        let use_cell_masks = !cell_masks.is_empty();
         Self {
             function,
             physical,
@@ -74,8 +83,15 @@ impl<'a> CandidateViews<'a> {
             base,
             arch_units,
             boundaries,
-            cells: vec![CellCandidates::Unknown; cell_count],
-            write_cells: if base.extra_writes {
+            cell_masks,
+            mask_views: Vec::new(),
+            write_mask_views: Vec::new(),
+            cells: if use_cell_masks {
+                Vec::new()
+            } else {
+                vec![CellCandidates::Unknown; cell_count]
+            },
+            write_cells: if !use_cell_masks && base.extra_writes {
                 vec![CellCandidates::Unknown; cell_count]
             } else {
                 Vec::new()
@@ -161,6 +177,9 @@ impl<'a> CandidateViews<'a> {
             return Ok(slot.get_or_insert_with(|| Arc::from([view_id])));
         }
         let check_write_units = is_write && self.base.extra_writes;
+        if let Some(&active_mask) = self.cell_masks.get(cell) {
+            return Ok(self.views_for_mask(active_mask, check_write_units));
+        }
         let cells_slot = if check_write_units {
             &self.write_cells[cell]
         } else {
@@ -235,36 +254,59 @@ impl<'a> CandidateViews<'a> {
         }
     }
 
+    fn views_for_mask(
+        &mut self,
+        active_mask: RegisterMask,
+        check_write_units: bool,
+    ) -> &Arc<[RegisterViewId]> {
+        if active_mask == RegisterMask::EMPTY {
+            return &self.base.views;
+        }
+        let table = if check_write_units {
+            &mut self.write_mask_views
+        } else {
+            &mut self.mask_views
+        };
+        if let Some(pos) = table.iter().position(|(mask, _)| *mask == active_mask) {
+            return &table[pos].1;
+        }
+        let masks = self
+            .base
+            .masks
+            .as_ref()
+            .expect("cell_masks requires RegisterMask table");
+        let filtered: Arc<[RegisterViewId]> = self
+            .base
+            .views
+            .iter()
+            .zip(masks.iter())
+            .filter_map(|(&view_id, &(read_mask, write_mask))| {
+                let mask = if check_write_units {
+                    write_mask
+                } else {
+                    read_mask
+                };
+                (!mask.intersects(active_mask)).then_some(view_id)
+            })
+            .collect();
+        table.push((active_mask, filtered));
+        &table[table.len() - 1].1
+    }
+
     fn compute_cell_candidates(
-        &self,
+        &mut self,
         block: SelectedBlockId,
         point: LiveRangePoint,
         check_write_units: bool,
     ) -> Arc<[RegisterViewId]> {
-        if let Some(masks) = &self.base.masks {
+        if self.base.masks.is_some() {
             let mut active_mask = RegisterMask::EMPTY;
             for unit in &self.arch_units {
                 if unit_active_in_block_at_point(unit, block, point) {
                     active_mask.set(usize::from(unit.unit.0));
                 }
             }
-            if active_mask == RegisterMask::EMPTY {
-                Arc::clone(&self.base.views)
-            } else {
-                self.base
-                    .views
-                    .iter()
-                    .zip(masks.iter())
-                    .filter_map(|(&view_id, &(read_mask, write_mask))| {
-                        let mask = if check_write_units {
-                            write_mask
-                        } else {
-                            read_mask
-                        };
-                        (!mask.intersects(active_mask)).then_some(view_id)
-                    })
-                    .collect()
-            }
+            Arc::clone(self.views_for_mask(active_mask, check_write_units))
         } else {
             unconstrained(
                 &self.base.views,
@@ -278,6 +320,100 @@ impl<'a> CandidateViews<'a> {
             .into()
         }
     }
+}
+
+fn build_disjoint_cell_masks(
+    function: &FunctionLiveRanges,
+    arch_units: &[&ArchitecturalUnitLiveRange],
+    boundaries: &[LiveRangePoint],
+) -> Vec<RegisterMask> {
+    let domains = &function.block_domains;
+    if domains.is_empty() {
+        return Vec::new();
+    }
+    let mut prev_end = LiveRangePoint(0);
+    for (idx, domain) in domains.iter().enumerate() {
+        if domain.start >= domain.end || (idx > 0 && domain.start < prev_end) {
+            return Vec::new();
+        }
+        prev_end = domain.end;
+    }
+    let cell_count = boundaries.len() + 1;
+    let mut cell_masks = vec![RegisterMask::EMPTY; cell_count];
+    if arch_units.is_empty() {
+        return cell_masks;
+    }
+    for &unit in arch_units {
+        let unit_bit = usize::from(unit.unit.0);
+        if unit_bit >= RegisterMask::CAPACITY {
+            return Vec::new();
+        }
+        let mut mask = RegisterMask::EMPTY;
+        mask.set(unit_bit);
+        let mut dom_cursor = 0usize;
+        let mut bound_cursor = 0usize;
+        for fragment in &unit.fragments {
+            if fragment.start >= fragment.end {
+                continue;
+            }
+            while dom_cursor < domains.len() && domains[dom_cursor].end <= fragment.start {
+                dom_cursor += 1;
+            }
+            if dom_cursor >= domains.len() {
+                return Vec::new();
+            }
+            let dom = &domains[dom_cursor];
+            if dom.block != fragment.block || fragment.start < dom.start || fragment.end > dom.end {
+                return Vec::new();
+            }
+            while bound_cursor < boundaries.len() && boundaries[bound_cursor] < fragment.start {
+                bound_cursor += 1;
+            }
+            if bound_cursor >= boundaries.len() || boundaries[bound_cursor] != fragment.start {
+                return Vec::new();
+            }
+            let lo = bound_cursor + 1;
+            let mut end_cursor = bound_cursor;
+            while end_cursor < boundaries.len() && boundaries[end_cursor] < fragment.end {
+                end_cursor += 1;
+            }
+            if end_cursor >= boundaries.len() || boundaries[end_cursor] != fragment.end {
+                return Vec::new();
+            }
+            let hi = end_cursor + 1;
+            for slot in &mut cell_masks[lo..hi] {
+                *slot |= mask;
+            }
+            bound_cursor = end_cursor;
+        }
+        let mut act_dom_cursor = 0usize;
+        let mut act_bound_cursor = 0usize;
+        for action in &unit.actions {
+            let Some(end_point) = action.point.0.checked_add(1).map(LiveRangePoint) else {
+                return Vec::new();
+            };
+            while act_dom_cursor < domains.len() && domains[act_dom_cursor].end <= action.point {
+                act_dom_cursor += 1;
+            }
+            if act_dom_cursor >= domains.len() {
+                return Vec::new();
+            }
+            let dom = &domains[act_dom_cursor];
+            if dom.block != action.block || action.point < dom.start || end_point > dom.end {
+                return Vec::new();
+            }
+            while act_bound_cursor < boundaries.len() && boundaries[act_bound_cursor] < action.point
+            {
+                act_bound_cursor += 1;
+            }
+            if act_bound_cursor >= boundaries.len() || boundaries[act_bound_cursor] != action.point
+            {
+                return Vec::new();
+            }
+            cell_masks[act_bound_cursor + 1] |= mask;
+        }
+    }
+    cell_masks
 }
 
 fn unit_active_at_point(row: &ArchitecturalUnitLiveRange, point: LiveRangePoint) -> bool {
@@ -493,7 +629,7 @@ mod tests {
                     for class in &model.classes {
                         let index = usize::from(class.id.0);
                         let base = policy.classes[index].get(allow_vl);
-                        let candidates =
+                        let mut candidates =
                             CandidateViews::new(&function, base, physical, reservations);
                         if target == NativeTarget::linux_x64()
                             && class.id == model.view_named("zmm0").unwrap().class

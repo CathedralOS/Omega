@@ -131,9 +131,48 @@ pub(super) fn interference(rows: &[VirtualLiveRange]) -> VirtualInterferences {
     interference_with_domains(rows, &[])
 }
 
+/// Caller-owned reusable buffers for `interference_with_domains_scratch` and
+/// `filter_copy_equivalent_interference_scratch`.
+#[derive(Default)]
+pub(super) struct InterferenceScratch {
+    block_bounds: Vec<(u32, u32)>,
+    full_lo: Vec<u32>,
+    full_hi: Vec<u32>,
+    partial_counts: Vec<u32>,
+    full_offsets: Vec<u32>,
+    partial_offsets: Vec<u32>,
+    full_bits: Vec<u64>,
+    partial_cursors: Vec<u32>,
+    partial_intervals: Vec<Interval>,
+    interf_bits: Vec<u64>,
+    row_highers: Vec<VirtualRegisterId>,
+    seen: Vec<u32>,
+    counts: Vec<u32>,
+    offsets: Vec<u32>,
+    cursors: Vec<u32>,
+    intervals: Vec<Interval>,
+    reg_to_row: Vec<u32>,
+    block_starts: Vec<LiveRangePoint>,
+    ineligible: Vec<bool>,
+    param_write_pairs: Vec<(u32, LiveRangePoint)>,
+    copy_parent: Vec<u32>,
+    param_write_offsets: Vec<u32>,
+    param_write_points: Vec<LiveRangePoint>,
+    param_cursors: Vec<u32>,
+}
+
 pub(super) fn interference_with_domains(
     rows: &[VirtualLiveRange],
     block_domains: &[BlockPointDomain],
+) -> VirtualInterferences {
+    let mut scratch = InterferenceScratch::default();
+    interference_with_domains_scratch(rows, block_domains, &mut scratch)
+}
+
+pub(super) fn interference_with_domains_scratch(
+    rows: &[VirtualLiveRange],
+    block_domains: &[BlockPointDomain],
+    scratch: &mut InterferenceScratch,
 ) -> VirtualInterferences {
     if rows.len() <= 1 {
         return VirtualInterferences::new();
@@ -165,7 +204,9 @@ pub(super) fn interference_with_domains(
     if max_block_id < 65536 && !block_domains.is_empty() {
         let num_slots = max_block_id + 1;
         let word_count = rows.len().div_ceil(64);
-        let mut block_bounds = vec![(u32::MAX, 0u32); num_slots];
+        scratch.block_bounds.clear();
+        scratch.block_bounds.resize(num_slots, (u32::MAX, 0u32));
+        let block_bounds = &mut scratch.block_bounds;
         for domain in block_domains {
             let bid = domain.block.0 as usize;
             if bid < num_slots {
@@ -173,9 +214,15 @@ pub(super) fn interference_with_domains(
             }
         }
 
-        let mut full_lo = vec![word_count as u32; num_slots];
-        let mut full_hi = vec![0u32; num_slots];
-        let mut partial_counts = vec![0u32; num_slots];
+        scratch.full_lo.clear();
+        scratch.full_lo.resize(num_slots, word_count as u32);
+        let full_lo = &mut scratch.full_lo;
+        scratch.full_hi.clear();
+        scratch.full_hi.resize(num_slots, 0u32);
+        let full_hi = &mut scratch.full_hi;
+        scratch.partial_counts.clear();
+        scratch.partial_counts.resize(num_slots, 0u32);
+        let partial_counts = &mut scratch.partial_counts;
         let mut total_partials = 0usize;
         for (row, range) in rows.iter().enumerate() {
             let w = (row >> 6) as u32;
@@ -207,25 +254,37 @@ pub(super) fn interference_with_domains(
 
         const MAX_FULL_BITSET_WORDS: usize = 8_000_000;
         if total_full_words <= MAX_FULL_BITSET_WORDS {
-            let mut full_offsets = vec![0u32; num_slots + 1];
-            let mut partial_offsets = vec![0u32; num_slots + 1];
+            scratch.full_offsets.clear();
+            scratch.full_offsets.resize(num_slots + 1, 0u32);
+            let full_offsets = &mut scratch.full_offsets;
+            scratch.partial_offsets.clear();
+            scratch.partial_offsets.resize(num_slots + 1, 0u32);
+            let partial_offsets = &mut scratch.partial_offsets;
             for bid in 0..num_slots {
                 let fw = full_hi[bid].saturating_sub(full_lo[bid]);
                 full_offsets[bid + 1] = full_offsets[bid] + fw;
                 partial_offsets[bid + 1] = partial_offsets[bid] + partial_counts[bid];
             }
 
-            let mut full_bits = vec![0u64; total_full_words];
-            let mut partial_cursors = partial_offsets[..num_slots].to_vec();
-            let mut partial_intervals = vec![
+            scratch.full_bits.clear();
+            scratch.full_bits.resize(total_full_words, 0u64);
+            let full_bits = &mut scratch.full_bits;
+            scratch.partial_cursors.clear();
+            scratch
+                .partial_cursors
+                .extend_from_slice(&partial_offsets[..num_slots]);
+            let partial_cursors = &mut scratch.partial_cursors;
+            scratch.partial_intervals.clear();
+            scratch.partial_intervals.resize(
+                total_partials,
                 Interval {
                     start: 0,
                     end: 0,
                     row: 0,
                     max_end: 0,
-                };
-                total_partials
-            ];
+                },
+            );
+            let partial_intervals = &mut scratch.partial_intervals;
 
             for (row, range) in rows.iter().enumerate() {
                 let row_u32 = row as u32;
@@ -270,8 +329,11 @@ pub(super) fn interference_with_domains(
             }
 
             let mut pairs = VirtualInterferences::new();
-            let mut interf_bits = vec![0u64; word_count];
-            let mut row_highers = Vec::<selected_instructions::VirtualRegisterId>::new();
+            scratch.interf_bits.clear();
+            scratch.interf_bits.resize(word_count, 0u64);
+            let interf_bits = &mut scratch.interf_bits;
+            scratch.row_highers.clear();
+            let row_highers = &mut scratch.row_highers;
             let mut stack = [(0u32, 0u32); 32];
 
             for (row, range) in rows.iter().enumerate() {
@@ -341,7 +403,7 @@ pub(super) fn interference_with_domains(
                                 fragment.end.0,
                                 row,
                                 &mut stack,
-                                &mut interf_bits,
+                                interf_bits,
                                 &mut dirty_hi,
                             );
                         }
@@ -372,7 +434,7 @@ pub(super) fn interference_with_domains(
                         if !rows_sorted && row_highers.len() > 1 && !row_highers.is_sorted() {
                             row_highers.sort_unstable();
                         }
-                        pairs.extend_lower_run_from_slice(range.virtual_register, &row_highers);
+                        pairs.extend_lower_run_from_slice(range.virtual_register, row_highers);
                     }
                 }
             }
@@ -385,12 +447,16 @@ pub(super) fn interference_with_domains(
     }
 
     let mut pairs = VirtualInterferences::new();
-    let mut seen = vec![u32::MAX; rows.len()];
+    scratch.seen.clear();
+    scratch.seen.resize(rows.len(), u32::MAX);
+    let seen = &mut scratch.seen;
     let mut stack = [(0u32, 0u32); 32];
 
     if max_block_id < 65536 {
         let num_slots = max_block_id + 1;
-        let mut counts = vec![0u32; num_slots];
+        scratch.counts.clear();
+        scratch.counts.resize(num_slots, 0u32);
+        let counts = &mut scratch.counts;
         for range in rows {
             for fragment in &range.fragments {
                 if fragment.start < fragment.end {
@@ -398,20 +464,26 @@ pub(super) fn interference_with_domains(
                 }
             }
         }
-        let mut offsets = vec![0u32; num_slots + 1];
+        scratch.offsets.clear();
+        scratch.offsets.resize(num_slots + 1, 0u32);
+        let offsets = &mut scratch.offsets;
         for i in 0..num_slots {
             offsets[i + 1] = offsets[i] + counts[i];
         }
-        let mut cursors = offsets[..num_slots].to_vec();
-        let mut intervals = vec![
+        scratch.cursors.clear();
+        scratch.cursors.extend_from_slice(&offsets[..num_slots]);
+        let cursors = &mut scratch.cursors;
+        scratch.intervals.clear();
+        scratch.intervals.resize(
+            total_intervals,
             Interval {
                 start: 0,
                 end: 0,
                 row: 0,
                 max_end: 0,
-            };
-            total_intervals
-        ];
+            },
+        );
+        let intervals = &mut scratch.intervals;
         for (row, range) in rows.iter().enumerate() {
             let row_u32 = row as u32;
             for fragment in &range.fragments {
@@ -454,7 +526,7 @@ pub(super) fn interference_with_domains(
                         row,
                         lower_reg,
                         rows,
-                        &mut seen,
+                        seen,
                         &mut stack,
                         &mut pairs,
                     );
@@ -514,7 +586,7 @@ pub(super) fn interference_with_domains(
                         row,
                         lower_reg,
                         rows,
-                        &mut seen,
+                        seen,
                         &mut stack,
                         &mut pairs,
                     );
@@ -567,9 +639,56 @@ pub(super) fn filter_copy_equivalent_interference(
     block_domains: &[BlockPointDomain],
     edge_transfers: &[EdgeRegisterTransfer],
 ) -> VirtualInterferences {
+    let mut scratch = InterferenceScratch::default();
+    filter_copy_equivalent_interference_scratch(
+        interference,
+        selected,
+        virtual_rows,
+        block_domains,
+        edge_transfers,
+        &mut scratch,
+    )
+}
+
+pub(super) fn filter_copy_equivalent_interference_scratch(
+    interference: VirtualInterferences,
+    selected: &SelectedFunction,
+    virtual_rows: &[VirtualLiveRange],
+    block_domains: &[BlockPointDomain],
+    edge_transfers: &[EdgeRegisterTransfer],
+    scratch: &mut InterferenceScratch,
+) -> VirtualInterferences {
     const NO_ROW: u32 = u32::MAX;
     let row_count = virtual_rows.len();
     if interference.is_empty() || row_count <= 1 {
+        return interference;
+    }
+    let mut has_pure_copy = false;
+    'copy_scan: for (block_index, block) in selected.blocks.iter().enumerate() {
+        if let Some((affinities, false)) = selected.blocks.block_copy_affinities(block_index)
+            && affinities.is_empty()
+        {
+            continue;
+        }
+        for instruction in &block.instructions {
+            if !is_pure_same_class_copy(instruction.kind) {
+                continue;
+            }
+            let [source_op, dest_op] = instruction.operands.as_slice() else {
+                continue;
+            };
+            if source_op.access == RegisterOperandAccess::Use
+                && dest_op.access == RegisterOperandAccess::Def
+                && !source_op.early_clobber
+                && !dest_op.early_clobber
+                && source_op.virtual_register != dest_op.virtual_register
+            {
+                has_pure_copy = true;
+                break 'copy_scan;
+            }
+        }
+    }
+    if !has_pure_copy {
         return interference;
     }
 
@@ -584,18 +703,17 @@ pub(super) fn filter_copy_equivalent_interference(
             max_reg_id = reg_id;
         }
     }
-    let reg_to_row = if rows_identity {
-        Vec::new()
-    } else {
-        let mut table = vec![NO_ROW; max_reg_id + 1];
+    scratch.reg_to_row.clear();
+    if !rows_identity {
+        scratch.reg_to_row.resize(max_reg_id + 1, NO_ROW);
         for (row_index, range) in virtual_rows.iter().enumerate() {
-            let slot = &mut table[range.virtual_register.0 as usize];
+            let slot = &mut scratch.reg_to_row[range.virtual_register.0 as usize];
             if *slot == NO_ROW {
                 *slot = row_index as u32;
             }
         }
-        table
-    };
+    }
+    let reg_to_row = &scratch.reg_to_row;
     let lookup_row = |register: VirtualRegisterId| -> Option<usize> {
         let reg_id = register.0 as usize;
         if rows_identity {
@@ -614,7 +732,11 @@ pub(super) fn filter_copy_equivalent_interference(
         .map(|domain| domain.block.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut block_starts = vec![LiveRangePoint(u32::MAX); max_block_id + 1];
+    scratch.block_starts.clear();
+    scratch
+        .block_starts
+        .resize(max_block_id + 1, LiveRangePoint(u32::MAX));
+    let block_starts = &mut scratch.block_starts;
     for domain in block_domains {
         block_starts[domain.block.0 as usize] = domain.start;
     }
@@ -626,7 +748,9 @@ pub(super) fn filter_copy_equivalent_interference(
     };
     let entry_block_start = block_start_of(selected.entry_block);
 
-    let mut ineligible = vec![false; row_count];
+    scratch.ineligible.clear();
+    scratch.ineligible.resize(row_count, false);
+    let ineligible = &mut scratch.ineligible;
     for (row_index, range) in virtual_rows.iter().enumerate() {
         let mut def_count = 0u32;
         let mut has_use_def = false;
@@ -648,7 +772,8 @@ pub(super) fn filter_copy_equivalent_interference(
         }
     }
 
-    let mut param_write_pairs: Vec<(u32, LiveRangePoint)> = Vec::new();
+    scratch.param_write_pairs.clear();
+    let param_write_pairs = &mut scratch.param_write_pairs;
     let mut record_param_write = |parameter: VirtualRegisterId, target_block: SelectedBlockId| {
         if let Some(param_row) = lookup_row(parameter) {
             ineligible[param_row] = true;
@@ -679,9 +804,16 @@ pub(super) fn filter_copy_equivalent_interference(
         }
     }
 
-    let mut copy_parent = vec![NO_ROW; row_count];
+    scratch.copy_parent.clear();
+    scratch.copy_parent.resize(row_count, NO_ROW);
+    let copy_parent = &mut scratch.copy_parent;
     let mut candidate_copy_count = 0usize;
-    for block in &selected.blocks {
+    for (block_index, block) in selected.blocks.iter().enumerate() {
+        if let Some((affinities, false)) = selected.blocks.block_copy_affinities(block_index)
+            && affinities.is_empty()
+        {
+            continue;
+        }
         for instruction in &block.instructions {
             if !is_pure_same_class_copy(instruction.kind) {
                 continue;
@@ -725,19 +857,25 @@ pub(super) fn filter_copy_equivalent_interference(
         param_write_pairs.sort_unstable();
         param_write_pairs.dedup();
     }
-    let mut param_write_offsets = Vec::new();
-    let mut param_write_points = Vec::new();
+    scratch.param_write_offsets.clear();
+    scratch.param_write_points.clear();
+    let param_write_offsets = &mut scratch.param_write_offsets;
+    let param_write_points = &mut scratch.param_write_points;
     if !param_write_pairs.is_empty() {
         param_write_offsets.resize(row_count + 1, 0u32);
-        for &(row_id, _) in &param_write_pairs {
+        for &(row_id, _) in param_write_pairs.iter() {
             param_write_offsets[row_id as usize + 1] += 1;
         }
         for row_index in 0..row_count {
             param_write_offsets[row_index + 1] += param_write_offsets[row_index];
         }
         param_write_points.resize(param_write_pairs.len(), LiveRangePoint(0));
-        let mut cursors = param_write_offsets[..row_count].to_vec();
-        for &(row_id, point) in &param_write_pairs {
+        scratch.param_cursors.clear();
+        scratch
+            .param_cursors
+            .extend_from_slice(&param_write_offsets[..row_count]);
+        let cursors = &mut scratch.param_cursors;
+        for &(row_id, point) in param_write_pairs.iter() {
             let slot = cursors[row_id as usize] as usize;
             param_write_points[slot] = point;
             cursors[row_id as usize] += 1;
