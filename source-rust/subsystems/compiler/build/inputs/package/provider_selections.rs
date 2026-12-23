@@ -117,7 +117,7 @@ impl VerifiedSourceEntry {
 }
 
 #[derive(Default)]
-pub(super) struct VerifiedSourceTable {
+pub(crate) struct VerifiedSourceTable {
     // Open-addressed power-of-2 index table storing `entry_index + 1` (0 = empty).
     // Indexing append-only `entries` keeps returned indices stable across growth
     // without B-tree node allocations or per-header bucket chains.
@@ -203,9 +203,8 @@ impl VerifiedSourceTable {
         entry_index
     }
 
-    fn into_seed_paths(mut self, mut indices: Vec<usize>) -> Vec<PathBuf> {
+    fn collect_seed_paths(&self, mut indices: Vec<usize>) -> Vec<PathBuf> {
         // Sort and deduplicate by admitted path, including aliases across slots.
-        // Move each surviving path out only after the last custody check.
         if indices.len() > 1 {
             if !indices.is_sorted_by_key(|&entry_index| self.admitted_path(entry_index)) {
                 indices.sort_unstable_by_key(|&entry_index| self.admitted_path(entry_index));
@@ -214,7 +213,7 @@ impl VerifiedSourceTable {
         }
         indices
             .into_iter()
-            .map(|entry_index| std::mem::take(&mut self.entries[entry_index].admitted_path))
+            .map(|entry_index| self.entries[entry_index].admitted_path.clone())
             .collect()
     }
 
@@ -246,12 +245,26 @@ impl VerifiedSourceTable {
 }
 
 impl PackageCompilationInputs {
+    #[cfg(test)]
     pub(crate) fn product_selection_source_seeds(
         &self,
         loaded_sources: Option<&SourceMap>,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-        let mut selected_index: Option<Option<(Vec<PackageKeyIdentity>, SelectedPaths<'_>)>> = None;
         let mut verified_sources = VerifiedSourceTable::default();
+        self.product_selection_source_seeds_in_filesystem(
+            loaded_sources,
+            self.source_filesystem(),
+            &mut verified_sources,
+        )
+    }
+
+    pub(crate) fn product_selection_source_seeds_in_filesystem(
+        &self,
+        loaded_sources: Option<&SourceMap>,
+        toolchain_filesystem: &build_consent::source_acquisition::capture::SourceFileSystem,
+        verified_sources: &mut VerifiedSourceTable,
+    ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
+        let mut selected_index: Option<Option<(Vec<PackageKeyIdentity>, SelectedPaths<'_>)>> = None;
         let mut seed_indices = Vec::new();
         let mut needed_sources = Vec::new();
         for (scope, bundle) in self.dependency_build_handoff_instances() {
@@ -287,10 +300,11 @@ impl PackageCompilationInputs {
                 super::lookup_sorted(selected_packages, &bundle.package()).is_some()
             });
             for declaration in bundle.native_declarations() {
-                let entry_index = self.admit_retained_product_source_entry_index(
+                let entry_index = self.admit_retained_product_source_entry_index_in(
                     bundle,
                     declaration.requirement.source(),
-                    &mut verified_sources,
+                    toolchain_filesystem,
+                    verified_sources,
                 )?;
                 if verified_sources.admitted_stratum(entry_index) == SourceResolutionStratum::Base {
                     let admitted_path = verified_sources.admitted_path(entry_index);
@@ -319,10 +333,11 @@ impl PackageCompilationInputs {
                                         ).with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
                                     })?;
                                 let application_entry_index = self
-                                    .admit_retained_product_source_entry_index(
+                                    .admit_retained_product_source_entry_index_in(
                                         bundle,
                                         file,
-                                        &mut verified_sources,
+                                        toolchain_filesystem,
+                                        verified_sources,
                                     )?;
                                 if verified_sources.admitted_stratum(application_entry_index)
                                     == SourceResolutionStratum::Base
@@ -344,15 +359,16 @@ impl PackageCompilationInputs {
                 let selected_paths = selected.as_ref().map(|(_, selected_paths)| selected_paths);
                 defaults.reached_source_seeds_into(
                     self,
+                    toolchain_filesystem,
                     package_sliced,
                     selected_paths,
-                    &mut verified_sources,
+                    verified_sources,
                     &mut needed_sources,
                     &mut seed_indices,
                 )?;
             }
         }
-        Ok(verified_sources.into_seed_paths(seed_indices))
+        Ok(verified_sources.collect_seed_paths(seed_indices))
     }
 
     pub fn admitted_package_provider_selections(
@@ -514,10 +530,11 @@ impl PackageCompilationInputs {
         Ok(admitted)
     }
 
-    pub(super) fn admit_retained_product_source_entry_index(
+    pub(super) fn admit_retained_product_source_entry_index_in(
         &self,
         bundle: &PackageBuildHandoff,
         original: &source_admission::SourceFile,
+        toolchain_filesystem: &build_consent::source_acquisition::capture::SourceFileSystem,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<usize, Vec<Diagnostic>> {
         let key = AdmittedSourceKeyRef::from_source(bundle.package(), original);
@@ -525,7 +542,7 @@ impl PackageCompilationInputs {
             return Ok(entry_index);
         }
         let (path, package_root, stratum) =
-            self.admit_retained_product_source_parts(bundle, original)?;
+            self.admit_retained_product_source_parts(bundle, original, toolchain_filesystem)?;
         Ok(verified_sources.insert(key, path, package_root, stratum))
     }
 
@@ -535,8 +552,12 @@ impl PackageCompilationInputs {
         original: &source_admission::SourceFile,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<source_admission::SourceFile, Vec<Diagnostic>> {
-        let entry_index =
-            self.admit_retained_product_source_entry_index(bundle, original, verified_sources)?;
+        let entry_index = self.admit_retained_product_source_entry_index_in(
+            bundle,
+            original,
+            self.source_filesystem(),
+            verified_sources,
+        )?;
         Ok(verified_sources.build_source_file(entry_index, original))
     }
 
@@ -544,6 +565,7 @@ impl PackageCompilationInputs {
         &self,
         bundle: &PackageBuildHandoff,
         original: &source_admission::SourceFile,
+        toolchain_filesystem: &build_consent::source_acquisition::capture::SourceFileSystem,
     ) -> Result<(PathBuf, PathBuf, SourceResolutionStratum), Vec<Diagnostic>> {
         let refuse = |reason: String| {
             vec![
@@ -574,8 +596,12 @@ impl PackageCompilationInputs {
         };
         let admitted_stratum = match original.resolution_stratum {
             SourceResolutionStratum::Base => {
-                let matches = self
-                    .source_filesystem()
+                let verification_fs = if original.origin == SourceOrigin::Toolchain {
+                    toolchain_filesystem
+                } else {
+                    self.source_filesystem()
+                };
+                let matches = verification_fs
                     .check_file_bytes(&admitted_path, original.source.as_bytes())
                     .map_err(|error| {
                         refuse(format!(
@@ -822,7 +848,7 @@ mod tests {
         diff_len.header.source_len = key_first.header.source_len.saturating_sub(1);
         assert!(verified_sources.lookup(&diff_len).is_none());
         assert_eq!(
-            verified_sources.into_seed_paths(vec![
+            verified_sources.collect_seed_paths(vec![
                 other_path_index,
                 entry_first,
                 other_root_index,
@@ -1133,7 +1159,7 @@ mod tests {
         }
 
         // Verify already-sorted indices skip sorting cleanly and preserve order.
-        let paths = table.into_seed_paths(indices);
+        let paths = table.collect_seed_paths(indices);
         assert_eq!(paths.len(), 20);
         assert_eq!(paths[0], root.join("file_00.omg"));
         assert_eq!(paths[19], root.join("file_19.omg"));

@@ -39,6 +39,7 @@ mod provider_identity;
 mod provider_selections;
 use build_model::receipts::NativeBuildEvaluation;
 pub use native_bindings::NativeBindingProducer;
+pub(crate) use provider_selections::VerifiedSourceTable;
 
 pub use bindings::{
     IndependentComponentDescription, PackageDependencyBinding, PackageSourceBinding,
