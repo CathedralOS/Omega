@@ -1,3 +1,4 @@
+use proofs/bounds/value_origins.omg;
 use result_fields.omg;
 // A comparison constrains each of its operands on the chosen edge.
 // Derive the constraint from the checked SSA operands. Repeated reads can
@@ -400,46 +401,12 @@ machine canonical_immutable_local(
         depth == 0u64 || slot == 0u64 || slot > program.locals.length -> local,
         program.locals[slot - 1u64].is_mutable || program.locals[slot - 1u64].is_param -> local,
         _ -> {
-            let source: u32 = unique_immutable_copy_source(program, local, program.locals[slot - 1u64].type_id, 0u64, 0u32, 0u64);
-            transition source == 0u32 || source == local {
+            let value: u32 = |value_origins|::unique_store(program, local);
+            let source: u32 = loaded_local(program, peel_same_carrier_cast(program, value, 8u64));
+            let src: u64 = source as u64;
+            transition source == 0u32 || source == local || src > program.locals.length || program.locals[src - 1].is_mutable || program.locals[src - 1].type_id != program.locals[slot - 1].type_id {
                 true -> local,
                 false -> canonical_immutable_local(program, source, depth - 1u64)
-            }
-        }
-    }
-
-    machine unique_immutable_copy_source(
-        program: @|ir|::LoweredProgram,
-        target: u32,
-        target_type: u32,
-        index: u64,
-        found: u32,
-        store_count: u64
-    ) -> u32
-        requires index <= |ir|::MAX_LOWERED_INSTS
-        terminates by |ir|::MAX_LOWERED_INSTS - index {
-        transition {
-            index >= (program.inst_count as u64) || index >= program.insts.length || index >= |ir|::MAX_LOWERED_INSTS ->
-                match store_count == 1u64 {
-                    true -> found,
-                    false -> 0u32
-                },
-            _ -> {
-                let inst: |ir|::LoweredInst = program.insts[index];
-                transition inst.op == |ir|::OP_STORE_LOCAL && inst.arg_a == target {
-                    false -> unique_immutable_copy_source(program, target, target_type, index + 1u64, found, store_count),
-                    true -> {
-                        let rhs_local: u32 = loaded_local(program, peel_same_carrier_cast(program, inst.arg_b, 8u64));
-                        let rhs_slot: u64 = rhs_local as u64;
-                        let valid_src: bool8 = rhs_slot > 0u64 && rhs_slot <= program.locals.length && !program.locals[rhs_slot - 1u64].is_mutable
-                            && program.locals[rhs_slot - 1u64].type_id == target_type;
-                        let next_found: u32 = match valid_src {
-                            true -> rhs_local,
-                            false -> 0u32
-                        };
-                        unique_immutable_copy_source(program, target, target_type, index + 1u64, next_found, store_count +| 1u64)
-                    }
-                }
             }
         }
     }
@@ -456,40 +423,10 @@ public machine unique_immutable_init(
     transition slot == 0u64 || slot > program.locals.length || program.locals[slot - 1u64].is_mutable || program.locals[slot - 1u64].is_param {
         true -> id,
         false -> {
-            let rhs: u32 = scan(program, local, program.locals[slot - 1u64].type_id, 0u64, 0u32, 0u64);
+            let rhs: u32 = |value_origins|::unique_store(program, local);
             match rhs != 0u32 {
                 true -> rhs,
                 false -> id
-            }
-        }
-    }
-
-    machine scan(
-        program: @|ir|::LoweredProgram,
-        target: u32,
-        target_type: u32,
-        index: u64,
-        found: u32,
-        store_count: u64
-    ) -> u32
-        requires index <= |ir|::MAX_LOWERED_INSTS
-        terminates by |ir|::MAX_LOWERED_INSTS - index {
-        transition {
-            index >= (program.inst_count as u64) || index >= program.insts.length || index >= |ir|::MAX_LOWERED_INSTS ->
-                match store_count == 1u64 {
-                    true -> found,
-                    false -> 0u32
-                },
-            _ -> {
-                let row: |ir|::LoweredInst = program.insts[index];
-                match row.op == |ir|::OP_STORE_LOCAL && row.arg_a == target {
-                    false -> scan(program, target, target_type, index + 1u64, found, store_count),
-                    true ->
-                        match store_count == 0u64 && row.type_id == target_type && row.arg_b != 0u32 {
-                            true -> scan(program, target, target_type, index + 1u64, row.arg_b, 1u64),
-                            false -> 0u32
-                        }
-                }
             }
         }
     }
