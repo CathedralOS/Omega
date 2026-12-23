@@ -590,8 +590,13 @@ fn recover_over_unsealed(
             ));
         }
         let merged_plan_arc = std::sync::Arc::new(merged_plan);
-        let merged_facts =
+        let (merged_facts, replaced_facts) =
             initial_facts.replace_functions(std::sync::Arc::clone(&merged_plan_arc), fact_updates);
+        // The replaced bodies and tables are dead from here on.
+        worker_budget::join(
+            || rewrite.parallel_drop(),
+            || replaced_facts.parallel_drop(),
+        );
         let merged_program = selected_instructions::SelectedProgram {
             plan: merged_plan_arc,
             optimization_unit: opt_unit,

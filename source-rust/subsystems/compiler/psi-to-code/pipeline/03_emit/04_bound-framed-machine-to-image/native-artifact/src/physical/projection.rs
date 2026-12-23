@@ -6,7 +6,7 @@ use optimization_core::{
     OptimizedBoundaryOccurrenceIdentity, OptimizedOperatorOccurrenceIdentity,
 };
 use semantic_vocabulary::OperationId;
-use target_vocabulary::publication::EmissionProgramFacts;
+use target_vocabulary::publication::{EmissionFunctionFacts, EmissionProgramFacts};
 use terminal_psi::TerminalPsiIdentity;
 
 use super::{
@@ -105,60 +105,52 @@ fn derive_optimized_scope_iter(
     // Ordinary operation numbers belong to their machine. D29 demands have a
     // stricter module-wide unique-source contract, established by Terminal
     // admission; keep that constraint when deriving surviving occurrences.
-    let total_occurrences = final_plan
-        .functions
-        .iter()
-        .map(|function| function.source_occurrences.len())
-        .sum();
-    let mut final_operations = Vec::with_capacity(total_occurrences);
     let mut surviving_d29 = vec![false; d29_operations.len()];
     let mut operator_occurrences = Vec::with_capacity(d29_operations.len());
     let mut boundary_occurrences = Vec::new();
-    // Reuse one scratch buffer prefixed with the authority bytes, truncating
-    // back to `authority_len` per occurrence to avoid per-row heap allocations.
-    let mut occurrence_scratch = validated_authority_bytes(authority);
-    let authority_len = occurrence_scratch.len();
+    let authority_bytes = validated_authority_bytes(authority);
+    let authority_len = authority_bytes.len();
     let has_d29 = !d29_operations.is_empty();
-    for function in &final_plan.functions {
+    let project = |occurrence_scratch: &mut Vec<u8>, function: &EmissionFunctionFacts| {
+        let mut operators = Vec::new();
+        let mut boundaries = Vec::new();
         for (operation_ordinal, operation) in function.source_occurrences.iter().enumerate() {
-            if let Some(psi_operation) = operation.operation {
-                final_operations.push((function.machine, psi_operation));
-                if has_d29 && let Ok(ordinal) = d29_operations.binary_search(&psi_operation) {
-                    if surviving_d29[ordinal] {
-                        return Err("optimized physical scope repeats a surviving D29 operation");
-                    }
-                    surviving_d29[ordinal] = true;
-                    occurrence_scratch.truncate(authority_len);
-                    super::identity_bytes::append_operator_occurrence_identity(
-                        &mut occurrence_scratch,
-                        function.machine,
-                        psi_operation,
-                        operation_ordinal,
-                    );
-                    let identity = OptimizedOperatorOccurrenceIdentity::from_canonical_bytes(
-                        &occurrence_scratch,
-                    );
-                    operator_occurrences.push(optimized_operator_occurrence(
+            if has_d29
+                && let Some(psi_operation) = operation.operation
+                && let Ok(ordinal) = d29_operations.binary_search(&psi_operation)
+            {
+                occurrence_scratch.truncate(authority_len);
+                super::identity_bytes::append_operator_occurrence_identity(
+                    occurrence_scratch,
+                    function.machine,
+                    psi_operation,
+                    operation_ordinal,
+                );
+                let identity =
+                    OptimizedOperatorOccurrenceIdentity::from_canonical_bytes(occurrence_scratch);
+                operators.push((
+                    ordinal,
+                    optimized_operator_occurrence(
                         authority.terminal,
                         function.machine,
                         psi_operation,
                         operation_ordinal,
                         identity,
-                    ));
-                }
+                    ),
+                ));
             }
             if let Some((boundary, site)) = operation.boundary {
                 occurrence_scratch.truncate(authority_len);
                 super::identity_bytes::append_boundary_occurrence_identity(
-                    &mut occurrence_scratch,
+                    occurrence_scratch,
                     function.machine,
                     site,
                     boundary,
                     operation_ordinal,
                 );
                 let identity =
-                    OptimizedBoundaryOccurrenceIdentity::from_canonical_bytes(&occurrence_scratch);
-                boundary_occurrences.push(optimized_boundary_occurrence(
+                    OptimizedBoundaryOccurrenceIdentity::from_canonical_bytes(occurrence_scratch);
+                boundaries.push(optimized_boundary_occurrence(
                     authority.terminal,
                     function.machine,
                     site,
@@ -168,19 +160,33 @@ fn derive_optimized_scope_iter(
                 ));
             }
         }
+        (operators, boundaries)
+    };
+    // Each worker hashes into one buffer that starts with the authority bytes
+    // and is cut back to them for every occurrence.
+    let projected: Vec<_> = {
+        use worker_budget::prelude::*;
+        final_plan
+            .functions
+            .par_iter()
+            .map_init(|| authority_bytes.clone(), project)
+            .collect()
+    };
+    for (operators, boundaries) in projected {
+        for (ordinal, occurrence) in operators {
+            if std::mem::replace(&mut surviving_d29[ordinal], true) {
+                return Err("optimized physical scope repeats a surviving D29 operation");
+            }
+            operator_occurrences.push(occurrence);
+        }
+        boundary_occurrences.extend(boundaries);
     }
-    if final_operations.len() > 1 {
-        if !final_operations.is_sorted() {
-            final_operations.sort_unstable();
-        }
-        if final_operations.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err("optimized physical scope contains duplicate final operation identities");
-        }
+    if repeats_final_operation(&final_plan.functions) {
+        return Err("optimized physical scope contains duplicate final operation identities");
     }
 
-    occurrence_scratch.truncate(authority_len);
     let projection_identity = optimized_projection_identity(
-        &occurrence_scratch,
+        &authority_bytes,
         boundary_application_coverage_identity,
         &operator_occurrences,
         &boundary_occurrences,
@@ -192,7 +198,7 @@ fn derive_optimized_scope_iter(
         projection_identity,
     );
     let scope_identity = optimized_scope_identity(
-        &occurrence_scratch,
+        &authority_bytes,
         boundary_application_coverage_identity,
         projection_identity,
     );
@@ -203,6 +209,45 @@ fn derive_optimized_scope_iter(
         projection,
         scope_identity,
     ))
+}
+
+/// Whether one machine carries the same operation twice. Rows of a strictly
+/// ordered roster cannot share a machine, so each function is checked alone;
+/// any other roster compares the operations of the whole program.
+fn repeats_final_operation(functions: &[EmissionFunctionFacts]) -> bool {
+    use worker_budget::prelude::*;
+    fn repeats<Key: Ord>(mut keys: Vec<Key>) -> bool {
+        if !keys.is_sorted() {
+            keys.sort_unstable();
+        }
+        keys.windows(2).any(|pair| pair[0] == pair[1])
+    }
+    let operations = |function: &EmissionFunctionFacts| {
+        function
+            .source_occurrences
+            .iter()
+            .filter_map(|occurrence| occurrence.operation)
+            .collect::<Vec<_>>()
+    };
+    if functions
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine)
+    {
+        functions
+            .par_iter()
+            .any(|function| repeats(operations(function)))
+    } else {
+        repeats(
+            functions
+                .iter()
+                .flat_map(|function| {
+                    operations(function)
+                        .into_iter()
+                        .map(|operation| (function.machine, operation))
+                })
+                .collect(),
+        )
+    }
 }
 
 fn optimized_projection_identity(

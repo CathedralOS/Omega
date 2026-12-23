@@ -22,8 +22,7 @@
 // `site_lookup_tests` at the bottom of this file covers hint/wrap/duplicate
 // behavior on large attribution tables.
 
-use super::{Error, host};
-use crate::object_input::ObjectEmissionInput;
+use super::{Error, host, source};
 use machine_code::internal_call_plans::*;
 use machine_code::{
     InternalUnitCallArgumentRecord, InternalUnitCallRecord, InternalUnitScalarCallArgumentRecord,
@@ -39,16 +38,12 @@ pub(super) fn error(error: InternalCallPlanError) -> Error {
     }
 }
 
-pub(super) fn publication(
-    source: &ObjectEmissionInput,
+pub(super) fn publication<'input>(
+    rosters: &source::FunctionRosters<'input>,
     machine: MachineId,
-) -> Result<&InternalCallPublication, Error> {
-    source
-        .emission_facts()
-        .physical
-        .internal_calls
-        .function(machine)
-        .map_err(error)?
+) -> Result<&'input InternalCallPublication, Error> {
+    rosters
+        .internal_calls(machine)?
         .publication
         .as_ref()
         .map_err(|reason| error(*reason))

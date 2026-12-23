@@ -84,71 +84,54 @@ fn port_write_machine(
     row.machine
 }
 
-pub(super) fn produce(container: &ObjectEmissionInput) -> Result<Vec<ObjectPortEffect>, Error> {
+pub(super) fn produce(
+    container: &ObjectEmissionInput,
+    rosters: &source::FunctionRosters<'_>,
+) -> Result<Vec<ObjectPortEffect>, Error> {
+    use worker_budget::prelude::*;
     let origins = container
         .emission_facts()
         .physical
         .port_writes
         .as_ref()
         .map_err(|reason| Error::Mismatch(reason))?;
-    let mut effects = Vec::with_capacity(origins.len());
-    let mut spans = Vec::new();
+    let origin_index = PortOriginIndex::new(origins.as_slice(), port_write_machine);
     // Even when `origins` is empty we must still verify that no function
     // emitted an unowned `PortWrite` span.
-    if origins.is_empty() {
-        for placed in &container.text_section().functions {
-            let fragment = source::fragments(container)
-                .function(placed.machine)
-                .ok_or(Error::Mismatch(
-                    "port event lost its current function fragment",
-                ))?;
+    let functions = container
+        .text_section()
+        .functions
+        .par_iter()
+        .map(|placed| {
+            let fragment = rosters.fragment(placed.machine).ok_or(Error::Mismatch(
+                "port event lost its current function fragment",
+            ))?;
             let publication = source::publication_function(container, placed.machine)?;
-            if fragment.machine != publication.machine {
-                return Err(Error::Mismatch("port event has another function owner"));
-            }
-            if fragment
-                .instructions()
-                .any(|span| span.alternative.family == MachineAlternativeFamily::PortWrite)
-            {
-                append_function_effects_with_spans(
-                    std::iter::empty(),
+            let mut spans = Vec::new();
+            let mut effects = Vec::new();
+            match origin_index.machine_slice(placed.machine, port_write_machine) {
+                PortOriginSlice::Direct(slice) => append_function_effects_with_spans(
+                    slice.iter(),
                     fragment,
                     publication,
                     placed.section_offset,
                     &mut spans,
                     &mut effects,
-                )?;
+                )?,
+                PortOriginSlice::Indexed { rows, order } => append_function_effects_with_spans(
+                    order.iter().map(|&(_, origin_index)| &rows[origin_index]),
+                    fragment,
+                    publication,
+                    placed.section_offset,
+                    &mut spans,
+                    &mut effects,
+                )?,
             }
-        }
-        return Ok(effects);
-    }
-    let origin_index = PortOriginIndex::new(origins.as_slice(), port_write_machine);
-    for placed in &container.text_section().functions {
-        let fragment = source::fragments(container)
-            .function(placed.machine)
-            .ok_or(Error::Mismatch(
-                "port event lost its current function fragment",
-            ))?;
-        let publication = source::publication_function(container, placed.machine)?;
-        match origin_index.machine_slice(placed.machine, port_write_machine) {
-            PortOriginSlice::Direct(slice) => append_function_effects_with_spans(
-                slice.iter(),
-                fragment,
-                publication,
-                placed.section_offset,
-                &mut spans,
-                &mut effects,
-            )?,
-            PortOriginSlice::Indexed { rows, order } => append_function_effects_with_spans(
-                order.iter().map(|&(_, origin_index)| &rows[origin_index]),
-                fragment,
-                publication,
-                placed.section_offset,
-                &mut spans,
-                &mut effects,
-            )?,
-        }
-    }
+            Ok(effects)
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let mut effects = Vec::with_capacity(origins.len());
+    effects.extend(functions.into_iter().flatten());
     Ok(effects)
 }
 

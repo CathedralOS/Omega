@@ -270,20 +270,24 @@ pub fn publish_function_body(
         contracts.check_installed_branches,
     )?;
     let application = Arc::new(application);
-    let body = Arc::new(frame_application::capture_placed_body_evidence(
-        program,
-        &application,
-        &branches,
-        contracts.check_installed_branches,
-    ));
     let tail_call_trampoline_bypass = program
         .context
         .publication
         .selections()
         .contains(optimization_core::Optimization::TailCallTrampolineBypass);
-    let section =
-        text_placement::place_fixed_frame(&application.fragments, tail_call_trampoline_bypass)
-            .map_err(Placement)?;
+    // Both read the framed fragments and neither reads the other's result.
+    let (body, section) = worker_budget::join(
+        || {
+            Arc::new(frame_application::capture_placed_body_evidence(
+                program,
+                &application,
+                &branches,
+                contracts.check_installed_branches,
+            ))
+        },
+        || text_placement::place_fixed_frame(&application.fragments, tail_call_trampoline_bypass),
+    );
+    let section = section.map_err(Placement)?;
     let native_layouts =
         code_layout::requested_native_code_layouts(&section, &application.functions);
     let text = PlacedFunctionText::from_placement(
@@ -436,14 +440,22 @@ fn parallel_drop_layout_and_exits(
                 || {
                     worker_budget::join(
                         || {
-                            if let Some(resolved) = Arc::into_inner(resolved_layout) {
-                                resolved.functions.into_par_iter().for_each(drop);
-                            }
+                            worker_budget::join(
+                                || {
+                                    if let Some(resolved) = Arc::into_inner(resolved_layout) {
+                                        resolved.functions.into_par_iter().for_each(drop);
+                                    }
+                                },
+                                || {
+                                    if let Some(origins) = Arc::into_inner(fragment_origins) {
+                                        origins.functions.into_par_iter().for_each(drop);
+                                    }
+                                },
+                            );
                         },
                         || {
                             drop(control_alternatives);
                             drop(bindings);
-                            drop(fragment_origins);
                             drop(frame_demands);
                             drop(context);
                             drop(storage);

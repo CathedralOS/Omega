@@ -998,7 +998,7 @@ fn zero_fill_exit_contract_retains_the_span_and_register_roles() {
 }
 
 #[test]
-fn reordered_layout_uses_function_local_ids_and_falls_back_on_conflicts() {
+fn reordered_and_sparse_layouts_use_function_local_ids_and_fall_back_on_conflicts() {
     let mut layout = crate::test_plans::resolved_layout();
     let functions = &mut Arc::make_mut(&mut layout).functions;
     for identity in 1..=2 {
@@ -1034,7 +1034,7 @@ fn reordered_layout_uses_function_local_ids_and_falls_back_on_conflicts() {
             SelectedInstructionId(identity);
     };
     change(&mut layout, u32::MAX);
-    assert!(!layout_rows_proven_unique(&layout));
+    assert!(layout_rows_proven_unique(&layout));
     assert!(unique_layout_rows(&layout).is_ok());
     change(&mut layout, 0);
     assert!(!layout_rows_proven_unique(&layout));
