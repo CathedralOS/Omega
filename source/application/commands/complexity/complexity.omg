@@ -58,6 +58,9 @@ data ComplexityWorkspace {
     artifact_bytes: [u8; 8388608];
     extraction: |publication_api|::ExtractionWorkspace;
     summary_table: [|complexity_sum|::SummaryRecord; 1024];
+    call_frames: [|complexity_paths|::CallFrameState; 64];
+    walk_frames: [|complexity_paths|::WalkFrame; 128];
+    active_loops: [|complexity_paths|::LoopEntry; 64];
     partial_helpers: [|complexity_rep|::PartialHelperEntry; 64];
     // Rendered outputs & comparison buffers
     baseline_text: [u8; 65536];
@@ -338,6 +341,9 @@ machine analyze_extraction(
                 request.analysis_limit,
                 config,
                 @mutable ws.summary_table[..],
+                @mutable ws.call_frames[..],
+                @mutable ws.walk_frames[..],
+                @mutable ws.active_loops[..],
                 @mutable ws.partial_helpers[..]
             );
             let rendered: |complexity_rep|::RenderedReport = match write_baseline {

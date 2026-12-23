@@ -575,7 +575,10 @@ public machine analyze_complexity_paths(
     initial_length_count: u64,
     summary_table: @mutable [|complexity_summaries|::SummaryRecord],
     config: |complexity_paths|::WalkConfig,
-    initial_fuel: |complexity_work|::FuelState
+    initial_fuel: |complexity_work|::FuelState,
+    call_frames: @mutable [|complexity_paths|::CallFrameState],
+    walk_frames: @mutable [|complexity_paths|::WalkFrame],
+    active_loops: @mutable [|complexity_paths|::LoopEntry]
 ) -> |complexity_paths|::WalkOutcome
     requires machine_count <= machines.length
     requires initial_arg_count <= initial_args.length
@@ -592,7 +595,7 @@ public machine analyze_complexity_paths(
                 cleanup_call_notes: 0u64
             },
         false ->
-            |complexity_paths|::analyze_machine_paths(
+            |complexity_paths|::analyze_machine_paths_slice(
                 machines,
                 machine_count,
                 blocks,
@@ -611,7 +614,10 @@ public machine analyze_complexity_paths(
                 initial_length_count,
                 summary_table,
                 config,
-                initial_fuel
+                initial_fuel,
+                call_frames,
+                walk_frames,
+                active_loops
             )
     }
 }
@@ -635,6 +641,12 @@ public machine detect_complexity_control_cycle(
     blocks_start: u64,
     blocks_count: u64,
     edges: @[|complexity_paths|::PathEdge],
+    disc_index_scratch: @mutable [u64],
+    lowlink_scratch: @mutable [u64],
+    flags_scratch: @mutable [u8],
+    tarjan_stack_scratch: @mutable [u64],
+    dfs_node_scratch: @mutable [u64],
+    dfs_edge_cursor_scratch: @mutable [u64],
     out_cycle_blocks: @mutable [u64],
     out_start: u64
 ) -> |complexity_report|::CycleDetectOutcome
@@ -643,7 +655,20 @@ public machine detect_complexity_control_cycle(
     requires blocks_count <=
     blocks.length - blocks_start
     requires out_start <= out_cycle_blocks.length {
-    |complexity_report|::detect_machine_control_cycle(blocks, blocks_start, blocks_count, edges, out_cycle_blocks, out_start)
+    |complexity_report|::detect_machine_control_cycle_slices(
+        blocks,
+        blocks_start,
+        blocks_count,
+        edges,
+        disc_index_scratch,
+        lowlink_scratch,
+        flags_scratch,
+        tarjan_stack_scratch,
+        dfs_node_scratch,
+        dfs_edge_cursor_scratch,
+        out_cycle_blocks,
+        out_start
+    )
 }
 
 public machine analyze_complexity_report(
@@ -667,10 +692,13 @@ public machine analyze_complexity_report(
     analysis_limit: u64,
     config: |complexity_paths|::WalkConfig,
     summary_table: @mutable [|complexity_summaries|::SummaryRecord],
+    call_frames: @mutable [|complexity_paths|::CallFrameState],
+    walk_frames: @mutable [|complexity_paths|::WalkFrame],
+    active_loops: @mutable [|complexity_paths|::LoopEntry],
     partial_helpers_out: @mutable [|complexity_report|::PartialHelperEntry]
 ) -> |complexity_report|::ComplexityReport
     requires machine_count <= machines.length {
-    |complexity_report|::analyze_complexity_program(
+    |complexity_report|::analyze_complexity_program_slices(
         machines,
         machine_count,
         blocks,
@@ -691,6 +719,9 @@ public machine analyze_complexity_report(
         analysis_limit,
         config,
         summary_table,
+        call_frames,
+        walk_frames,
+        active_loops,
         partial_helpers_out
     )
 }

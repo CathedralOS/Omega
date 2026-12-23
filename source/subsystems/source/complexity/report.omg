@@ -9,8 +9,6 @@ use inputs_and_estimate.omg;
 use paths.omg;
 
 public const CURRENT_SCHEDULE_MARKER: u64 = 1u64;
-public const MAX_PARTIAL_HELPERS: u64 = 64u64;
-public const MAX_CYCLE_BLOCKS: u64 = 16u64;
 
 public const CYCLE_OK: u8 = 0u8;
 public const CYCLE_MULTIPLE_CYCLES: u8 = 1u8;
@@ -690,44 +688,6 @@ public machine detect_machine_control_cycle_slices(
     }
 }
 
-// Mirrors `control_cycle_members` + `complexity.rs:479`: detects the blocks in
-// a machine's unique control cycle and fails closed (`CYCLE_MULTIPLE_CYCLES`)
-// when more than one distinct control cycle exists in the machine.
-public machine detect_machine_control_cycle(
-    blocks: @[|paths|::PathBlock],
-    blocks_start: u64,
-    blocks_count: u64,
-    edges: @[|paths|::PathEdge],
-    out_cycle_blocks: @mutable [u64],
-    out_start: u64
-) -> CycleDetectOutcome
-    requires blocks_start <=
-    blocks.length
-    requires blocks_count <=
-    blocks.length - blocks_start
-    requires out_start <= out_cycle_blocks.length {
-    mutable disc_index_scratch: [u64; 16];
-    mutable lowlink_scratch: [u64; 16];
-    mutable flags_scratch: [u8; 16];
-    mutable tarjan_stack_scratch: [u64; 16];
-    mutable dfs_node_scratch: [u64; 16];
-    mutable dfs_edge_cursor_scratch: [u64; 16];
-    detect_machine_control_cycle_slices(
-        blocks,
-        blocks_start,
-        blocks_count,
-        edges,
-        @mutable disc_index_scratch[..],
-        @mutable lowlink_scratch[..],
-        @mutable flags_scratch[..],
-        @mutable tarjan_stack_scratch[..],
-        @mutable dfs_node_scratch[..],
-        @mutable dfs_edge_cursor_scratch[..],
-        out_cycle_blocks,
-        out_start
-    )
-}
-
 machine clear_summary_table_loop(
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
     slot_index: u64
@@ -1095,68 +1055,6 @@ public machine analyze_complexity_program_slices(
             }
         }
     }
-}
-
-// Mirrors `complexity.rs::analyze_entry`: evaluates the selected entry machine
-// under the bounded analysis step limit and, when entry analysis fails,
-// computes independent per-helper partial evidence with fair fuel splitting.
-public machine analyze_complexity_program(
-    machines: @[|paths|::PathMachine],
-    machine_count: u64,
-    blocks: @[|paths|::PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[|paths|::StructuralParam],
-    operations: @[|paths|::PathOperation],
-    edges: @[|paths|::PathEdge],
-    scalar_args: @[u64],
-    view_args: @[|paths|::StructuralViewArg],
-    cleanup_actions: @[|paths|::CleanupAction],
-    cycle_blocks: @[u64],
-    has_entry: bool8,
-    entry_machine_index: u64,
-    entry_machine_id: u64,
-    has_budget: bool8,
-    budget: u64,
-    has_analysis_limit: bool8,
-    analysis_limit: u64,
-    config: |paths|::WalkConfig,
-    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
-    partial_helpers_out: @mutable [PartialHelperEntry]
-) -> ComplexityReport
-    requires machine_count <= machines.length {
-    mutable call_frames: [|paths|::CallFrameState; 16];
-    mutable walk_frames: [|paths|::WalkFrame; 24];
-    mutable active_loops: [|paths|::LoopEntry; 16];
-    let legacy_helper_cap: u64 = match partial_helpers_out.length <= MAX_PARTIAL_HELPERS {
-        true -> partial_helpers_out.length,
-        false -> MAX_PARTIAL_HELPERS
-    };
-    analyze_complexity_program_slices(
-        machines,
-        machine_count,
-        blocks,
-        header_params,
-        structural_params,
-        operations,
-        edges,
-        scalar_args,
-        view_args,
-        cleanup_actions,
-        cycle_blocks,
-        has_entry,
-        entry_machine_index,
-        entry_machine_id,
-        has_budget,
-        budget,
-        has_analysis_limit,
-        analysis_limit,
-        config,
-        summary_table,
-        @mutable call_frames[..],
-        @mutable walk_frames[..],
-        @mutable active_loops[..],
-        @mutable partial_helpers_out[0u64..legacy_helper_cap]
-    )
 }
 
 machine report_is_complete_for_review(
