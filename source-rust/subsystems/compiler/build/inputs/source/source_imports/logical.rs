@@ -562,7 +562,8 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 let slot = state
                     .boundaries
                     .partition_point(|existing| existing.as_path() < boundary);
-                state.boundaries.insert(slot, boundary.to_owned());
+                state.boundaries.push(boundary.to_owned());
+                state.boundaries[slot..].rotate_right(1);
             } else {
                 state.ordinary_parsed.push((path_index, unit));
             }

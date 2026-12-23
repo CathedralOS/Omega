@@ -23,6 +23,7 @@ pub(super) struct BuildRecheck {
     declaration: Option<source_admission::RetainedDeclaration>,
     constants: BuildConstants, // Constant values observed during Build execution; rejoined values must match.
     interpreter_providers: source_compiler::InterpretedProviderSelections,
+    frontends: Option<source_compiler::SourceFrontends>,
     subject_validation: BuildSubjectValidation,
     timings: bool,
     /// Token pairing this result with the single Product it validates.
@@ -80,6 +81,7 @@ impl BuildRecheck {
                 .cloned(),
             constants: constants.clone(),
             interpreter_providers: evaluated.interpreter_providers.clone(),
+            frontends: Some(product.build_frontend.clone()),
             subject_validation: evaluated.subject_validation,
             timings: product.timings.is_enabled(),
             product: Arc::clone(&token),
@@ -91,6 +93,7 @@ impl BuildRecheck {
         stage: package_compilation::source_assembly::BuildScopeStageInputs,
         evaluated: &super::EvaluatedBuild,
         inputs: Option<PackageCompilationInputs>,
+        frontends: Option<source_compiler::SourceFrontends>,
         timings: bool,
     ) -> (Self, Arc<()>, [u8; 32]) {
         let fingerprint = stage.canonical_fingerprint();
@@ -106,6 +109,7 @@ impl BuildRecheck {
                 .cloned(),
             constants: evaluated.constants.clone(),
             interpreter_providers: evaluated.interpreter_providers.clone(),
+            frontends,
             subject_validation: evaluated.subject_validation,
             timings,
             product: Arc::clone(&token),
@@ -161,11 +165,12 @@ impl BuildRecheck {
         // Recheck only Build-scope sources and attach file/line/column locations.
         let checked = (|| -> Result<SourceCompletionAccounting, CompileFailure> {
             let stage = self.stage?.prepare(timings)?;
-            let judgment = rejoin_build_stage(
+            let judgment = rejoin_build_stage_with_frontends(
                 stage,
                 subject,
                 declaration,
                 &self.interpreter_providers,
+                self.frontends.as_ref(),
                 self.subject_validation,
                 timings,
             )?;
@@ -337,6 +342,7 @@ impl OwedBuildRecheck {
 /// Rejoin and judge an eligible standalone Build stage directly over frozen
 /// `SyntaxTrees` and Stage 02–07 additive side-tables without constructing
 /// legacy `TypedTrees`.
+#[cfg(test)]
 pub fn rejoin_build_stage(
     stage: source_compiler::BuildStageSource,
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
@@ -345,7 +351,32 @@ pub fn rejoin_build_stage(
     validation: BuildSubjectValidation,
     timings: &mut CompileTimings,
 ) -> Result<source_compiler::SideTableBuildJudgment, CompileFailure> {
-    let interval = stage.prepare_side_table(providers, timings)?;
+    rejoin_build_stage_with_frontends(
+        stage,
+        subject,
+        declaration,
+        providers,
+        None,
+        validation,
+        timings,
+    )
+}
+
+fn rejoin_build_stage_with_frontends(
+    stage: source_compiler::BuildStageSource,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    declaration: &source_admission::RetainedDeclaration,
+    providers: &source_compiler::InterpretedProviderSelections,
+    frontends: Option<&source_compiler::SourceFrontends>,
+    validation: BuildSubjectValidation,
+    timings: &mut CompileTimings,
+) -> Result<source_compiler::SideTableBuildJudgment, CompileFailure> {
+    let interval = match frontends {
+        Some(frontends) => {
+            stage.prepare_side_table_with_frontends(frontends, providers, timings)?
+        }
+        None => stage.prepare_side_table(providers, timings)?,
+    };
     let entry = source_compiler::BuildEntry::Retained {
         subject,
         declaration,

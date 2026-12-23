@@ -98,6 +98,7 @@ impl BuildProviders {
 /// Typed Build interval with its resolved interpreter provider declarations.
 pub struct SideTableBuildInterval {
     appended: Option<prepared_source::side_table::PreparedSideTable>,
+    appended_prefix: bool,
     frontend: Option<crate::SourceFrontends>,
     providers: BuildProviders,
     pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
@@ -425,6 +426,7 @@ impl SideTableBuildInterval {
             program,
             files,
             appended: _,
+            appended_prefix,
             frontend,
             build_sources: _,
             entry: _,
@@ -610,7 +612,13 @@ impl SideTableBuildInterval {
                         .as_ref()
                         .and_then(|shared| shared.build.get())
                         .and_then(Option::as_ref)
-                        .map(|prefix| prefix.prelude_lowering_reuse())
+                        .map(|prefix| {
+                            if appended_prefix {
+                                prefix.prelude_lowering_reuse()
+                            } else {
+                                prefix.prelude_content_lowering_reuse()
+                            }
+                        })
                         .unwrap_or_default();
                     prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_providers_publication_calls_and_prelude(
                         input,
@@ -705,7 +713,8 @@ impl SideTableBuildInterval {
 
         // Drop all frontend AST and side-table memory at the Stage 05 cliff so
         // Stage 06 checking and Stage 07 publication stay source-free and bounded.
-        if let Some(shared) = frontend.as_ref()
+        if appended_prefix
+            && let Some(shared) = frontend.as_ref()
             && let Some(Some(prefix)) = shared.build.get()
         {
             prefix.recycle(program, prepared);
@@ -1941,6 +1950,7 @@ impl BuildStageSource {
         let providers = BuildProviders::resolve(&program, &files, providers)?;
         Ok(SideTableBuildInterval {
             appended: None,
+            appended_prefix: false,
             frontend: None,
             providers,
             program,
