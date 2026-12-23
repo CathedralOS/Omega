@@ -113,6 +113,50 @@ pub(crate) fn validate_active_structural_arguments(
     })
 }
 
+pub(crate) fn bind_validated_structural_places(
+    parameters: &[StructuralParameterDeclaration],
+    arguments: Vec<TerminalStructuralValue>,
+    account: Option<&EvaluationInvocationAccount>,
+) -> Result<
+    crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+    TerminalInterpretError,
+> {
+    if arguments.len() != parameters.len() {
+        return Err(TerminalInterpretError::StructuralArgumentCount {
+            expected: parameters.len(),
+            actual: arguments.len(),
+        });
+    }
+    let mut values = crate::storage::runtime_rows::DensePlaceRows::new(account);
+    for (parameter, argument) in parameters.iter().zip(arguments) {
+        if values.insert(parameter.place, argument)?.is_some() {
+            return Err(malformed());
+        }
+    }
+    Ok(values)
+}
+
+pub(crate) fn bind_active_structural_arguments_owned(
+    parameters: &[StructuralParameterDeclaration],
+    arguments: Vec<TerminalStructuralValue>,
+    types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
+    cases: &impl CaseSelections,
+    account: Option<&EvaluationInvocationAccount>,
+) -> Result<
+    crate::storage::runtime_rows::DensePlaceRows<TerminalStructuralValue>,
+    TerminalInterpretError,
+> {
+    validate_existing_structural_places(parameters, &arguments, &[], &[], None, &|index, path| {
+        crate::boundary::structural_inputs::case_membership::case_projection_in_value_is_active(
+            types,
+            &arguments[index],
+            cases,
+            path,
+        )
+    })?;
+    bind_validated_structural_places(parameters, arguments, account)
+}
+
 pub(crate) fn bind_active_structural_arguments(
     parameters: &[StructuralParameterDeclaration],
     arguments: &[TerminalStructuralValue],
