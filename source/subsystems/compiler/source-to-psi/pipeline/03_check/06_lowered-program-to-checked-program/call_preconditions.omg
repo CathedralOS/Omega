@@ -13,6 +13,8 @@ use check_workspace.omg;
 use layout_queries.omg;
 use index_bounds.omg;
 use field_bounds.omg;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
+use instruction_shapes.omg;
 use parameter_indices.omg;
 
 // Check the same normalized entry range that seeds the callee. SSA uses
@@ -41,7 +43,21 @@ machine check_preconditions(
             transition target.param_count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count) {
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, callee_id),
                 true -> {
-                    prove(program, facts, base, callee_id, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, workspace, verdict);
+                    prove(
+                        program,
+                        facts,
+                        base,
+                        callee_id,
+                        target.param_start,
+                        target.param_count,
+                        0,
+                        block,
+                        machine_idx,
+                        block_idx,
+                        inst_id,
+                        workspace,
+                        verdict
+                    );
                     match |lpir|::comparison_index_ready(program) {
                         true ->
                             prove_comparisons_chain(
@@ -459,6 +475,7 @@ machine check_preconditions(
         first: u32,
         count: u32,
         offset: u32,
+        block: u64,
         machine_idx: u32,
         block_idx: u32,
         inst_id: u32,
@@ -525,7 +542,8 @@ machine check_preconditions(
                         };
                     }
                 };
-                prove(program, facts, base, callee, first, count, offset + 1, machine_idx, block_idx, inst_id, workspace, verdict)
+                prove_param_byte_predicates(program, facts, block, callee, parameter, actual, machine_idx, block_idx, inst_id, workspace, verdict);
+                prove(program, facts, base, callee, first, count, offset + 1, block, machine_idx, block_idx, inst_id, workspace, verdict)
             }
         }
     }
@@ -1555,6 +1573,45 @@ public machine inherited_comparison(
                 transition entails {
                     true -> true,
                     false -> scan_caller(program, owner, carrier, relation, left_local, left_length, right_local, right_length, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine prove_param_byte_predicates(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block: u64,
+    callee: u32,
+    parameter: u64,
+    actual: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_id: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires parameter < program.locals.length {
+    let required_mask: u8 = program.locals[parameter].entry_byte_mask;
+    match required_mask != 0u8 && |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(required_mask);
+            match required.some && |instruction_shapes|::value_satisfies_byte_predicates(
+                    program,
+                    facts,
+                    workspace,
+                    verdict,
+                    block_idx,
+                    block,
+                    actual,
+                    required.set
+                ) {
+                true -> |check_workspace|::record_discharged_obligation(verdict),
+                false -> {
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, actual);
+                    verdict.refusal.evidence = |cverdict|::RefusalEvidence::Requires { callee: callee, range_parameter: 0 };
                 }
             }
         }

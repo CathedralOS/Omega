@@ -2389,21 +2389,23 @@ machine data_subject(
     }
 }
 
-machine byte_field_domain(
+public machine byte_sequence_domain(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     handle: |rel|::PageHandle,
     pool: @|tside|::TypePool,
-    field_type: u32
+    carrier: u32
 ) -> u32 {
+    let inner: u32 = |tside|::reference_carrier(pool, carrier);
+    let inner_kind: u8 = |tside|::type_kind(pool, inner);
+    let is_bytes: bool8 = (inner_kind == |tside|::TY_KIND_SLICE || inner_kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(pool, inner) == |tside|::TYPE_U8;
     let at: u64 = handle.arena_index as u64;
-    transition at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length {
-        false -> 0,
-        true ->
+    transition !is_bytes || at == 0 || at > tables.type_references.count || at > tables.type_references.nodes.length {
+        true -> 0,
+        false ->
             match tables.type_references.nodes[at - 1] {
                 |types|::TypeReferenceNode::Reference { referee,.. } -> selected(tables, resolved, referee.arena_index as u64),
-                |types|::TypeReferenceNode::Constrained { .. } if |tside|::type_kind(pool, field_type) == |tside|::TY_KIND_ARRAY && |tside|::type_data_a(pool, field_type) == |tside|::TYPE_U8 ->
-                    selected(tables, resolved, at),
+                |types|::TypeReferenceNode::Constrained { .. } -> selected(tables, resolved, at),
                 _ -> 0
             }
     }
@@ -2415,9 +2417,32 @@ machine byte_field_domain(
     ) -> u32 {
         transition id > 0 && id <= tables.type_references.count && id <= tables.type_references.nodes.length && id <= resolved.type_syms.length
                 && tables.type_references.nodes[id - 1] in |types|::TypeReferenceNode::Constrained {
-            true -> resolved.type_syms[id - 1],
+            true -> {
+                let candidate: u32 = resolved.type_syms[id - 1];
+                match lookup_symbol_kind(resolved, candidate) == |rside|::KIND_DOMAIN {
+                    true -> candidate,
+                    false -> 0
+                }
+            },
             false -> 0
         }
+    }
+}
+
+public machine bind_byte_sequence_domain(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    symbol: u32,
+    carrier: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let domain: u32 = byte_sequence_domain(tables, resolved, reference, @typed.pool, carrier);
+    match domain != 0 && symbol > 0 && (symbol as u64) <= typed.byte_field_domains.length {
+        true -> {
+            typed.byte_field_domains[(symbol - 1) as u64] = domain;
+        },
+        false -> {}
     }
 }
 
@@ -2688,7 +2713,7 @@ public machine type_data_definition(
                         bind_callable(resolved, value.type_reference, field_ty, field_sym, !value.is_erased, value.name.source_span.span, typed);
                         match field_sym > 0 && (field_sym as u64) <= typed.byte_field_domains.length {
                             true -> {
-                                typed.byte_field_domains[(field_sym - 1) as u64] = byte_field_domain(
+                                typed.byte_field_domains[(field_sym - 1) as u64] = byte_sequence_domain(
                                     tables,
                                     resolved,
                                     value.type_reference,
@@ -3396,6 +3421,7 @@ machine lower_state_parameters(
                         };
                         bind_atomic_domain(tables, resolved, parameter.type_reference, symbol, typed);
                         bind_scalar_domain(tables, resolved, parameter.type_reference, symbol, ty, typed);
+                        bind_byte_sequence_domain(tables, resolved, parameter.type_reference, symbol, ty, typed);
                         bind_callable(
                             resolved,
                             parameter.type_reference,
@@ -3489,6 +3515,7 @@ public machine type_machine_header(
                         false -> {
                             set_sym_type(typed, machine_sym, ty);
                             bind_scalar_domain(tables, resolved, declaration.return_type, machine_sym, ret, typed);
+                            bind_byte_sequence_domain(tables, resolved, declaration.return_type, machine_sym, ret, typed);
                             match machine_sym > 0 && (machine_sym as u64) <= typed.waiting.length {
                                 true -> {
                                     typed.waiting[(machine_sym - 1) as u64] = |tside|::WaitingContract {

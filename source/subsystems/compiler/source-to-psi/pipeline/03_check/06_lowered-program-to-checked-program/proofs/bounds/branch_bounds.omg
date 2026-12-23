@@ -5,6 +5,7 @@ use result_fields.omg;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
+use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as byte_pred;
 use {stage06_proof_counterexample}/known_bits.omg as bits;
 
 const F32_INF_KEY: i128 = 2139095040i128;
@@ -46,6 +47,8 @@ public data Branch [copy] {
     alt_valid: bool8;
     alt_left: Operand;
     alt_right: Operand;
+    byte_predicate_subject: u32;
+    byte_predicate_mask: u8;
 }
 
 public machine carrier(
@@ -593,6 +596,15 @@ machine comparison(
                         op: op,
                         case_subject: test.arg_a,
                         variant: test.imm_u64,
+                        ..
+                    },
+                op == |ir|::OP_BYTE_PREDICATE && (test.arg_b as u64) < |byte_pred|::PRED_COUNT ->
+                    Branch {
+                        positive: yes,
+                        negative: no,
+                        op: op,
+                        byte_predicate_subject: test.arg_a,
+                        byte_predicate_mask: |byte_pred|::pred_mask_bit(test.arg_b as u8),
                         ..
                     },
                 op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE -> {

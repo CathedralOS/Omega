@@ -2,6 +2,8 @@ use fixture_types.omg;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as byte_pred;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as bp;
 use {checked_program}/checked_program_verdict.omg as checks;
 
 public trait ResultProofTests {
@@ -10,6 +12,11 @@ public trait ResultProofTests {
 }
 
 public trait DomainCastCollectionBoundsTests {
+    machine run()
+        crashes? Trap;
+}
+
+public trait BytePredicateDomainQualificationTests {
     machine run()
         crashes? Trap;
 }
@@ -496,4 +503,154 @@ public machine test_domain_removal_cast_slice_index_bounds_twins()
     program.comparison_count = 0u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_byte_predicate_domain_and_requires_twins()
+    satisfies BytePredicateDomainQualificationTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    let bool8_ty: u32 = |fixture_types|::intern_boolean(@mutable program.types.pool, 8u64);
+    let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
+    require_ok(bool8_ty != 0u32 && slice_u8 != 0u32 && ref_slice_u8 != 0u32);
+
+    // Domain 1: Path (requires no_nul, preserved across subslices).
+    // Domain 2: Utf8 (requires valid_utf8, NOT preserved across subslices).
+    program.types.sym_types[0] = slice_u8;
+    program.types.domain_predicates[0] = |types|::DomainPredicate { byte_mask: |bp|::BP_NO_NUL };
+    program.types.sym_types[1] = slice_u8;
+    program.types.domain_predicates[1] = |types|::DomainPredicate { byte_mask: |bp|::BP_VALID_UTF8 };
+
+    // Machine 1 (`create`): path: @[u8] in Path, i: u64 requires i < path.length {
+    //   let prefix = @(path as - Path)[0..i]; prefix as + Path
+    // }
+    |ir|::init_lowered_program(@mutable program);
+    let path_sym: u32 = 10u32;
+    program.types.byte_field_domains[(path_sym - 1u32) as u64] = 1u32;
+    let path_loc: u32 = |ir|::append_local(@mutable program, path_sym, ref_slice_u8, true, false);
+    let idx_loc: u32 = |ir|::append_local(@mutable program, 11u32, |types|::TYPE_U64, true, false);
+    let prefix_loc: u32 = |ir|::append_local(@mutable program, 12u32, ref_slice_u8, false, false);
+
+    let b_create: u32 = |ir|::append_block(@mutable program);
+    _ = |ir|::append_inst(@mutable program, b_create, |ir|::OP_PARAM, ref_slice_u8, path_loc, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, b_create, |ir|::OP_PARAM, |types|::TYPE_U64, idx_loc, 0u32, 0u64);
+    let ld_path: u32 = |ir|::append_inst(@mutable program, b_create, |ir|::OP_LOAD_LOCAL, ref_slice_u8, path_loc, 0u32, 0u64);
+    let unqual: u32 = |ir|::append_inst(@mutable program, b_create, |ir|::OP_CAST, ref_slice_u8, ld_path, 0u32, 0u64);
+    let zero: u32 = |ir|::append_inst(@mutable program, b_create, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let ld_i: u32 = |ir|::append_inst(@mutable program, b_create, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, idx_loc, 0u32, 0u64);
+    let win: u32 = |ir|::append_inst(@mutable program, b_create, |ir|::OP_COLLECTION_WINDOW, ref_slice_u8, unqual, zero, ld_i as u64);
+    _ = |ir|::append_inst(@mutable program, b_create, |ir|::OP_STORE_LOCAL, ref_slice_u8, prefix_loc, win, 0u64);
+    let ld_prefix: u32 = |ir|::append_inst(@mutable program, b_create, |ir|::OP_LOAD_LOCAL, ref_slice_u8, prefix_loc, 0u32, 0u64);
+    let requal: u32 = |ir|::append_inst(@mutable program, b_create, |ir|::OP_CAST, ref_slice_u8, ld_prefix, 0u32, 1u64);
+    let len_v: u32 = |ir|::append_inst(@mutable program, b_create, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, requal, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_create, |ir|::TERM_RETURN, len_v, 0u32, 0u32, 0u32);
+
+    // Machine 2 (`from_requires`): p: @[u8] requires |bytes|::no_nul(p) { (p as + Path).length }
+    let req_loc: u32 = |ir|::append_local(@mutable program, 20u32, ref_slice_u8, true, false);
+    require_ok(req_loc == 4u32);
+    program.locals[3].entry_byte_mask = |bp|::BP_NO_NUL;
+    let b_req: u32 = |ir|::append_block(@mutable program);
+    _ = |ir|::append_inst(@mutable program, b_req, |ir|::OP_PARAM, ref_slice_u8, req_loc, 0u32, 0u64);
+    let ld_req: u32 = |ir|::append_inst(@mutable program, b_req, |ir|::OP_LOAD_LOCAL, ref_slice_u8, req_loc, 0u32, 0u64);
+    let cast_req: u32 = |ir|::append_inst(@mutable program, b_req, |ir|::OP_CAST, ref_slice_u8, ld_req, 0u32, 1u64);
+    let len_req: u32 = |ir|::append_inst(@mutable program, b_req, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, cast_req, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_req, |ir|::TERM_RETURN, len_req, 0u32, 0u32, 0u32);
+
+    // Machine 3 (`from_branch`): raw: @[u8], other: @[u8] { transition no_nul(raw) { true -> from_requires(raw), false -> 0 } }
+    let raw_loc: u32 = |ir|::append_local(@mutable program, 30u32, ref_slice_u8, true, false);
+    let other_loc: u32 = |ir|::append_local(@mutable program, 31u32, ref_slice_u8, true, false);
+    let b_br_entry: u32 = |ir|::append_block(@mutable program);
+    _ = |ir|::append_inst(@mutable program, b_br_entry, |ir|::OP_PARAM, ref_slice_u8, raw_loc, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, b_br_entry, |ir|::OP_PARAM, ref_slice_u8, other_loc, 0u32, 0u64);
+    let ld_raw0: u32 = |ir|::append_inst(@mutable program, b_br_entry, |ir|::OP_LOAD_LOCAL, ref_slice_u8, raw_loc, 0u32, 0u64);
+    let pred_v: u32 = |ir|::append_inst(@mutable program, b_br_entry, |ir|::OP_BYTE_PREDICATE, bool8_ty, ld_raw0, |byte_pred|::PRED_NO_NUL as u32, 0u64);
+    let b_br_true: u32 = |ir|::append_block(@mutable program);
+    let ld_raw1: u32 = |ir|::append_inst(@mutable program, b_br_true, |ir|::OP_LOAD_LOCAL, ref_slice_u8, raw_loc, 0u32, 0u64);
+    let ld_other: u32 = |ir|::append_inst(@mutable program, b_br_true, |ir|::OP_LOAD_LOCAL, ref_slice_u8, other_loc, 0u32, 0u64);
+    let call_base: u32 = program.arg_count;
+    require_ok(call_base == 0u32 && |ir|::append_arg(@mutable program, ld_raw1));
+    let call_res: u32 = |ir|::append_inst(@mutable program, b_br_true, |ir|::OP_CALL, |types|::TYPE_U64, 52u32, call_base, 1u64);
+    |ir|::set_block_terminator(@mutable program, b_br_true, |ir|::TERM_RETURN, call_res, 0u32, 0u32, 0u32);
+    let b_br_false: u32 = |ir|::append_block(@mutable program);
+    let zero_f: u32 = |ir|::append_inst(@mutable program, b_br_false, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_br_false, |ir|::TERM_RETURN, zero_f, 0u32, 0u32, 0u32);
+    |ir|::set_block_terminator(@mutable program, b_br_entry, |ir|::TERM_BRANCH, pred_v, 0u32, b_br_true, b_br_false);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 50u32,
+        spec_id: 51u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b_create,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 52u32,
+        spec_id: 52u32,
+        param_start: 3u32,
+        param_count: 1u32,
+        local_start: 3u32,
+        local_count: 1u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b_req,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[2] = |ir|::LoweredMachine {
+        sym_id: 53u32,
+        spec_id: 53u32,
+        param_start: 4u32,
+        param_count: 2u32,
+        local_start: 4u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b_br_entry,
+        block_start: 2u32,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 3u32;
+    program.comparisons[0] = |ir|::ParameterComparison {
+        owner: 0u64,
+        carrier: |types|::TYPE_U64,
+        left: idx_loc,
+        left_length: false,
+        right: path_loc,
+        right_length: true,
+        relation: |ir|::ParameterRelation::Less,
+        ..
+    };
+    program.comparison_count = 1u64;
+
+    // Positive twin: all 3 machines admitted!
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: Utf8 is NOT preserved across subslicing -> refused!
+    require_ok(requal == 10u32);
+    program.types.byte_field_domains[(path_sym - 1u32) as u64] = 2u32;
+    program.insts[9].imm_u64 = 2u64;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    program.types.byte_field_domains[(path_sym - 1u32) as u64] = 1u32;
+    program.insts[9].imm_u64 = 1u64;
+
+    // Negative twin 2: calling from_requires with unguarded `other` slice -> refused!
+    program.args[0] = ld_other;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+    program.args[0] = ld_raw1;
+
+    // Negative twin 3: removing `requires no_nul` from `from_requires` refuses `p as + Path`!
+    program.locals[3].entry_byte_mask = 0u8;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }

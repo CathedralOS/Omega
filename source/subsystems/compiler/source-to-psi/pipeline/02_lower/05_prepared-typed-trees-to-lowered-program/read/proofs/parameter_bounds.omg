@@ -9,6 +9,8 @@ use read/proofs/integer_carrier.omg;
 use read/typing/instance_types.omg;
 use read/proofs/numeric_policy.omg as policies;
 use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as byte_pred;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
@@ -2568,6 +2570,7 @@ machine retain_boolean(
                             retain_boolean(tables, resolved, typed, prepared, target, applied.argument, expected == summary.expected_bool, program),
                         summary.kind == |ir|::PRED_KIND_ELEMENT_BOUNDS ->
                             expected && retain_element_predicate(tables, resolved, typed, prepared, target, applied.argument, summary, program),
+                        expected && retain_byte_predicate_requires(tables, resolved, typed, target, applied.callee, applied.argument, program) -> true,
                         summary.kind == |ir|::PRED_KIND_ALWAYS_TRUE ->
                             match target {
                                 Target::Domain { symbol, subject } ->
@@ -6431,6 +6434,67 @@ machine retain_embedded_arithmetic(
                                     program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
                                     true
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain_byte_predicate_requires(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: Target,
+    callee: u32,
+    argument_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let intrinsic: |sealed|::SealedIntrinsicResult = |rside|::installed_intrinsic(resolved, callee);
+    let bit: u8 = match intrinsic.found && intrinsic.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && intrinsic.intrinsic.sub == |sealed|::CP_BYTE_OBSERVATION {
+        true -> |byte_pred|::pred_mask_bit(intrinsic.intrinsic.aux),
+        false -> 0u8
+    };
+    transition bit == 0u8 || argument_slot >= tables.expressions.nodes.length || argument_slot >= resolved.expr_syms.length {
+        true -> false,
+        false ->
+            match target {
+                Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length ->
+                    record_param_byte_mask(tables, resolved, typed, machine_index, argument_slot, bit, program),
+                _ -> false
+            }
+    }
+
+    machine record_param_byte_mask(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        machine_index: u64,
+        argument_slot: u64,
+        bit: u8,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8
+        requires machine_index < program.machines.length && argument_slot < tables.expressions.nodes.length && argument_slot < resolved.expr_syms.length {
+        transition tables.expressions.nodes[argument_slot] in |exprs|::ExpressionNode::Name {
+            false -> false,
+            true -> {
+                let param_sym: u32 = resolved.expr_syms[argument_slot];
+                let owner: |ir|::LoweredMachine = program.machines[machine_index];
+                let local_id: u64 = |ir|::find_local_by_sym(program, owner.param_start, owner.param_count, param_sym) as u64;
+                transition {
+                    local_id == 0u64 || local_id > program.locals.length -> false,
+                    !program.locals[local_id - 1u64].is_param -> false,
+                    _ -> {
+                        let local_slot: u64 = local_id - 1u64;
+                        let inner: u32 = |tside|::reference_carrier(@typed.pool, program.locals[local_slot].type_id);
+                        let inner_kind: u8 = |tside|::type_kind(@typed.pool, inner);
+                        match (inner_kind == |tside|::TY_KIND_SLICE || inner_kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(@typed.pool, inner) == |tside|::TYPE_U8 {
+                            false -> false,
+                            true -> {
+                                program.locals[local_slot].entry_byte_mask = program.locals[local_slot].entry_byte_mask | bit;
+                                true
                             }
                         }
                     }

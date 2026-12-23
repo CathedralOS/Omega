@@ -642,9 +642,17 @@ machine emit_place(
         },
         inst.op == |lowered_ir|::OP_CAST -> {
             transition {
-                inst.imm_u64 == 0 || (verdict.literal_domain[slot] as u64) != inst.imm_u64 -> invalid,
-                a == 0 || a > slot || !|views|::qualified_literal(resolved, typed, program, slot) -> invalid,
+                a == 0 || a > slot || program.insts[a - 1].type_id != inst.type_id -> invalid,
                 |projection|::whole(workspace.value_places[a - 1]) == 0 -> invalid,
+                inst.imm_u64 == 0 ->
+                    match inst.arg_b == 0 {
+                        false -> invalid,
+                        true -> {
+                            workspace.value_places[slot] = workspace.value_places[a - 1];
+                            state
+                        }
+                    },
+                (verdict.literal_domain[slot] as u64) != inst.imm_u64 -> invalid,
                 _ -> {
                     let access: u8 = match |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY {
                         true -> |declaration|::ACCESS_OWNED,
