@@ -124,3 +124,221 @@ pub fn parse_text(text: &str) -> Result<ParsedText<'_>, SourceParseError> {
     })?;
     Ok(ParsedText { tokens, syntax })
 }
+
+fn is_logical_filename_component(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .chars()
+            .all(|character| character.is_alphanumeric() || matches!(character, '_' | '-'))
+}
+
+fn next_non_trivia(tokens: &TokenStream<'_>, mut index: usize) -> Option<usize> {
+    let kinds = tokens.kinds_raw();
+    while index < kinds.len() {
+        if !tokens::CompactTokenKind(kinds[index]).is_trivia() {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Scans root-level local `use <path>.omg;` imports directly from the SIMD token stream
+/// without building a full syntax tree, reusing `scratch` across files.
+///
+/// Matches the exact grammar of `UseItem { root: None, .. }`: at brace depth 0, a `use`
+/// keyword not followed by `{` introduces slash-separated contiguous logical filename
+/// components terminated by `.omg` (plus optional `as <identifier>`) and `;`.
+pub fn scan_local_use_imports_reusing(
+    text: &str,
+    scratch: &mut TokenScratch,
+    imports: &mut Vec<String>,
+) -> bool {
+    use tokens::{CompactTokenKind, KeywordKind, PunctuationKind, TokenKind};
+    imports.clear();
+    let Ok(tokens) = source_lexer::lex_unit_reusing(text, scratch) else {
+        return false;
+    };
+    let left_brace_tag =
+        CompactTokenKind::from_token_kind(TokenKind::Punctuation(PunctuationKind::LeftBrace)).0;
+    let right_brace_tag =
+        CompactTokenKind::from_token_kind(TokenKind::Punctuation(PunctuationKind::RightBrace)).0;
+    let use_tag = CompactTokenKind::from_token_kind(TokenKind::Keyword(KeywordKind::Use)).0;
+    let kinds = tokens.kinds_raw();
+    let starts = tokens.starts();
+    let mut brace_depth = 0usize;
+    let mut token_index = 0usize;
+    while token_index < kinds.len() {
+        let kind_byte = kinds[token_index];
+        if kind_byte == left_brace_tag {
+            brace_depth += 1;
+            token_index += 1;
+            continue;
+        }
+        if kind_byte == right_brace_tag {
+            brace_depth = brace_depth.saturating_sub(1);
+            token_index += 1;
+            continue;
+        }
+        if brace_depth == 0 && kind_byte == use_tag {
+            let Some(mut cursor) = next_non_trivia(&tokens, token_index + 1) else {
+                break;
+            };
+            if kinds[cursor] == left_brace_tag {
+                // Package-qualified `use {package}/...;` import; skip without changing depth.
+                token_index = cursor;
+                continue;
+            }
+            let mut import_path = String::new();
+            let mut valid_import = false;
+            loop {
+                let component_start_byte = starts[cursor] as usize;
+                let mut component_end_byte = component_start_byte;
+                let mut component_cursor = cursor;
+                let mut component_tokens = 0usize;
+                while component_cursor < kinds.len() {
+                    let next_start = starts[component_cursor] as usize;
+                    if component_tokens > 0 && next_start != component_end_byte {
+                        break;
+                    }
+                    let spelling = tokens.spelling(component_cursor);
+                    if !is_logical_filename_component(spelling) {
+                        break;
+                    }
+                    component_end_byte = starts[component_cursor + 1] as usize;
+                    component_cursor += 1;
+                    component_tokens += 1;
+                }
+                if component_tokens == 0 {
+                    break;
+                }
+                if !import_path.is_empty() {
+                    import_path.push('/');
+                }
+                import_path.push_str(&text[component_start_byte..component_end_byte]);
+                let Some(delimiter) = next_non_trivia(&tokens, component_cursor) else {
+                    cursor = component_cursor;
+                    break;
+                };
+                match tokens.kind(delimiter) {
+                    TokenKind::Punctuation(PunctuationKind::Slash) => {
+                        let Some(next_component) = next_non_trivia(&tokens, delimiter + 1) else {
+                            cursor = delimiter + 1;
+                            break;
+                        };
+                        cursor = next_component;
+                    }
+                    TokenKind::Punctuation(PunctuationKind::Dot) => {
+                        let Some(ext_index) = next_non_trivia(&tokens, delimiter + 1) else {
+                            cursor = delimiter + 1;
+                            break;
+                        };
+                        if tokens.spelling(ext_index) != "omg" {
+                            cursor = ext_index;
+                            break;
+                        }
+                        let Some(after_ext) = next_non_trivia(&tokens, ext_index + 1) else {
+                            cursor = ext_index + 1;
+                            break;
+                        };
+                        let terminator = if tokens.spelling(after_ext) == "as" {
+                            let Some(alias_index) = next_non_trivia(&tokens, after_ext + 1) else {
+                                cursor = after_ext + 1;
+                                break;
+                            };
+                            if tokens.kind(alias_index) != TokenKind::Identifier {
+                                cursor = alias_index;
+                                break;
+                            }
+                            let Some(semi_index) = next_non_trivia(&tokens, alias_index + 1) else {
+                                cursor = alias_index + 1;
+                                break;
+                            };
+                            semi_index
+                        } else {
+                            after_ext
+                        };
+                        if tokens.kind(terminator)
+                            == TokenKind::Punctuation(PunctuationKind::Semicolon)
+                        {
+                            import_path.push_str(".omg");
+                            valid_import = true;
+                            cursor = terminator + 1;
+                        } else {
+                            cursor = terminator;
+                        }
+                        break;
+                    }
+                    TokenKind::Identifier
+                    | TokenKind::NumericLiteral(_)
+                    | TokenKind::StringLiteral
+                    | TokenKind::Keyword(_)
+                    | TokenKind::Punctuation(_)
+                    | TokenKind::Whitespace
+                    | TokenKind::Comment(_) => {
+                        cursor = delimiter;
+                        break;
+                    }
+                }
+            }
+            if valid_import {
+                imports.push(import_path);
+            }
+            token_index = cursor;
+            continue;
+        }
+        token_index += 1;
+    }
+    tokens.recycle(scratch);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_text, scan_local_use_imports_reusing};
+    use tokens::TokenScratch;
+
+    #[test]
+    fn scan_local_use_imports_matches_parse_text_across_forms() {
+        let source = r#"
+// use commented_out.omg;
+/* outer /* use nested_comment.omg; */ use still_comment.omg; */
+use alpha_main.omg as alpha_app;
+use main.omg;
+use sub/dir/my-module.omg as mod_alias;
+use {omega}/build/dependency.omg;
+use {system}/time/time_host.omg as time_host;
+
+machine sample() {
+    let text: @[u8] = "use inside_string.omg;";
+    let value: u64 = 1;
+}
+
+use trailing/local_helper.omg as helper;
+"#;
+        let parsed = parse_text(source).expect("sample source parses cleanly");
+        let expected: Vec<String> = parsed
+            .imports()
+            .filter(|import| import.package.is_none())
+            .map(|import| import.path)
+            .collect();
+
+        let mut scratch = TokenScratch::default();
+        let mut scanned = Vec::new();
+        assert!(scan_local_use_imports_reusing(
+            source,
+            &mut scratch,
+            &mut scanned
+        ));
+        assert_eq!(scanned, expected);
+        assert_eq!(
+            scanned,
+            vec![
+                "alpha_main.omg",
+                "main.omg",
+                "sub/dir/my-module.omg",
+                "trailing/local_helper.omg",
+            ]
+        );
+    }
+}

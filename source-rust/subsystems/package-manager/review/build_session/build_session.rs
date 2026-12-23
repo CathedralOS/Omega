@@ -42,7 +42,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 static PACKAGE_BUILD_SESSION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -58,7 +57,6 @@ const PACKAGE_RESULT_TEXT_BYTE_CEILING: u64 = 64 * 1024 * 1024;
 pub struct PackageBuildSession {
     root: PathBuf, // Canonical private staging root under the caller's build workspace.
     filesystem_sponsor: FilesystemSponsor,
-    staging_transaction: Arc<Mutex<()>>, // Serializes `FilesystemSponsor` prepare/commit transactions across worker threads.
     evaluation_sponsor: BuildEvaluationSponsor, // Shared across all Build activations in this invocation; never replenished.
     next_occurrence: u64, // Monotonic suffix for per-activation empty staging directories.
     active: bool, // Cleared by `close`; checked before creating new directories and on `Drop`.
@@ -115,7 +113,6 @@ impl PackageBuildSession {
                     return Ok(Self {
                         root: canonical_root,
                         filesystem_sponsor,
-                        staging_transaction: Arc::new(Mutex::new(())),
                         evaluation_sponsor,
                         next_occurrence: 0,
                         active: true,
@@ -159,7 +156,6 @@ impl PackageBuildSession {
         Ok(ReservedBuildOccurrence {
             directory,
             filesystem_sponsor: self.filesystem_sponsor.clone(),
-            staging_transaction: Arc::clone(&self.staging_transaction),
             evaluation_sponsor: self.evaluation_sponsor.clone(),
         })
     }
@@ -256,7 +252,6 @@ fn staging_sponsor(
 pub(crate) struct ReservedBuildOccurrence {
     directory: PathBuf,
     filesystem_sponsor: FilesystemSponsor,
-    staging_transaction: Arc<Mutex<()>>,
     evaluation_sponsor: BuildEvaluationSponsor,
 }
 
@@ -267,26 +262,14 @@ impl ReservedBuildOccurrence {
         snapshot: Option<package_compilation::BuildSnapshotRequest>,
         dependency_activation: bool,
     ) -> Result<package_compilation::BuildExecutionInputs, CompileResolvedPackageReviewsError> {
+        // Reserve a unique sponsored path without eagerly creating an empty directory on disk;
+        // `BuildMachineFilesystemScope::admit_write_roots` materializes and accounts for the
+        // directory through `self.filesystem_sponsor` if this activation starts filesystem work.
         let sponsor_error = |error| staging_sponsor(self.directory.clone(), error);
-        let bound_path = self
+        let _ = self
             .filesystem_sponsor
             .bind_path(&self.directory)
             .map_err(sponsor_error)?;
-        {
-            let _transaction = self
-                .staging_transaction
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let prepared = self
-                .filesystem_sponsor
-                .prepare_create_directory(&bound_path)
-                .map_err(sponsor_error)?;
-            if let Err(error) = fs::create_dir(&self.directory) {
-                prepared.abort();
-                return Err(staging_create(self.directory, error));
-            }
-            prepared.commit().map_err(sponsor_error)?;
-        }
         Ok(package_compilation::BuildExecutionInputs {
             diagnostic_output_bytes: Some(PACKAGE_BUILD_LOG_CEILING),
             profile: Some(profile),
@@ -336,7 +319,9 @@ mod build_occurrence_reservation_tests {
                 .collect()
         });
         for directory in &created_directories {
-            assert!(directory.is_dir());
+            assert!(directory.starts_with(&session.root));
+            assert!(!directory.exists());
+            assert!(session.filesystem_sponsor.bind_path(directory).is_ok());
         }
         created_directories.sort();
         created_directories.dedup();

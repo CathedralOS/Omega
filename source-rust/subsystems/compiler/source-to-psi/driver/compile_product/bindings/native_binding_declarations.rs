@@ -46,6 +46,15 @@ use std::sync::Arc;
 
 /// Resolve source spellings only at admission. A captured declaration instead
 /// rejoins the exact source instance and method span in the consumer's arena.
+type IndexedBoundaryMethod<'syntax> = (
+    (&'syntax str, &'syntax str, usize),
+    (
+        syntax_trees::item::ItemHandle,
+        syntax_trees::item::StateSignatureHandle,
+        SourceSpan,
+    ),
+);
+
 pub(in super::super) struct BoundaryServices<'syntax> {
     pub(in super::super) syntax: &'syntax SyntaxTrees,
     pub(in super::super) dense: &'syntax DenseSyntaxIndex,
@@ -53,6 +62,7 @@ pub(in super::super) struct BoundaryServices<'syntax> {
     pub(in super::super) files: &'syntax crate::source_inputs::SourceMap,
     boundaries: std::sync::OnceLock<Vec<syntax_trees::item::ItemHandle>>,
     facts: Vec<Option<Arc<BoundaryServiceFact>>>,
+    methods_index: Option<Vec<IndexedBoundaryMethod<'syntax>>>, // Lazily built sorted `(owner, method, source_id)` table for O(log N) `named()` lookup.
 }
 
 impl<'syntax> BoundaryServices<'syntax> {
@@ -69,7 +79,39 @@ impl<'syntax> BoundaryServices<'syntax> {
             files,
             boundaries: std::sync::OnceLock::new(),
             facts: Vec::new(),
+            methods_index: None,
         }
+    }
+
+    fn ensure_methods_index(&mut self) {
+        if self.methods_index.is_some() {
+            return;
+        }
+        let syntax = self.syntax;
+        let mut entries = Vec::new();
+        for &handle in syntax.root_item_handles() {
+            let Item::Trait(definition) = syntax.root_item(handle) else {
+                continue;
+            };
+            let source = definition.name.source_span().source_id;
+            if !definition.is_boundary || !self.selected_product_source(None, source) {
+                continue;
+            }
+            let owner_name = definition.name.as_str(syntax);
+            for &signature in syntax.items.state_signatures(definition.machines) {
+                let method = syntax.items.state_signature(signature);
+                let span = method.name.source_span();
+                if span.source_id != source {
+                    continue;
+                }
+                entries.push((
+                    (owner_name, method.name.as_str(syntax), source.0),
+                    (handle, signature, span),
+                ));
+            }
+        }
+        entries.sort_unstable_by_key(|&(key, _)| key);
+        self.methods_index = Some(entries);
     }
 
     pub(in super::super) fn named(
@@ -82,9 +124,74 @@ impl<'syntax> BoundaryServices<'syntax> {
             method: member,
         } = semantic_vocabulary::RequirementName::parse(path)
             .ok_or("expected a boundary requirement")?;
-        self.resolve(target, |name, signature, _| {
-            name == owner && signature == member
-        })
+        self.ensure_methods_index();
+        let entries = self
+            .methods_index
+            .as_deref()
+            .expect("boundary method index initialized");
+        let mut found = None;
+        if let Some(expected_source) = target {
+            let target_key = (owner, member, expected_source.0);
+            let start = entries.partition_point(|&(key, _)| key < target_key);
+            for &(key, (handle, signature, span)) in &entries[start..] {
+                if key != target_key {
+                    break;
+                }
+                let owner_symbol = self
+                    .resolved
+                    .item_symbol(self.dense, handle)
+                    .ok_or("unresolved boundary trait")?;
+                let Item::Trait(definition) = self.syntax.root_item(handle) else {
+                    return Err("missing boundary requirement");
+                };
+                if found
+                    .replace((
+                        BoundaryRequirement {
+                            owner: owner_symbol,
+                            signature,
+                        },
+                        span,
+                        definition,
+                    ))
+                    .is_some()
+                {
+                    return Err("ambiguous boundary requirement");
+                }
+            }
+        } else {
+            let start = entries.partition_point(|&((candidate_owner, candidate_member, _), _)| {
+                (candidate_owner, candidate_member) < (owner, member)
+            });
+            for &((candidate_owner, candidate_member, _), (handle, signature, span)) in
+                &entries[start..]
+            {
+                if candidate_owner != owner || candidate_member != member {
+                    break;
+                }
+                let owner_symbol = self
+                    .resolved
+                    .item_symbol(self.dense, handle)
+                    .ok_or("unresolved boundary trait")?;
+                let Item::Trait(definition) = self.syntax.root_item(handle) else {
+                    return Err("missing boundary requirement");
+                };
+                if found
+                    .replace((
+                        BoundaryRequirement {
+                            owner: owner_symbol,
+                            signature,
+                        },
+                        span,
+                        definition,
+                    ))
+                    .is_some()
+                {
+                    return Err("ambiguous boundary requirement");
+                }
+            }
+        }
+        let (requirement, span, definition) = found.ok_or("missing boundary requirement")?;
+        self.finish_resolved_requirement(requirement, span, definition)
     }
 
     fn operand(
@@ -437,6 +544,16 @@ impl<'syntax> BoundaryServices<'syntax> {
             }
         }
         let (requirement, span, definition) = found.ok_or("missing boundary requirement")?;
+        self.finish_resolved_requirement(requirement, span, definition)
+    }
+
+    fn finish_resolved_requirement(
+        &mut self,
+        requirement: BoundaryRequirement,
+        span: SourceSpan,
+        definition: &syntax_trees::item::TraitDefinition,
+    ) -> Result<ResolvedRequirement, &'static str> {
+        let syntax = self.syntax;
         let index = requirement.owner.zero_based_index();
         if self.facts.len() <= index {
             self.facts.resize_with(index + 1, || None);

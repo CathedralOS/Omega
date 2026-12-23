@@ -709,7 +709,6 @@ fn discover_local_source_request(
     use build_consent::source_acquisition::selection::source_snapshot_path_is_canonical;
     use build_consent::source_acquisition::{SourceCaptureObligation, SourceCaptureRequest};
     use std::collections::VecDeque;
-    use syntax_trees::item::{Item, UseItem};
 
     let entry_relative_text = entry_relative.to_string_lossy().replace('\\', "/");
     if !source_snapshot_path_is_canonical(entry_relative_text.as_bytes(), false) {
@@ -790,6 +789,8 @@ fn discover_local_source_request(
     }
 
     let mut is_workspace = false;
+    let mut token_scratch = source_syntax::tokens::TokenScratch::default();
+    let mut local_imports = Vec::new();
     while let Some(relative_path) = queue.pop_front() {
         let owned_text;
         let text: &str = if relative_path == entry_relative_text
@@ -810,30 +811,12 @@ fn discover_local_source_request(
             is_workspace = true;
             break;
         }
-        if let Ok(parsed) = source_syntax::parse_text(text) {
-            for item in parsed.syntax.root_items() {
-                let Item::Use(UseItem {
-                    root: None,
-                    components,
-                    ..
-                }) = item
-                else {
-                    continue;
-                };
-                let mut import_path = String::new();
-                for (part_index, part) in parsed
-                    .syntax
-                    .items
-                    .identifier_path_members(*components)
-                    .iter()
-                    .enumerate()
-                {
-                    if part_index > 0 {
-                        import_path.push('/');
-                    }
-                    import_path.push_str(part.as_str(&parsed.syntax));
-                }
-                import_path.push_str(".omg");
+        if source_syntax::scan_local_use_imports_reusing(
+            text,
+            &mut token_scratch,
+            &mut local_imports,
+        ) {
+            for import_path in local_imports.drain(..) {
                 if source_snapshot_path_is_canonical(import_path.as_bytes(), false)
                     && insert_selected(
                         &mut selected,

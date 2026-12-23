@@ -55,21 +55,25 @@ pub(crate) fn descending_host_marker_position(identity: u64) -> Option<usize> {
 /// names its call by machine, operation and boundary because an operation
 /// identity is unique within its machine only: two helper machines of one
 /// Build script make their calls at the same operation numbers.
+pub(crate) fn effect_call_site(
+    effect: &terminal_interpreter::TerminalEffect,
+) -> Option<source_compiler::publication::BuildCallSite> {
+    if let terminal_interpreter::TerminalEffect::BoundaryCall { site: actual, .. } = effect {
+        Some(source_compiler::publication::BuildCallSite {
+            machine: actual.machine,
+            operation: actual.operation,
+            boundary: actual.boundary,
+        })
+    } else {
+        None
+    }
+}
+
 pub(crate) fn is_call_at(
     effect: &terminal_interpreter::TerminalEffect,
     site: source_compiler::publication::BuildCallSite,
 ) -> bool {
-    matches!(
-        effect,
-        terminal_interpreter::TerminalEffect::BoundaryCall {
-            site: actual,
-            ..
-        } if site == source_compiler::publication::BuildCallSite {
-            machine: actual.machine,
-            operation: actual.operation,
-            boundary: actual.boundary,
-        }
-    )
+    effect_call_site(effect) == Some(site)
 }
 
 /// A row's local coordinates are meaningful only in the code and invocation

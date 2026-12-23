@@ -46,6 +46,8 @@ pub struct TerminalBuildBindingHost {
     reflected_services: Arc<crate::build_execution::host::requests::ReflectedServices>,
     artifact: terminal_codec::TerminalExecutionIdentity,
     calls: Arc<[TerminalBuildBindingCall]>,
+    calls_by_site: Vec<(source_compiler::publication::BuildCallSite, usize)>, // Sorted by `BuildCallSite` for O(log N) lookup.
+    operand_by_boundary: Vec<(semantic_vocabulary::BoundaryMachineId, usize)>, // First operand-bearing call per `BoundaryMachineId`.
     group_requests: Vec<source_compiler::publication::TerminalBuildRequestCall>,
     queries: Arc<[source_compiler::publication::TerminalBuildQueryCall]>,
     declarations_facet: Option<TerminalStructuralValue>,
@@ -170,10 +172,33 @@ impl TerminalBuildBindingHost {
         let tests_facet = has_prepare_tests
             .then(|| build_facet(artifact, &original, "tests"))
             .transpose()?;
+        let mut calls_by_site: Vec<(source_compiler::publication::BuildCallSite, usize)> = calls
+            .iter()
+            .enumerate()
+            .map(|(call_index, call)| (call.site, call_index))
+            .collect();
+        if !calls_by_site.is_sorted_by_key(|(site, _)| *site) {
+            calls_by_site.sort_by_key(|(site, _)| *site);
+        }
+        let mut operand_by_boundary: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> = calls
+            .iter()
+            .enumerate()
+            .filter_map(|(call_index, call)| {
+                call.operand
+                    .is_some()
+                    .then_some((call.site.boundary, call_index))
+            })
+            .collect();
+        if !operand_by_boundary.is_sorted_by_key(|(boundary, _)| *boundary) {
+            operand_by_boundary.sort_by_key(|(boundary, _)| *boundary);
+        }
+        operand_by_boundary.dedup_by_key(|(boundary, _)| *boundary);
         Ok(Arc::new(Self {
             reflected_services,
             artifact: artifact.custody_identity(),
             calls: Arc::clone(calls),
+            calls_by_site,
+            operand_by_boundary,
             queries: Arc::clone(queries),
             group_requests: requests
                 .calls_for(artifact)
@@ -275,6 +300,68 @@ impl TerminalBuildBindingHost {
     pub(crate) fn take_executed(&self) -> Result<Vec<ExecutedBuildSelection>, String> {
         lock_state(&self.state)?.take_executed(self.account.as_ref())
     }
+
+    pub(super) fn call_at_site(
+        &self,
+        site: source_compiler::publication::BuildCallSite,
+    ) -> Option<&TerminalBuildBindingCall> {
+        let start = self
+            .calls_by_site
+            .partition_point(|(candidate, _)| *candidate < site);
+        self.calls_by_site
+            .get(start)
+            .filter(|(candidate, _)| *candidate == site)
+            .map(|&(_, call_index)| &self.calls[call_index])
+    }
+
+    pub(super) fn call_at(&self, effect: &TerminalEffect) -> Option<&TerminalBuildBindingCall> {
+        let site = crate::build_execution::host::effect_call_site(effect)?;
+        self.call_at_site(site)
+    }
+
+    pub(super) fn has_call_at_site(
+        &self,
+        site: source_compiler::publication::BuildCallSite,
+        predicate: impl Fn(&TerminalBuildBindingCall) -> bool,
+    ) -> bool {
+        let start = self
+            .calls_by_site
+            .partition_point(|(candidate, _)| *candidate < site);
+        self.calls_by_site[start..]
+            .iter()
+            .take_while(|(candidate, _)| *candidate == site)
+            .any(|&(_, call_index)| predicate(&self.calls[call_index]))
+    }
+
+    pub(super) fn find_call_at(
+        &self,
+        effect: &TerminalEffect,
+        predicate: impl Fn(&TerminalBuildBindingCall) -> bool,
+    ) -> Option<&TerminalBuildBindingCall> {
+        let site = crate::build_execution::host::effect_call_site(effect)?;
+        let start = self
+            .calls_by_site
+            .partition_point(|(candidate, _)| *candidate < site);
+        self.calls_by_site[start..]
+            .iter()
+            .take_while(|(candidate, _)| *candidate == site)
+            .map(|&(_, call_index)| &self.calls[call_index])
+            .find(|call| predicate(call))
+    }
+
+    fn operand_for_boundary(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<&TerminalBuildBindingOperand> {
+        self.operand_by_boundary
+            .binary_search_by_key(&boundary, |(candidate, _)| *candidate)
+            .ok()
+            .and_then(|position| {
+                self.calls[self.operand_by_boundary[position].1]
+                    .operand
+                    .as_ref()
+            })
+    }
 }
 
 pub struct TerminalBuildBindingAdapter {
@@ -291,10 +378,9 @@ impl TerminalImportAdapter for TerminalBuildBindingAdapter {
         transfer: &terminal_codec::BuildTransfer,
     ) -> bool {
         self.host.artifact == *program
-            && self.host.calls.iter().any(|call| {
-                call.site == transfer.site()
-                    && matches!(transfer, terminal_codec::BuildTransfer::Wait(_))
-                    && call.action == TerminalBuildBindingOperation::AwaitProvider
+            && matches!(transfer, terminal_codec::BuildTransfer::Wait(_))
+            && self.host.has_call_at_site(transfer.site(), |call| {
+                call.action == TerminalBuildBindingOperation::AwaitProvider
             })
     }
 
@@ -309,12 +395,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         boundary: semantic_vocabulary::BoundaryMachineId,
         _arguments: &[terminal_interpreter::TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
-        let operand = self
-            .host
-            .calls
-            .iter()
-            .filter(|call| call.site.boundary == boundary)
-            .find_map(|call| call.operand.as_ref());
+        let operand = self.host.operand_for_boundary(boundary);
         let group_request = self
             .host
             .group_requests
@@ -393,9 +474,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         }
         let operand = self
             .host
-            .calls
-            .iter()
-            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
+            .call_at(effect)
             .and_then(|call| call.operand.as_ref());
         if let Some(operand) = operand {
             if !byte_buffers.is_empty() {
@@ -498,9 +577,7 @@ impl TerminalEffectHandler for TerminalBuildBindingAdapter {
         }
         let call = self
             .host
-            .calls
-            .iter()
-            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
+            .call_at(effect)
             .ok_or_else(|| refuse("Build binding call has no source-issued designated operands"))?;
         if call.action != TerminalBuildBindingOperation::AwaitProvider {
             return Ok(true);
@@ -562,9 +639,7 @@ impl TerminalBuildBindingAdapter {
         }
         let call = self
             .host
-            .calls
-            .iter()
-            .find(|call| crate::build_execution::host::is_call_at(effect, call.site))
+            .call_at(effect)
             .ok_or_else(|| refuse("Build binding call has no source-issued designated operands"))?;
         let mut state = lock_state(&self.host.state).map_err(refuse)?;
         // Every selection is prepared on the original Build receiver; a test
