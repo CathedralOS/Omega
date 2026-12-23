@@ -29,8 +29,7 @@ data Bignum [copy] {
 
 machine bignum_zero(
     out: @mutable Bignum
-)
-    terminates? {
+) {
     transition {
         _ -> loop_(out, 0)
     }
@@ -58,16 +57,14 @@ machine bignum_zero(
         }
     }
 
-    machine done()
-        terminates? {
+    machine done() {
     }
 }
 
 machine bignum_copy(
     source: @Bignum,
     out: @mutable Bignum
-)
-    terminates? {
+) {
     transition {
         _ -> loop_(source, out, 0)
     }
@@ -97,16 +94,14 @@ machine bignum_copy(
         }
     }
 
-    machine done()
-        terminates? {
+    machine done() {
     }
 }
 
 machine bignum_equals(
     left: @Bignum,
     right: @Bignum
-) -> bool8
-    terminates? {
+) -> bool8 {
     transition {
         _ -> loop_(left, right, 0)
     }
@@ -144,8 +139,7 @@ machine bignum_equals(
 machine bignum_compare(
     left: @Bignum,
     right: @Bignum
-) -> i32
-    terminates? {
+) -> i32 {
     transition {
         _ -> loop_(left, right, 8)
     }
@@ -198,8 +192,7 @@ machine bignum_add(
     left: @Bignum,
     right: @Bignum,
     out: @mutable Bignum
-) -> u32
-    terminates? {
+) -> u32 {
     transition {
         _ -> loop_(left, right, out, 0, 0)
     }
@@ -251,8 +244,7 @@ machine bignum_sub(
     left: @Bignum,
     right: @Bignum,
     out: @mutable Bignum
-) -> u32
-    terminates? {
+) -> u32 {
     transition {
         _ -> loop_(left, right, out, 0, 0)
     }
@@ -302,8 +294,7 @@ machine bignum_mul_schoolbook(
     left: @Bignum,
     right: @Bignum,
     out: @mutable Bignum
-)
-    terminates? {
+) {
     bignum_zero(out);
     transition {
         _ -> outer(left, right, out, 0)
@@ -405,8 +396,7 @@ machine bignum_mul_schoolbook(
         }
     }
 
-    machine done()
-        terminates? {
+    machine done() {
     }
 }
 
@@ -477,8 +467,7 @@ machine bignum_divmod_small(
 machine bignum_render_decimal(
     value: @Bignum,
     digits: @mutable [u8; 40]
-)
-    terminates? {
+) {
     mutable work: Bignum = Bignum {
         limbs: [
             (0u32 as u32 + |numeric_policy|::Wrapping),
@@ -538,16 +527,14 @@ machine bignum_render_decimal(
         }
     }
 
-    machine done()
-        terminates? {
+    machine done() {
     }
 }
 
 machine bytes40_equal(
     left: @[u8; 40],
     right: @[u8]
-) -> bool8
-    terminates? {
+) -> bool8 {
     transition right.length == 40 {
         true -> loop_(left, right, 0),
         _ -> (false)
@@ -709,14 +696,12 @@ machine main(
         _ -> fail()
     }
 
-    machine pass()
-        terminates? {
+    machine pass() {
         |console|::Console::write_line("PASS: fixed_limb_bignum compare, add, sub, schoolbook mul, divmod, and decimal render verified");
         |process_exit|::ProcessExit::exit_process(0);
     }
 
-    machine fail()
-        terminates? {
+    machine fail() {
         |console|::Console::write_line("FAIL: fixed_limb_bignum verification mismatch");
         |process_exit|::ProcessExit::exit_process(1);
     }
