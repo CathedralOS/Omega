@@ -285,18 +285,27 @@ machine pair_of(
     |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, first, 2)
 }
 
-// More arguments than the first comparison table holds still compare every one.
+// Each width outgrows one more comparison table. All of them compare every
+// argument.
 public machine test_wide_applications_compare_every_argument()
     satisfies InferredArgumentTests::run
     crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
-    |types|::init_typed_side_table(@mutable typed);
+    check_width(70, @mutable typed);
+    check_width(5000, @mutable typed);
+}
+
+machine check_width(
+    width: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+)
+    crashes? Trap {
+    |types|::init_typed_side_table(typed);
     let owner: u32 = 91;
-    let width: u32 = 70;
-    let expected: u32 = wide(owner, width, |types|::TYPE_U8, @mutable typed);
+    let expected: u32 = wide(owner, width, |types|::TYPE_U8, typed);
     let parameter: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, 90, 0, 0);
-    let open: u32 = wide(owner, width, parameter, @mutable typed);
-    let different: u32 = wide(owner, width, |types|::TYPE_BOOL, @mutable typed);
+    let open: u32 = wide(owner, width, parameter, typed);
+    let different: u32 = wide(owner, width, |types|::TYPE_BOOL, typed);
     check(|compatibility|::compatible_application(@typed.pool, true, expected, open));
     check(!|compatibility|::compatible_application(@typed.pool, false, expected, open));
     check(!|compatibility|::compatible_application(@typed.pool, true, expected, different));

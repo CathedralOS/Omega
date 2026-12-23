@@ -423,15 +423,90 @@ public data FieldSelection {
 }
 
 // These short columns fit together in a small frame.
-machine clear_fixed_columns(
+machine clear_syntax_columns(
     typed: @mutable TypedSyntaxSideTable
 ) {
     typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
     typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
     typed.static_fields = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
     typed.type_ref_types = zero_value::<[u32; MAX_TYPE_REF_TYPES]>();
-    typed.empty_data = zero_value::<[u32; MAX_EMPTY_DATA]>();
-    typed.erased_data = zero_value::<[u32; MAX_ERASED_DATA]>();
+}
+
+machine clear_syntax_rows(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    let cleared: bool8 = match typed.syntax_extent {
+        |symbols|::SyntaxExtent::Unknown -> false,
+        |symbols|::SyntaxExtent::Rows { rows } ->
+            |symbols|::clear_ids(@mutable typed.fact_targets[..], rows.facts) && |symbols|::clear_ids(@mutable typed.static_types[..], rows.static_arguments)
+                && |symbols|::clear_ids(@mutable typed.static_fields[..], rows.static_arguments) && |symbols|::clear_ids(
+                @mutable typed.type_ref_types[..],
+                rows.type_references
+            )
+    };
+    match cleared {
+        true -> {},
+        false -> clear_syntax_columns(typed)
+    };
+}
+
+machine clear_expression_columns(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    clear_membership_domains(typed);
+    clear_expr_types(typed);
+    clear_member_fields(typed);
+    clear_selection_ids(typed);
+    clear_call_targets(typed);
+    clear_inferred_calls(typed);
+    clear_default_trait_applications(typed);
+    clear_expr_meaning_kinds(typed);
+    clear_expr_result_routes(typed);
+}
+
+machine clear_expressions(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    match typed.expression_extent {
+        |symbols|::ExpressionExtent::Unknown -> clear_expression_columns(typed),
+        |symbols|::ExpressionExtent::Rows { count } ->
+            match count < MAX_EXPR_TYPES {
+                true -> clear_expression_rows(typed, count),
+                false -> clear_expression_columns(typed)
+            }
+    };
+}
+
+public machine clear_expression_rows(
+    typed: @mutable TypedSyntaxSideTable,
+    count: u64
+)
+    requires count <= MAX_EXPR_TYPES
+    terminates by count {
+    transition count != 0 {
+        true -> {
+            clear_expression(typed, count - 1);
+            clear_expression_rows(typed, count - 1)
+        },
+        false -> {}
+    }
+}
+
+public machine clear_expression(
+    typed: @mutable TypedSyntaxSideTable,
+    slot: u64
+)
+    requires slot < MAX_EXPR_TYPES {
+    typed.expr_types[slot] = 0;
+    typed.member_fields[slot] = 0;
+    typed.initializer_fields[slot] = 0;
+    typed.call_targets[slot] = 0;
+    typed.selection_ids[slot] = 0;
+    typed.inferred_calls[slot] = 0;
+    typed.default_trait_applications[slot] = 0;
+    typed.membership_domains[slot] = 0;
+    typed.expr_meaning_kinds[slot] = 0;
+    typed.expr_result_routes[slot] = 0;
 }
 
 // These columns are cleared only when an index epoch wraps. Write them in
@@ -764,6 +839,9 @@ public machine is_sealed_primitive(
 }
 
 public data TypedSyntaxSideTable {
+    // Rows the active page can write. Unknown covers every row.
+    expression_extent: |symbols|::ExpressionExtent;
+    syntax_extent: |symbols|::SyntaxExtent;
     selected_fields: FieldSelection;
     data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
     field_applications: [FieldApplication; MAX_TYPES];
@@ -3486,21 +3564,16 @@ public machine init_for_symbols(
     // Non-symbol pages have independent extents and reset separately.
     match typed.initialized {
         true -> {
-            clear_membership_domains(typed);
-            clear_fixed_columns(typed);
-            clear_expr_types(typed);
-            clear_member_fields(typed);
-            clear_selection_ids(typed);
-            clear_call_targets(typed);
-            clear_inferred_calls(typed);
-            clear_default_trait_applications(typed);
-            clear_expr_meaning_kinds(typed);
-            clear_expr_result_routes(typed);
+            clear_syntax_rows(typed);
+            clear_expressions(typed);
+            typed.empty_data = zero_value::<[u32; MAX_EMPTY_DATA]>();
+            typed.erased_data = zero_value::<[u32; MAX_ERASED_DATA]>();
         },
         false -> {
             typed.initialized = true;
         }
     };
+    forget_page(typed);
     typed.empty_data_count = 0u64;
     typed.erased_data_count = 0u64;
     typed.selection_count = 0;
@@ -3536,6 +3609,29 @@ public machine init_for_symbols(
     _ = intern_type(@mutable typed.pool, TY_KIND_FLOAT, 64u32, 0u32, 0u32);
     _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_INT, 0u32, 0u32, 0u32);
     _ = intern_type(@mutable typed.pool, TY_KIND_UNTYPED_FLOAT, 0u32, 0u32, 0u32);
+}
+
+// Call this directly after initialization, while every page column is empty.
+// The next reset then clears these rows instead of whole columns. The page
+// must not write a row past the counts given here.
+public machine begin_page(
+    typed: @mutable TypedSyntaxSideTable,
+    expressions: u64,
+    extent: |symbols|::SyntaxExtent
+) {
+    typed.expression_extent = match expressions <= MAX_EXPR_TYPES {
+        true -> |symbols|::ExpressionExtent::Rows { count: expressions },
+        false -> |symbols|::ExpressionExtent::Unknown
+    };
+    typed.syntax_extent = extent;
+}
+
+// Anything that writes these columns without a known page calls this first.
+public machine forget_page(
+    typed: @mutable TypedSyntaxSideTable
+) {
+    typed.expression_extent = |symbols|::ExpressionExtent::Unknown;
+    typed.syntax_extent = |symbols|::SyntaxExtent::Unknown;
 }
 
 // A literal owns exactly its decoded bytes or lends them as a shared slice.

@@ -734,6 +734,7 @@ public machine prepare_typed_file(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
+    |pside|::begin_page(prepared, roots.tables.expressions.count);
     let single: [u32; 0] = [];
     transition roots.count <= roots.items.length {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -792,6 +793,7 @@ public machine load_page(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     prepared.expressions_empty = false;
+    prepared.expression_extent = |pside|::PreparedExtent::Unknown;
     prepared.expr_const = page.expr_const;
     prepared.calls = page.calls;
 }
@@ -837,24 +839,6 @@ machine publish_expressions(
     }
 }
 
-public machine clear_expressions(
-    constants: @mutable [|pside|::ConstValue],
-    calls: @mutable [|pside|::PreparedCall],
-    start: u64,
-    end: u64
-)
-    requires end <= constants.length && end <= calls.length
-    terminates by end {
-    transition start < end {
-        true -> {
-            constants[end - 1] = zero_value::<|pside|::ConstValue>();
-            calls[end - 1] = zero_value::<|pside|::PreparedCall>();
-            clear_expressions(constants, calls, start, end - 1)
-        },
-        false -> {}
-    }
-}
-
 // A wholesale column clear stages its zero value in the frame of the machine
 // that owns it, and that frame is probed on entry whether or not the clear
 // runs. Each helper owns one column, so callers keep small frames.
@@ -883,7 +867,7 @@ machine resize_page(
         },
         false -> {
             let old: u64 = page.expr_count;
-            clear_expressions(@mutable page.expr_const[..], @mutable page.calls[..], count, old);
+            |pside|::clear_expressions(@mutable page.expr_const[..], @mutable page.calls[..], count, old);
         }
     };
     page.expr_count = count;
@@ -943,7 +927,7 @@ machine visit(
                     };
                     prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared, progress);
                     publish_expressions(prepared, page, count);
-                    |typing|::clear_expressions(typed, count);
+                    |tside|::clear_expression_rows(typed, count);
                     |typing|::clear_fixed_rows(typed, types.syntax_extent);
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,

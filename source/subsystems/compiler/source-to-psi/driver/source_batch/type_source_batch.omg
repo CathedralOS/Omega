@@ -33,6 +33,7 @@ public machine type_resolved_file(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     |type_declarations|::init_typed_side_table(resolved, typed);
+    |tside|::begin_page(typed, roots.tables.expressions.count, |resolve_batch|::syntax_extent(roots));
     let item_count: u64 = roots.count;
     transition item_count <= roots.items.length {
         false -> {},
@@ -1451,6 +1452,7 @@ public machine load_page(
     page: @TypedPage,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
+    |tside|::forget_page(typed);
     typed.static_types = page.static_types;
     typed.type_ref_types = page.type_ref_types;
     typed.expr_types = page.expr_types;
@@ -1594,6 +1596,7 @@ public machine load_expressions(
     count: u64
 )
     requires count <= |tside|::MAX_EXPR_TYPES {
+    |tside|::forget_page(typed);
     load_fixed_rows(page, typed);
     load_expression_rows(page, typed, count);
 }
@@ -1688,45 +1691,11 @@ machine publish_expression_rows(
             page.membership_domains[slot] = typed.membership_domains[slot];
             page.expr_meaning_kinds[slot] = typed.expr_meaning_kinds[slot];
             page.expr_result_routes[slot] = typed.expr_result_routes[slot];
-            clear_expression(typed, slot);
+            |tside|::clear_expression(typed, slot);
             publish_expression_rows(typed, page, slot)
         },
         false -> {}
     }
-}
-
-// A stage that only reads the types empties the rows it loaded.
-public machine clear_expressions(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    count: u64
-)
-    requires count <= |tside|::MAX_EXPR_TYPES
-    terminates by count {
-    transition count != 0 {
-        true -> {
-            let slot: u64 = count - 1;
-            clear_expression(typed, slot);
-            clear_expressions(typed, slot)
-        },
-        false -> {}
-    }
-}
-
-machine clear_expression(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    slot: u64
-)
-    requires slot < |tside|::MAX_EXPR_TYPES {
-    typed.expr_types[slot] = 0;
-    typed.member_fields[slot] = 0;
-    typed.initializer_fields[slot] = 0;
-    typed.call_targets[slot] = 0;
-    typed.selection_ids[slot] = 0;
-    typed.inferred_calls[slot] = 0;
-    typed.default_trait_applications[slot] = 0;
-    typed.membership_domains[slot] = 0;
-    typed.expr_meaning_kinds[slot] = 0;
-    typed.expr_result_routes[slot] = 0;
 }
 
 machine retain_policy_operators(

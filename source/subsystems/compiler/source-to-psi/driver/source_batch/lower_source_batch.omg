@@ -1090,8 +1090,8 @@ machine visit(
             |typing|::load_expressions(types, typed, count);
             |prepare|::load_expressions(facts, prepared, count);
             emit(pass, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, values, program, 0);
-            |prepare|::clear_expressions(@mutable prepared.expr_const[..], @mutable prepared.calls[..], 0, count);
-            |typing|::clear_expressions(typed, count);
+            |pside|::clear_expressions(@mutable prepared.expr_const[..], @mutable prepared.calls[..], 0, count);
+            |tside|::clear_expression_rows(typed, count);
             |typing|::clear_fixed_rows(typed, types.syntax_extent);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,

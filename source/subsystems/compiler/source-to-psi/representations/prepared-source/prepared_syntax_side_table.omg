@@ -393,6 +393,8 @@ public data PreparedSyntaxSideTable {
     // A finished batch stores its expression facts in pages and leaves both
     // columns empty. False means the columns can hold facts at any index.
     expressions_empty: bool8;
+    // While they can hold facts, these are the rows that may do so.
+    expression_extent: PreparedExtent;
     // Internal reusable worklist storage owned by the prepared table.
     // Active prefix is always `0..prep_work_length` / `0..machine_work_length`.
     prep_work_items: [PreparedWorkItem; PREP_WORKLIST_CAP];
@@ -846,6 +848,54 @@ public machine expose_prepared_symbol_count(
     };
 }
 
+public machine clear_expressions(
+    constants: @mutable [ConstValue],
+    calls: @mutable [PreparedCall],
+    start: u64,
+    end: u64
+)
+    requires end <= constants.length && end <= calls.length
+    terminates by end {
+    transition start < end {
+        true -> {
+            constants[end - 1] = zero_value::<ConstValue>();
+            calls[end - 1] = zero_value::<PreparedCall>();
+            clear_expressions(constants, calls, start, end - 1)
+        },
+        false -> {}
+    }
+}
+
+machine clear_expression_extent(
+    prepared: @mutable PreparedSyntaxSideTable,
+    extent: PreparedExtent
+) {
+    let count: u64 = match extent {
+        PreparedExtent::Unknown -> MAX_PREPARED_EXPRS,
+        PreparedExtent::Rows { count as rows } -> rows
+    };
+    match count < MAX_PREPARED_EXPRS {
+        true -> clear_expressions(@mutable prepared.expr_const[..], @mutable prepared.calls[..], 0, count),
+        false -> {
+            clear_expr_const(prepared);
+            clear_calls(prepared);
+        }
+    };
+}
+
+// Call this directly after initialization, while both expression columns are
+// empty. The next reset then clears these rows instead of whole columns. The
+// page must not write a row past this count.
+public machine begin_page(
+    prepared: @mutable PreparedSyntaxSideTable,
+    expressions: u64
+) {
+    prepared.expression_extent = match expressions <= MAX_PREPARED_EXPRS {
+        true -> PreparedExtent::Rows { count: expressions },
+        false -> PreparedExtent::Unknown
+    };
+}
+
 // Both expression columns are empty on return.
 public machine clear_expression_columns(
     prepared: @mutable PreparedSyntaxSideTable
@@ -862,11 +912,13 @@ machine init_prepared_side_table_with_extent(
     let was_initialized: bool8 = prepared.initialized;
     let previous_symbols: PreparedExtent = prepared.exposed_symbols;
     let previous_expressions_empty: bool8 = prepared.expressions_empty;
+    let previous_expressions: PreparedExtent = prepared.expression_extent;
     let previous_spec_count: u64 = prepared.specs.count as u64;
     let reused: bool8 = was_initialized || prepared_extent_is_known(previous_symbols) || prepared.specs.count != 0u32 || prepared.open_count != 0u32
         || prepared.closed_count != 0u32 || prepared.aggregate_operand_count != 0u64 || prepared.pending_bodies != 0u64 || prepared.prepared_bodies != 0u64;
     prepared.initialized = true;
     prepared.expressions_empty = false;
+    prepared.expression_extent = PreparedExtent::Unknown;
     prepared.exposed_symbols = match next_extent {
         PreparedExtent::Unknown -> PreparedExtent::Unknown,
         PreparedExtent::Rows { count } -> PreparedExtent::Rows { count: clamp_prepared_u64(count, MAX_PREPARED_SYMS) }
@@ -897,10 +949,7 @@ machine init_prepared_side_table_with_extent(
                     };
                     match previous_expressions_empty {
                         true -> {},
-                        false -> {
-                            clear_expr_const(prepared);
-                            clear_calls(prepared);
-                        }
+                        false -> clear_expression_extent(prepared, previous_expressions)
                     };
                 }
             };
