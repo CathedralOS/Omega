@@ -180,6 +180,7 @@ public machine select(
                         // P<X> supplies the same subject for every X. Keep that
                         // obligation even when the caller's page is typed first.
                         actual != supplied -> {
+                            |symbols|::mark_cold(resolved, |symbols|::COLD_ALIAS_TARGETS, id - 1);
                             resolved.alias_targets[id - 1].fixed_subject = actual;
                             false
                         },

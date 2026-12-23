@@ -622,6 +622,7 @@ machine index_generic_parameters(
 ) {
     match owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS {
         true -> {
+            |rside|::mark_cold(resolved, |rside|::COLD_GENERIC_BINDERS, (owner_symbol - 1) as u64);
             resolved.generic_binders[(owner_symbol - 1) as u64] = |rside|::GenericBinders {
                 plain_types: true,
                 bounded: false,
@@ -639,6 +640,7 @@ machine index_generic_parameters(
                 true -> {
                     match owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS {
                         true -> {
+                            |rside|::mark_cold(resolved, |rside|::COLD_TYPE_PARAMETERS, (owner_symbol - 1) as u64);
                             resolved.type_parameters[(owner_symbol - 1) as u64] = type_span;
                         },
                         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
@@ -700,9 +702,11 @@ machine index_generic_parameters(
                         let owner: u64 = (owner_symbol - 1) as u64;
                         match {
                             !(param.kind in |decl|::TypeParameterKind::Type) -> {
+                                |rside|::mark_cold(resolved, |rside|::COLD_GENERIC_BINDERS, owner);
                                 resolved.generic_binders[owner].plain_types = false;
                             },
                             param.bounds.multiplicity != |semantics|::MULTIPLICITY_AFFINE -> {
+                                |rside|::mark_cold(resolved, |rside|::COLD_GENERIC_BINDERS, owner);
                                 resolved.generic_binders[owner].bounded = true;
                                 match resolved.symbol_kind[owner] != |rside|::KIND_MACHINE {
                                     true -> {
@@ -892,6 +896,7 @@ public machine index_data_definition(
                 true -> {
                     match (data_sym as u64) <= resolved.data_lifetime_count.length {
                         true -> {
+                            |rside|::mark_cold(resolved, |rside|::COLD_DATA_LIFETIME_COUNT, (data_sym - 1) as u64);
                             resolved.data_lifetime_count[(data_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
                             resolved.multiplicity[(data_sym - 1) as u64] = definition.properties.multiplicity;
                         },
@@ -1056,6 +1061,7 @@ public machine index_data_definition(
                             true -> {
                                 match (inline_sym as u64) <= resolved.data_lifetime_count.length {
                                     true -> {
+                                        |rside|::mark_cold(resolved, |rside|::COLD_DATA_LIFETIME_COUNT, (inline_sym - 1) as u64);
                                         resolved.data_lifetime_count[(inline_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
                                         resolved.multiplicity[(inline_sym - 1) as u64] = definition.properties.multiplicity;
                                     },
@@ -1181,9 +1187,13 @@ public machine index_type_alias(
                     match alias_sym > 0 && (alias_sym as u64) <= MAX_SYMBOLS {
                         true -> {
                             let target: |rside|::AliasTarget = |declarations|::alias_target(source, tables, definition.expansion, resolved);
+                            |rside|::mark_cold(
+                                resolved,
+                                |rside|::COLD_ALIAS_TARGETS | |rside|::COLD_CALLABLE_ALIAS | |rside|::COLD_DATA_LIFETIME_COUNT,
+                                (alias_sym - 1) as u64
+                            );
                             resolved.alias_targets[(alias_sym - 1) as u64] = target;
                             let expansion: u64 = definition.expansion.arena_index as u64;
-                            |rside|::mark_cold(resolved, |rside|::COLD_CALLABLE_ALIAS, (alias_sym - 1) as u64);
                             resolved.callable_alias[(alias_sym - 1) as u64] = expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length
                                 && tables.type_references.nodes[expansion - 1] in |types|::TypeReferenceNode::Callable;
                             resolved.data_lifetime_count[(alias_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
@@ -2044,6 +2054,7 @@ machine index_single_machine(
                 true -> {
                     match machine_sym > 0 && (machine_sym as u64) <= MAX_SYMBOLS && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
                         true -> {
+                            |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_NAME_SPANS | |rside|::COLD_MACHINE_OVERLOADS, (machine_sym - 1u32) as u64);
                             resolved.machine_name_spans[(machine_sym - 1u32) as u64] = name.source_span;
                             resolved.machine_overloads[(machine_sym - 1u32) as u64] = |rside|::MachineOverload {
                                 free: free,
@@ -2055,6 +2066,7 @@ machine index_single_machine(
                             };
                             match prior > 0 && (prior as u64) <= MAX_SYMBOLS {
                                 true -> {
+                                    |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_OVERLOADS, (prior - 1) as u64);
                                     resolved.machine_overloads[(prior - 1) as u64].group = prior;
                                 },
                                 false -> {}
@@ -2459,12 +2471,14 @@ machine request_body(
         // call site. Keep them even if another use was a direct call.
         match demand in BodyDemand::Reference {
             true -> {
+                |rside|::mark_cold(resolved, |rside|::COLD_CALL_DEMANDED, slot);
                 resolved.call_demanded[slot] = false;
             },
             false -> {}
         };
         transition resolved.machine_bodies[slot] in |rside|::MachineBody::Deferred {
             true -> {
+                |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_BODIES, slot);
                 resolved.machine_bodies[slot] = |rside|::MachineBody::Requested;
                 resolved.outstanding_bodies = resolved.outstanding_bodies +| 1;
             },
@@ -5841,6 +5855,7 @@ public machine resolve_type_alias_types(
             match alias_sym > 0 && (alias_sym as u64) <= MAX_SYMBOLS && (binders.count == 0 || projects_parameter) && definition.generics.lifetime_parameters.count == 0
                     && expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length && tables.type_references.nodes[expansion - 1] in |types|::TypeReferenceNode::Named {
                 true -> {
+                    |rside|::mark_cold(resolved, |rside|::COLD_ALIAS_TARGETS, (alias_sym - 1) as u64);
                     resolved.alias_targets[(alias_sym - 1) as u64].named_symbol = scope;
                 },
                 false -> {}
@@ -6279,6 +6294,7 @@ public machine resolve_conformance_header(
     );
     match selected_trait != SYMBOL_NONE && owner > 0u32 && (owner as u64) <= resolved.implementation_heads.length {
         true -> {
+            |rside|::mark_cold(resolved, |rside|::COLD_IMPLEMENTATION_HEADS, (owner - 1u32) as u64);
             resolved.implementation_heads[(owner - 1u32) as u64].selected_trait = selected_trait;
         },
         false -> {}
@@ -6334,6 +6350,7 @@ machine retain_const_implementation_trait(
     let required: u32 = |implementations|::trait_symbol(resolved, binder);
     match required != SYMBOL_NONE && binder > 0 && (binder as u64) <= resolved.implementation_heads.length {
         true -> {
+            |rside|::mark_cold(resolved, |rside|::COLD_IMPLEMENTATION_HEADS, (binder - 1) as u64);
             resolved.implementation_heads[(binder - 1) as u64].selected_trait = required;
         },
         false -> {}
