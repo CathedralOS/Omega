@@ -1430,7 +1430,6 @@
 92 source/subsystems/package-manager/dependencies/subject-requests-and-construction/root_and_dependency_requests.omg
 88 source/subsystems/package-manager/dependencies/subject-requests-and-construction/subject_construction_and_budget.omg
 72 source/subsystems/package-manager/dependencies/subject-text-framing/source_and_requests.omg
-136 source/subsystems/package-manager/dependencies/subject-text-framing/source_closure_wire.omg
 72 source/subsystems/package-manager/dependencies/subject-text-framing/text_framing.omg
 64 source/subsystems/package-manager/dependencies/subject-validation-and-pins/git_pin_policy.omg
 80 source/subsystems/package-manager/dependencies/subject-validation-and-pins/subject_validation.omg
