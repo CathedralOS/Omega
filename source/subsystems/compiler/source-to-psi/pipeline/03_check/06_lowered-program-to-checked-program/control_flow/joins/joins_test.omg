@@ -177,22 +177,41 @@ public machine test_availability_and_in_scope()
     let children: [u64; 2] = [0u64, 1u64];
     let empty_reads: [u64; 0] = [];
     let with_read3: [u64; 1] = [3u64];
+    mutable stack: [u64; 16];
 
     // Node 0 fails without entry_read 3, passes with entry_read 3!
-    assert_true(!|sc|::in_scope(@places[..], @values[..], @doms[..], true, 2u64, @empty_reads[..], @nodes[..], @children[..], 0u64));
-    assert_true(|sc|::in_scope(@places[..], @values[..], @doms[..], true, 2u64, @with_read3[..], @nodes[..], @children[..], 0u64));
+    assert_true(!|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 2u64, @empty_reads[..], @nodes[..], @children[..], 0u64, @mutable stack[..]));
+    assert_true(|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 2u64, @with_read3[..], @nodes[..], @children[..], 0u64, @mutable stack[..]));
     // Conjunction node 2 fails because child 1 is PROP_STRUCTURAL_DISALLOWED!
-    assert_true(!|sc|::in_scope(@places[..], @values[..], @doms[..], true, 2u64, @with_read3[..], @nodes[..], @children[..], 2u64));
+    assert_true(!|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 2u64, @with_read3[..], @nodes[..], @children[..], 2u64, @mutable stack[..]));
     // Leaf scalar fact 3 hits zero-stack fast path -> true!
-    assert_true(|sc|::in_scope(@places[..], @values[..], @doms[..], true, 2u64, @empty_reads[..], @nodes[..], @children[..], 3u64));
+    assert_true(|sc|::in_scope_into(@places[..], @values[..], @doms[..], true, 2u64, @empty_reads[..], @nodes[..], @children[..], 3u64, @mutable stack[..]));
 
-    // Unrecognized PropNode kind with empty children must fail closed in both in_scope and normalize_connective.
+    // Unrecognized PropNode kind with empty children must fail closed in both in_scope_into and normalize_connective_into.
     let bad_nodes: [|sc|::PropNode; 1] = [|sc|::PropNode { kind: 99u8, tag: 0u64, val0: |sc|::INVALID_ID, val1: |sc|::INVALID_ID, has_place: false, place_root: 0u64, child_start: 0u64, child_end: 0u64 }];
     let empty_children: [u64; 0] = [];
-    assert_true(!|sc|::in_scope(@places[..], @values[..], @doms[..], true, 2u64, @empty_reads[..], @bad_nodes[..], @empty_children[..], 0u64));
+    assert_true(!|sc|::in_scope_into(
+        @places[..],
+        @values[..],
+        @doms[..],
+        true,
+        2u64,
+        @empty_reads[..],
+        @bad_nodes[..],
+        @empty_children[..],
+        0u64,
+        @mutable stack[..]
+    ));
     let single_bad: [u64; 1] = [0u64];
     mutable bad_flat: [u64; 2] = [0u64, 0u64];
-    let bad_norm: |sc|::ConnectiveResult = |sc|::normalize_connective(@bad_nodes[..], @empty_children[..], @single_bad[..], true, @mutable bad_flat[..]);
+    let bad_norm: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @bad_nodes[..],
+        @empty_children[..],
+        @single_bad[..],
+        true,
+        @mutable bad_flat[..],
+        @mutable stack[..]
+    );
     assert_true(bad_norm.kind == |sc|::PROP_TRUTH && bad_norm.child_count == 0u64);
 }
 
@@ -285,56 +304,110 @@ public machine test_connective_and_joined_predicate_factoring()
     // Conjunction([5, 6]) flattens nested conjunctions, drops Truth, deduplicates A -> [2, 3, 4]!
     let pair: [u64; 2] = [5u64, 6u64];
     mutable flat: [u64; 8];
-    let cr: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @pair[..], true, @mutable flat[..]);
+    mutable stack: [u64; 16];
+    mutable leaves: [u64; 16];
+    let cr: |sc|::ConnectiveResult = |sc|::normalize_connective_into(@nodes[..], @children[..], @pair[..], true, @mutable flat[..], @mutable stack[..]);
     assert_true(cr.kind == |sc|::PROP_CONJUNCTION && cr.child_count == 3u64);
     assert_true(flat[0u64] == 2u64 && flat[1u64] == 3u64 && flat[2u64] == 4u64);
 
     // Conjunction([2, Falsehood]) short-circuits to Falsehood!
     let with_zero: [u64; 2] = [2u64, 1u64];
-    let cr_z: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @with_zero[..], true, @mutable flat[..]);
+    let cr_z: |sc|::ConnectiveResult = |sc|::normalize_connective_into(@nodes[..], @children[..], @with_zero[..], true, @mutable flat[..], @mutable stack[..]);
     assert_true(cr_z.kind == |sc|::PROP_FALSEHOOD);
 
     // Disjunction([5, 6]) factors out common conjunct Fact A (node 2)!
     mutable arms_out: [u64; 8];
     mutable common_out: [u64; 8];
-    let jp: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate(@nodes[..], @children[..], @pair[..], @mutable arms_out[..], @mutable common_out[..]);
+    let jp: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate_into(
+        @nodes[..],
+        @children[..],
+        @pair[..],
+        @mutable arms_out[..],
+        @mutable common_out[..],
+        @mutable stack[..],
+        @mutable leaves[..]
+    );
     assert_true(jp.kind == |sc|::PROP_CONJUNCTION);
     assert_true(jp.common_count == 1u64 && common_out[0u64] == 2u64);
     assert_true(jp.arm_count == 2u64);
 
     // Empty and single-part fast paths (unit, zero, single leaf, single nested conjunction).
     let empty_parts: [u64; 0] = [];
-    let cr_empty_conj: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @empty_parts[..], true, @mutable flat[..]);
+    let cr_empty_conj: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @empty_parts[..],
+        true,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(cr_empty_conj.kind == |sc|::PROP_TRUTH && cr_empty_conj.child_count == 0u64);
-    let cr_empty_disj: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @empty_parts[..], false, @mutable flat[..]);
+    let cr_empty_disj: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @empty_parts[..],
+        false,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(cr_empty_disj.kind == |sc|::PROP_FALSEHOOD && cr_empty_disj.child_count == 0u64);
 
     let single_leaf: [u64; 1] = [2u64];
-    let cr_single_leaf: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @single_leaf[..], true, @mutable flat[..]);
+    let cr_single_leaf: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @single_leaf[..],
+        true,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(cr_single_leaf.kind == |sc|::PROP_SCALAR_FACT && cr_single_leaf.single_node == 2u64 && cr_single_leaf.child_count == 1u64);
     assert_true(flat[0u64] == 2u64);
 
     let single_unit: [u64; 1] = [0u64];
-    let cr_single_unit: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @single_unit[..], true, @mutable flat[..]);
+    let cr_single_unit: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @single_unit[..],
+        true,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(cr_single_unit.kind == |sc|::PROP_TRUTH && cr_single_unit.child_count == 0u64);
 
     let single_zero: [u64; 1] = [1u64];
-    let cr_single_zero: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @single_zero[..], true, @mutable flat[..]);
+    let cr_single_zero: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @single_zero[..],
+        true,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(cr_single_zero.kind == |sc|::PROP_FALSEHOOD && cr_single_zero.child_count == 0u64);
 
     let single_nested: [u64; 1] = [5u64];
-    let cr_single_nested: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @single_nested[..], true, @mutable flat[..]);
+    let cr_single_nested: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @single_nested[..],
+        true,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(cr_single_nested.kind == |sc|::PROP_CONJUNCTION && cr_single_nested.child_count == 2u64);
     assert_true(flat[0u64] == 2u64 && flat[1u64] == 3u64);
 
     // Disjunction([3, 4]) has NO common conjuncts -> stays PROP_DISJUNCTION!
     let disj_pair: [u64; 2] = [3u64, 4u64];
-    let jp_none: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate(
+    let jp_none: |sc|::JoinedPredicateResult = |sc|::factor_joined_predicate_into(
         @nodes[..],
         @children[..],
         @disj_pair[..],
         @mutable arms_out[..],
-        @mutable common_out[..]
+        @mutable common_out[..],
+        @mutable stack[..],
+        @mutable leaves[..]
     );
     assert_true(jp_none.kind == |sc|::PROP_DISJUNCTION && jp_none.common_count == 0u64);
 }
@@ -547,28 +620,64 @@ public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_b
     // Disjunction with output buffer too small must return PROP_TRUTH, never silently drop arms.
     let pair: [u64; 2] = [0u64, 1u64];
     mutable tiny_flat: [u64; 1] = [0u64];
-    let overflow_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @pair[..], false, @mutable tiny_flat[..]);
+    mutable stack: [u64; 64];
+    let overflow_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @pair[..],
+        false,
+        @mutable tiny_flat[..],
+        @mutable stack[..]
+    );
     assert_true(overflow_res.kind == |sc|::PROP_TRUTH && overflow_res.child_count == 0u64);
 
     // Single invalid node ID in a disjunction must return PROP_TRUTH, never PROP_FALSEHOOD.
     let bad_single: [u64; 1] = [99u64];
     mutable flat: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let bad_single_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @bad_single[..], false, @mutable flat[..]);
+    let bad_single_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @bad_single[..],
+        false,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(bad_single_res.kind == |sc|::PROP_TRUTH && bad_single_res.child_count == 0u64);
 
     // Invalid node ID inside multi-part disjunction must return PROP_TRUTH, never narrow to the valid arm.
     let mixed_bad: [u64; 2] = [0u64, 99u64];
-    let mixed_bad_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @mixed_bad[..], false, @mutable flat[..]);
+    let mixed_bad_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @mixed_bad[..],
+        false,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(mixed_bad_res.kind == |sc|::PROP_TRUTH && mixed_bad_res.child_count == 0u64);
 
     // Nested disjunction with out-of-bounds child span must return PROP_TRUTH.
     let bad_span: [u64; 1] = [2u64];
-    let bad_span_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @bad_span[..], false, @mutable flat[..]);
+    let bad_span_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @bad_span[..],
+        false,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(bad_span_res.kind == |sc|::PROP_TRUTH && bad_span_res.child_count == 0u64);
 
-    // More than 64 input parts overflowing the internal stack must return PROP_TRUTH.
+    // More input parts than caller-owned stack capacity must fail closed to PROP_TRUTH.
     mutable many_parts: [u64; 65];
-    let many_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @many_parts[..], false, @mutable flat[..]);
+    let many_res: |sc|::ConnectiveResult = |sc|::normalize_connective_into(
+        @nodes[..],
+        @children[..],
+        @many_parts[..],
+        false,
+        @mutable flat[..],
+        @mutable stack[..]
+    );
     assert_true(many_res.kind == |sc|::PROP_TRUTH && many_res.child_count == 0u64);
 }
 
@@ -640,18 +749,7 @@ public machine test_dominance_row_index_intrusive_csr_and_fail_closed()
     // - block 1: edge [15]
     // - block 0: entry [1, 30], op [2, 3]
     mutable out: [u32; 12] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     let res: |inf|::DominanceCollectResult = |ep|::joins_collect_dominating_rows_intrusive_csr(
         2u32,

@@ -62,18 +62,6 @@ public machine storage_validate_generic_storage(
 }
 
 // Wires direct module `loan_tables`.
-public machine storage_build_action_cohort_csr(
-    rows: @mutable [|lt|::ActionCohortRow],
-    row_count: u64,
-    action_keys: @mutable [|lt|::ActionCohortKey],
-    action_offsets: @mutable [u64]
-) -> u64
-    requires row_count <= rows.length
-    requires action_offsets.length >= 1u64
-    ensures result <= action_keys.length && result < action_offsets.length {
-    |lt|::build_action_cohort_csr(rows, row_count, action_keys, action_offsets)
-}
-
 public machine storage_build_action_cohort_csr_with_scratch(
     rows: @mutable [|lt|::ActionCohortRow],
     row_count: u64,
@@ -167,15 +155,6 @@ public machine storage_lookup_block_write_range(
     |lt|::lookup_block_write_range(block_slot, block_count, target_root, block_root_offsets, roots, root_write_offsets)
 }
 
-public machine storage_finalize_block_entry_observations(
-    rows: @mutable [|lt|::BlockEntryObservation],
-    count: u64
-) -> u64
-    requires count <= rows.length
-    ensures result <= count {
-    |lt|::finalize_block_entry_observations(rows, count)
-}
-
 public machine storage_finalize_block_entry_observations_with_scratch(
     rows: @mutable [|lt|::BlockEntryObservation],
     count: u64,
@@ -185,19 +164,6 @@ public machine storage_finalize_block_entry_observations_with_scratch(
     requires count <= rows.length
     ensures result.count <= count {
     |lt|::finalize_block_entry_observations_with_scratch(rows, count, order_scratch, copy_scratch)
-}
-
-public machine storage_build_block_read_observations_csr(
-    rows: @mutable [|lt|::BlockReadObservationRow],
-    count: u64,
-    out_cells: @mutable [u64],
-    out_offsets: @mutable [u64]
-) -> |lt|::BlockReadObservationMeta
-    requires count <= rows.length
-    requires count <= out_cells.length && count < out_offsets.length
-    ensures result.cell_count <= count
-    ensures result.read_count == count {
-    |lt|::build_block_read_observations_csr(rows, count, out_cells, out_offsets)
 }
 
 public machine storage_build_block_read_observations_csr_with_scratch(

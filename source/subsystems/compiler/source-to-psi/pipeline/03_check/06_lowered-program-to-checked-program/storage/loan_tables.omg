@@ -1,6 +1,6 @@
 // Stage 06 (`06_lowered-program-to-checked-program`) flat CSR and sorted loan lookup tables.
 // Mirrors `storage/places/loans/{loans.rs, conflicts.rs, projected_callables.rs}` 1:1:
-// - `build_action_cohort_csr` + `lookup_action_cohort_range` (`CleanupCohorts`)
+// - `build_action_cohort_csr_with_scratch` + `lookup_action_cohort_range` (`CleanupCohorts`)
 // - `sort_call_arg_loans` + `lookup_call_arg_loan_range` (`call_arg_loans`)
 
 public data ActionCohortKey [copy] {
@@ -33,115 +33,6 @@ machine action_key_lt(
     right_ord: u32
 ) -> bool8 {
     left_edge < right_edge || (left_edge == right_edge && left_ord < right_ord)
-}
-
-machine insert_stable_action_row(
-    pos: u64,
-    value: ActionCohortRow,
-    rows: @mutable [ActionCohortRow]
-)
-    requires pos < rows.length
-    terminates by pos {
-    match pos == 0u64 {
-        true -> {
-            rows[0u64] = value;
-        },
-        false -> {
-            let prev: ActionCohortRow = rows[pos - 1u64];
-            match action_key_lt(value.edge_id, value.action_ordinal, prev.edge_id, prev.action_ordinal) {
-                true -> {
-                    rows[pos] = prev;
-                    insert_stable_action_row(pos - 1u64, value, rows)
-                },
-                false -> {
-                    rows[pos] = value;
-                }
-            }
-        }
-    }
-}
-
-machine sort_action_rows_stable(
-    row_index: u64,
-    row_count: u64,
-    rows: @mutable [ActionCohortRow]
-)
-    requires row_index <= row_count && row_count <= rows.length
-    terminates by row_count - row_index {
-    match row_index >= row_count {
-        true -> {},
-        false -> {
-            let value: ActionCohortRow = rows[row_index];
-            insert_stable_action_row(row_index, value, rows);
-            sort_action_rows_stable(row_index + 1u64, row_count, rows)
-        }
-    }
-}
-
-machine compress_action_csr(
-    row_index: u64,
-    row_count: u64,
-    key_count: u64,
-    sorted_rows: @[ActionCohortRow],
-    action_keys: @mutable [ActionCohortKey],
-    action_offsets: @mutable [u64]
-) -> u64
-    requires row_index <= row_count && row_count <= sorted_rows.length
-    requires key_count <= action_keys.length
-    requires key_count < action_offsets.length
-    ensures result <= action_keys.length && result < action_offsets.length
-    terminates by row_count - row_index {
-    match row_index >= row_count {
-        true -> {
-            action_offsets[key_count] = row_count;
-            key_count
-        },
-        false -> {
-            let cur: ActionCohortRow = sorted_rows[row_index];
-            let starts_new_key: bool8 = match key_count == 0u64 {
-                true -> true,
-                false -> {
-                    let prev_key: ActionCohortKey = action_keys[key_count - 1u64];
-                    prev_key.edge_id != cur.edge_id || prev_key.action_ordinal != cur.action_ordinal
-                }
-            };
-            let next_key_count: u64 = match starts_new_key && key_count < action_keys.length && key_count + 1u64 < action_offsets.length {
-                true -> {
-                    action_keys[key_count] = ActionCohortKey { edge_id: cur.edge_id, action_ordinal: cur.action_ordinal };
-                    action_offsets[key_count] = row_index;
-                    key_count + 1u64
-                },
-                false -> key_count
-            };
-            compress_action_csr(row_index + 1u64, row_count, next_key_count, sorted_rows, action_keys, action_offsets)
-        }
-    }
-}
-
-// Stably sort cleanup cohort rows by `(edge_id, action_ordinal)` (preserving loan order)
-// and build flat CSR `action_keys`/`action_offsets` mirroring `CleanupCohorts::from_action_entries`.
-public machine build_action_cohort_csr(
-    rows: @mutable [ActionCohortRow],
-    row_count: u64,
-    action_keys: @mutable [ActionCohortKey],
-    action_offsets: @mutable [u64]
-) -> u64
-    requires row_count <= rows.length
-    requires action_offsets.length >= 1u64
-    ensures result <= action_keys.length && result < action_offsets.length {
-    match row_count == 0u64 {
-        true -> {
-            action_offsets[0u64] = 0u64;
-            0u64
-        },
-        false -> {
-            match row_count > 1u64 {
-                true -> sort_action_rows_stable(1u64, row_count, rows),
-                false -> {}
-            };
-            compress_action_csr(0u64, row_count, 0u64, rows, action_keys, action_offsets)
-        }
-    }
 }
 
 public data ActionCohortCsrResult [copy] {
@@ -1595,53 +1486,6 @@ public data BlockReadObservationRow [copy] {
     value_id: u64;
 }
 
-public data BlockReadObservationMeta [copy] {
-    cell_count: u64;
-    read_count: u64;
-}
-
-// Stable insertion sort by `place_key` preserves earliest declared entry value.
-machine shift_entry_obs_down(
-    idx: u64,
-    key: BlockEntryObservation,
-    rows: @mutable [BlockEntryObservation]
-)
-    requires idx < rows.length
-    terminates by idx {
-    match idx == 0u64 {
-        true -> {
-            rows[0u64] = key;
-        },
-        false ->
-            match key.place_key < rows[idx - 1u64].place_key {
-                true -> {
-                    rows[idx] = rows[idx - 1u64];
-                    shift_entry_obs_down(idx - 1u64, key, rows)
-                },
-                false -> {
-                    rows[idx] = key;
-                }
-            }
-    }
-}
-
-machine sort_entry_obs_loop(
-    i: u64,
-    count: u64,
-    rows: @mutable [BlockEntryObservation]
-)
-    requires i <= count && count <= rows.length
-    terminates by count - i {
-    match i >= count {
-        true -> {},
-        false -> {
-            let key: BlockEntryObservation = rows[i];
-            shift_entry_obs_down(i, key, rows);
-            sort_entry_obs_loop(i + 1u64, count, rows)
-        }
-    }
-}
-
 machine dedup_entry_obs_loop(
     read_idx: u64,
     write_idx: u64,
@@ -1663,22 +1507,6 @@ machine dedup_entry_obs_loop(
                     dedup_entry_obs_loop(read_idx + 1u64, write_idx + 1u64, count, rows)
                 }
             }
-        }
-    }
-}
-
-// Mirrors `reaching/reaching.rs::BlockObservations::finalize_entries`.
-public machine finalize_block_entry_observations(
-    rows: @mutable [BlockEntryObservation],
-    count: u64
-) -> u64
-    requires count <= rows.length
-    ensures result <= count {
-    match count <= 1u64 {
-        true -> count,
-        false -> {
-            sort_entry_obs_loop(1u64, count, rows);
-            dedup_entry_obs_loop(1u64, 1u64, count, rows)
         }
     }
 }
@@ -1894,48 +1722,6 @@ public machine finalize_block_entry_observations_with_scratch(
     }
 }
 
-// Stable insertion sort by `cell_key` preserves authored operation order within each cell.
-machine shift_read_obs_down(
-    idx: u64,
-    key: BlockReadObservationRow,
-    rows: @mutable [BlockReadObservationRow]
-)
-    requires idx < rows.length
-    terminates by idx {
-    match idx == 0u64 {
-        true -> {
-            rows[0u64] = key;
-        },
-        false ->
-            match key.cell_key < rows[idx - 1u64].cell_key {
-                true -> {
-                    rows[idx] = rows[idx - 1u64];
-                    shift_read_obs_down(idx - 1u64, key, rows)
-                },
-                false -> {
-                    rows[idx] = key;
-                }
-            }
-    }
-}
-
-machine sort_read_obs_loop(
-    i: u64,
-    count: u64,
-    rows: @mutable [BlockReadObservationRow]
-)
-    requires i <= count && count <= rows.length
-    terminates by count - i {
-    match i >= count {
-        true -> {},
-        false -> {
-            let key: BlockReadObservationRow = rows[i];
-            shift_read_obs_down(i, key, rows);
-            sort_read_obs_loop(i + 1u64, count, rows)
-        }
-    }
-}
-
 machine pack_read_obs_csr_loop(
     row_idx: u64,
     count: u64,
@@ -1968,33 +1754,6 @@ machine pack_read_obs_csr_loop(
                 },
                 false -> pack_read_obs_csr_loop(row_idx + 1u64, count, cell_count, rows, out_cells, out_offsets)
             }
-        }
-    }
-}
-
-// Mirrors `reaching/reaching.rs::BlockObservations::set_reads`.
-public machine build_block_read_observations_csr(
-    rows: @mutable [BlockReadObservationRow],
-    count: u64,
-    out_cells: @mutable [u64],
-    out_offsets: @mutable [u64]
-) -> BlockReadObservationMeta
-    requires count <= rows.length
-    requires count <= out_cells.length && count < out_offsets.length
-    ensures result.cell_count <= count
-    ensures result.read_count == count {
-    match count == 0u64 {
-        true -> {
-            out_offsets[0u64] = 0u64;
-            BlockReadObservationMeta { cell_count: 0u64, read_count: 0u64 }
-        },
-        false -> {
-            match count > 1u64 {
-                true -> sort_read_obs_loop(1u64, count, rows),
-                false -> {}
-            };
-            let cells: u64 = pack_read_obs_csr_loop(0u64, count, 0u64, rows, out_cells, out_offsets);
-            BlockReadObservationMeta { cell_count: cells, read_count: count }
         }
     }
 }
@@ -2751,22 +2510,7 @@ public machine seen_lineage_table_new(
     let empty_key: ArrivalLineageKey = ArrivalLineageKey { root_place: 0u64, segment_count: 0u64, segment_digest: 0u64 };
     SeenLineageTable {
         inline_hashes: [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
         ],
         inline_keys: [
             empty_key,
