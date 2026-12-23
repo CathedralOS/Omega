@@ -192,24 +192,44 @@ pub fn prepare_exit_requirements(
                         SelectedInstructionKind::NormalizedForeignCall { .. }
                     )
                     .then_some(instruction.constraint);
-                    let trap = prepare_trap(physical, instruction, machine);
-                    let default_err = Error::NonReturnControlEffect(instruction.id);
+                    let is_trap_kind = matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::Crash | SelectedInstructionKind::PrivilegedCrash
+                    );
+                    let trap = if is_trap_kind {
+                        prepare_trap(physical, instruction, machine)
+                    } else {
+                        Err(Error::NonReturnControlEffect(instruction.id))
+                    };
+                    let is_return_kind = matches!(
+                        instruction.kind,
+                        SelectedInstructionKind::ReturnAggregate { .. }
+                            | SelectedInstructionKind::ReturnScalar
+                            | SelectedInstructionKind::ReturnUnit
+                    );
+                    let is_process_exit_kind = matches!(
+                        &block.terminator,
+                        SelectedTerminator::HostedExitProcess {
+                            instruction: terminal,
+                            ..
+                        } if terminal.id == instruction.id
+                    );
                     let special = (comparison_branch.is_some()
                         || call.is_some()
                         || foreign.is_some()
-                        || returned.as_ref().err() != Some(&default_err)
-                        || trap.as_ref().err() != Some(&default_err)
-                        || process_exit.as_ref().err() != Some(&default_err))
-                    .then(|| {
-                        Box::new(ExitSpecialSourceRequirements {
-                            comparison_branch,
-                            call,
-                            foreign,
-                            returned,
-                            trap,
-                            process_exit,
-                        })
-                    });
+                        || is_return_kind
+                        || is_trap_kind
+                        || is_process_exit_kind)
+                        .then(|| {
+                            Box::new(ExitSpecialSourceRequirements {
+                                comparison_branch,
+                                call,
+                                foreign,
+                                returned,
+                                trap,
+                                process_exit,
+                            })
+                        });
                     let source = ExitSourceRequirements {
                         id: instruction.id,
                         non_return: prepare_non_return(
@@ -311,7 +331,7 @@ pub fn prepare_non_return(
     let expected = if encoded.footprint(row.footprint).is_some() {
         NonReturnExpectedEffects::SharedHandle(row.footprint)
     } else if let SelectedFormEncodingState::DeferredControl { alternatives, .. } = &row.state {
-        NonReturnExpectedEffects::Inline(Box::new(alternatives.baseline.footprint.encoded.clone()))
+        NonReturnExpectedEffects::SharedControl(std::sync::Arc::clone(alternatives))
     } else {
         return Err(WholeFunctionExitContractError::InstructionRosterMismatch(
             instruction,

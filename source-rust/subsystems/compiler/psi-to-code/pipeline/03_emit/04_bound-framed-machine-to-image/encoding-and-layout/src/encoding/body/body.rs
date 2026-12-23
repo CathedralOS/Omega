@@ -278,7 +278,8 @@ fn encode_functions(
          machine_function: &post_allocation_machine::PostAllocationMachineFunction,
          geometry: Option<&machine_code::FunctionTargetFrameLayout>,
          local_rows: &mut Vec<machine_code::SelectedFormEncodingRow>,
-         local_encoded: &mut SelectedFormEncodedRowStore|
+         local_encoded: &mut SelectedFormEncodedRowStore,
+         control_forms: &mut row_encoding::ControlFormTable|
          -> Result<(), OptimizedSelectedFormEncodingError> {
             if function.machine != machine_function.machine
                 || function.blocks.len() != machine_function.blocks.len()
@@ -313,7 +314,7 @@ fn encode_functions(
                         machine_instruction,
                         address,
                     )?;
-                    local_rows.push(row_encoding::encode_row(
+                    local_rows.push(row_encoding::encode_row_with_control_forms(
                         target,
                         operation,
                         machine_instruction,
@@ -321,6 +322,7 @@ fn encode_functions(
                         &function.normalized_foreign_calls,
                         address,
                         local_encoded,
+                        control_forms,
                     )?);
                 }
             }
@@ -362,6 +364,7 @@ fn encode_functions(
                 let start = range.start;
                 let mut local_rows = Vec::with_capacity(count);
                 let mut local_encoded = SelectedFormEncodedRowStore::with_row_capacity(count);
+                let mut control_forms = row_encoding::ControlFormTable::new();
                 let result = range.try_for_each(|index| {
                     encode_function(
                         &functions[index],
@@ -369,6 +372,7 @@ fn encode_functions(
                         shared_frame.functions.get(index),
                         &mut local_rows,
                         &mut local_encoded,
+                        &mut control_forms,
                     )
                 });
                 local_encoded.seal();
@@ -424,6 +428,7 @@ fn encode_functions(
     } else {
         let mut rows = Vec::with_capacity(row_count);
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
+        let mut control_forms = row_encoding::ControlFormTable::new();
         for (index, (function, machine_function)) in
             functions.iter().zip(&machine.functions).enumerate()
         {
@@ -433,6 +438,7 @@ fn encode_functions(
                 shared_frame.functions.get(index),
                 &mut rows,
                 &mut encoded,
+                &mut control_forms,
             )?;
         }
         let counts = counts_of(&rows)?;

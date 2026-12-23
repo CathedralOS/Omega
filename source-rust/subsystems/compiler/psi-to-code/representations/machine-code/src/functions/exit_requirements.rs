@@ -238,6 +238,7 @@ pub enum ProcessExitRequirements {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NonReturnExpectedEffects {
     SharedHandle(crate::SelectedFormDecodedFootprintHandle),
+    SharedControl(std::sync::Arc<crate::EncodedControlAlternatives>),
     Inline(Box<MachineEncodedEffects>),
 }
 impl NonReturnExpectedEffects {
@@ -247,6 +248,7 @@ impl NonReturnExpectedEffects {
     ) -> Option<&'a MachineEncodedEffects> {
         match self {
             Self::SharedHandle(handle) => store.footprint(*handle).map(|row| &row.encoded),
+            Self::SharedControl(alternatives) => Some(&alternatives.baseline.footprint.encoded),
             Self::Inline(effects) => Some(effects),
         }
     }
