@@ -1758,3 +1758,305 @@ public machine test_sorted_and_unsorted_settlement_and_roster(
     );
     require_true(unsorted_drift.status == |ci|::COMP_ERR_IMPORT_ROSTER_DRIFT);
 }
+
+public machine test_sorted_and_unsorted_native_proposal_and_callback_settlement(
+    bufs: @mutable ProposalTestBufs
+)
+    satisfies ProposalTests::run
+    crashes? Trap {
+    // 1. Native proposal callback projection: sorted vs unsorted checks, placements, adapters, plus duplicate refusals.
+    bufs.np_checks[0u64] = |np|::CallbackOccurrenceCheckRow {
+        application_index: 1u32,
+        static_machine_ordinal: 11u32,
+        requirement_hash: 0xAA10u64,
+        contract_commitment: 0xCC10u64,
+        registrar_binding_kind: |cb|::CB_BINDING_IMPORT,
+        has_native_binding: false,
+        expected_selected_req_hash: 0u64,
+        expected_plan_digest: 0u64,
+        expected_machine_hash: 0u64
+    };
+    bufs.np_checks[1u64] = |np|::CallbackOccurrenceCheckRow {
+        application_index: 2u32,
+        static_machine_ordinal: 12u32,
+        requirement_hash: 0xAA20u64,
+        contract_commitment: 0xCC20u64,
+        registrar_binding_kind: |cb|::CB_BINDING_CHECKED_ADAPTER,
+        has_native_binding: false,
+        expected_selected_req_hash: 0xBB20u64,
+        expected_plan_digest: 0xDD20u64,
+        expected_machine_hash: 0xEE20u64
+    };
+    bufs.np_checks[2u64] = |np|::CallbackOccurrenceCheckRow {
+        application_index: 3u32,
+        static_machine_ordinal: 13u32,
+        requirement_hash: 0xAA30u64,
+        contract_commitment: 0xCC30u64,
+        registrar_binding_kind: |cb|::CB_BINDING_INTRINSIC,
+        has_native_binding: false,
+        expected_selected_req_hash: 0u64,
+        expected_plan_digest: 0u64,
+        expected_machine_hash: 0u64
+    };
+    bufs.cb_placements[0u64] = |cb|::NativeCallbackPlacement {
+        application_index: 1u32,
+        static_machine_ordinal: 11u32,
+        requirement_hash: 0xAA10u64,
+        contract_commitment: 0xCC10u64,
+        inbound_calling_index: 0u64,
+        has_private_materialization: true,
+        destination_kind: |cb|::CB_DEST_FIELD,
+        registrar_calling_index: 1u64,
+        registrar_abi_hash: 0x3333u64,
+        registrar_commitment: 0x9999u64
+    };
+    bufs.cb_placements[1u64] = |cb|::NativeCallbackPlacement {
+        application_index: 3u32,
+        static_machine_ordinal: 13u32,
+        requirement_hash: 0xAA30u64,
+        contract_commitment: 0xCC30u64,
+        inbound_calling_index: 0u64,
+        has_private_materialization: true,
+        destination_kind: |cb|::CB_DEST_FIELD,
+        registrar_calling_index: 2u64,
+        registrar_abi_hash: 0x4444u64,
+        registrar_commitment: 0x8888u64
+    };
+    bufs.np_adapters[0u64] = |np|::CheckedAdapterSummary {
+        requirement_hash: 0xAA15u64,
+        selected_requirement_hash: 0xBB15u64,
+        plan_digest: 0xDD15u64,
+        machine_hash: 0xEE15u64
+    };
+    bufs.np_adapters[1u64] = |np|::CheckedAdapterSummary {
+        requirement_hash: 0xAA20u64,
+        selected_requirement_hash: 0xBB20u64,
+        plan_digest: 0xDD20u64,
+        machine_hash: 0xEE20u64
+    };
+    let proj_sorted: |np|::CallbackProjectionOutcome = |np|::project_callback_occurrences(
+        0x1234u64,
+        @bufs.np_checks[..],
+        3u64,
+        @bufs.cb_placements[..],
+        2u64,
+        @bufs.np_adapters[..],
+        2u64,
+        @mutable bufs.np_projected[..]
+    );
+    require_true(proj_sorted.status == |np|::PROP_OK && proj_sorted.len == 2u64);
+    require_true(bufs.np_projected[0u64].application_index == 1u32 && bufs.np_projected[1u64].application_index == 3u32);
+
+    // Negative twin (sorted): duplicate checked adapter fails closed.
+    bufs.np_adapters[2u64] = bufs.np_adapters[1u64];
+    let proj_dup_adp: |np|::CallbackProjectionOutcome = |np|::project_callback_occurrences(
+        0x1234u64,
+        @bufs.np_checks[..],
+        3u64,
+        @bufs.cb_placements[..],
+        2u64,
+        @bufs.np_adapters[..],
+        3u64,
+        @mutable bufs.np_projected[..]
+    );
+    require_true(proj_dup_adp.status == |np|::PROP_ERR_CHECKED_FORWARDING_INVALID);
+
+    // Negative twin (sorted): duplicate placement for app_index 3 fails closed.
+    bufs.cb_placements[2u64] = bufs.cb_placements[1u64];
+    let proj_dup_pl: |np|::CallbackProjectionOutcome = |np|::project_callback_occurrences(
+        0x1234u64,
+        @bufs.np_checks[..],
+        3u64,
+        @bufs.cb_placements[..],
+        3u64,
+        @bufs.np_adapters[..],
+        2u64,
+        @mutable bufs.np_projected[..]
+    );
+    require_true(proj_dup_pl.status == |np|::PROP_ERR_MISSING_UNIQUE_PLACEMENT);
+
+    // Negative twin (sorted): duplicate check row for app_index 3 fails closed with drift.
+    bufs.np_checks[3u64] = bufs.np_checks[2u64];
+    let proj_dup_chk: |np|::CallbackProjectionOutcome = |np|::project_callback_occurrences(
+        0x1234u64,
+        @bufs.np_checks[..],
+        4u64,
+        @bufs.cb_placements[..],
+        2u64,
+        @bufs.np_adapters[..],
+        2u64,
+        @mutable bufs.np_projected[..]
+    );
+    require_true(proj_dup_chk.status == |np|::PROP_ERR_CALLBACK_PLACEMENT_DRIFT);
+
+    // Unsorted fallback: reverse checks, placements, and adapters, expect identical PROP_OK.
+    let tc: |np|::CallbackOccurrenceCheckRow = bufs.np_checks[0u64];
+    bufs.np_checks[0u64] = bufs.np_checks[2u64];
+    bufs.np_checks[2u64] = tc;
+    let tp: |cb|::NativeCallbackPlacement = bufs.cb_placements[0u64];
+    bufs.cb_placements[0u64] = bufs.cb_placements[1u64];
+    bufs.cb_placements[1u64] = tp;
+    let ta: |np|::CheckedAdapterSummary = bufs.np_adapters[0u64];
+    bufs.np_adapters[0u64] = bufs.np_adapters[1u64];
+    bufs.np_adapters[1u64] = ta;
+    let proj_unsorted: |np|::CallbackProjectionOutcome = |np|::project_callback_occurrences(
+        0x1234u64,
+        @bufs.np_checks[..],
+        3u64,
+        @bufs.cb_placements[..],
+        2u64,
+        @bufs.np_adapters[..],
+        2u64,
+        @mutable bufs.np_projected[..]
+    );
+    require_true(proj_unsorted.status == |np|::PROP_OK && proj_unsorted.len == 2u64);
+
+    // 2. Callback settlement & registrar imports: unsorted selections, calling, and import rows agree with sorted.
+    bufs.cb_apps[0u64] = |cb|::CallbackApplicationSummary {
+        application_index: 0u32,
+        static_machine_ordinal: 7u32,
+        requirement_hash: 0xAA01u64,
+        contract_commitment: 0xCC01u64,
+        registrar_machine: 10u64,
+        registrar_op: 100u64,
+        entry_admitted: true,
+        has_inbound_boundary: true,
+        inbound_boundary_id: 20u64,
+        inbound_abi_hash: 0x1111u64,
+        calling_owner_hash: 0x2222u64
+    };
+    bufs.cb_ops[0u64] = |cb|::TerminalOpEntry {
+        machine_id: 10u64,
+        operation_id: 100u64,
+        kind: |cb|::CB_OP_BOUNDARY_CALL,
+        boundary_id: 30u64
+    };
+    // Unsorted selections (boundary_id 31 then 30) and unsorted calling (abi_hash 0x3333 then 0x1111).
+    bufs.cb_sels[0u64] = |cb|::RegistrarSelectionInfo {
+        boundary_id: 31u64,
+        requirement_hash: 0xBB02u64,
+        selected_requirement_hash: 0xBB02u64,
+        registrar_abi_hash: 0x4444u64,
+        binding_kind: |cb|::CB_BINDING_CHECKED_ADAPTER,
+        has_native_binding: false,
+        expected_commitment: 0u64,
+        expected_report_fingerprint: 0u64
+    };
+    bufs.cb_sels[1u64] = |cb|::RegistrarSelectionInfo {
+        boundary_id: 30u64,
+        requirement_hash: 0xBB01u64,
+        selected_requirement_hash: 0xBB01u64,
+        registrar_abi_hash: 0x3333u64,
+        binding_kind: |cb|::CB_BINDING_IMPORT,
+        has_native_binding: false,
+        expected_commitment: 0x9999u64,
+        expected_report_fingerprint: 0x7777u64
+    };
+    bufs.cb_calling[0u64] = |cb|::CallingAppSummary {
+        abi_hash: 0x3333u64,
+        target_id: 1u32,
+        calling_owner_hash: 0x8888u64,
+        has_calling_owner: true,
+        commitment: 0x9999u64,
+        report_fingerprint: 0x7777u64,
+        dispatch_only_formal: false,
+        callback_context_closed: true,
+        has_materializations: true,
+        binder_id: 1u64,
+        binder_static_ordinal: 7u32,
+        binder_requirement_hash: 0xAA01u64,
+        destination_kind: |cb|::CB_DEST_FIELD,
+        demand_matches: true,
+        param_origin_matches: true,
+        param_geometry_matches: true,
+        field_layout_matches: true,
+        timer_slot_commitment: 0xD001u64,
+        timer_slot_encoding: 0xE001u64
+    };
+    bufs.cb_calling[1u64] = |cb|::CallingAppSummary {
+        abi_hash: 0x1111u64,
+        target_id: 1u32,
+        calling_owner_hash: 0x2222u64,
+        has_calling_owner: true,
+        commitment: 0x5555u64,
+        report_fingerprint: 0x6666u64,
+        dispatch_only_formal: false,
+        callback_context_closed: false,
+        has_materializations: false,
+        binder_id: 0u64,
+        binder_static_ordinal: 0u32,
+        binder_requirement_hash: 0u64,
+        destination_kind: |cb|::CB_DEST_NONE,
+        demand_matches: false,
+        param_origin_matches: false,
+        param_geometry_matches: false,
+        field_layout_matches: false,
+        timer_slot_commitment: 0u64,
+        timer_slot_encoding: 0u64
+    };
+    let placed_unsorted: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+        @bufs.cb_apps[..],
+        1u64,
+        @bufs.cb_ops[..],
+        1u64,
+        @bufs.cb_sels[..],
+        2u64,
+        @bufs.cb_calling[..],
+        2u64,
+        @mutable bufs.cb_placements[..]
+    );
+    require_true(placed_unsorted.status == |cb|::CB_OK && placed_unsorted.len == 1u64);
+    bufs.cb_occs[0u64] = |cb|::CallbackRegistrarOccurrence {
+        placement_index: 0u64,
+        registrar_machine: 10u64,
+        terminal_operation: 100u64
+    };
+    // Unsorted external import rows (0xBB02 then 0xBB01).
+    bufs.cb_ext_rows[0u64] = |cb|::ExternalImportRow {
+        requirement_hash: 0xBB02u64,
+        is_import: true,
+        abi_hash: 0x4444u64,
+        abi_match_count: 1u32,
+        applied_commitment: 0u64
+    };
+    bufs.cb_ext_rows[1u64] = |cb|::ExternalImportRow {
+        requirement_hash: 0xBB01u64,
+        is_import: true,
+        abi_hash: 0x3333u64,
+        abi_match_count: 1u32,
+        applied_commitment: 0u64
+    };
+    let imp_unsorted: u32 = |cb|::settle_callback_registrar_imports(
+        @bufs.cb_placements[..],
+        1u64,
+        @bufs.cb_occs[..],
+        1u64,
+        @bufs.cb_ops[..],
+        1u64,
+        @bufs.cb_sels[..],
+        2u64,
+        @bufs.cb_calling[..],
+        2u64,
+        2u64,
+        @mutable bufs.cb_ext_rows[..]
+    );
+    require_true(imp_unsorted == |cb|::CB_OK && bufs.cb_ext_rows[1u64].applied_commitment == 0x9999u64);
+
+    // Negative twin (sorted): duplicate selection boundary_id fails closed on sorted fast path.
+    let ts: |cb|::RegistrarSelectionInfo = bufs.cb_sels[0u64];
+    bufs.cb_sels[0u64] = bufs.cb_sels[1u64];
+    bufs.cb_sels[1u64] = bufs.cb_sels[0u64];
+    bufs.cb_sels[2u64] = ts;
+    let dup_sorted_sel: |cb|::CallbackPlacementOutcome = |cb|::settle_native_callback_placements(
+        @bufs.cb_apps[..],
+        1u64,
+        @bufs.cb_ops[..],
+        1u64,
+        @bufs.cb_sels[..],
+        3u64,
+        @bufs.cb_calling[..],
+        2u64,
+        @mutable bufs.cb_placements[..]
+    );
+    require_true(dup_sorted_sel.status == |cb|::CB_ERR_MISSING_BOUNDARY_DECL);
+}

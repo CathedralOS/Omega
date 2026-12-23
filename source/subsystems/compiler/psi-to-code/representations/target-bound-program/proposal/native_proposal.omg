@@ -181,6 +181,71 @@ public machine collect_entry_table_suppliers(
     }
 }
 
+machine placements_sorted_by_app_loop(
+    placements: @[|cb|::NativeCallbackPlacement],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= placements.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            transition idx == 0u64 {
+                true -> placements_sorted_by_app_loop(placements, count, 1u64),
+                false -> {
+                    transition placements[idx - 1u64].application_index > placements[idx].application_index {
+                        true -> false,
+                        false -> placements_sorted_by_app_loop(placements, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine placements_lower_bound_loop(
+    placements: @[|cb|::NativeCallbackPlacement],
+    lo: u64,
+    hi: u64,
+    app_index: u32
+) -> u64
+    requires lo <= hi && hi <= placements.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition placements[mid].application_index < app_index {
+                true -> placements_lower_bound_loop(placements, mid + 1u64, hi, app_index),
+                false -> placements_lower_bound_loop(placements, lo, mid, app_index)
+            }
+        }
+    }
+}
+
+machine placements_upper_bound_loop(
+    placements: @[|cb|::NativeCallbackPlacement],
+    lo: u64,
+    hi: u64,
+    app_index: u32
+) -> u64
+    requires lo <= hi && hi <= placements.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition placements[mid].application_index <= app_index {
+                true -> placements_upper_bound_loop(placements, mid + 1u64, hi, app_index),
+                false -> placements_upper_bound_loop(placements, lo, mid, app_index)
+            }
+        }
+    }
+}
+
 machine count_placements_for_app_loop(
     placements: @[|cb|::NativeCallbackPlacement],
     placement_count: u64,
@@ -198,6 +263,165 @@ machine count_placements_for_app_loop(
                 false -> acc
             };
             count_placements_for_app_loop(placements, placement_count, app_index, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine count_placements_for_app(
+    placements: @[|cb|::NativeCallbackPlacement],
+    placement_count: u64,
+    placements_sorted: bool8,
+    app_index: u32
+) -> u64
+    requires placement_count <= placements.length {
+    transition placements_sorted {
+        false -> count_placements_for_app_loop(placements, placement_count, app_index, 0u64, 0u64),
+        true -> {
+            let lb: u64 = placements_lower_bound_loop(placements, 0u64, placement_count, app_index);
+            let ub: u64 = placements_upper_bound_loop(placements, lb, placement_count, app_index);
+            match ub >= lb {
+                true -> ub - lb,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine adapter_key_lt(
+    a_req: u64,
+    a_sel: u64,
+    a_plan: u64,
+    a_mach: u64,
+    b_req: u64,
+    b_sel: u64,
+    b_plan: u64,
+    b_mach: u64
+) -> bool8 {
+    match a_req != b_req {
+        true -> a_req < b_req,
+        false ->
+            match a_sel != b_sel {
+                true -> a_sel < b_sel,
+                false ->
+                    match a_plan != b_plan {
+                        true -> a_plan < b_plan,
+                        false -> a_mach < b_mach
+                    }
+            }
+    }
+}
+
+machine adapter_key_le(
+    a_req: u64,
+    a_sel: u64,
+    a_plan: u64,
+    a_mach: u64,
+    b_req: u64,
+    b_sel: u64,
+    b_plan: u64,
+    b_mach: u64
+) -> bool8 {
+    !adapter_key_lt(b_req, b_sel, b_plan, b_mach, a_req, a_sel, a_plan, a_mach)
+}
+
+machine adapters_sorted_loop(
+    adapters: @[CheckedAdapterSummary],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= adapters.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            transition idx == 0u64 {
+                true -> adapters_sorted_loop(adapters, count, 1u64),
+                false -> {
+                    let prev: CheckedAdapterSummary = adapters[idx - 1u64];
+                    let cur: CheckedAdapterSummary = adapters[idx];
+                    transition adapter_key_lt(
+                            cur.requirement_hash,
+                            cur.selected_requirement_hash,
+                            cur.plan_digest,
+                            cur.machine_hash,
+                            prev.requirement_hash,
+                            prev.selected_requirement_hash,
+                            prev.plan_digest,
+                            prev.machine_hash
+                        ) {
+                        true -> false,
+                        false -> adapters_sorted_loop(adapters, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine adapters_lower_bound_loop(
+    adapters: @[CheckedAdapterSummary],
+    lo: u64,
+    hi: u64,
+    req_hash: u64,
+    sel_req_hash: u64,
+    plan_digest: u64,
+    machine_hash: u64
+) -> u64
+    requires lo <= hi && hi <= adapters.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let a: CheckedAdapterSummary = adapters[mid];
+            transition adapter_key_lt(
+                    a.requirement_hash,
+                    a.selected_requirement_hash,
+                    a.plan_digest,
+                    a.machine_hash,
+                    req_hash,
+                    sel_req_hash,
+                    plan_digest,
+                    machine_hash
+                ) {
+                true -> adapters_lower_bound_loop(adapters, mid + 1u64, hi, req_hash, sel_req_hash, plan_digest, machine_hash),
+                false -> adapters_lower_bound_loop(adapters, lo, mid, req_hash, sel_req_hash, plan_digest, machine_hash)
+            }
+        }
+    }
+}
+
+machine adapters_upper_bound_loop(
+    adapters: @[CheckedAdapterSummary],
+    lo: u64,
+    hi: u64,
+    req_hash: u64,
+    sel_req_hash: u64,
+    plan_digest: u64,
+    machine_hash: u64
+) -> u64
+    requires lo <= hi && hi <= adapters.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            let a: CheckedAdapterSummary = adapters[mid];
+            transition adapter_key_le(
+                    a.requirement_hash,
+                    a.selected_requirement_hash,
+                    a.plan_digest,
+                    a.machine_hash,
+                    req_hash,
+                    sel_req_hash,
+                    plan_digest,
+                    machine_hash
+                ) {
+                true -> adapters_upper_bound_loop(adapters, mid + 1u64, hi, req_hash, sel_req_hash, plan_digest, machine_hash),
+                false -> adapters_upper_bound_loop(adapters, lo, mid, req_hash, sel_req_hash, plan_digest, machine_hash)
+            }
         }
     }
 }
@@ -229,13 +453,38 @@ machine count_matching_checked_adapters_loop(
     }
 }
 
+machine count_matching_checked_adapters(
+    adapters: @[CheckedAdapterSummary],
+    adapter_count: u64,
+    adapters_sorted: bool8,
+    req_hash: u64,
+    sel_req_hash: u64,
+    plan_digest: u64,
+    machine_hash: u64
+) -> u64
+    requires adapter_count <= adapters.length {
+    transition adapters_sorted {
+        false -> count_matching_checked_adapters_loop(adapters, adapter_count, req_hash, sel_req_hash, plan_digest, machine_hash, 0u64, 0u64),
+        true -> {
+            let lb: u64 = adapters_lower_bound_loop(adapters, 0u64, adapter_count, req_hash, sel_req_hash, plan_digest, machine_hash);
+            let ub: u64 = adapters_upper_bound_loop(adapters, lb, adapter_count, req_hash, sel_req_hash, plan_digest, machine_hash);
+            match ub >= lb {
+                true -> ub - lb,
+                false -> 0u64
+            }
+        }
+    }
+}
+
 machine validate_callback_apps_coverage_loop(
     checks: @[CallbackOccurrenceCheckRow],
     check_count: u64,
     placements: @[|cb|::NativeCallbackPlacement],
     placement_count: u64,
+    placements_sorted: bool8,
     adapters: @[CheckedAdapterSummary],
     adapter_count: u64,
+    adapters_sorted: bool8,
     idx: u64
 ) -> u32
     requires check_count <= checks.length && placement_count <= placements.length && adapter_count <= adapters.length && idx <= check_count
@@ -244,7 +493,7 @@ machine validate_callback_apps_coverage_loop(
         true -> PROP_OK,
         false -> {
             let row: CallbackOccurrenceCheckRow = checks[idx];
-            let p_count: u64 = count_placements_for_app_loop(placements, placement_count, row.application_index, 0u64, 0u64);
+            let p_count: u64 = count_placements_for_app(placements, placement_count, placements_sorted, row.application_index);
             transition (row.registrar_binding_kind == |cb|::CB_BINDING_NONE) {
                 true -> {
                     transition (row.has_native_binding) {
@@ -252,14 +501,34 @@ machine validate_callback_apps_coverage_loop(
                             transition (p_count != 1u64) {
                                 true -> PROP_ERR_MISSING_UNIQUE_PLACEMENT,
                                 false ->
-                                    validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, idx + 1u64)
+                                    validate_callback_apps_coverage_loop(
+                                        checks,
+                                        check_count,
+                                        placements,
+                                        placement_count,
+                                        placements_sorted,
+                                        adapters,
+                                        adapter_count,
+                                        adapters_sorted,
+                                        idx + 1u64
+                                    )
                             }
                         },
                         false -> {
                             transition (p_count != 0u64) {
                                 true -> PROP_ERR_UNSELECTED_RETAINED_PLACEMENT,
                                 false ->
-                                    validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, idx + 1u64)
+                                    validate_callback_apps_coverage_loop(
+                                        checks,
+                                        check_count,
+                                        placements,
+                                        placement_count,
+                                        placements_sorted,
+                                        adapters,
+                                        adapter_count,
+                                        adapters_sorted,
+                                        idx + 1u64
+                                    )
                             }
                         }
                     }
@@ -267,20 +536,29 @@ machine validate_callback_apps_coverage_loop(
                 false -> {
                     transition (row.registrar_binding_kind == |cb|::CB_BINDING_CHECKED_ADAPTER) {
                         true -> {
-                            let a_count: u64 = count_matching_checked_adapters_loop(
+                            let a_count: u64 = count_matching_checked_adapters(
                                 adapters,
                                 adapter_count,
+                                adapters_sorted,
                                 row.requirement_hash,
                                 row.expected_selected_req_hash,
                                 row.expected_plan_digest,
-                                row.expected_machine_hash,
-                                0u64,
-                                0u64
+                                row.expected_machine_hash
                             );
                             transition (row.expected_machine_hash == 0u64 || a_count != 1u64 || p_count != 0u64) {
                                 true -> PROP_ERR_CHECKED_FORWARDING_INVALID,
                                 false ->
-                                    validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, idx + 1u64)
+                                    validate_callback_apps_coverage_loop(
+                                        checks,
+                                        check_count,
+                                        placements,
+                                        placement_count,
+                                        placements_sorted,
+                                        adapters,
+                                        adapter_count,
+                                        adapters_sorted,
+                                        idx + 1u64
+                                    )
                             }
                         },
                         false -> {
@@ -295,8 +573,10 @@ machine validate_callback_apps_coverage_loop(
                                                 check_count,
                                                 placements,
                                                 placement_count,
+                                                placements_sorted,
                                                 adapters,
                                                 adapter_count,
+                                                adapters_sorted,
                                                 idx + 1u64
                                             )
                                     }
@@ -305,6 +585,50 @@ machine validate_callback_apps_coverage_loop(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine checks_sorted_by_app_loop(
+    checks: @[CallbackOccurrenceCheckRow],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= checks.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            transition idx == 0u64 {
+                true -> checks_sorted_by_app_loop(checks, count, 1u64),
+                false -> {
+                    transition checks[idx - 1u64].application_index > checks[idx].application_index {
+                        true -> false,
+                        false -> checks_sorted_by_app_loop(checks, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checks_lower_bound_loop(
+    checks: @[CallbackOccurrenceCheckRow],
+    lo: u64,
+    hi: u64,
+    app_index: u32
+) -> u64
+    requires lo <= hi && hi <= checks.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition checks[mid].application_index < app_index {
+                true -> checks_lower_bound_loop(checks, mid + 1u64, hi, app_index),
+                false -> checks_lower_bound_loop(checks, lo, mid, app_index)
             }
         }
     }
@@ -336,10 +660,35 @@ machine find_check_by_app_index_loop(
     }
 }
 
+machine find_check_by_app_index(
+    checks: @[CallbackOccurrenceCheckRow],
+    check_count: u64,
+    checks_sorted: bool8,
+    app_index: u32
+) -> u64
+    requires check_count <= checks.length {
+    transition checks_sorted {
+        false -> find_check_by_app_index_loop(checks, check_count, app_index, 0u64, 0u64, check_count),
+        true -> {
+            let lb: u64 = checks_lower_bound_loop(checks, 0u64, check_count, app_index);
+            transition lb >= check_count || checks[lb].application_index != app_index {
+                true -> check_count,
+                false -> {
+                    transition lb + 1u64 < check_count && checks[lb + 1u64].application_index == app_index {
+                        true -> check_count,
+                        false -> lb
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine project_placements_loop(
     artifact_id: u64,
     checks: @[CallbackOccurrenceCheckRow],
     check_count: u64,
+    checks_sorted: bool8,
     placements: @[|cb|::NativeCallbackPlacement],
     placement_count: u64,
     idx: u64,
@@ -351,7 +700,7 @@ machine project_placements_loop(
         true -> CallbackProjectionOutcome { status: PROP_OK, len: placement_count },
         false -> {
             let p: |cb|::NativeCallbackPlacement = placements[idx];
-            let c_idx: u64 = find_check_by_app_index_loop(checks, check_count, p.application_index, 0u64, 0u64, check_count);
+            let c_idx: u64 = find_check_by_app_index(checks, check_count, checks_sorted, p.application_index);
             transition (c_idx >= check_count) {
                 true -> CallbackProjectionOutcome { status: PROP_ERR_CALLBACK_PLACEMENT_DRIFT, len: idx },
                 false -> {
@@ -364,7 +713,7 @@ machine project_placements_loop(
                                 application_index: p.application_index,
                                 thunk_identity: (artifact_id ^ 0x9E3779B97F4A7C15u64) ^ (idx + 1u64)
                             };
-                            project_placements_loop(artifact_id, checks, check_count, placements, placement_count, idx + 1u64, out)
+                            project_placements_loop(artifact_id, checks, check_count, checks_sorted, placements, placement_count, idx + 1u64, out)
                         }
                     }
                 }
@@ -384,10 +733,25 @@ public machine project_callback_occurrences(
     out: @mutable [ProjectedCallbackOccurrence]
 ) -> CallbackProjectionOutcome
     requires check_count <= checks.length && placement_count <= placements.length && placement_count <= out.length && adapter_count <= adapters.length {
-    let cov_status: u32 = validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, 0u64);
+    let placements_sorted: bool8 = placements_sorted_by_app_loop(placements, placement_count, 0u64);
+    let adapters_sorted: bool8 = adapters_sorted_loop(adapters, adapter_count, 0u64);
+    let cov_status: u32 = validate_callback_apps_coverage_loop(
+        checks,
+        check_count,
+        placements,
+        placement_count,
+        placements_sorted,
+        adapters,
+        adapter_count,
+        adapters_sorted,
+        0u64
+    );
     transition (cov_status != PROP_OK) {
         true -> CallbackProjectionOutcome { status: cov_status, len: 0u64 },
-        false -> project_placements_loop(artifact_id, checks, check_count, placements, placement_count, 0u64, out)
+        false -> {
+            let checks_sorted: bool8 = checks_sorted_by_app_loop(checks, check_count, 0u64);
+            project_placements_loop(artifact_id, checks, check_count, checks_sorted, placements, placement_count, 0u64, out)
+        }
     }
 }
 
