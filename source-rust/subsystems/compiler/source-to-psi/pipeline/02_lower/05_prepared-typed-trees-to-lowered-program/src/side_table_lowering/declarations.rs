@@ -160,6 +160,12 @@ pub(crate) fn lower_declarations_and_signatures(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) enum TailPlanOutcome {
+    None,
+    Hit(std::sync::Arc<super::prelude_declarations::FrozenPreludeTail>),
+    Pending(super::prelude_declarations::PendingTailPlanRecord),
+}
+
 pub(crate) fn lower_declarations_and_signatures_with_prelude(
     context: &mut SideTableContext<'_>,
     entry_specialization: Option<SpecId>,
@@ -170,6 +176,32 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
     seed_primary_file: bool,
     prelude_snapshot: Option<&super::prelude_declarations::BuildPreludeDeclarations>,
 ) -> Checked<IdTable<MachineId, Signature>> {
+    lower_declarations_and_signatures_with_prelude_and_tail(
+        context,
+        entry_specialization,
+        extra_root_symbols,
+        provider_conformance_symbols,
+        calling_policy_specs,
+        closed_native_specializations,
+        seed_primary_file,
+        prelude_snapshot,
+        false,
+    )
+    .map(|(signatures, _)| signatures)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
+    context: &mut SideTableContext<'_>,
+    entry_specialization: Option<SpecId>,
+    extra_root_symbols: &[u32],
+    provider_conformance_symbols: &[(u32, bool)],
+    calling_policy_specs: &[super::SideTableCallingPolicySpec],
+    closed_native_specializations: &[super::ClosedNativeSpecialization],
+    seed_primary_file: bool,
+    prelude_snapshot: Option<&super::prelude_declarations::BuildPreludeDeclarations>,
+    allow_frozen_tail: bool,
+) -> Checked<(IdTable<MachineId, Signature>, TailPlanOutcome)> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
     context.explicit_entry_spec = entry_specialization;
 
@@ -791,7 +823,129 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                 }
             }
         }
-        for trait_entry in &snapshot.prelude_boundary_traits {
+        let pass3c_target_simple = context.target.native_services.is_empty()
+            && context.target.opaque_representations.is_empty()
+            && context.target.cpu_feature_policies.is_empty()
+            && context.target.numeric_support.is_empty();
+        let mut pass3c_selected_methods = Vec::new();
+        let mut pass3c_skipped_generic = Vec::new();
+        if pass3c_target_simple {
+            for (trait_idx, trait_entry) in snapshot.prelude_boundary_traits.iter().enumerate() {
+                if !in_scope(trait_entry.source_id) {
+                    continue;
+                }
+                let is_imported_trait =
+                    has_multiple_sources && Some(trait_entry.source_id) != primary_source_id;
+                let reached_service = reachable_info.as_ref().is_some_and(|info| {
+                    trait_entry.methods.iter().any(|method| {
+                        method.member_symbol.is_some_and(|member| {
+                            extra_root_symbols.contains(&member.raw())
+                                || info.symbols.contains_key(member.raw())
+                        })
+                    })
+                });
+                let selected_service = trait_entry.owner_symbol.is_some_and(|owner| {
+                    provider_conformance_symbols
+                        .iter()
+                        .any(|&(symbol, explicit)| {
+                            (explicit || reached_service)
+                                && SymbolId::new(symbol).and_then(|provider| {
+                                    context.resolved.conformance_trait(provider)
+                                }) == Some(owner)
+                        })
+                });
+                let has_selection_method = trait_entry
+                    .methods
+                    .iter()
+                    .any(|method| method.installed_selection);
+                if is_imported_trait
+                    && !selected_service
+                    && !reached_service
+                    && !has_selection_method
+                    && satisfied_members.is_empty()
+                {
+                    continue;
+                }
+                let Item::Trait(trait_def) = context.syntax.items.item(trait_entry.handle) else {
+                    continue;
+                };
+                for (method_idx, method) in trait_entry.methods.iter().enumerate() {
+                    let skip_generic_trait = trait_entry.is_generic_trait
+                        && (declaration_roots
+                            || !selected_service
+                            || method.mentions_trait_type_params);
+                    if skip_generic_trait || method.is_generic_method {
+                        if selected_service && let Some(member) = method.member_symbol {
+                            pass3c_skipped_generic.push(member);
+                        }
+                        continue;
+                    }
+                    let state_sig = context.syntax.items.state_signature(method.sig_handle);
+                    let method_name = state_sig.name.as_str(context.syntax);
+                    let description = if method.installed_selection {
+                        installed_descriptions
+                            .iter()
+                            .find_map(|&(req_name, operation)| {
+                                (req_name == method_name).then_some(operation)
+                            })
+                    } else {
+                        None
+                    };
+                    let satisfied = trait_entry
+                        .owner_symbol
+                        .is_some_and(|owner| satisfied_members.contains(&(owner, method_name)));
+                    if is_imported_trait
+                        && !selected_service
+                        && !satisfied
+                        && !method.installed_selection
+                        && let Some(ref info) = reachable_info
+                        && !method.member_symbol.is_some_and(|member| {
+                            extra_root_symbols.contains(&member.raw())
+                                || info.symbols.contains_key(member.raw())
+                        })
+                    {
+                        continue;
+                    }
+                    let _ = trait_def;
+                    pass3c_selected_methods.push((trait_idx, method_idx, satisfied, description));
+                }
+            }
+        }
+        let primary_outside_prelude =
+            primary_source_id.is_none_or(|primary| !snapshot.prelude_source_ids.contains(&primary));
+        let pass3c_key = (pass3c_target_simple && primary_outside_prelude).then_some(
+            super::prelude_declarations::Pass3cFrozenKey {
+                address_type: context.target.address_type,
+                publication: context.publication,
+                has_multiple_sources,
+                declaration_roots,
+                selected_methods: pass3c_selected_methods,
+                skipped_generic_members: pass3c_skipped_generic,
+            },
+        );
+        let pass3c_reused = pass3c_key
+            .as_ref()
+            .is_some_and(|key| snapshot.try_restore_pass3c(context, key));
+        let pass3c_pre_snapshot = if !pass3c_reused
+            && pass3c_key.is_some()
+            && context.boundaries.rows.is_empty()
+            && context.service_keys.is_empty()
+            && context.lowered_requirements.is_empty()
+            && context.build_protocols.is_empty()
+            && context.build_requests.is_empty()
+            && context.description_boundaries.is_empty()
+        {
+            Some(context.intern_pre_key())
+        } else {
+            None
+        };
+        let pass3c_trait_slice: &[super::prelude_declarations::PreludeBoundaryTrait] =
+            if pass3c_reused {
+                &[]
+            } else {
+                &snapshot.prelude_boundary_traits
+            };
+        for trait_entry in pass3c_trait_slice {
             if !in_scope(trait_entry.source_id) {
                 continue;
             }
@@ -944,6 +1098,10 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                     ));
                 }
             }
+        }
+        if let (Some(key), Some(pre)) = (pass3c_key, pass3c_pre_snapshot) {
+            let post = context.intern_state_snapshot();
+            snapshot.record_pass3c(key, pre, post);
         }
         true
     } else {
@@ -1361,6 +1519,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
         !proof_steps.is_empty()
             && proof_steps.contains_key((handle.arena_index(), handle.generation()))
     };
+    let mut tail_outcome = TailPlanOutcome::None;
     if context.prepared.specialization_count() > 0 {
         let reachable_sources = reachable_info.as_ref().map(|info| &info.sources);
         // A selected entry owns the first machine ID in the published module,
@@ -1403,8 +1562,137 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
         } else {
             reachability::collect_array_extent_machine_symbols_in_root_items(context)
         };
+        let _ = &tail_outcome;
+        let tail_eligible_context = allow_frozen_tail
+            && prelude_snapshot.is_some()
+            && !declaration_roots
+            && extra_root_symbols.is_empty()
+            && provider_conformance_symbols.is_empty()
+            && calling_policy_specs.is_empty()
+            && closed_native_specializations.is_empty()
+            && context.target.native_services.is_empty()
+            && context.target.opaque_representations.is_empty()
+            && context.target.cpu_feature_policies.is_empty()
+            && context.target.numeric_support.is_empty()
+            && ordered_slots.len() > 1
+            && selected == Some(ordered_slots[0])
+            && ordered_slots[1..]
+                .iter()
+                .all(|&slot| is_toolchain_slot(slot));
+        let mut pending_tail_capture: Option<(
+            super::prelude_declarations::TailPlanKey,
+            super::prelude_declarations::InternPreKey,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            usize,
+            arena::FlatFnvMap<u32, MachineId>,
+            arena::FlatFnvMap<u32, MachineId>,
+            MachineId,
+        )> = None;
         let mut extent_planned = false;
-        for spec_slot in ordered_slots {
+        for order_pos in 0..ordered_slots.len() {
+            if order_pos == 1
+                && tail_eligible_context
+                && let Some(snapshot) = prelude_snapshot
+            {
+                let first_machine_id =
+                    MachineId::new((signatures.len() + 1) as u64).expect("nonzero machine id");
+                let tail_specs: Vec<(u32, Vec<u32>)> = ordered_slots[1..]
+                    .iter()
+                    .filter(|&&slot| {
+                        if reachable_info
+                            .as_ref()
+                            .is_some_and(|info| info.inactive_specs.get(slot) == Some(&true))
+                        {
+                            return false;
+                        }
+                        let entry = context.prepared.specs[slot];
+                        let Some(source) =
+                            context.machine_source_for_symbol(entry.declaration_symbol_id)
+                        else {
+                            return false;
+                        };
+                        if let Some(reachable) = reachable_sources
+                            && !reachable.contains_key(source)
+                        {
+                            return false;
+                        }
+                        !matches!(source, MachineSource::Item(handle) if is_proof_step(handle))
+                    })
+                    .map(|&slot| {
+                        let entry = context.prepared.specs[slot];
+                        let args = context
+                            .prepared
+                            .specialization_type_args(SpecId::from_zero_based(slot))
+                            .to_vec();
+                        (entry.declaration_symbol_id, args)
+                    })
+                    .collect();
+                let live_tail_slots: Vec<usize> = ordered_slots[1..]
+                    .iter()
+                    .copied()
+                    .filter(|&slot| {
+                        if reachable_info
+                            .as_ref()
+                            .is_some_and(|info| info.inactive_specs.get(slot) == Some(&true))
+                        {
+                            return false;
+                        }
+                        let entry = context.prepared.specs[slot];
+                        let Some(source) =
+                            context.machine_source_for_symbol(entry.declaration_symbol_id)
+                        else {
+                            return false;
+                        };
+                        if let Some(reachable) = reachable_sources
+                            && !reachable.contains_key(source)
+                        {
+                            return false;
+                        }
+                        !matches!(source, MachineSource::Item(handle) if is_proof_step(handle))
+                    })
+                    .collect();
+                let key = super::prelude_declarations::TailPlanKey {
+                    address_type: context.target.address_type,
+                    publication: context.publication,
+                    first_machine_id,
+                    tail_specs,
+                    extent_symbols: extent_symbols.clone(),
+                    has_multiple_sources,
+                };
+                if !key.tail_specs.is_empty()
+                    && let Some(frozen) = snapshot.try_restore_tail_plan(
+                        context,
+                        &mut signatures,
+                        &key,
+                        &live_tail_slots,
+                    )
+                {
+                    tail_outcome = TailPlanOutcome::Hit(frozen);
+                    break;
+                }
+                pending_tail_capture = Some((
+                    key,
+                    context.intern_pre_key(),
+                    context.spec_to_machine.len(),
+                    context.machine_plans.len(),
+                    context.item_to_machine_len(),
+                    context.operator_plans_len(),
+                    context.trait_issuer_plans.len(),
+                    context.exact_shifts.len(),
+                    context.erased_private_machines.len(),
+                    context.machine_contract_texts.len(),
+                    context.clone_symbol_to_machine(),
+                    context.clone_conformance_symbol_to_machine(),
+                    first_machine_id,
+                ));
+            }
+            let spec_slot = ordered_slots[order_pos];
             if !extent_planned && Some(spec_slot) != selected {
                 extent_planned = true;
                 for &extent_sym in &extent_symbols {
@@ -1500,8 +1788,63 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                 entry.type_args.is_empty(),
             )?;
         }
+        if let Some((
+            key,
+            pre,
+            spec_count_before,
+            plans_before,
+            item_before,
+            op_before,
+            issuer_before,
+            shift_before,
+            erased_before,
+            contract_texts_before,
+            sym_before,
+            conf_sym_before,
+            first_machine_id,
+        )) = pending_tail_capture
+            && signatures.len() >= first_machine_id.get() as usize
+        {
+            let last_machine_id =
+                MachineId::new(signatures.len() as u64).expect("nonzero machine id");
+            let post = context.intern_state_snapshot();
+            let bindings = context.tail_binding_snapshot(
+                spec_count_before,
+                plans_before,
+                item_before,
+                op_before,
+                issuer_before,
+                shift_before,
+                erased_before,
+                contract_texts_before,
+                &sym_before,
+                &conf_sym_before,
+            );
+            let mut tail_sigs =
+                Vec::with_capacity((last_machine_id.get() - first_machine_id.get() + 1) as usize);
+            for raw in first_machine_id.get()..=last_machine_id.get() {
+                if let Some(sig) = signatures.get(MachineId::new(raw).expect("nonzero")) {
+                    tail_sigs.push(sig.clone());
+                }
+            }
+            if tail_sigs.len() == (last_machine_id.get() - first_machine_id.get() + 1) as usize
+                && bindings.plans.len() == tail_sigs.len()
+            {
+                tail_outcome =
+                    TailPlanOutcome::Pending(super::prelude_declarations::PendingTailPlanRecord {
+                        key,
+                        pre,
+                        post,
+                        bindings,
+                        signatures: tail_sigs,
+                        first_machine_id,
+                        last_machine_id,
+                    });
+            }
+        }
         // Inline members, selected machines and nested helpers may lack a
         // prepared specialization even when a provider reaches them.
+        let skip_secondary_pass4 = matches!(tail_outcome, TailPlanOutcome::Hit(_));
         let mut selected_provider_impls: arena::FlatFnvMap<(u32, u32), ()> =
             arena::FlatFnvMap::new();
         for method in &context.selected_provider_methods {
@@ -1518,7 +1861,12 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
         for &handle in &nested_in_conformance {
             nested_in_conformance_set.insert((handle.arena_index(), handle.generation()), ());
         }
-        for &(symbol_id, source) in &machine_sources {
+        let secondary_sources: &[(u32, MachineSource)] = if skip_secondary_pass4 {
+            &[]
+        } else {
+            &machine_sources
+        };
+        for &(symbol_id, source) in secondary_sources {
             if !matches!(source, MachineSource::ConformanceMember { .. })
                 && !matches!(source, MachineSource::Item(h) if selected_provider_impls.contains_key((h.arena_index(), h.generation())))
                 && !context
@@ -1575,7 +1923,7 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
         }
         // Also plan any reachable monomorphic operator machines or data cleanup machines
         // not directly registered in `prepared.specs`.
-        for &(symbol_id, source) in &machine_sources {
+        for &(symbol_id, source) in secondary_sources {
             if let Some(reachable) = reachable_sources
                 && !reachable.contains_key(source)
             {
@@ -1697,7 +2045,13 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
                 checked_files.insert(decl.name.source_span().source_id.0, ());
             }
         }
-        for &(symbol_id, source) in &machine_sources {
+        let template_sources: &[(u32, MachineSource)] =
+            if matches!(tail_outcome, TailPlanOutcome::Hit(_)) {
+                &[]
+            } else {
+                &machine_sources
+            };
+        for &(symbol_id, source) in template_sources {
             if context.first_machine_for_source(source).is_some() {
                 continue;
             }
@@ -2037,7 +2391,31 @@ pub(crate) fn lower_declarations_and_signatures_with_prelude(
             }
         }
     }
-    Ok(signatures)
+    let final_tail_outcome = match tail_outcome {
+        TailPlanOutcome::Hit(frozen) => {
+            if signatures.len() == frozen.last_machine_id.get() as usize
+                && context.machine_plans.len() == frozen.last_machine_id.get() as usize
+            {
+                TailPlanOutcome::Hit(frozen)
+            } else {
+                TailPlanOutcome::None
+            }
+        }
+        TailPlanOutcome::Pending(pending) => {
+            if signatures.len() == pending.last_machine_id.get() as usize
+                && context.machine_plans.len() == pending.last_machine_id.get() as usize
+                && context.pending_cleanups.is_empty()
+                && context.indexed.records.is_empty()
+                && context.theorem_parameters.is_empty()
+            {
+                TailPlanOutcome::Pending(pending)
+            } else {
+                TailPlanOutcome::None
+            }
+        }
+        TailPlanOutcome::None => TailPlanOutcome::None,
+    };
+    Ok((signatures, final_tail_outcome))
 }
 
 fn state_signature_mentions_type_params(

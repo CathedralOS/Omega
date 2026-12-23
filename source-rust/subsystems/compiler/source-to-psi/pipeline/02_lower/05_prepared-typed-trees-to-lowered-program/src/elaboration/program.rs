@@ -90,6 +90,104 @@ pub(crate) fn lower_side_table_program_with_options(
     record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
+    lower_side_table_program_with_options_and_prelude(
+        entry,
+        declarations,
+        domains,
+        bodies,
+        signatures,
+        theorems,
+        records,
+        requirements,
+        binder_crash_relaxations,
+        callables,
+        boundaries,
+        field_openings,
+        schemas,
+        nominal,
+        issued_domains,
+        build_selections,
+        record_declarations,
+        publication,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_side_table_program_with_options_and_prelude(
+    entry: Option<MachineId>,
+    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
+    domains: &[qualifications::ScalarApplication],
+    bodies: &IdTable<MachineId, Body>,
+    signatures: &IdTable<MachineId, Signature>,
+    theorems: &[terminal_psi::TheoremParameter],
+    records: &IdTable<StructuralTypeId, RecordType>,
+    requirements: &[MachineId],
+    binder_crash_relaxations: Option<&IdTable<MachineId, [bool; 2]>>,
+    callables: &callables::CallableNamespace,
+    boundaries: &declare::boundaries::BoundaryNamespace,
+    field_openings: &read::field_openings::FieldOpenings,
+    schemas: &[terminal_psi::TerminalPackageSchema],
+    nominal: &[qualifications::NominalApplication],
+    issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
+    build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
+    record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
+    publication: terminal_codec::TerminalPublication,
+    prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
+) -> Checked<Elaboration> {
+    lower_side_table_program_with_tail(
+        entry,
+        declarations,
+        domains,
+        bodies,
+        signatures,
+        theorems,
+        records,
+        requirements,
+        binder_crash_relaxations,
+        callables,
+        boundaries,
+        field_openings,
+        schemas,
+        nominal,
+        issued_domains,
+        build_selections,
+        record_declarations,
+        publication,
+        prelude_ledger,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_side_table_program_with_tail(
+    entry: Option<MachineId>,
+    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
+    domains: &[qualifications::ScalarApplication],
+    bodies: &IdTable<MachineId, Body>,
+    signatures: &IdTable<MachineId, Signature>,
+    theorems: &[terminal_psi::TheoremParameter],
+    records: &IdTable<StructuralTypeId, RecordType>,
+    requirements: &[MachineId],
+    binder_crash_relaxations: Option<&IdTable<MachineId, [bool; 2]>>,
+    callables: &callables::CallableNamespace,
+    boundaries: &declare::boundaries::BoundaryNamespace,
+    field_openings: &read::field_openings::FieldOpenings,
+    schemas: &[terminal_psi::TerminalPackageSchema],
+    nominal: &[qualifications::NominalApplication],
+    issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
+    build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
+    record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
+    publication: terminal_codec::TerminalPublication,
+    prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
+    frozen_tail: Option<&super::prelude_storage::FrozenTailElaboration>,
+    capture_tail: Option<(
+        MachineId,
+        MachineId,
+        &mut Option<(terminal_psi::TerminalIdentityTable, Vec<String>)>,
+    )>,
+) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
     // Component analysis and retry publication use the same nominal owners.
     // Synthetic machines without a declaration are absent from both sets.
@@ -144,6 +242,9 @@ pub(crate) fn lower_side_table_program_with_options(
         build_selections,
         record_declarations,
         worker_budget::current_workers() > 1,
+        prelude_ledger,
+        frozen_tail,
+        capture_tail,
     )?;
     publish_synchronization_retry_rankings(&eligible, &park_machines, &mut program.module)?;
     Ok(program)
@@ -214,6 +315,13 @@ pub(super) fn lower_program_with_parallel(
     build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
     record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
     parallel: bool,
+    prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
+    frozen_tail: Option<&super::prelude_storage::FrozenTailElaboration>,
+    mut capture_tail: Option<(
+        MachineId,
+        MachineId,
+        &mut Option<(terminal_psi::TerminalIdentityTable, Vec<String>)>,
+    )>,
 ) -> Checked<Elaboration> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
     let requirements_strictly_ascending =
@@ -665,18 +773,37 @@ pub(super) fn lower_program_with_parallel(
         }
         Ok(lowered)
     };
+    let frozen_range = frozen_tail.map(|tail| {
+        (
+            tail.first_machine_id.get() as usize,
+            tail.last_machine_id.get() as usize,
+        )
+    });
     // Parallelize per-machine lowering only at >= 32 bodies so small modules do
     // not pay rayon scheduling overhead for trivial work.
-    let lowered_machines: Vec<Checked<lower::Lowered>> = if parallel && bodies.len() >= 32 {
-        use worker_budget::prelude::*;
-        (0..bodies.len())
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|index| lower_one(index + 1))
-            .collect()
-    } else {
-        (1..=bodies.len()).map(lower_one).collect()
-    };
+    let lowered_machines: Vec<Checked<Option<lower::Lowered>>> =
+        if let Some((first_pos, last_pos)) = frozen_range {
+            (1..=bodies.len())
+                .map(|position| {
+                    if position >= first_pos && position <= last_pos {
+                        Ok(None)
+                    } else {
+                        lower_one(position).map(Some)
+                    }
+                })
+                .collect()
+        } else if parallel && bodies.len() >= 32 && capture_tail.is_none() {
+            use worker_budget::prelude::*;
+            (0..bodies.len())
+                .into_par_iter()
+                .with_max_len(1)
+                .map(|index| lower_one(index + 1).map(Some))
+                .collect()
+        } else {
+            (1..=bodies.len())
+                .map(|position| lower_one(position).map(Some))
+                .collect()
+        };
     drop(loop_rows);
     drop(structural_type_index);
     if let Some((_, schemas)) = packages {
@@ -696,9 +823,49 @@ pub(super) fn lower_program_with_parallel(
         }
     }
     let mut build_selection_calls = Vec::new();
+    let mut capture_pre_identities: Option<terminal_psi::TerminalIdentityTable> = None;
+    let mut capture_valid = capture_tail.is_some();
     module.machines.reserve(lowered_machines.len());
-    for lowered in lowered_machines {
-        let mut lowered = lowered?;
+    for (zero_idx, lowered) in lowered_machines.into_iter().enumerate() {
+        let position = zero_idx + 1;
+        let Some(mut lowered) = lowered? else {
+            let tail = frozen_tail.expect("frozen_tail present when slot skipped");
+            let offset = position - (tail.first_machine_id.get() as usize);
+            let frozen_entry = &tail.entries[offset];
+            if offset == 0 {
+                if !tail.prefix_identities_compatible(qualifications.identities.as_table()) {
+                    return Err(foreign(
+                        frozen_entry.machine.id,
+                        "frozen prelude tail identity table prefix mismatch",
+                    ));
+                }
+                for text in &tail.added_identities {
+                    let _ = qualifications.identities.intern(text);
+                }
+            }
+            module.machines.push(frozen_entry.machine.clone());
+            tables.machines.push(frozen_entry.tables.clone());
+            sources.push(frozen_entry.sources.clone());
+            continue;
+        };
+        let in_capture_tail = capture_tail.as_ref().is_some_and(|(first, last, _)| {
+            position >= first.get() as usize && position <= last.get() as usize
+        });
+        if in_capture_tail && capture_pre_identities.is_none() {
+            capture_pre_identities = Some(qualifications.identities.snapshot());
+        }
+        if in_capture_tail
+            && (!lowered.packages.openings.is_empty()
+                || !lowered.packages.sites.is_empty()
+                || !lowered.invariants.is_empty()
+                || !lowered.theorem_applications.is_empty()
+                || !lowered.theorem_citations.is_empty()
+                || !lowered.static_reach_applications.is_empty()
+                || !lowered.installed_interrupts.is_empty()
+                || !lowered.designated.is_empty())
+        {
+            capture_valid = false;
+        }
         let catalog = &mut module.execution.packages;
         let base = u32::try_from(catalog.openings.len())
             .map_err(|_| read::unavailable(lowered.machine.id, "too many package openings"))?;
@@ -756,6 +923,27 @@ pub(super) fn lower_program_with_parallel(
                 );
             }
         }
+    }
+    if let Some((_, _, out_slot)) = capture_tail.as_mut()
+        && capture_valid
+        && let Some(pre_identities) = capture_pre_identities
+    {
+        let mut added_identities = Vec::new();
+        let mut idx = 1u32;
+        while pre_identities
+            .text(terminal_psi::TerminalIdentityIndex(idx))
+            .is_some()
+        {
+            idx += 1;
+        }
+        while let Some(text) = qualifications
+            .identities
+            .text(terminal_psi::TerminalIdentityIndex(idx))
+        {
+            added_identities.push(text.to_owned());
+            idx += 1;
+        }
+        **out_slot = Some((pre_identities, added_identities));
     }
     if module.execution.packages.sites.len() > 1
         && !module
@@ -843,7 +1031,7 @@ pub(super) fn lower_program_with_parallel(
         }
     }
     module.identities = std::mem::take(&mut qualifications.identities).build();
-    boundaries.publish(
+    boundaries.publish_with_prelude(
         diagnostic,
         signatures.machines,
         &outcomes,
@@ -851,6 +1039,7 @@ pub(super) fn lower_program_with_parallel(
         callables,
         &mut qualifications,
         &mut module,
+        prelude_ledger,
     )?;
     callables.publish(
         diagnostic,
@@ -1141,29 +1330,86 @@ pub(crate) fn finish_side_table_storage_with_prelude(
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
     prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
 ) -> Checked<()> {
-    let prelude_session = prelude_ledger.and_then(|ledger| {
-        super::prelude_storage::FinishedPreludeSession::prepare(program, sources, ledger)
-    });
+    finish_side_table_storage_with_frozen_tail(
+        diagnostic,
+        program,
+        sources,
+        prelude_ledger,
+        None,
+        None,
+    )
+    .map(|_| ())
+}
+
+pub(crate) fn finish_side_table_storage_with_frozen_tail(
+    diagnostic: MachineId,
+    program: &mut Elaboration,
+    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
+    prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
+    frozen_tail: Option<&super::prelude_storage::FrozenTailElaboration>,
+    capture_tail: Option<(
+        MachineId,
+        MachineId,
+        terminal_psi::TerminalIdentityTable,
+        Vec<String>,
+    )>,
+) -> Checked<Option<super::prelude_storage::FrozenTailElaboration>> {
+    let (tail_finished_slots, tail_spliced_origins, tail_seeded_semantics) =
+        if let Some(tail) = frozen_tail {
+            let machine_count = program.module.machines.len();
+            let mut finished = vec![false; machine_count];
+            let mut origins = Vec::new();
+            let mut seeded = Vec::new();
+            let first_slot = (tail.first_machine_id.get() - 1) as usize;
+            for (offset, entry) in tail.entries.iter().enumerate() {
+                let slot = first_slot + offset;
+                if slot < machine_count {
+                    finished[slot] = true;
+                    origins.extend_from_slice(&entry.data_requires_origins);
+                    if let Some(semantics) = &entry.semantics {
+                        seeded.push((slot, semantics.clone()));
+                    }
+                }
+            }
+            (Some(finished), Some(origins), Some(seeded))
+        } else {
+            (None, None, None)
+        };
+    let prelude_session = if frozen_tail.is_some() {
+        None
+    } else {
+        prelude_ledger.and_then(|ledger| {
+            super::prelude_storage::FinishedPreludeSession::prepare(program, sources, ledger)
+        })
+    };
     let empty_finished: &[bool] = &[];
     let empty_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)] = &[];
     let empty_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])] = &[];
     let empty_semantics: &[(usize, terminal_semantics::BorrowedStorageMachineSemantics)] = &[];
     let (finished_slots, spliced_origins, spliced_updates, seeded_semantics, keep_retained) =
-        match prelude_session.as_ref() {
-            Some(session) => (
-                session.finished_slots.as_slice(),
-                session.spliced_data_requires_origins.as_slice(),
-                session.spliced_contract_updates.as_slice(),
-                session.seeded_semantics.as_slice(),
-                session.has_pending_records(),
-            ),
-            None => (
-                empty_finished,
-                empty_origins,
-                empty_updates,
-                empty_semantics,
-                false,
-            ),
+        if let (Some(finished), Some(origins), Some(seeded)) = (
+            tail_finished_slots.as_deref(),
+            tail_spliced_origins.as_deref(),
+            tail_seeded_semantics.as_deref(),
+        ) {
+            (finished, origins, empty_updates, seeded, false)
+        } else {
+            match prelude_session.as_ref() {
+                Some(session) => (
+                    session.finished_slots.as_slice(),
+                    session.spliced_data_requires_origins.as_slice(),
+                    session.spliced_contract_updates.as_slice(),
+                    session.seeded_semantics.as_slice(),
+                    session.has_pending_records() || capture_tail.is_some(),
+                ),
+                None => (
+                    empty_finished,
+                    empty_origins,
+                    empty_updates,
+                    empty_semantics,
+                    capture_tail.is_some(),
+                ),
+            }
         };
     let parallel = worker_budget::current_workers() > 1 && program.module.machines.len() >= 32;
     let carried =
@@ -1184,10 +1430,24 @@ pub(crate) fn finish_side_table_storage_with_prelude(
     program.with_provisional_provider_candidates(|program| {
         publish_frame_demands(diagnostic, program)
     })?;
+    let captured_tail =
+        if let Some((first_id, last_id, pre_identities, added_identities)) = capture_tail {
+            super::prelude_storage::FinishedPreludeSession::try_capture_frozen_tail(
+                program,
+                sources,
+                retained_analyses.as_mut(),
+                first_id,
+                last_id,
+                pre_identities,
+                added_identities,
+            )
+        } else {
+            None
+        };
     if let (Some(session), Some(ledger)) = (prelude_session, prelude_ledger) {
         session.finish_and_record(program, retained_analyses.as_mut(), ledger);
     }
-    Ok(())
+    Ok(captured_tail)
 }
 
 fn publish_frame_demands(diagnostic: MachineId, program: &mut Elaboration) -> Checked<()> {

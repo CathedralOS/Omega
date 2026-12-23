@@ -23,6 +23,7 @@ mod program;
 pub(crate) mod storage;
 
 pub(crate) use program::{
-    finish_side_table_storage, finish_side_table_storage_with_prelude, lower_side_table_program,
-    lower_side_table_program_with_options,
+    finish_side_table_storage, finish_side_table_storage_with_frozen_tail,
+    lower_side_table_program, lower_side_table_program_with_options,
+    lower_side_table_program_with_tail,
 };

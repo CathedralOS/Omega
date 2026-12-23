@@ -19,6 +19,7 @@ use crate::body::{DomainInstance, DomainSet, Policy, Qualification, ValueType};
 use crate::publication::{identity, identity_at};
 use crate::{Unserved, refuse};
 
+#[derive(Clone, PartialEq)]
 pub(crate) enum NominalPredicate {
     Marker,
     Bytes(semantic_vocabulary::ByteSequencePredicate),
@@ -26,6 +27,7 @@ pub(crate) enum NominalPredicate {
 }
 
 /// A closed domain with a concrete structural carrier.
+#[derive(Clone, PartialEq)]
 pub(crate) struct NominalApplication {
     pub predicate: NominalPredicate,
     pub instance: DomainInstance,
@@ -185,6 +187,7 @@ pub(crate) struct Qualifications {
 }
 
 /// A concrete predicate application from the additive type references.
+#[derive(Clone, PartialEq)]
 pub(crate) struct ScalarApplication {
     pub borrowed_carriers: Vec<StructuralTypeId>,
     pub instance: DomainInstance,

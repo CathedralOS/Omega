@@ -96,6 +96,171 @@ pub struct BuildPreludeDeclarations {
     pub(super) prefix_public_operator_sources: Vec<MachineSource>,
     pub(super) prefix_private_operator_sources: Vec<(SourceId, MachineSource)>,
     pub(super) prelude_source_ids: Vec<SourceId>,
+    frozen_pass3c: std::sync::RwLock<Vec<FrozenPass3cSnapshot>>,
+    frozen_tail_plans: std::sync::RwLock<Vec<FrozenPreludeTailPlan>>,
+}
+
+const MAX_FROZEN_PRELUDE_VARIANTS: usize = 16;
+
+#[derive(Clone)]
+pub(super) struct InternPreKey {
+    pub(super) next_field_id: u32,
+    pub(super) next_case_id: u32,
+    pub(super) shared_byte_view_record: Option<semantic_vocabulary::StructuralTypeId>,
+    pub(super) records: Vec<crate::body::RecordType>,
+    pub(super) boundaries: Vec<crate::declare::boundaries::BoundarySource>,
+    pub(super) service_keys: Vec<super::context::ServiceKey>,
+    pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
+    pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
+    pub(super) data_type_requires_origins:
+        Vec<(semantic_vocabulary::StructuralTypeId, Vec<Option<usize>>)>,
+    pub(super) scalar_element_records: Vec<(ScalarType, semantic_vocabulary::StructuralTypeId)>,
+    pub(super) tuple_records: Vec<semantic_vocabulary::StructuralTypeId>,
+}
+
+#[derive(Clone)]
+pub(super) struct SideTableInternSnapshot {
+    pub(super) records:
+        arena::IdTable<semantic_vocabulary::StructuralTypeId, crate::body::RecordType>,
+    pub(super) record_metadata: arena::IdTable<
+        semantic_vocabulary::StructuralTypeId,
+        super::context::LoweredRecordMetadata,
+    >,
+    pub(super) next_field_id: u32,
+    pub(super) next_case_id: u32,
+    pub(super) type_to_record: FlatFnvMap<u32, semantic_vocabulary::StructuralTypeId>,
+    pub(super) data_instances: super::context::DataInstanceTable,
+    pub(super) scalar_element_records: Vec<(ScalarType, semantic_vocabulary::StructuralTypeId)>,
+    pub(super) reference_records: [arena::IdTable<
+        semantic_vocabulary::StructuralTypeId,
+        Option<semantic_vocabulary::StructuralTypeId>,
+    >; 4],
+    pub(super) derived_records: super::context::DerivedRecordIndex,
+    pub(super) tuple_records: Vec<semantic_vocabulary::StructuralTypeId>,
+    pub(super) shared_byte_view_record: Option<semantic_vocabulary::StructuralTypeId>,
+    pub(super) symbol_to_record: FlatFnvMap<u32, Option<semantic_vocabulary::StructuralTypeId>>,
+    pub(super) scalar_applications: Vec<crate::qualifications::ScalarApplication>,
+    pub(super) nominal: Vec<crate::qualifications::NominalApplication>,
+    pub(super) nominal_indices: super::context::NominalIndexTable,
+    pub(super) data_type_requires_origins:
+        Vec<(semantic_vocabulary::StructuralTypeId, Vec<Option<usize>>)>,
+    pub(super) pending_cleanups: Vec<super::context::PendingRecordCleanup>,
+    pub(super) issued_domains: Vec<(crate::body::DomainInstance, Option<crate::body::ValueType>)>,
+    pub(super) generic_access_domains: Vec<(
+        u32,
+        Vec<super::context::CanonicalGenericArg>,
+        String,
+        Vec<String>,
+    )>,
+    pub(super) trait_records: Vec<(semantic_vocabulary::StructuralTypeId, SymbolId, String)>,
+    pub(super) service_keys: Vec<super::context::ServiceKey>,
+    pub(super) service_aliases: Vec<(SymbolId, semantic_vocabulary::ServiceId)>,
+    pub(super) layout_observations: Vec<super::context::ScalarAppEntry>,
+    pub(super) qualified_record_bases: Vec<(
+        semantic_vocabulary::StructuralTypeId,
+        semantic_vocabulary::StructuralTypeId,
+    )>,
+    pub(super) boundaries: crate::declare::boundaries::BoundaryNamespace,
+    pub(super) disambiguated_boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, String)>,
+    pub(super) build_requests: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        SymbolId,
+        BuildRequestOperation,
+    )>,
+    pub(super) build_protocols: Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        terminal_check_tables::program::BuildProtocolOperation,
+    )>,
+    pub(super) description_boundaries: Vec<(
+        language_core::build_operations::BuildOperation,
+        semantic_vocabulary::BoundaryMachineId,
+    )>,
+    pub(super) boundary_requires: Vec<Option<(Vec<String>, Vec<crate::ClauseText>)>>,
+    pub(super) boundary_display_names: Vec<(semantic_vocabulary::BoundaryMachineId, String)>,
+    pub(super) lowered_requirements: Vec<super::LoweredRequirement>,
+    pub(super) selected_generic_members: Vec<SymbolId>,
+    pub(super) symbol_to_boundary: FlatFnvMap<u32, semantic_vocabulary::BoundaryMachineId>,
+    pub(super) application_to_boundary: FlatFnvMap<u32, semantic_vocabulary::BoundaryMachineId>,
+    pub(super) boundary_groups: Vec<(semantic_vocabulary::BoundaryMachineId, SymbolId)>,
+    pub(super) boundary_group_by_id: FlatFnvMap<u64, SymbolId>,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) struct Pass3cFrozenKey {
+    pub(super) address_type: semantic_vocabulary::IntegerType,
+    pub(super) publication: terminal_codec::TerminalPublication,
+    pub(super) has_multiple_sources: bool,
+    pub(super) declaration_roots: bool,
+    pub(super) selected_methods: Vec<(
+        usize,
+        usize,
+        bool,
+        Option<language_core::build_operations::BuildOperation>,
+    )>,
+    pub(super) skipped_generic_members: Vec<SymbolId>,
+}
+
+struct FrozenPass3cSnapshot {
+    key: Pass3cFrozenKey,
+    pre: InternPreKey,
+    post: SideTableInternSnapshot,
+}
+
+#[derive(Clone)]
+pub(super) struct TailBindingSnapshot {
+    pub(super) plans: Vec<super::context::LoweredMachinePlan>,
+    pub(super) plan_spec_keys: Vec<Option<(u32, Vec<u32>)>>,
+    pub(super) all_spec_keys: Vec<((u32, Vec<u32>), MachineId)>,
+    pub(super) symbol_bindings: Vec<(u32, MachineId)>,
+    pub(super) conformance_bindings: Vec<(u32, MachineId)>,
+    pub(super) item_to_machine: Vec<(ItemHandle, MachineId)>,
+    pub(super) operator_plans: Vec<(language_core::OperatorSpelling, usize)>,
+    pub(super) trait_issuer_plans: Vec<usize>,
+    pub(super) exact_shifts: Vec<(
+        prepared_source::side_table::SpecId,
+        crate::body::Strict,
+        [crate::body::ValueType; 2],
+    )>,
+    pub(super) erased_private_machines: Vec<u32>,
+    pub(super) contract_texts: Vec<Option<(Vec<crate::ClauseText>, Vec<crate::ClauseText>)>>,
+}
+
+#[derive(PartialEq, Eq, Clone)]
+pub(super) struct TailPlanKey {
+    pub(super) address_type: semantic_vocabulary::IntegerType,
+    pub(super) publication: terminal_codec::TerminalPublication,
+    pub(super) first_machine_id: MachineId,
+    pub(super) tail_specs: Vec<(u32, Vec<u32>)>,
+    pub(super) extent_symbols: Vec<SymbolId>,
+    pub(super) has_multiple_sources: bool,
+}
+
+pub(crate) struct FrozenPreludeTail {
+    pub(crate) first_machine_id: MachineId,
+    pub(crate) last_machine_id: MachineId,
+    pub(crate) names: Vec<crate::MachineNames>,
+    pub(crate) calls: Vec<super::SideTableCallSite>,
+    pub(crate) elaboration:
+        std::sync::Arc<crate::elaboration::prelude_storage::FrozenTailElaboration>,
+}
+
+struct FrozenPreludeTailPlan {
+    key: TailPlanKey,
+    pre: InternPreKey,
+    post: SideTableInternSnapshot,
+    bindings: TailBindingSnapshot,
+    signatures: Vec<crate::body::Signature>,
+    tail: std::sync::Arc<FrozenPreludeTail>,
+}
+
+pub(super) struct PendingTailPlanRecord {
+    pub(super) key: TailPlanKey,
+    pub(super) pre: InternPreKey,
+    pub(super) post: SideTableInternSnapshot,
+    pub(super) bindings: TailBindingSnapshot,
+    pub(super) signatures: Vec<crate::body::Signature>,
+    pub(super) first_machine_id: MachineId,
+    pub(super) last_machine_id: MachineId,
 }
 
 impl BuildPreludeDeclarations {
@@ -516,7 +681,162 @@ impl BuildPreludeDeclarations {
             prefix_public_operator_sources,
             prefix_private_operator_sources,
             prelude_source_ids,
+            frozen_pass3c: std::sync::RwLock::new(Vec::new()),
+            frozen_tail_plans: std::sync::RwLock::new(Vec::new()),
         })
+    }
+
+    pub(super) fn try_restore_pass3c(
+        &self,
+        context: &mut SideTableContext<'_>,
+        key: &Pass3cFrozenKey,
+    ) -> bool {
+        let Ok(guard) = self.frozen_pass3c.read() else {
+            return false;
+        };
+        for stored in guard.iter() {
+            if stored.key == *key && context.pass3c_pre_state_matches(&stored.pre) {
+                context.restore_intern_state(&stored.post);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn record_pass3c(
+        &self,
+        key: Pass3cFrozenKey,
+        pre: InternPreKey,
+        post: SideTableInternSnapshot,
+    ) {
+        let Ok(mut guard) = self.frozen_pass3c.write() else {
+            return;
+        };
+        if guard.len() >= MAX_FROZEN_PRELUDE_VARIANTS {
+            return;
+        }
+        if guard.iter().any(|stored| stored.key == key) {
+            return;
+        }
+        guard.push(FrozenPass3cSnapshot { key, pre, post });
+    }
+
+    pub(super) fn try_restore_tail_plan(
+        &self,
+        context: &mut SideTableContext<'_>,
+        signatures: &mut arena::IdTable<MachineId, crate::body::Signature>,
+        key: &TailPlanKey,
+        live_tail_slots: &[usize],
+    ) -> Option<std::sync::Arc<FrozenPreludeTail>> {
+        let guard = self.frozen_tail_plans.read().ok()?;
+        for stored in guard.iter() {
+            if stored.key == *key && context.tail_pre_state_matches(&stored.pre) {
+                // Verify every recorded spec key maps cleanly to a live spec slot
+                // before mutating `context`.
+                if stored.bindings.plan_spec_keys.len() != stored.bindings.plans.len() {
+                    continue;
+                }
+                let live_keys: Vec<(usize, u32, Vec<u32>)> = live_tail_slots
+                    .iter()
+                    .map(|&slot| {
+                        let entry = context.prepared.specs[slot];
+                        let args = context
+                            .prepared
+                            .specialization_type_args(
+                                prepared_source::side_table::SpecId::from_zero_based(slot),
+                            )
+                            .to_vec();
+                        (slot, entry.declaration_symbol_id, args)
+                    })
+                    .collect();
+                let mut resolved_plan_specs = Vec::with_capacity(stored.bindings.plans.len());
+                let mut all_resolved = true;
+                for spec_key in &stored.bindings.plan_spec_keys {
+                    match spec_key {
+                        None => resolved_plan_specs.push(None),
+                        Some((sym, args)) => {
+                            if let Some((slot, _, _)) =
+                                live_keys.iter().find(|(_, live_sym, live_args)| {
+                                    live_sym == sym && live_args == args
+                                })
+                            {
+                                resolved_plan_specs.push(Some(
+                                    prepared_source::side_table::SpecId::from_zero_based(*slot),
+                                ));
+                            } else {
+                                all_resolved = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !all_resolved {
+                    continue;
+                }
+                let mut resolved_extra_specs = Vec::new();
+                for ((sym, args), machine_id) in &stored.bindings.all_spec_keys {
+                    if let Some((slot, _, _)) = live_keys
+                        .iter()
+                        .find(|(_, live_sym, live_args)| live_sym == sym && live_args == args)
+                    {
+                        resolved_extra_specs.push((
+                            prepared_source::side_table::SpecId::from_zero_based(*slot),
+                            *machine_id,
+                        ));
+                    } else {
+                        all_resolved = false;
+                        break;
+                    }
+                }
+                if !all_resolved {
+                    continue;
+                }
+                context.restore_intern_state(&stored.post);
+                context.restore_tail_bindings_resolved(
+                    &stored.bindings,
+                    &resolved_plan_specs,
+                    &resolved_extra_specs,
+                );
+                for signature in &stored.signatures {
+                    signatures.push(signature.clone());
+                }
+                return Some(std::sync::Arc::clone(&stored.tail));
+            }
+        }
+        None
+    }
+
+    pub(super) fn record_tail_plan(
+        &self,
+        pending: PendingTailPlanRecord,
+        names: Vec<crate::MachineNames>,
+        calls: Vec<super::SideTableCallSite>,
+        elaboration: std::sync::Arc<crate::elaboration::prelude_storage::FrozenTailElaboration>,
+    ) {
+        let Ok(mut guard) = self.frozen_tail_plans.write() else {
+            return;
+        };
+        if guard.len() >= MAX_FROZEN_PRELUDE_VARIANTS {
+            return;
+        }
+        if guard.iter().any(|stored| stored.key == pending.key) {
+            return;
+        }
+        let tail = std::sync::Arc::new(FrozenPreludeTail {
+            first_machine_id: pending.first_machine_id,
+            last_machine_id: pending.last_machine_id,
+            names,
+            calls,
+            elaboration,
+        });
+        guard.push(FrozenPreludeTailPlan {
+            key: pending.key,
+            pre: pending.pre,
+            post: pending.post,
+            bindings: pending.bindings,
+            signatures: pending.signatures,
+            tail,
+        });
     }
 
     pub(super) fn prefix_root_count(&self) -> usize {
