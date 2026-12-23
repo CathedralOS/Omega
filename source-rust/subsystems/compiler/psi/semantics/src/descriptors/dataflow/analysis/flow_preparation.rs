@@ -79,18 +79,150 @@ impl<'a> DescriptorAnalysis<'a> {
         self.flow_arc(identity).map(|arc| (*arc).clone())
     }
 
-    pub(crate) fn residence_flow(
+    fn machine_has_parameter_stored_effects(
+        &mut self,
+        identity: MachineId,
+    ) -> Result<bool, DescriptorGraphError> {
+        let incomplete = |position| DescriptorGraphError::IncompleteMachine {
+            machine: identity,
+            position,
+            successor: None,
+            detail: None,
+        };
+        let machine = self
+            .dataflow
+            .machine(identity)
+            .ok_or_else(|| incomplete(None))?;
+        for &position in machine.flow.keys() {
+            let direct = machine
+                .direct_call(position)
+                .filter(|call| call.argument_contents.iter().all(Option::is_some));
+            let cleanups = machine
+                .calls_at(position)
+                .iter()
+                .filter(|call| matches!(call.owner, DescriptorInvocationOwner::Cleanup { .. }));
+            for call in direct.into_iter().chain(cleanups) {
+                let Some(summary) = self.dataflow.invocation_summary(call, 0) else {
+                    return Ok(true);
+                };
+                if let Some(effects) = summary.effects.observed()
+                    && effects.iter().any(|effect| {
+                        effect.origins.iter().any(|origin| {
+                            matches!(origin, DescriptorStoredOrigin::Parameter { .. })
+                        })
+                    })
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn residence_flow_if_needed(
         &mut self,
         identity: MachineId,
         rules: &mut crate::descriptors::descriptor_lifetimes::DescriptorResidenceRules,
-    ) -> Result<FlatIdMap<DescriptorPosition, DescriptorFlowStep>, DescriptorGraphError> {
+    ) -> Result<Option<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>, DescriptorGraphError>
+    {
         let mut formations = std::mem::take(&mut rules.observations);
         formations.extend(
             std::mem::take(&mut rules.captures)
                 .into_iter()
                 .map(|(at, source, destination)| (at, at, source, destination)),
         );
-        let mut flow = self.prepare_flow(identity, Some(rules))?;
+        // Reuse (or publish) the shared canonical `PreparedFlow` first. When no
+        // call in this machine has a `Parameter` stored effect, `prepare_flow`
+        // never records additional call captures and only differs by
+        // canonicalizing successor `edge.bindings` locations.
+        let base_flow = self.flow_arc(identity)?;
+        let has_param_stored_effects = self.machine_has_parameter_stored_effects(identity)?;
+        if formations.is_empty() && !has_param_stored_effects {
+            return Ok(None);
+        }
+        let mut flow = if has_param_stored_effects {
+            self.prepare_flow(identity, Some(rules))?
+        } else {
+            let mut flow = (*base_flow).clone();
+            let needs_binding_canon = flow.values().any(|step| {
+                step.successors.iter().any(|edge| {
+                    edge.bindings.iter().any(|binding| {
+                        matches!(
+                            binding.source,
+                            crate::descriptors::descriptor_lifetimes::DescriptorFlowSource::Location(_)
+                        )
+                    })
+                })
+            });
+            if needs_binding_canon {
+                let incomplete = |position| DescriptorGraphError::IncompleteMachine {
+                    machine: identity,
+                    position,
+                    successor: None,
+                    detail: None,
+                };
+                self.dataflow.prepare_states_checked(identity)?;
+                let machine = self
+                    .dataflow
+                    .machine(identity)
+                    .ok_or_else(|| incomplete(None))?;
+                let (states, pruned_states) = self
+                    .dataflow
+                    .snapshots
+                    .get(&identity)
+                    .and_then(|entry| entry.ready())
+                    .map(|prepared| {
+                        (
+                            std::sync::Arc::clone(&prepared.before),
+                            std::sync::Arc::clone(&prepared.pruned_before),
+                        )
+                    })
+                    .ok_or_else(|| incomplete(None))?;
+                for (position, step) in &mut flow {
+                    let has_loc_binding = step.successors.iter().any(|edge| {
+                        edge.bindings.iter().any(|binding| {
+                            matches!(
+                                binding.source,
+                                crate::descriptors::descriptor_lifetimes::DescriptorFlowSource::Location(_)
+                            )
+                        })
+                    });
+                    if !has_loc_binding {
+                        continue;
+                    }
+                    let Some(before) = states.get(position).or_else(|| pruned_states.get(position))
+                    else {
+                        continue;
+                    };
+                    let call = machine.direct_call(*position);
+                    let package_homes =
+                        self.opened_call_homes(identity, *position, call.map(|call| call.owner));
+                    let dataflow = &self.dataflow;
+                    for edge in &mut step.successors {
+                        for binding in &mut edge.bindings {
+                            if let crate::descriptors::descriptor_lifetimes::DescriptorFlowSource::Location(source) =
+                                &mut binding.source
+                                && !before.slots.is_direct_storage(source)
+                            {
+                                let resolution =
+                                    Self::resolved_storage(dataflow, machine, before, source);
+                                *source = dataflow
+                                    .flow_location(
+                                        machine,
+                                        before,
+                                        source,
+                                        resolution.or_else(|| {
+                                            Self::local_input_home(source, &package_homes)
+                                        }),
+                                    )
+                                    .map_err(|error| error.at(identity, *position))?;
+                            }
+                        }
+                    }
+                }
+            }
+            flow
+        };
         for (position, observed_at, source, destination) in formations {
             let failed = |detail| DescriptorGraphError::IncompleteMachine {
                 machine: identity,
@@ -139,7 +271,7 @@ impl<'a> DescriptorAnalysis<'a> {
                 rules.insert_capture(position, edge.0, edge.1);
             }
         }
-        Ok(flow)
+        Ok(Some(flow))
     }
 
     fn captured_origin_residences(

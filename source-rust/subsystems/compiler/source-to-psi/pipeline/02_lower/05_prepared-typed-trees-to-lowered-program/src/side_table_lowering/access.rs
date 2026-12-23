@@ -459,15 +459,15 @@ fn issuer(
             let nominal_state = declaration
                 .is_boundary
                 .then(|| {
-                    context.sources.and_then(|sources| {
-                        super::declarations::nominal_source(
-                            sources,
-                            declared_source,
-                            &qualified,
-                            MachineId::new(1).expect("nonzero machine id"),
-                        )
-                        .ok()
-                        .map(|nominal| nominal.identity(Some("entry")))
+                    context.sources.and_then(|_| {
+                        context
+                            .nominal_source(
+                                declared_source,
+                                &qualified,
+                                MachineId::new(1).expect("nonzero machine id"),
+                            )
+                            .ok()
+                            .map(|nominal| nominal.identity(Some("entry")))
                     })
                 })
                 .flatten();
@@ -516,14 +516,14 @@ fn issuer(
             } else {
                 RouteKind::Exact
             };
-            let nominal = context.sources.and_then(|sources| {
-                super::declarations::nominal_source(
-                    sources,
-                    declared_source,
-                    declaration.name.as_str(syntax),
-                    MachineId::new(1).expect("nonzero machine id"),
-                )
-                .ok()
+            let nominal = context.sources.and_then(|_| {
+                context
+                    .nominal_source(
+                        declared_source,
+                        declaration.name.as_str(syntax),
+                        MachineId::new(1).expect("nonzero machine id"),
+                    )
+                    .ok()
             });
             let nominal_owner = nominal.as_ref().map(|owner| owner.identity(None));
             let exact_path = if matches!(route_kind, RouteKind::Exact) {
