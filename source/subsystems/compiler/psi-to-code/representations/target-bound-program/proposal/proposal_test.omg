@@ -1406,3 +1406,355 @@ public machine test_callback_settlement_unbounded_over_16_entries(
     );
     require_true(imp_bad_table == |cb|::CB_ERR_CAPACITY);
 }
+
+public machine test_sorted_and_unsorted_settlement_and_roster(
+    bufs: @mutable ProposalTestBufs
+)
+    satisfies ProposalTests::run
+    crashes? Trap {
+    // Sorted boundary settlement: 3 bindings (0x10, 0x20, 0x30), 3 calling rows, 4 demands.
+    bufs.bas_demands[0u64] = |bas|::BoundaryDemandRow {
+        terminal_operation: 100u64,
+        declaration_identity: 0x30u64,
+        application_kind: |bas|::BAS_APP_EMPTY
+    };
+    bufs.bas_demands[1u64] = |bas|::BoundaryDemandRow {
+        terminal_operation: 101u64,
+        declaration_identity: 0x10u64,
+        application_kind: |bas|::BAS_APP_EMPTY
+    };
+    bufs.bas_demands[2u64] = |bas|::BoundaryDemandRow {
+        terminal_operation: 102u64,
+        declaration_identity: 0x25u64,
+        application_kind: |bas|::BAS_APP_APPLIED
+    };
+    bufs.bas_demands[3u64] = |bas|::BoundaryDemandRow {
+        terminal_operation: 103u64,
+        declaration_identity: 0x20u64,
+        application_kind: |bas|::BAS_APP_EMPTY
+    };
+    bufs.bas_bindings[0u64] = |bas|::NativeBindingCandidate {
+        boundary_id: 1u64,
+        declaration_identity: 0x10u64,
+        abi_hash: 0xA1u64,
+        target_id: 3u32,
+        execution_valid: true,
+        receipt_hash: 0xB1u64
+    };
+    bufs.bas_bindings[1u64] = |bas|::NativeBindingCandidate {
+        boundary_id: 2u64,
+        declaration_identity: 0x20u64,
+        abi_hash: 0xA2u64,
+        target_id: 3u32,
+        execution_valid: true,
+        receipt_hash: 0xB2u64
+    };
+    bufs.bas_bindings[2u64] = |bas|::NativeBindingCandidate {
+        boundary_id: 3u64,
+        declaration_identity: 0x30u64,
+        abi_hash: 0xA3u64,
+        target_id: 3u32,
+        execution_valid: true,
+        receipt_hash: 0xB3u64
+    };
+    bufs.bas_calling[0u64] = |bas|::OpaqueCallingRow {
+        abi_hash: 0xA1u64,
+        requirement_in_table: true,
+        opaque_count: 1u32
+    };
+    bufs.bas_calling[1u64] = |bas|::OpaqueCallingRow {
+        abi_hash: 0xA2u64,
+        requirement_in_table: true,
+        opaque_count: 2u32
+    };
+    bufs.bas_calling[2u64] = |bas|::OpaqueCallingRow {
+        abi_hash: 0xA3u64,
+        requirement_in_table: true,
+        opaque_count: 3u32
+    };
+
+    let sorted_bas: |bas|::BoundarySettlementOutcome = |bas|::settle_boundary_applications(
+        0x5555u64,
+        0x5555u64,
+        @bufs.bas_demands[..],
+        4u64,
+        @bufs.bas_bindings[..],
+        3u64,
+        @bufs.bas_calling[..],
+        3u64,
+        true,
+        3u32,
+        @mutable bufs.bas_native_ops[..],
+        @mutable bufs.bas_provider_ops[..]
+    );
+    require_true(sorted_bas.status == |bas|::BAS_OK);
+    require_true(sorted_bas.native_realization_count == 3u64);
+    require_true(sorted_bas.provider_demand_count == 1u64);
+    require_true(sorted_bas.opaque_application_count == 6u64);
+    require_true(bufs.bas_native_ops[0u64] == 100u64);
+    require_true(bufs.bas_native_ops[1u64] == 101u64);
+    require_true(bufs.bas_native_ops[2u64] == 103u64);
+    require_true(bufs.bas_provider_ops[0u64] == 102u64);
+
+    // Negative twin (sorted): adjacent duplicate declaration_identity fails closed.
+    bufs.bas_bindings[3u64] = bufs.bas_bindings[2u64];
+    let sorted_dup_bind: |bas|::BoundarySettlementOutcome = |bas|::settle_boundary_applications(
+        0x5555u64,
+        0x5555u64,
+        @bufs.bas_demands[..],
+        4u64,
+        @bufs.bas_bindings[..],
+        4u64,
+        @bufs.bas_calling[..],
+        3u64,
+        true,
+        3u32,
+        @mutable bufs.bas_native_ops[..],
+        @mutable bufs.bas_provider_ops[..]
+    );
+    require_true(sorted_dup_bind.status == |bas|::BAS_ERR_COMPETING_NATIVE_RECEIPTS);
+
+    // Negative twin (sorted): adjacent duplicate calling abi_hash fails closed.
+    bufs.bas_calling[3u64] = bufs.bas_calling[2u64];
+    let sorted_dup_call: |bas|::BoundarySettlementOutcome = |bas|::settle_boundary_applications(
+        0x5555u64,
+        0x5555u64,
+        @bufs.bas_demands[..],
+        4u64,
+        @bufs.bas_bindings[..],
+        3u64,
+        @bufs.bas_calling[..],
+        4u64,
+        true,
+        3u32,
+        @mutable bufs.bas_native_ops[..],
+        @mutable bufs.bas_provider_ops[..]
+    );
+    require_true(sorted_dup_call.status == |bas|::BAS_ERR_NO_UNIQUE_CALLING_APP);
+
+    // Unsorted fallback: swap bindings and calling order, expect identical BAS_OK.
+    let tmp_b: |bas|::NativeBindingCandidate = bufs.bas_bindings[0u64];
+    bufs.bas_bindings[0u64] = bufs.bas_bindings[2u64];
+    bufs.bas_bindings[2u64] = tmp_b;
+    let tmp_c: |bas|::OpaqueCallingRow = bufs.bas_calling[0u64];
+    bufs.bas_calling[0u64] = bufs.bas_calling[2u64];
+    bufs.bas_calling[2u64] = tmp_c;
+
+    let unsorted_bas: |bas|::BoundarySettlementOutcome = |bas|::settle_boundary_applications(
+        0x5555u64,
+        0x5555u64,
+        @bufs.bas_demands[..],
+        4u64,
+        @bufs.bas_bindings[..],
+        3u64,
+        @bufs.bas_calling[..],
+        3u64,
+        true,
+        3u32,
+        @mutable bufs.bas_native_ops[..],
+        @mutable bufs.bas_provider_ops[..]
+    );
+    require_true(unsorted_bas.status == |bas|::BAS_OK);
+    require_true(unsorted_bas.native_realization_count == 3u64);
+    require_true(unsorted_bas.provider_demand_count == 1u64);
+    require_true(unsorted_bas.opaque_application_count == 6u64);
+
+    // Negative twin (unsorted): non-adjacent duplicate binding fails closed.
+    bufs.bas_bindings[3u64] = bufs.bas_bindings[0u64];
+    let unsorted_dup_bind: |bas|::BoundarySettlementOutcome = |bas|::settle_boundary_applications(
+        0x5555u64,
+        0x5555u64,
+        @bufs.bas_demands[..],
+        4u64,
+        @bufs.bas_bindings[..],
+        4u64,
+        @bufs.bas_calling[..],
+        3u64,
+        true,
+        3u32,
+        @mutable bufs.bas_native_ops[..],
+        @mutable bufs.bas_provider_ops[..]
+    );
+    require_true(unsorted_dup_bind.status == |bas|::BAS_ERR_COMPETING_NATIVE_RECEIPTS);
+
+    // Negative twin (unsorted): non-adjacent duplicate calling row fails closed.
+    bufs.bas_calling[3u64] = bufs.bas_calling[0u64];
+    let unsorted_dup_call: |bas|::BoundarySettlementOutcome = |bas|::settle_boundary_applications(
+        0x5555u64,
+        0x5555u64,
+        @bufs.bas_demands[..],
+        4u64,
+        @bufs.bas_bindings[..],
+        3u64,
+        @bufs.bas_calling[..],
+        4u64,
+        true,
+        3u32,
+        @mutable bufs.bas_native_ops[..],
+        @mutable bufs.bas_provider_ops[..]
+    );
+    require_true(unsorted_dup_call.status == |bas|::BAS_ERR_NO_UNIQUE_CALLING_APP);
+
+    // Sorted roster validation: 3 sorted plans, 3 sorted imports, 3 choices (2 independent + 1 local).
+    bufs.ci_choices[0u64] = |ci|::ProviderSelectionChoice {
+        target_id: 2u32,
+        composition_mode: |ci|::COMP_MODE_INDEPENDENT,
+        schema_hash: 0x100u64,
+        provider_package_hash: 0x10u64,
+        provider_identity_hash: 0x20u64,
+        provider_decl_hash: 0x30u64,
+        provider_app_hash: 0x40u64
+    };
+    bufs.ci_choices[1u64] = |ci|::ProviderSelectionChoice {
+        target_id: 2u32,
+        composition_mode: |ci|::COMP_MODE_LOCAL,
+        schema_hash: 0x200u64,
+        provider_package_hash: 0x11u64,
+        provider_identity_hash: 0x21u64,
+        provider_decl_hash: 0x31u64,
+        provider_app_hash: 0x41u64
+    };
+    bufs.ci_choices[2u64] = |ci|::ProviderSelectionChoice {
+        target_id: 2u32,
+        composition_mode: |ci|::COMP_MODE_INDEPENDENT,
+        schema_hash: 0x300u64,
+        provider_package_hash: 0x12u64,
+        provider_identity_hash: 0x22u64,
+        provider_decl_hash: 0x32u64,
+        provider_app_hash: 0x42u64
+    };
+    bufs.ci_plans[0u64] = |ci|::SelectedPlanDescriptor {
+        target_id: 2u32,
+        schema_hash: 0x100u64,
+        provider_package_hash: 0x10u64,
+        provider_identity_hash: 0x20u64,
+        provider_decl_hash: 0x30u64,
+        provider_app_hash: 0x40u64,
+        plan_digest: 0xD100u64
+    };
+    bufs.ci_plans[1u64] = |ci|::SelectedPlanDescriptor {
+        target_id: 2u32,
+        schema_hash: 0x200u64,
+        provider_package_hash: 0x11u64,
+        provider_identity_hash: 0x21u64,
+        provider_decl_hash: 0x31u64,
+        provider_app_hash: 0x41u64,
+        plan_digest: 0xD200u64
+    };
+    bufs.ci_plans[2u64] = |ci|::SelectedPlanDescriptor {
+        target_id: 2u32,
+        schema_hash: 0x300u64,
+        provider_package_hash: 0x12u64,
+        provider_identity_hash: 0x22u64,
+        provider_decl_hash: 0x32u64,
+        provider_app_hash: 0x42u64,
+        plan_digest: 0xD300u64
+    };
+    bufs.ci_imports[0u64] = |ci|::ComponentImportHeader {
+        receiver_psi: 0x7001u64,
+        plan_digest: 0xD100u64,
+        component_artifact: 0x8001u64,
+        call_count: 1u64
+    };
+    bufs.ci_imports[1u64] = |ci|::ComponentImportHeader {
+        receiver_psi: 0x7001u64,
+        plan_digest: 0xD300u64,
+        component_artifact: 0x8003u64,
+        call_count: 1u64
+    };
+
+    let sorted_roster: |ci|::LocalAdaptersCheckOutcome = |ci|::validate_local_adapters_roster(
+        0x7001u64,
+        2u32,
+        @bufs.ci_choices[..],
+        3u64,
+        @bufs.ci_plans[..],
+        3u64,
+        @bufs.ci_imports[..],
+        2u64,
+        @mutable bufs.ci_imported_digests[..]
+    );
+    require_true(sorted_roster.status == |ci|::COMP_OK);
+    require_true(sorted_roster.imported_len == 2u64);
+    require_true(bufs.ci_imported_digests[0u64] == 0xD100u64);
+    require_true(bufs.ci_imported_digests[1u64] == 0xD300u64);
+
+    // Negative twin (sorted): duplicate matching import fails closed.
+    bufs.ci_imports[2u64] = bufs.ci_imports[1u64];
+    let sorted_dup_imp: |ci|::LocalAdaptersCheckOutcome = |ci|::validate_local_adapters_roster(
+        0x7001u64,
+        2u32,
+        @bufs.ci_choices[..],
+        3u64,
+        @bufs.ci_plans[..],
+        3u64,
+        @bufs.ci_imports[..],
+        3u64,
+        @mutable bufs.ci_imported_digests[..]
+    );
+    require_true(sorted_dup_imp.status == |ci|::COMP_ERR_INDEPENDENT_IMPORT_MISSING);
+
+    // Negative twin (sorted): extra unexpected import causes roster drift.
+    bufs.ci_imports[2u64] = |ci|::ComponentImportHeader {
+        receiver_psi: 0x7001u64,
+        plan_digest: 0xD999u64,
+        component_artifact: 0x8009u64,
+        call_count: 1u64
+    };
+    let sorted_drift: |ci|::LocalAdaptersCheckOutcome = |ci|::validate_local_adapters_roster(
+        0x7001u64,
+        2u32,
+        @bufs.ci_choices[..],
+        3u64,
+        @bufs.ci_plans[..],
+        3u64,
+        @bufs.ci_imports[..],
+        3u64,
+        @mutable bufs.ci_imported_digests[..]
+    );
+    require_true(sorted_drift.status == |ci|::COMP_ERR_IMPORT_ROSTER_DRIFT);
+
+    // Unsorted fallback: reverse plans and imports order, expect identical COMP_OK.
+    let tmp_p: |ci|::SelectedPlanDescriptor = bufs.ci_plans[0u64];
+    bufs.ci_plans[0u64] = bufs.ci_plans[2u64];
+    bufs.ci_plans[2u64] = tmp_p;
+    let tmp_i: |ci|::ComponentImportHeader = bufs.ci_imports[0u64];
+    bufs.ci_imports[0u64] = bufs.ci_imports[1u64];
+    bufs.ci_imports[1u64] = tmp_i;
+
+    let unsorted_roster: |ci|::LocalAdaptersCheckOutcome = |ci|::validate_local_adapters_roster(
+        0x7001u64,
+        2u32,
+        @bufs.ci_choices[..],
+        3u64,
+        @bufs.ci_plans[..],
+        3u64,
+        @bufs.ci_imports[..],
+        2u64,
+        @mutable bufs.ci_imported_digests[..]
+    );
+    require_true(unsorted_roster.status == |ci|::COMP_OK);
+    require_true(unsorted_roster.imported_len == 2u64);
+    require_true(bufs.ci_imported_digests[0u64] == 0xD100u64);
+    require_true(bufs.ci_imported_digests[1u64] == 0xD300u64);
+
+    // Negative twin (unsorted): extra unexpected import still causes roster drift.
+    bufs.ci_imports[2u64] = |ci|::ComponentImportHeader {
+        receiver_psi: 0x7001u64,
+        plan_digest: 0xD999u64,
+        component_artifact: 0x8009u64,
+        call_count: 1u64
+    };
+    let unsorted_drift: |ci|::LocalAdaptersCheckOutcome = |ci|::validate_local_adapters_roster(
+        0x7001u64,
+        2u32,
+        @bufs.ci_choices[..],
+        3u64,
+        @bufs.ci_plans[..],
+        3u64,
+        @bufs.ci_imports[..],
+        3u64,
+        @mutable bufs.ci_imported_digests[..]
+    );
+    require_true(unsorted_drift.status == |ci|::COMP_ERR_IMPORT_ROSTER_DRIFT);
+}

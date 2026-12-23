@@ -43,6 +43,50 @@ public data BoundarySettlementOutcome [copy] {
     opaque_application_count: u64;
 }
 
+machine bindings_sorted_by_decl_loop(
+    bindings: @[NativeBindingCandidate],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= bindings.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            transition idx == 0u64 {
+                true -> bindings_sorted_by_decl_loop(bindings, count, 1u64),
+                false -> {
+                    transition bindings[idx - 1u64].declaration_identity > bindings[idx].declaration_identity {
+                        true -> false,
+                        false -> bindings_sorted_by_decl_loop(bindings, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bindings_lower_bound_loop(
+    bindings: @[NativeBindingCandidate],
+    lo: u64,
+    hi: u64,
+    decl_identity: u64
+) -> u64
+    requires lo <= hi && hi <= bindings.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition bindings[mid].declaration_identity < decl_identity {
+                true -> bindings_lower_bound_loop(bindings, mid + 1u64, hi, decl_identity),
+                false -> bindings_lower_bound_loop(bindings, lo, mid, decl_identity)
+            }
+        }
+    }
+}
+
 machine find_native_candidate_loop(
     bindings: @[NativeBindingCandidate],
     binding_count: u64,
@@ -76,6 +120,95 @@ machine find_native_candidate_loop(
     }
 }
 
+machine find_native_candidate(
+    bindings: @[NativeBindingCandidate],
+    binding_count: u64,
+    decl_identity: u64,
+    bindings_sorted: bool8
+) -> u64
+    requires binding_count <= bindings.length && binding_count <= 1000000u64 {
+    transition bindings_sorted {
+        false -> find_native_candidate_loop(bindings, binding_count, decl_identity, 0u64, 0u64, binding_count),
+        true -> {
+            let lb: u64 = bindings_lower_bound_loop(bindings, 0u64, binding_count, decl_identity);
+            transition lb >= binding_count || bindings[lb].declaration_identity != decl_identity {
+                true -> binding_count,
+                false -> {
+                    transition lb + 1u64 < binding_count && bindings[lb + 1u64].declaration_identity == decl_identity {
+                        true -> binding_count + 1u64,
+                        false -> lb
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine calling_sorted_by_abi_loop(
+    calling: @[OpaqueCallingRow],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= calling.length && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> true,
+        false -> {
+            transition idx == 0u64 {
+                true -> calling_sorted_by_abi_loop(calling, count, 1u64),
+                false -> {
+                    transition calling[idx - 1u64].abi_hash > calling[idx].abi_hash {
+                        true -> false,
+                        false -> calling_sorted_by_abi_loop(calling, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine calling_lower_bound_loop(
+    calling: @[OpaqueCallingRow],
+    lo: u64,
+    hi: u64,
+    abi_hash: u64
+) -> u64
+    requires lo <= hi && hi <= calling.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition calling[mid].abi_hash < abi_hash {
+                true -> calling_lower_bound_loop(calling, mid + 1u64, hi, abi_hash),
+                false -> calling_lower_bound_loop(calling, lo, mid, abi_hash)
+            }
+        }
+    }
+}
+
+machine calling_upper_bound_loop(
+    calling: @[OpaqueCallingRow],
+    lo: u64,
+    hi: u64,
+    abi_hash: u64
+) -> u64
+    requires lo <= hi && hi <= calling.length
+    ensures result <= hi
+    terminates by hi - lo {
+    transition lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            transition calling[mid].abi_hash <= abi_hash {
+                true -> calling_upper_bound_loop(calling, mid + 1u64, hi, abi_hash),
+                false -> calling_upper_bound_loop(calling, lo, mid, abi_hash)
+            }
+        }
+    }
+}
+
 machine count_calling_by_abi_loop(
     calling: @[OpaqueCallingRow],
     calling_count: u64,
@@ -93,6 +226,26 @@ machine count_calling_by_abi_loop(
                 false -> acc
             };
             count_calling_by_abi_loop(calling, calling_count, abi_hash, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine count_calling_by_abi(
+    calling: @[OpaqueCallingRow],
+    calling_count: u64,
+    abi_hash: u64,
+    calling_sorted: bool8
+) -> u64
+    requires calling_count <= calling.length {
+    transition calling_sorted {
+        false -> count_calling_by_abi_loop(calling, calling_count, abi_hash, 0u64, 0u64),
+        true -> {
+            let lb: u64 = calling_lower_bound_loop(calling, 0u64, calling_count, abi_hash);
+            let ub: u64 = calling_upper_bound_loop(calling, lb, calling_count, abi_hash);
+            match ub >= lb {
+                true -> ub - lb,
+                false -> 0u64
+            }
         }
     }
 }
@@ -176,8 +329,10 @@ machine split_demands_loop(
     demand_count: u64,
     bindings: @[NativeBindingCandidate],
     binding_count: u64,
+    bindings_sorted: bool8,
     calling: @[OpaqueCallingRow],
     calling_count: u64,
+    calling_sorted: bool8,
     has_profile: bool8,
     profile_target_id: u32,
     idx: u64,
@@ -225,7 +380,7 @@ machine split_demands_loop(
                         opaque_application_count: 0u64
                     },
                 false -> {
-                    let cand: u64 = find_native_candidate_loop(bindings, binding_count, demand.declaration_identity, 0u64, 0u64, binding_count);
+                    let cand: u64 = find_native_candidate(bindings, binding_count, demand.declaration_identity, bindings_sorted);
                     transition (cand > binding_count) {
                         true ->
                             BoundarySettlementOutcome {
@@ -252,8 +407,10 @@ machine split_demands_loop(
                                                 demand_count,
                                                 bindings,
                                                 binding_count,
+                                                bindings_sorted,
                                                 calling,
                                                 calling_count,
+                                                calling_sorted,
                                                 has_profile,
                                                 profile_target_id,
                                                 idx + 1u64,
@@ -276,7 +433,7 @@ machine split_demands_loop(
                                                 opaque_application_count: 0u64
                                             },
                                         false -> {
-                                            let abi_count: u64 = count_calling_by_abi_loop(calling, calling_count, binding.abi_hash, 0u64, 0u64);
+                                            let abi_count: u64 = count_calling_by_abi(calling, calling_count, binding.abi_hash, calling_sorted);
                                             transition (abi_count != 1u64) {
                                                 true ->
                                                     BoundarySettlementOutcome {
@@ -319,8 +476,10 @@ machine split_demands_loop(
                                                                                 demand_count,
                                                                                 bindings,
                                                                                 binding_count,
+                                                                                bindings_sorted,
                                                                                 calling,
                                                                                 calling_count,
+                                                                                calling_sorted,
                                                                                 has_profile,
                                                                                 profile_target_id,
                                                                                 idx + 1u64,
@@ -409,14 +568,18 @@ public machine settle_boundary_applications(
                         }
                     }
                 },
-                false ->
+                false -> {
+                    let bindings_sorted: bool8 = bindings_sorted_by_decl_loop(bindings, binding_count, 0u64);
+                    let calling_sorted: bool8 = calling_sorted_by_abi_loop(calling, calling_count, 0u64);
                     split_demands_loop(
                         demands,
                         demand_count,
                         bindings,
                         binding_count,
+                        bindings_sorted,
                         calling,
                         calling_count,
+                        calling_sorted,
                         has_profile,
                         profile_target_id,
                         0u64,
@@ -425,6 +588,7 @@ public machine settle_boundary_applications(
                         out_native_ops,
                         out_provider_ops
                     )
+                }
             }
         }
     }
