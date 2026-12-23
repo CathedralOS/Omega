@@ -885,16 +885,35 @@ public machine test_wired_authority_closure_review_end_to_end(
             disposition_mask: |tap|::AUTH_PROCESS_TERMINATION
         }
     ];
-    let policy: |tap|::TerminalAuthorityPolicy = |tap|::terminal_authority_policy_with_rows(@policy_rows[..], 2u64);
-    assert_true(policy.status == |tap|::POLICY_OK);
+    mutable policy_buf: [|tap|::PolicyRow; 2];
+    let policy_hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::terminal_authority_policy_with_rows_into(@policy_rows[..], 2u64, @mutable policy_buf[..]);
+    assert_true(policy_hdr.status == |tap|::POLICY_OK);
 
-    let foreign_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(policy, foreign_mech, 1u64, 1u64, 9001u64);
+    let foreign_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(
+        policy_hdr.status,
+        @policy_buf[..],
+        policy_hdr.row_count,
+        foreign_mech,
+        1u64,
+        1u64,
+        9001u64
+    );
     assert_true(foreign_ok.status == |auth_orch|::AUTHORITY_OK && foreign_ok.contract_commitment == 9001u64 && (foreign_ok.disposition_mask & |tap|::AUTH_PROCESS_TERMINATION) != 0u64);
     // Negative twins: non-canonical external plan and compiler-intrinsic role substitution fail closed.
-    let foreign_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(policy, foreign_mech, 1u64, 0u64, 9001u64);
+    let foreign_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(
+        policy_hdr.status,
+        @policy_buf[..],
+        policy_hdr.row_count,
+        foreign_mech,
+        1u64,
+        0u64,
+        9001u64
+    );
     assert_true(foreign_bad.status == |auth_orch|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
     let foreign_wrong_role: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(
-        policy,
+        policy_hdr.status,
+        @policy_buf[..],
+        policy_hdr.row_count,
         intrinsic_mech,
         1u64,
         1u64,
@@ -903,17 +922,50 @@ public machine test_wired_authority_closure_review_end_to_end(
     assert_true(foreign_wrong_role.status == |auth_orch|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
 
     // Linux direct syscall exit (60) admitted; unknown syscall (999), intrinsic role substitution, wrong arch, and failed policy fail closed.
-    let sys_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 60u32, policy, syscall_mech);
+    let sys_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+        false,
+        60u32,
+        policy_hdr.status,
+        @policy_buf[..],
+        policy_hdr.row_count,
+        syscall_mech
+    );
     assert_true(sys_ok.status == |auth_orch|::AUTHORITY_OK && (sys_ok.disposition_mask & |host_pol|::CLASS_PROCESS_TERMINATION) != 0u64);
-    let sys_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 999u32, policy, syscall_mech);
+    let sys_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+        false,
+        999u32,
+        policy_hdr.status,
+        @policy_buf[..],
+        policy_hdr.row_count,
+        syscall_mech
+    );
     assert_true(sys_bad.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
-    let sys_wrong_role: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 60u32, policy, intrinsic_mech);
+    let sys_wrong_role: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+        false,
+        60u32,
+        policy_hdr.status,
+        @policy_buf[..],
+        policy_hdr.row_count,
+        intrinsic_mech
+    );
     assert_true(sys_wrong_role.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
-    let sys_wrong_arch: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(true, 93u32, policy, syscall_mech);
+    let sys_wrong_arch: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+        true,
+        93u32,
+        policy_hdr.status,
+        @policy_buf[..],
+        policy_hdr.row_count,
+        syscall_mech
+    );
     assert_true(sys_wrong_arch.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
-    mutable failed_policy: |tap|::TerminalAuthorityPolicy = policy;
-    failed_policy.status = |tap|::ERR_INVALID_POLICY;
-    let sys_bad_pol: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 60u32, failed_policy, syscall_mech);
+    let sys_bad_pol: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(
+        false,
+        60u32,
+        |tap|::ERR_INVALID_POLICY,
+        @policy_buf[..],
+        policy_hdr.row_count,
+        syscall_mech
+    );
     assert_true(sys_bad_pol.status == |auth_orch|::AUTHORITY_ERR_POLICY);
 
     // 2. Checked physical site admission & deduplication.
@@ -1016,7 +1068,7 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable phys_sites[..],
         2u64,
         @mutable phys_sites_scratch[..],
-        policy,
+        policy_hdr.status,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
         closure,
@@ -1047,7 +1099,7 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable phys_sites[..],
         2u64,
         @mutable phys_sites_scratch[..],
-        policy,
+        policy_hdr.status,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
         closure,
@@ -1076,7 +1128,7 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable phys_sites[..],
         2u64,
         @mutable phys_sites_scratch[..],
-        policy,
+        policy_hdr.status,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
         closure,
@@ -1108,7 +1160,7 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable phys_sites[..],
         2u64,
         @mutable phys_sites_scratch[..],
-        policy,
+        policy_hdr.status,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
         closure,
@@ -1138,7 +1190,7 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable phys_sites[..],
         2u64,
         @mutable phys_sites_scratch[..],
-        policy,
+        policy_hdr.status,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
         closure,
@@ -1180,9 +1232,16 @@ public machine test_wired_authority_entrypoints(
     let origin: |rcpt|::TerminalAuthorityClosureLeafOrigin = |auth_orch|::authority_origin_selected_boundary();
     assert_true(origin.kind == |rcpt|::ORIGIN_SELECTED_BOUNDARY);
 
-    mutable pol: |tap|::TerminalAuthorityPolicy;
+    mutable empty_pol_rows: [|tap|::PolicyRow; 1];
     mutable mech_id: |tap|::MechanismIdentity;
-    let sys_adm: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::authority_admit_linux_direct_syscall_mechanism(true, 999999u32, pol, mech_id);
+    let sys_adm: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::authority_admit_linux_direct_syscall_mechanism(
+        true,
+        999999u32,
+        |tap|::POLICY_OK,
+        @empty_pol_rows[0u64..0u64],
+        0u64,
+        mech_id
+    );
     assert_true(sys_adm.status != |auth_orch|::AUTHORITY_OK);
     let closure: [u8; 32] = empty_selected_provider_closure_digest(@mutable bufs.enc);
     assert_true(!|auth_orch|::authority_digest32_is_zero(@closure));

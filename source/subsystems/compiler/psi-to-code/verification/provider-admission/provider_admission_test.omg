@@ -768,9 +768,10 @@ public machine test_authority_review_inputs_and_refusals(
     ];
     let posix_pairs: [|auth_ext|::PosixCallPair; 1] = [|auth_ext|::PosixCallPair { machine_id: 5u64, block_id: 0u64, selected_site: 1u64, original_site: 1u64, selected_structural_count: 0u64, original_structural_count: 0u64, args_admitted: 1u64 }];
 
+    mutable perms_scratch: [|auth_perm|::PermissionRow; 2];
     require_ok(|ar|::origin_is_checked_root(|ar|::origin_checked_intrinsic(5u64, 1u64)));
-    require_ok(|auth_perm|::validate_package_permission_custody(@perms_ok[..]) == |auth_perm|::PERM_OK);
-    require_ok(|auth_perm|::validate_package_permission_custody(@perms_dup[..]) != |auth_perm|::PERM_OK);
+    require_ok(|auth_perm|::validate_package_permission_custody_indexed_into(@perms_ok[..], @mutable perms_scratch[..]) == |auth_perm|::PERM_OK);
+    require_ok(|auth_perm|::validate_package_permission_custody_indexed_into(@perms_dup[..], @mutable perms_scratch[..]) != |auth_perm|::PERM_OK);
     let boundary: |auth_ctx|::LookupResult = |auth_ctx|::lookup_boundary(@review_ctx, 10u64);
     let mechanism: |auth_ctx|::LookupResult = |auth_ctx|::lookup_mechanism(@review_ctx, 10u64);
     require_ok(boundary.found && boundary.value == 777u64 && boundary.extra == 1u64);
@@ -783,16 +784,22 @@ public machine test_authority_review_inputs_and_refusals(
     require_ok(failed.status == |auth_ctx|::RC_ERR_DUPLICATE_MECHANISM);
     require_ok(!|auth_ctx|::lookup_mechanism(@failed, 10u64).found);
 
-    let policy: |auth_policy|::TerminalAuthorityPolicy = |auth_policy|::current_terminal_authority_policy();
+    let policy_hdr: |auth_policy|::TerminalAuthorityPolicyHeader = |auth_policy|::current_terminal_authority_policy_header();
+    mutable empty_policy_rows: [|auth_policy|::PolicyRow; 1];
     mutable exit: |auth_policy|::MechanismIdentity = |auth_policy|::MechanismIdentity {
         kind: |auth_policy|::MECH_COMPILER_INTRINSIC,
         intrinsic_family: |auth_policy|::INTRINSIC_HOSTED_EXIT,
         ..
     };
-    let classified: |auth_policy|::ClassificationResult = |auth_policy|::classify_mechanism(@policy, exit);
+    let classified: |auth_policy|::ClassificationResult = |auth_policy|::classify_mechanism_slice(
+        policy_hdr.status,
+        @empty_policy_rows[0u64..0u64],
+        policy_hdr.row_count,
+        exit
+    );
     require_ok(classified.status == |auth_policy|::POLICY_OK && classified.disposition_mask == |auth_policy|::AUTH_PROCESS_TERMINATION);
     exit.intrinsic_family = 5u64;
-    require_ok(|auth_policy|::classify_mechanism(@policy, exit).status == |auth_policy|::ERR_UNCLASSIFIED);
+    require_ok(|auth_policy|::classify_mechanism_slice(policy_hdr.status, @empty_policy_rows[0u64..0u64], policy_hdr.row_count, exit).status == |auth_policy|::ERR_UNCLASSIFIED);
 
     let syscall: |auth_host|::AuthorityLookup = |auth_host|::classify_linux_direct_syscall(false, 60u32);
     require_ok(syscall.known && syscall.classes == |auth_host|::CLASS_PROCESS_TERMINATION);

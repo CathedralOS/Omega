@@ -79,13 +79,15 @@ machine fail_review(
 // Verify a normalized foreign import against both its canonical external-mechanism
 // plan commitment and the committed physical terminal-authority policy.
 public machine admit_normalized_foreign_mechanism(
-    policy: |tap|::TerminalAuthorityPolicy,
+    policy_status: u64,
+    policy_rows: @[|tap|::PolicyRow],
+    policy_row_count: u64,
     mech_identity: |tap|::MechanismIdentity,
     validated_ok: u64,
     validated_matches_plan: u64,
     validated_commitment: u64
 ) -> ExternalMechanismAdmission {
-    match policy.status != |tap|::POLICY_OK {
+    match policy_status != |tap|::POLICY_OK {
         true -> ExternalMechanismAdmission {
                 status: AUTHORITY_ERR_POLICY,
                 disposition_mask: 0u64,
@@ -112,7 +114,7 @@ public machine admit_normalized_foreign_mechanism(
                                 contract_commitment: 0u64
                             },
                         false -> {
-                            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mech_identity);
+                            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism_slice(policy_status, policy_rows, policy_row_count, mech_identity);
                             match cls.status != |tap|::POLICY_OK {
                                 true -> ExternalMechanismAdmission {
                                         status: AUTHORITY_ERR_UNCLASSIFIED,
@@ -138,10 +140,12 @@ public machine admit_normalized_foreign_mechanism(
 public machine admit_linux_direct_syscall_mechanism(
     is_arm64: bool8,
     syscall_number: u32,
-    policy: |tap|::TerminalAuthorityPolicy,
+    policy_status: u64,
+    policy_rows: @[|tap|::PolicyRow],
+    policy_row_count: u64,
     mech_identity: |tap|::MechanismIdentity
 ) -> ExternalMechanismAdmission {
-    match policy.status != |tap|::POLICY_OK {
+    match policy_status != |tap|::POLICY_OK {
         true -> ExternalMechanismAdmission {
                 status: AUTHORITY_ERR_POLICY,
                 disposition_mask: 0u64,
@@ -167,7 +171,7 @@ public machine admit_linux_direct_syscall_mechanism(
                                 contract_commitment: 0u64
                             },
                         false -> {
-                            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mech_identity);
+                            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism_slice(policy_status, policy_rows, policy_row_count, mech_identity);
                             match cls.status != |tap|::POLICY_OK {
                                 true -> ExternalMechanismAdmission {
                                         status: AUTHORITY_ERR_UNCLASSIFIED,
@@ -238,7 +242,7 @@ public machine review_terminal_authority_closure(
     checked_sites: @mutable [|auth_rev|::CheckedSiteRecord],
     checked_site_count: u64,
     checked_sites_scratch: @mutable [|auth_rev|::CheckedSiteRecord],
-    physical_policy: |tap|::TerminalAuthorityPolicy,
+    physical_policy_status: u64,
     terminal_artifact_identity: [u8; 32],
     target: |tp|::NativeTarget,
     selected_closure_digest: [u8; 32],
@@ -271,7 +275,7 @@ public machine review_terminal_authority_closure(
                     match !dedup.ok {
                         true -> fail_review(AUTHORITY_ERR_CHECKED_SITES, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
                         false ->
-                            match physical_policy.status != |tap|::POLICY_OK {
+                            match physical_policy_status != |tap|::POLICY_OK {
                                 true -> fail_review(AUTHORITY_ERR_POLICY, ctx.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
                                 false -> {
                                     let rcpt_res: |rcpt|::ReviewReceiptResult = |rcpt|::review_closure_leaves(
@@ -348,10 +352,12 @@ public machine review_terminal_authority_closure(
 public machine authority_admit_linux_direct_syscall_mechanism(
     is_arm64: bool8,
     syscall_number: u32,
-    policy: |tap|::TerminalAuthorityPolicy,
+    policy_status: u64,
+    policy_rows: @[|tap|::PolicyRow],
+    policy_row_count: u64,
     mech_identity: |tap|::MechanismIdentity
 ) -> ExternalMechanismAdmission {
-    admit_linux_direct_syscall_mechanism(is_arm64, syscall_number, policy, mech_identity)
+    admit_linux_direct_syscall_mechanism(is_arm64, syscall_number, policy_status, policy_rows, policy_row_count, mech_identity)
 }
 
 public machine authority_digest32_is_zero(
