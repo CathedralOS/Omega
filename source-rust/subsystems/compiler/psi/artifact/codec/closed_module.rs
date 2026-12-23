@@ -100,8 +100,9 @@ impl ClosedTerminalModule {
     /// identity already computed from the exact same unmodified `module` via
     /// [`pre_encode_module`].
     pub fn from_pre_encoded(module: TerminalModule, pre_encoded: PreEncodedTerminalModule) -> Self {
+        let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
         Self {
-            synchronization: crate::synchronization::ClosedSynchronization::inspect(&module),
+            synchronization,
             package_policies: None,
             build_waits: None,
             module: Arc::new(module),
@@ -154,8 +155,9 @@ impl ClosedTerminalModule {
             vocabulary_marker: module.vocabulary_marker,
             program_fingerprint: terminal_wire::sealing::encoded_fingerprint(&module, &bytes),
         };
+        let synchronization = crate::synchronization::ClosedSynchronization::inspect(&module);
         Self {
-            synchronization: crate::synchronization::ClosedSynchronization::inspect(&module),
+            synchronization,
             package_policies: None,
             build_waits: None,
             module: Arc::new(module),

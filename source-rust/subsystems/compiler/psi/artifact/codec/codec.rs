@@ -36,7 +36,7 @@ const ARTIFACT_FORMAT_MARKER: u16 = 4;
 struct PublicationSection {
     metadata: std::sync::Arc<psi_publication_records::PublishedEntryMetadata>,
     evidence: Option<crate::EncodedOperationEvidence>,
-    bytes: std::sync::Arc<[u8]>,
+    bytes: std::sync::Arc<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -197,7 +197,7 @@ impl CanonicalTerminalArtifact {
         self.publication = Some(PublicationSection {
             metadata,
             evidence,
-            bytes: bytes.into(),
+            bytes: std::sync::Arc::new(bytes),
         });
         Ok(self)
     }
@@ -383,7 +383,7 @@ impl CanonicalTerminalArtifact {
             if artifact
                 .publication
                 .as_ref()
-                .is_none_or(|stored| stored.bytes.as_ref() != section)
+                .is_none_or(|stored| stored.bytes.as_slice() != section)
             {
                 return Err(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections.into());
             }

@@ -332,7 +332,7 @@ pub(crate) mod mathematical_proof_evidence_wire {
     }
 
     impl<'arena> MathematicalTermWriter<'arena> {
-        fn new(arena: &'arena TermArena, writer: Writer) -> Self {
+        fn new(arena: &'arena TermArena, mut writer: Writer) -> Self {
             Self {
                 arena,
                 table_start: writer.as_bytes().len(),
@@ -1264,15 +1264,29 @@ pub(crate) mod scalar_qualification_wire {
             catalog.sets.iter().map(|set| set.id),
             "scalar qualification sets",
         )?;
-        for (index, set) in catalog.sets.iter().enumerate() {
+        for set in &catalog.sets {
             if set.id.is_empty() || set.domains.is_empty() {
                 return Err(CodecError::NonCanonicalEncoding);
             }
             require_increasing(set.domains.iter().copied(), "scalar qualification members")?;
-            if catalog.sets[..index]
+        }
+        if catalog.sets.len() <= 16 {
+            for (index, set) in catalog.sets.iter().enumerate() {
+                if catalog.sets[..index]
+                    .iter()
+                    .any(|previous| previous.domains == set.domains)
+                {
+                    return Err(CodecError::NonCanonicalEncoding);
+                }
+            }
+        } else {
+            let mut domain_slices: Vec<&[semantic_vocabulary::ScalarDomainId]> = catalog
+                .sets
                 .iter()
-                .any(|previous| previous.domains == set.domains)
-            {
+                .map(|set| set.domains.as_slice())
+                .collect();
+            domain_slices.sort_unstable();
+            if domain_slices.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(CodecError::NonCanonicalEncoding);
             }
         }

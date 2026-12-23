@@ -59,6 +59,12 @@ impl ClosedSynchronization {
         let preparation = inventory.review(module, root, Admission::Preparation);
         let mut result = Self::default();
         visit(module, |machine, row| {
+            // `SynchronizationRow::Other(0)` always has tag 0 and is always accepted
+            // by `HardwareInventory::review`, so skip both reviewer closures on the common path.
+            if row == SynchronizationRow::Other(0) {
+                result.report.rows += 1;
+                return;
+            }
             result.report.observe(row.tag());
             result.native = result.native.or_else(|| native(machine, row));
             if root == module.entry {
@@ -553,12 +559,13 @@ fn first_unreviewed_hardware_row(
     admission: Admission,
 ) -> Option<(u64, u8)> {
     let inventory = HardwareInventory::inspect(module, admission);
-    first_rejection(
-        module,
-        root,
-        false,
-        inventory.review(module, root, admission),
-    )
+    let review = inventory.review(module, root, admission);
+    first_rejection(module, root, false, move |machine, row| {
+        if row == SynchronizationRow::Other(0) {
+            return None;
+        }
+        review(machine, row)
+    })
 }
 
 struct HardwareInventory {
