@@ -1525,25 +1525,45 @@ pub(crate) fn vectorize_selected_loops(
     constraints: &SelectedConstraintKeys,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<(), SelectedInstructionError> {
-    let structural = selected.structural.clone();
+    if selected.blocks.len() < 2 {
+        return Ok(());
+    }
     use selected_instruction_analyses::auto_vectorize::{
         LoopPass, VectorizationError, vectorize_scalar_loops,
     };
-    vectorize_scalar_loops(
-        selected,
-        structural.as_ref(),
-        LoopPass::Selection {
-            allow_vector128_copy: input.allow_vector128_copy,
-            isa: selected_instruction_analyses::auto_vectorize::LoopIsa::for_target(
-                input.plan().profile,
-                input.x86_deployment_features,
-            ),
-        },
-        environment.target(),
-        constraints,
-        environment.constraints(),
-    )
-    .map_err(|error| match error {
+    let pass = LoopPass::Selection {
+        allow_vector128_copy: input.allow_vector128_copy,
+        isa: selected_instruction_analyses::auto_vectorize::LoopIsa::for_target(
+            input.plan().profile,
+            input.x86_deployment_features,
+        ),
+    };
+    let result = if std::sync::Arc::strong_count(&selected.contracts) == 1 {
+        let structural = std::sync::Arc::make_mut(&mut selected.contracts)
+            .structural
+            .take();
+        let outcome = vectorize_scalar_loops(
+            selected,
+            structural.as_ref(),
+            pass,
+            environment.target(),
+            constraints,
+            environment.constraints(),
+        );
+        std::sync::Arc::make_mut(&mut selected.contracts).structural = structural;
+        outcome
+    } else {
+        let structural = selected.structural.clone();
+        vectorize_scalar_loops(
+            selected,
+            structural.as_ref(),
+            pass,
+            environment.target(),
+            constraints,
+            environment.constraints(),
+        )
+    };
+    result.map_err(|error| match error {
         VectorizationError::MissingConstraint(key) => {
             SelectedInstructionError::MissingConstraint(key)
         }

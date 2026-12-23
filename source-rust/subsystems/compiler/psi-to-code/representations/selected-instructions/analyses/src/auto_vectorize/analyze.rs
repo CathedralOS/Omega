@@ -256,6 +256,14 @@ pub(super) fn analyze_loop_at_header(
         | SelectedBlockOrigin::CaseDispatch { .. }
         | SelectedBlockOrigin::EdgeTransfer { .. } => return Err("header_not_source"),
     };
+    if !matches!(
+        header.terminator,
+        SelectedTerminator::ConditionalBranchU64LessThan { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterOrEqual { .. }
+            | SelectedTerminator::ConditionalBranchU64GreaterThan { .. }
+    ) {
+        return Err("no_header_branch");
+    }
     let bases = reduction::ForwardedBases::parse(header).ok_or("invalid_base_reload")?;
     let reloads = bases.instruction_count();
     let (iv, limit, body_edge) = match_header_branch(header, reloads).ok_or("no_header_branch")?;

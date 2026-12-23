@@ -140,9 +140,9 @@ impl CopySpec {
 fn prune_unreachable_blocks(
     function: &mut SelectedFunction,
     register_flags: Option<&mut Vec<bool>>,
-) -> bool {
+) -> (bool, Vec<usize>) {
     if function.blocks.len() <= 1 {
-        return false;
+        return (false, Vec::new());
     }
     let max_block_id = function
         .blocks
@@ -155,10 +155,10 @@ fn prune_unreachable_blocks(
         id_to_pos[block.id.0 as usize] = pos;
     }
     let Some(&entry_pos) = id_to_pos.get(function.entry_block.0 as usize) else {
-        return false;
+        return (false, id_to_pos);
     };
     if entry_pos == usize::MAX {
-        return false;
+        return (false, id_to_pos);
     }
     let mut reachable = vec![false; function.blocks.len()];
     let mut worklist = Vec::with_capacity(function.blocks.len());
@@ -179,7 +179,7 @@ fn prune_unreachable_blocks(
         }
     }
     if reachable_count == function.blocks.len() {
-        return false;
+        return (false, id_to_pos);
     }
     let mut live_blocks = vec![false; max_block_id + 1];
     let max_inst_id = function
@@ -244,7 +244,7 @@ fn prune_unreachable_blocks(
         selected_instructions::compaction::prune_dead_metadata(function);
     }
     selected_instructions::compaction::renumber_function(function);
-    true
+    (true, Vec::new())
 }
 
 #[cfg(test)]
@@ -276,7 +276,7 @@ fn contract_inner(
     if function.blocks.is_empty() {
         return Ok(());
     }
-    prune_unreachable_blocks(
+    let (pruned_unreachable, mut id_to_pos) = prune_unreachable_blocks(
         function,
         tracking
             .as_deref_mut()
@@ -296,37 +296,58 @@ fn contract_inner(
         .unwrap_or(0)
         .saturating_add(1);
 
-    let max_block_id = function
-        .blocks
-        .iter()
-        .map(|block| block.id.0 as usize)
-        .max()
-        .unwrap_or(0);
+    let max_block_id = if !pruned_unreachable && !id_to_pos.is_empty() {
+        id_to_pos.len() - 1
+    } else {
+        function
+            .blocks
+            .iter()
+            .map(|block| block.id.0 as usize)
+            .max()
+            .unwrap_or(0)
+    };
     const NONE_FALLTHROUGH: u32 = u32::MAX;
     if function.blocks.len() >= NONE_FALLTHROUGH as usize {
         return Ok(());
     }
-    let mut id_to_pos = vec![usize::MAX; max_block_id + 1];
+    if id_to_pos.len() != max_block_id + 1 {
+        id_to_pos.resize(max_block_id + 1, usize::MAX);
+    }
     let mut pred_counts = vec![0u32; function.blocks.len()];
     let mut removed = vec![false; function.blocks.len()];
     let mut fallthrough_next: Vec<u32> = vec![NONE_FALLTHROUGH; function.blocks.len()];
     let mut fallthrough_claimed = vec![false; function.blocks.len()];
+    let mut tables_clean = true;
 
     let max_inst_id = next_inst_id as usize;
     let (has_mem_access, block_access_owner) = if function.memory_accesses.is_empty() {
         (Vec::new(), Vec::new())
     } else {
         let mut has_mem = vec![false; max_inst_id];
-        let mut owners: Vec<Option<BlockId>> = vec![None; max_inst_id];
+        let mut has_block_owner = false;
         for access in &function.memory_accesses {
             let idx = access.instruction.0 as usize;
             if idx < has_mem.len() {
                 has_mem[idx] = true;
-                if let SelectedMemoryAccessOrigin::Block(owner) = access.origin {
-                    owners[idx] = Some(owner);
+                if matches!(access.origin, SelectedMemoryAccessOrigin::Block(_)) {
+                    has_block_owner = true;
                 }
             }
         }
+        let owners = if has_block_owner {
+            let mut owners: Vec<Option<BlockId>> = vec![None; max_inst_id];
+            for access in &function.memory_accesses {
+                let idx = access.instruction.0 as usize;
+                if idx < owners.len()
+                    && let SelectedMemoryAccessOrigin::Block(owner) = access.origin
+                {
+                    owners[idx] = Some(owner);
+                }
+            }
+            owners
+        } else {
+            Vec::new()
+        };
         (has_mem, owners)
     };
 
@@ -344,6 +365,7 @@ fn contract_inner(
     };
     let mut block_param_offsets = vec![0u32; max_block_id + 2];
     let mut block_param_vregs: Vec<VirtualRegisterId> = Vec::new();
+    let mut block_param_cursor_scratch: Vec<u32> = Vec::new();
     let mut block_params_dirty = true;
     let mut bound_param_scratch: Vec<VirtualRegisterId> = Vec::new();
 
@@ -365,23 +387,27 @@ fn contract_inner(
                     &function.virtual_registers,
                     &mut block_param_offsets,
                     &mut block_param_vregs,
+                    &mut block_param_cursor_scratch,
                 );
                 block_params_dirty = false;
             }
             // Build lookup, predecessor-count, and fallthrough-chain tables once per
             // contraction phase and maintain them in O(1) as each action folds or
             // bypasses blocks (avoiding O(B^2) full-table rebuilds on long jump chains).
-            id_to_pos.fill(usize::MAX);
+            if !tables_clean {
+                id_to_pos.fill(usize::MAX);
+                pred_counts.fill(0);
+                fallthrough_next.resize(function.blocks.len(), NONE_FALLTHROUGH);
+                fallthrough_next.fill(NONE_FALLTHROUGH);
+                fallthrough_claimed.resize(function.blocks.len(), false);
+                fallthrough_claimed.fill(false);
+            }
+            tables_clean = false;
             for (pos, block) in function.blocks.iter().enumerate() {
                 if !removed[pos] {
                     id_to_pos[block.id.0 as usize] = pos;
                 }
             }
-            pred_counts.fill(0);
-            fallthrough_next.resize(function.blocks.len(), NONE_FALLTHROUGH);
-            fallthrough_next.fill(NONE_FALLTHROUGH);
-            fallthrough_claimed.resize(function.blocks.len(), false);
-            fallthrough_claimed.fill(false);
             for (pos, block) in function.blocks.iter().enumerate() {
                 if removed[pos] {
                     continue;
@@ -2045,6 +2071,7 @@ fn rebuild_block_param_table(
     virtual_registers: &[selected_instructions::VirtualRegister],
     offsets: &mut [u32],
     vregs: &mut Vec<VirtualRegisterId>,
+    cursors: &mut Vec<u32>,
 ) {
     let block_slot_count = offsets.len().saturating_sub(1);
     offsets.fill(0);
@@ -2067,7 +2094,8 @@ fn rebuild_block_param_table(
     if total == 0 {
         return;
     }
-    let mut cursors: Vec<u32> = offsets[..block_slot_count].to_vec();
+    cursors.clear();
+    cursors.extend_from_slice(&offsets[..block_slot_count]);
     for reg in virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = reg.origin {
             let block_index = block.0 as usize;
