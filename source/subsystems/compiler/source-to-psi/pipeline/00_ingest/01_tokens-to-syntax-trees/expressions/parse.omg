@@ -2762,10 +2762,10 @@ machine fast_operand(
                     transition depth < stack.frames.length {
                         false -> FAST_INCOMPLETE,
                         true -> {
-                            let unary_prefix: |unary|::Prefix = match code {
-                                FAST_EXCLAMATION -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::LogicalNot },
-                                FAST_TILDE -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::BitwiseNot },
-                                FAST_DOLLAR -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::Dereference },
+                            let unary_prefix: |unary|::Prefix = match {
+                                code == FAST_EXCLAMATION -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::LogicalNot },
+                                code == FAST_TILDE -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::BitwiseNot },
+                                code == FAST_DOLLAR -> |unary|::Prefix::Operator { operator: |values|::UnaryOperator::Dereference },
                                 _ -> |unary|::Prefix::Negate
                             };
                             stack.prefix_frames[depth] = PrefixFrame {
