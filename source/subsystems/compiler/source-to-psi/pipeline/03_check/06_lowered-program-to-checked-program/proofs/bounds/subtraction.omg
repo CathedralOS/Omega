@@ -59,9 +59,10 @@ machine order(
                             program,
                             facts,
                             history,
+                            verdict,
                             rhs,
                             a.local,
-                            |projection|::LengthUse::Subtraction,
+                            |projection|::LengthUse::Endpoint,
                             branches,
                             @dominators.positive,
                             @dominators.negative

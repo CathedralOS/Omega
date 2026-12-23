@@ -874,6 +874,7 @@ machine guarded_index_below_length(
             program,
             facts,
             @workspace.history,
+            verdict,
             field_index,
             target_receiver,
             |projection_bounds|::LengthUse::Index,

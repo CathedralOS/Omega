@@ -1213,6 +1213,60 @@ public machine test_count_limited_calls_use_the_same_bound_as_reads()
     );
 }
 
+public machine test_guarded_field_endpoints()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    expect(
+        "data Path [copy] { n: u64; m: u64; } machine read(s: @[u64], t: @[u64], p: Path) -> u64 { transition p.n == 0 || p.n > s.length { true -> 0, false -> s[p.n - 1] } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { n: u64; m: u64; } machine read(s: @[u64], t: @[u64], p: Path) -> u64 { transition s.length < p.n || p.n < 2 { true -> 0, false -> s[p.n - 2] } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { n: u64; m: u64; } machine read(s: @[u64], t: @[u64], p: Path) -> u64 { transition p.n == 0 || p.n > s.length { true -> 0, false -> s[p.n - 0] } }",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { n: u64; m: u64; } machine read(s: @[u64], t: @[u64], p: Path) -> u64 { transition p.n == 0 || p.n > t.length { true -> 0, false -> s[p.n - 1] } }",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { n: u64; m: u64; } machine read(s: @[u64], t: @[u64], p: Path) -> u64 { transition p.n == 0 || p.m > s.length { true -> 0, false -> s[p.n - 1] } }",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { n: u64; m: u64; } machine read(s: @[u64], t: @[u64], p: Path) -> u64 { transition p.n > s.length { true -> 0, false -> s[p.n - 1] } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { n: u64; m: u64; } machine size(a: @[u64]) -> u64 { a.length } machine read(s: @[u64], t: @[u64], p: Path) -> u64 { transition p.n > s.length { true -> 0, false -> size(@s[..p.n]) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { n: u64; m: u64; } machine size(a: @[u64]) -> u64 { a.length } machine read(s: @[u64], t: @[u64], p: Path) -> u64 { transition t.length < p.n { true -> 0, false -> size(@s[..p.n]) } }",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { n: u64; m: u64; } machine size(a: @[u64]) -> u64 { a.length } machine read(s: @[u64], t: @[u64], p: Path) -> u64 { transition p.m > s.length { true -> 0, false -> size(@s[..p.n]) } }",
+        index,
+        @mutable workspace
+    );
+}
+
 public machine test_guarded_field_length_subtraction()
     satisfies ParameterBoundsTests::run
     crashes? Trap {

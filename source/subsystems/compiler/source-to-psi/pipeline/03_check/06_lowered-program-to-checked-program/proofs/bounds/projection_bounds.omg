@@ -697,17 +697,18 @@ public machine narrow_local_field(
     }
 }
 
-// An index must be strictly below the length. Subtracting an endpoint
-// from the length also permits equality, which yields a zero remainder.
+// An index must be strictly below the length. A window stop or a count
+// subtracted from the length may equal it.
 public data LengthUse [copy] {
     case Index;
-    case Subtraction;
+    case Endpoint;
 }
 
 public machine guarded_field_length(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @History,
+    verdict: @|checks|::CheckedProgramVerdict,
     field_value: u32,
     receiver_local: u32,
     purpose: LengthUse,
@@ -715,11 +716,27 @@ public machine guarded_field_length(
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    let allow_equal: bool8 = match purpose {
-        LengthUse::Index -> false,
-        LengthUse::Subtraction -> true
+    // For an exact unsigned difference, field - k is a strict index
+    // whenever k is positive and the same live field is a valid endpoint.
+    let id: u64 = field_value as u64;
+    let upper: u32 = match id > 0 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= verdict.exact_arithmetic_proved.length
+            && verdict.exact_arithmetic_proved[id - 1] {
+        false -> 0u32,
+        true -> {
+            let inst: |ir|::LoweredInst = program.insts[id - 1];
+            let amount: u64 = inst.arg_b as u64;
+            match inst.op == |ir|::OP_SUB && inst.type_id == |types|::TYPE_U64 && amount > 0 && amount < id && amount <= verdict.ranges.length
+                    && verdict.ranges[amount - 1].known && verdict.ranges[amount - 1].minimum > 0i128 {
+                true -> |bounds|::unique_immutable_init(program, inst.arg_a),
+                false -> 0u32
+            }
+        }
     };
-    let field_slot: u64 = field_value as u64;
+    let allow_equal: bool8 = upper != 0 || purpose in LengthUse::Endpoint;
+    let field_slot: u64 = match upper == 0 {
+        true -> id,
+        false -> upper as u64
+    };
     transition {
         receiver_local == 0u32 || field_slot == 0u64 || field_slot >(program.inst_count as u64) || field_slot > program.insts.length || field_slot > history.previous.length ->
             false,
