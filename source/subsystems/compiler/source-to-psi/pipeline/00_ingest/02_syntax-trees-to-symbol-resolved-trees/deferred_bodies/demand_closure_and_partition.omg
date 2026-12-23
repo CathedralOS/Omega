@@ -165,10 +165,85 @@ machine contains_u32_loop(
     }
 }
 
+machine is_nondecreasing_u32_loop(
+    values: @[u32],
+    index: u64
+) -> bool8
+    requires index <= values.length
+    terminates by values.length - index {
+    match index < values.length {
+        false -> true,
+        true ->
+            match index == 0u64 {
+                true -> is_nondecreasing_u32_loop(values, 1u64),
+                false ->
+                    match values[index - 1u64] <= values[index] {
+                        false -> false,
+                        true -> is_nondecreasing_u32_loop(values, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine binary_search_u32_loop(
+    values: @[u32],
+    target: u32,
+    low: u64,
+    span: u64
+) -> bool8
+    requires low <= values.length
+    requires span <= values.length - low
+    terminates by span {
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= values.length - low {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    let value: u32 = values[mid];
+                    match value == target {
+                        true -> true,
+                        false ->
+                            match value < target {
+                                true -> binary_search_u32_loop(values, target, mid + 1u64, (span - half) - 1u64),
+                                false -> binary_search_u32_loop(values, target, low, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_u32_sorted(
+    haystack: @[u32],
+    needle: u32
+) -> bool8 {
+    match haystack.length > 0u64 {
+        false -> false,
+        true -> {
+            let first: u32 = haystack[0u64];
+            match needle < first {
+                true -> false,
+                false -> {
+                    let delta: u64 = (needle - first) as u64;
+                    match delta < haystack.length && haystack[delta] == needle {
+                        true -> true,
+                        false -> binary_search_u32_loop(haystack, needle, 0u64, haystack.length)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine partition_by_slot_order_loop(
     body_symbols: @[u32],
     slot_order: @[u32],
     taken_symbols: @[u32],
+    taken_is_sorted: bool8,
     has_duplicates: bool8,
     out_taken: @mutable [u32],
     out_remaining: @mutable [u32],
@@ -198,6 +273,7 @@ machine partition_by_slot_order_loop(
                         body_symbols,
                         slot_order,
                         taken_symbols,
+                        taken_is_sorted,
                         has_duplicates,
                         out_taken,
                         out_remaining,
@@ -215,6 +291,7 @@ machine partition_by_slot_order_loop(
                                 body_symbols,
                                 slot_order,
                                 taken_symbols,
+                                taken_is_sorted,
                                 has_duplicates,
                                 out_taken,
                                 out_remaining,
@@ -225,7 +302,10 @@ machine partition_by_slot_order_loop(
                             )
                         },
                         true -> {
-                            let is_dup_taken: bool8 = contains_u32_loop(taken_symbols, sym, 0u64);
+                            let is_dup_taken: bool8 = match taken_is_sorted {
+                                true -> contains_u32_sorted(taken_symbols, sym),
+                                false -> contains_u32_loop(taken_symbols, sym, 0u64)
+                            };
                             let next_remaining: u32 = match is_dup_taken {
                                 true -> remaining,
                                 false -> {
@@ -237,6 +317,7 @@ machine partition_by_slot_order_loop(
                                 body_symbols,
                                 slot_order,
                                 taken_symbols,
+                                taken_is_sorted,
                                 has_duplicates,
                                 out_taken,
                                 out_remaining,
@@ -262,7 +343,11 @@ public machine partition_pending_by_slot_order(
     out_taken: @mutable [u32],
     out_remaining: @mutable [u32]
 ) -> PartitionCounts {
-    partition_by_slot_order_loop(body_symbols, slot_order, taken_symbols, has_duplicates, out_taken, out_remaining, 0u64, 0u32, 0u32, 0u32)
+    let taken_is_sorted: bool8 = match has_duplicates {
+        true -> is_nondecreasing_u32_loop(taken_symbols, 0u64),
+        false -> false
+    };
+    partition_by_slot_order_loop(body_symbols, slot_order, taken_symbols, taken_is_sorted, has_duplicates, out_taken, out_remaining, 0u64, 0u32, 0u32, 0u32)
 }
 
 machine scan_new_flags_loop(
@@ -281,6 +366,22 @@ machine scan_new_flags_loop(
             };
             scan_new_flags_loop(flags, cursor + 1u64, next_hits)
         }
+    }
+}
+
+machine has_any_new_flag_loop(
+    flags: @[u8],
+    cursor: u64
+) -> bool8
+    requires cursor <= flags.length
+    terminates by flags.length - cursor {
+    match cursor < flags.length {
+        false -> false,
+        true ->
+            match flags[cursor] != 0u8 {
+                true -> true,
+                false -> has_any_new_flag_loop(flags, cursor + 1u64)
+            }
     }
 }
 
@@ -312,7 +413,7 @@ public machine plan_closure_machine_scan(
     ;
     let found_new_natural: bool8 = match
     state.naturals_found {
-        true -> false, false -> scan_new_flags_loop(demanded_type_natural_flags, natural_start, 0u32) > 0u32
+        true -> false, false -> has_any_new_flag_loop(demanded_type_natural_flags, natural_start)
     }
     ;
     state.naturals_cursor = demanded_type_natural_flags.length;
