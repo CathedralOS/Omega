@@ -1254,8 +1254,8 @@ impl DependencyProducts {
                     self.completed_index[existing_index].1 = completed_dependency_index;
                 }
                 Err(insert_index) => {
-                    self.completed_index
-                        .insert(insert_index, (key, completed_dependency_index));
+                    self.completed_index.push((key, completed_dependency_index));
+                    self.completed_index[insert_index..].rotate_right(1);
                 }
             }
         }
