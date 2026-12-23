@@ -1,4 +1,5 @@
 // Interpret macOS CoreGraphics `_CGAffineTransformMake` (`AffineTransformImport`)
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // as a shared six-double C word-record admission returning a materialized
 // six-field aggregate over IEEE-754 Binary64 bit words.
 // Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/affine_transform.rs` 1:1.
@@ -105,13 +106,23 @@ machine bytes_equal(
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
         terminates by first_slice.length - byte_index {
-        match byte_index < first_slice.length {
-            true ->
-                match first_slice[byte_index] != second_slice[byte_index] {
-                    true -> false,
-                    false -> compare_loop(first_slice, second_slice, byte_index + 1u64)
+        transition {
+            first_slice.length - byte_index >= 8u64 ->
+                match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
+                    true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
+                    false -> false
                 },
-            false -> true
+            first_slice.length - byte_index >= 4u64 ->
+                match |byte_obs|::load_u32_le(first_slice, byte_index) == |byte_obs|::load_u32_le(second_slice, byte_index) {
+                    true -> compare_loop(first_slice, second_slice, byte_index + 4u64),
+                    false -> false
+                },
+            byte_index < first_slice.length ->
+                match first_slice[byte_index] == second_slice[byte_index] {
+                    true -> compare_loop(first_slice, second_slice, byte_index + 1u64),
+                    false -> false
+                },
+            _ -> true
         }
     }
 }
@@ -123,104 +134,13 @@ public machine matches_core_graphics_affine_symbol(
     symbol_name: @[u8]
 ) -> bool8 {
     let expected_install_name: [u8; 74] = [
-        47u8,
-        83u8,
-        121u8,
-        115u8,
-        116u8,
-        101u8,
-        109u8,
-        47u8,
-        76u8,
-        105u8,
-        98u8,
-        114u8,
-        97u8,
-        114u8,
-        121u8,
-        47u8,
-        70u8,
-        114u8,
-        97u8,
-        109u8,
-        101u8,
-        119u8,
-        111u8,
-        114u8,
-        107u8,
-        115u8,
-        47u8,
-        67u8,
-        111u8,
-        114u8,
-        101u8,
-        71u8,
-        114u8,
-        97u8,
-        112u8,
-        104u8,
-        105u8,
-        99u8,
-        115u8,
-        46u8,
-        102u8,
-        114u8,
-        97u8,
-        109u8,
-        101u8,
-        119u8,
-        111u8,
-        114u8,
-        107u8,
-        47u8,
-        86u8,
-        101u8,
-        114u8,
-        115u8,
-        105u8,
-        111u8,
-        110u8,
-        115u8,
-        47u8,
-        65u8,
-        47u8,
-        67u8,
-        111u8,
-        114u8,
-        101u8,
-        71u8,
-        114u8,
-        97u8,
-        112u8,
-        104u8,
-        105u8,
-        99u8,
-        115u8,
-        0u8
+        47u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 47u8, 76u8, 105u8, 98u8, 114u8, 97u8, 114u8, 121u8, 47u8, 70u8, 114u8, 97u8, 109u8, 101u8, 119u8, 111u8,
+        114u8, 107u8, 115u8, 47u8, 67u8, 111u8, 114u8, 101u8, 71u8, 114u8, 97u8, 112u8, 104u8, 105u8, 99u8, 115u8, 46u8, 102u8, 114u8, 97u8, 109u8, 101u8,
+        119u8, 111u8, 114u8, 107u8, 47u8, 86u8, 101u8, 114u8, 115u8, 105u8, 111u8, 110u8, 115u8, 47u8, 65u8, 47u8, 67u8, 111u8, 114u8, 101u8, 71u8, 114u8, 97u8,
+        112u8, 104u8, 105u8, 99u8, 115u8, 0u8
     ];
     let expected_symbol: [u8; 22] = [
-        95u8,
-        67u8,
-        71u8,
-        65u8,
-        102u8,
-        102u8,
-        105u8,
-        110u8,
-        101u8,
-        84u8,
-        114u8,
-        97u8,
-        110u8,
-        115u8,
-        102u8,
-        111u8,
-        114u8,
-        109u8,
-        77u8,
-        97u8,
-        107u8,
-        101u8
+        95u8, 67u8, 71u8, 65u8, 102u8, 102u8, 105u8, 110u8, 101u8, 84u8, 114u8, 97u8, 110u8, 115u8, 102u8, 111u8, 114u8, 109u8, 77u8, 97u8, 107u8, 101u8
     ];
     bytes_equal(install_name, @expected_install_name[0u64..73u64]) && bytes_equal(symbol_name, @expected_symbol[..])
 }

@@ -4,6 +4,7 @@
 // Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/{fs,mod,wasi_p1}.rs`.
 
 use wasm/wasi_preview2_codecs.omg as wp2;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // WASI Preview 1 error numbers (`wasi_p1.rs`).
 public const WASI_P1_ESUCCESS: i32 = 0i32;
@@ -506,12 +507,20 @@ public machine pack_wasi_readdir_entry(
     )
         requires copy_limit <= source.length && copy_limit <= destination.length && byte_index <= copy_limit
         terminates by copy_limit - byte_index {
-        transition byte_index < copy_limit {
-            false -> {},
-            true -> {
+        transition {
+            copy_limit - byte_index >= 8u64 -> {
+                |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+                copy_bytes(source, destination, byte_index + 8u64, copy_limit)
+            },
+            copy_limit - byte_index >= 4u64 -> {
+                |byte_obs|::store_u32_le(destination, byte_index, |byte_obs|::load_u32_le(source, byte_index));
+                copy_bytes(source, destination, byte_index + 4u64, copy_limit)
+            },
+            byte_index < copy_limit -> {
                 destination[byte_index] = source[byte_index];
                 copy_bytes(source, destination, byte_index + 1u64, copy_limit)
-            }
+            },
+            _ -> {}
         }
     }
 }
