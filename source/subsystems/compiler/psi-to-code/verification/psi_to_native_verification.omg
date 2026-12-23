@@ -28,7 +28,7 @@ use {installation_admission}/resources/ram.omg as inst_ram;
 use {installation_admission}/guards/arrival.omg as inst_arrival;
 use {installation_admission}/resources/cpu.omg as inst_cpu;
 use {native_provider_admission}/admission_and_handles.omg as prov_admission;
-use {native_provider_admission}/installation_and_bindings.omg as prov_install;
+use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg as seb;
 use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as catalog;
 use {provider_correspondence}/bodies.omg as prov_bodies;
 use {provider_correspondence}/boundary.omg as prov_boundary;
@@ -281,8 +281,13 @@ public machine verify_installation_provider_and_binding_boundary(
     candidate_scratch: @mutable [|catalog|::CandidateRow],
     adapter_scratch: @mutable [|catalog|::SelectedAdapterRow],
     selected_providers: @mutable [|catalog|::CandidateRow],
-    exact_plans: @[|prov_install|::ExactPlanRow],
-    supplied_imports: @[|prov_install|::SuppliedImportRow],
+    source_text: @[u8],
+    source_names: @[|seb|::Name],
+    source_plans: @[|seb|::PlanRow],
+    source_demands: @[u32],
+    source_settlements: @[|seb|::Settlement],
+    source_slots: @mutable [|seb|::Demand],
+    source_prepared: @mutable [|seb|::Settlement],
     correspondence_input: |admission_verifier|::ProviderCorrespondenceInput,
     correspondence_plans: @[|prov_external|::PlanSummary],
     correspondence_provenance: @[|prov_boundary|::PlanProvenanceEntry],
@@ -404,8 +409,13 @@ public machine verify_installation_provider_and_binding_boundary(
                 candidate_scratch,
                 adapter_scratch,
                 selected_providers,
-                exact_plans,
-                supplied_imports
+                source_text,
+                source_names,
+                source_plans,
+                source_demands,
+                source_settlements,
+                source_slots,
+                source_prepared
             );
             transition !provider_result.passed {
                 true -> verdict_refused(VER_ERR_PROVIDER_ADMISSION_FAILED, DOMAIN_PROVIDER_ADMISSION, provider_result.status_code, 1u64),

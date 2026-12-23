@@ -1,0 +1,137 @@
+// Compare a published roster with independently prepared source settlements.
+// Ordinals in the scratch index refer to this preparation only. Consume each
+// exactly once so a reordered roster is valid but a repeated supply is not.
+use source_evaluated_bindings.omg as seb;
+use {provider_stack_contribution}/admit_same_stack_contribution.omg as stack;
+
+machine matches_number(
+    supplied: |seb|::Binding,
+    expected: u32
+) -> bool8 {
+    match supplied {
+        |seb|::Binding::SystemCall { number } -> number == expected,
+        _ -> false
+    }
+}
+
+machine matches_import(
+    supplied: |seb|::Binding,
+    digest: @[u8; 32],
+    bytes: u64
+) -> bool8 {
+    match supplied {
+        |seb|::Binding::Import { locator_digest, stack_bytes } -> stack_bytes == bytes && |stack|::digest_eq(@locator_digest, digest),
+        _ -> false
+    }
+}
+
+machine same_binding(
+    expected: |seb|::Binding,
+    supplied: |seb|::Binding
+) -> bool8 {
+    match expected {
+        |seb|::Binding::SystemCall { number } -> matches_number(supplied, number),
+        |seb|::Binding::Import { locator_digest, stack_bytes } -> matches_import(supplied, @locator_digest, stack_bytes),
+        |seb|::Binding::Other -> false
+    }
+}
+
+machine
+    same_stack(a: @|stack|::AdmittedSameStackContribution, b: @|stack|::AdmittedSameStackContribution)
+    -> bool8 {
+    a.report_identity == b.report_identity && |stack|::digest_eq(@a.commitment, @b.commitment) && a.candidate.provider_plan_report_identity == b.candidate.provider_plan_report_identity
+        && |stack|::digest_eq(@a.candidate.provider_plan_commitment, @b.candidate.provider_plan_commitment) && a.candidate.requirement_identity == b.candidate.requirement_identity
+        && a.candidate.receipt == b.candidate.receipt && a.candidate.bytes == b.candidate.bytes && a.candidate.alignment == b.candidate.alignment
+        && a.hosted_foreign_frame_count == b.hosted_foreign_frame_count
+}
+
+machine matches_stack(
+    supplied: |seb|::Realization,
+    expected: @|stack|::AdmittedSameStackContribution
+) -> bool8 {
+    match supplied {
+        |seb|::Realization::Foreign { contribution } -> same_stack(@contribution, expected),
+        _ -> false
+    }
+}
+
+machine same_realization(
+    expected: |seb|::Realization,
+    supplied: |seb|::Realization
+) -> bool8 {
+    match expected {
+        |seb|::Realization::SystemCall ->
+            match supplied {
+                |seb|::Realization::SystemCall -> true,
+                _ -> false
+            },
+        |seb|::Realization::Foreign { contribution } -> matches_stack(supplied, @contribution)
+    }
+}
+
+machine matches(
+    a: @|seb|::Settlement,
+    b: @|seb|::Settlement
+) -> bool8 {
+    a.selected.requirement == b.selected.requirement && |stack|::digest_eq(@a.selected.commitment, @b.selected.commitment) && same_binding(
+        a.selected.binding,
+        b.selected.binding
+    ) && a.execution.plan_report == b.execution.plan_report && a.execution.identity == b.execution.identity && a.execution.fingerprint == b.execution.fingerprint
+        && a.execution.contract == b.execution.contract && same_realization(a.realization, b.realization)
+}
+
+machine consume(
+    supplied: @[|seb|::Settlement],
+    prepared: @[|seb|::Settlement],
+    slots: @mutable [|seb|::Demand],
+    i: u64
+) -> bool8
+    requires i <= supplied.length
+    terminates by supplied.length - i {
+    transition i < supplied.length {
+        false -> true,
+        true -> {
+            let supplied_row: |seb|::Settlement = supplied[i];
+            let key: u64 = supplied_row.selected.requirement as u64;
+            transition key < slots.length {
+                false -> false,
+                true -> {
+                    let slot: |seb|::Demand = slots[key];
+                    match slot {
+                        |seb|::Demand::Published { ordinal } -> {
+                            slots[key] = |seb|::Demand::Ignored;
+                            transition {
+                                ordinal >= prepared.length -> false,
+                                !matches(@prepared[ordinal], @supplied_row) -> false,
+                                _ -> consume(supplied, prepared, slots, i + 1)
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify(
+    text: @[u8],
+    names: @[|seb|::Name],
+    selected: @[|seb|::PlanRow],
+    demanded: @[u32],
+    supplied: @[|seb|::Settlement],
+    slots: @mutable [|seb|::Demand],
+    prepared: @mutable [|seb|::Settlement]
+) -> bool8 {
+    let result: |seb|::Result = |seb|::prepare_source_evaluated_bindings(text, names, selected, demanded, slots, prepared);
+    transition result {
+        |seb|::Result::Prepared { count } ->
+            match {
+                count != supplied.length -> false,
+                count == 0 -> true,
+                count > prepared.length || names.length > slots.length -> false,
+                _ -> consume(supplied, @prepared[0..count], @mutable slots[0..names.length], 0)
+            },
+        _ -> false
+    }
+}
