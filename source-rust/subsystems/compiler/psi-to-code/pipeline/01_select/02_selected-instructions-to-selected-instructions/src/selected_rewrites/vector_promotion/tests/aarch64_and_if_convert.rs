@@ -565,9 +565,24 @@ fn local_slot_load64_after_vec_store_keeps_scalar_loads_without_avx() {
         )),
         "{kinds:?}"
     );
+    let slot = FrameStorageSlotId::Local(LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    });
+    let store = kinds
+        .iter()
+        .position(|kind| {
+            *kind
+                == SelectedInstructionKind::PackedStore128Frame {
+                    slot,
+                    byte_offset: 0,
+                }
+        })
+        .expect("the pending vector store must reach the frame before either scalar load");
     for byte_offset in [0, 8] {
         assert!(
-            kinds.contains(&SelectedInstructionKind::Load64 { byte_offset }),
+            kinds[store + 1..]
+                .contains(&SelectedInstructionKind::Load64Frame { slot, byte_offset }),
             "{kinds:?}"
         );
     }
@@ -596,9 +611,11 @@ fn local_slot_load64_after_vec_store_forwards_to_packed_extract_without_flush() 
             "high-half Load64 from vector local slot must forward to PackedHighToGpr64: {kinds:?}"
         );
         assert!(
-            !kinds
-                .iter()
-                .any(|k| matches!(k, SelectedInstructionKind::Load64 { .. })),
+            !kinds.iter().any(|k| matches!(
+                k,
+                SelectedInstructionKind::Load64 { .. }
+                    | SelectedInstructionKind::Load64Frame { .. }
+            )),
             "local slot Load64s must be eliminated once forwarded to vector extracts: {kinds:?}"
         );
     }
