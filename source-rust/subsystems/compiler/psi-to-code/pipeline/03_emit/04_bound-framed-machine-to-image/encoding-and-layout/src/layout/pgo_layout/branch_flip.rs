@@ -10,32 +10,64 @@ use target::Architecture;
 /// Control-alternative lookup that layers inverted guards and rotated backedges
 /// over the immutable `EncodedControlIndex` issued by stage 11.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResolvedControls {
-    base: EncodedControlIndex, // Immutable control-alternative table issued by stage 11.
+pub(crate) struct ResolvedControls<'a> {
+    base: std::borrow::Cow<'a, EncodedControlIndex>, // Borrowed from stage 11 on the hot path; owned only for retained branch-origin records.
     fallthrough_guards: Vec<SelectedInstructionId>, // Sorted, deduplicated zero-width guards proved by bounds pass.
     overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)>, // Sorted by instruction ID; inverted conditionals + rotated backedges.
 }
 
-impl ResolvedControls {
-    pub(crate) fn unchanged(base: EncodedControlIndex) -> Self {
+impl<'a> ResolvedControls<'a> {
+    pub(crate) fn unchanged(base: &'a EncodedControlIndex) -> Self {
         Self {
-            base,
+            base: std::borrow::Cow::Borrowed(base),
+            overrides: Vec::new(),
+            fallthrough_guards: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unchanged_owned(base: EncodedControlIndex) -> ResolvedControls<'static> {
+        ResolvedControls {
+            base: std::borrow::Cow::Owned(base),
             overrides: Vec::new(),
             fallthrough_guards: Vec::new(),
         }
     }
 
     pub(crate) fn with_overrides(
-        base: EncodedControlIndex,
+        base: &'a EncodedControlIndex,
         mut overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)>,
     ) -> Self {
         if !overrides.is_sorted_by_key(|(id, _)| *id) {
             overrides.sort_unstable_by_key(|(id, _)| *id);
         }
         Self {
-            base,
+            base: std::borrow::Cow::Borrowed(base),
             overrides,
             fallthrough_guards: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_overrides_owned(
+        base: EncodedControlIndex,
+        mut overrides: Vec<(SelectedInstructionId, EncodedControlAlternatives)>,
+    ) -> ResolvedControls<'static> {
+        if !overrides.is_sorted_by_key(|(id, _)| *id) {
+            overrides.sort_unstable_by_key(|(id, _)| *id);
+        }
+        ResolvedControls {
+            base: std::borrow::Cow::Owned(base),
+            overrides,
+            fallthrough_guards: Vec::new(),
+        }
+    }
+
+    pub(crate) fn to_owned_clone(&self) -> ResolvedControls<'static> {
+        ResolvedControls {
+            base: std::borrow::Cow::Owned(self.base.as_ref().clone()),
+            fallthrough_guards: self.fallthrough_guards.clone(),
+            overrides: self.overrides.clone(),
         }
     }
 
@@ -356,7 +388,7 @@ mod tests {
             shortened: None,
         };
 
-        let mut controls = ResolvedControls::with_overrides(
+        let mut controls = ResolvedControls::with_overrides_owned(
             base,
             vec![
                 (SelectedInstructionId(30), entry_a.clone()),

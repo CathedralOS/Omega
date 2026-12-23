@@ -195,14 +195,19 @@ fn parallel_drop_post_allocation_program(
                     functions: machine_functions,
                 } = plan;
                 worker_budget::join(
-                    || machine_functions.into_par_iter().for_each(drop),
+                    || {
+                        machine_functions
+                            .into_par_iter()
+                            .with_max_len(16)
+                            .for_each(drop)
+                    },
                     || {
                         worker_budget::join(
                             || {
                                 if let Some(mut selected_plan) = Arc::into_inner(selected) {
                                     let owned = selected_plan.functions.take_owned_entries();
                                     worker_budget::join(
-                                        || owned.into_par_iter().for_each(drop),
+                                        || owned.into_par_iter().with_max_len(16).for_each(drop),
                                         || drop(selected_plan),
                                     );
                                 }
@@ -215,7 +220,12 @@ fn parallel_drop_post_allocation_program(
         },
         || {
             worker_budget::join(
-                || direct_functions.into_par_iter().for_each(drop),
+                || {
+                    direct_functions
+                        .into_par_iter()
+                        .with_max_len(16)
+                        .for_each(drop)
+                },
                 || {
                     worker_budget::join(
                         || {
@@ -316,14 +326,17 @@ fn encode_functions(
             }
             Ok(())
         };
-    let (rows, mut encoded) = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
+    let (rows, mut encoded, counts) = if worker_budget::current_workers() > 1
+        && functions.len() >= 2
+    {
         use worker_budget::prelude::*;
         // Adjacent small functions share the same byte arena and footprint
         // table. Keep large functions independent and start the largest jobs
-        // first. Only the merge determines global handles and error order.
+        // first. Larger batches reduce serial footprint-table merges while
+        // keeping every core busy; counts are fused per batch.
         let target_rows = row_count
-            .div_ceil(worker_budget::current_workers() * 8)
-            .min(16384);
+            .div_ceil(worker_budget::current_workers() * 4)
+            .min(65536);
         let mut jobs = Vec::new();
         let mut first = 0;
         let mut pending = 0;
@@ -359,18 +372,33 @@ fn encode_functions(
                     )
                 });
                 local_encoded.seal();
-                (start, result.map(|()| (local_rows, local_encoded)))
+                let outcome = result.and_then(|()| {
+                    let local_counts = counts_of(&local_rows)?;
+                    Ok((local_rows, local_encoded, local_counts))
+                });
+                (start, outcome)
             })
             .collect();
         batches.sort_unstable_by_key(|(start, _)| *start);
         let mut rows = Vec::with_capacity(row_count);
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
+        let mut counts = machine_code::SelectedFormEncodingCounts::default();
         for (_, item) in batches {
-            let (mut local_rows, local_encoded) = item?;
+            let (mut local_rows, local_encoded, local_counts) = item?;
             encoded.append_from(&local_encoded, &mut local_rows);
+            drop(local_encoded);
             rows.extend(local_rows);
+            counts.ordinary_encoded += local_counts.ordinary_encoded;
+            counts.ordinary_deferred_control += local_counts.ordinary_deferred_control;
+            counts.ordinary_encoded_call_templates += local_counts.ordinary_encoded_call_templates;
+            counts.ordinary_deferred_internal_control +=
+                local_counts.ordinary_deferred_internal_control;
+            counts.ordinary_internal_fixups += local_counts.ordinary_internal_fixups;
+            counts.ordinary_normalized_foreign_import_fixups +=
+                local_counts.ordinary_normalized_foreign_import_fixups;
+            counts.ordinary_image_address_fixups += local_counts.ordinary_image_address_fixups;
         }
-        (rows, encoded)
+        (rows, encoded, counts)
     } else {
         let mut rows = Vec::with_capacity(row_count);
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
@@ -385,10 +413,10 @@ fn encode_functions(
                 &mut encoded,
             )?;
         }
-        (rows, encoded)
+        let counts = counts_of(&rows)?;
+        (rows, encoded, counts)
     };
     encoded.seal();
-    let counts = counts_of(&rows)?;
     Ok(SelectedFormEncoding {
         machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
         rows,

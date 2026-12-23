@@ -165,7 +165,8 @@ pub(super) fn emit_functions(
     } else {
         crate::pgo_layout::PgoProfile::empty()
     };
-    let emit_one = |(index, (function, controls)): (
+    let emit_one = |scratch: &mut crate::post_alloc_opt::PostAllocScratch,
+                    (index, (function, controls)): (
         usize,
         (&FragmentFunctionOrigin, &machine_code::EncodedControlIndex),
     )| {
@@ -222,7 +223,7 @@ pub(super) fn emit_functions(
                 &pgo_profile,
             )?
         } else {
-            crate::pgo_layout::ResolvedControls::unchanged(controls.clone())
+            crate::pgo_layout::ResolvedControls::unchanged(controls)
         };
         let frame_layout = if frame_aligned {
             Some(&program.frame.functions[index])
@@ -250,7 +251,7 @@ pub(super) fn emit_functions(
                 abi.assembly_return.is_some() || abi.assembly_hardware_entry.is_some()
             });
         if run_post_alloc_peephole && !is_checked_assembly {
-            crate::post_alloc_opt::optimize_function_fragment(
+            crate::post_alloc_opt::optimize_function_fragment_with_scratch(
                 &mut fragment,
                 &mut frame.epilogues,
                 selected.target.architecture,
@@ -267,6 +268,7 @@ pub(super) fn emit_functions(
                         .is_ok(),
                 }),
                 frame_layout,
+                scratch,
             )?;
         }
         let branch_origins = check_branches
@@ -294,15 +296,16 @@ pub(super) fn emit_functions(
             .par_iter()
             .zip(program.control_alternatives.par_iter())
             .enumerate()
-            .map(emit_one)
+            .map_init(crate::post_alloc_opt::PostAllocScratch::default, emit_one)
             .collect::<Result<Vec<_>, _>>()?
     } else {
+        let mut scratch = crate::post_alloc_opt::PostAllocScratch::default();
         selected
             .functions
             .iter()
             .zip(&program.control_alternatives[..])
             .enumerate()
-            .map(emit_one)
+            .map(|item| emit_one(&mut scratch, item))
             .collect::<Result<Vec<_>, _>>()?
     };
     let mut fragments = FunctionFragmentEmissionPlan {

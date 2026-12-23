@@ -395,8 +395,8 @@ fn parallel_drop_layout_and_exits(
                             alternatives,
                         } = requirements;
                         worker_budget::join(
-                            || functions.into_par_iter().for_each(drop),
-                            || alternatives.into_par_iter().for_each(drop),
+                            || functions.into_par_iter().with_max_len(16).for_each(drop),
+                            || alternatives.into_par_iter().with_max_len(16).for_each(drop),
                         );
                     }
                 },
@@ -410,7 +410,7 @@ fn parallel_drop_layout_and_exits(
                             counts: _,
                         } = selected_encoding;
                         worker_budget::join(
-                            || rows.into_par_iter().for_each(drop),
+                            || rows.into_par_iter().with_max_len(16).for_each(drop),
                             || drop(encoded),
                         );
                     }
@@ -421,7 +421,12 @@ fn parallel_drop_layout_and_exits(
             worker_budget::join(
                 || {
                     worker_budget::join(
-                        || (*exit_functions).into_par_iter().for_each(drop),
+                        || {
+                            (*exit_functions)
+                                .into_par_iter()
+                                .with_max_len(16)
+                                .for_each(drop)
+                        },
                         || {
                             if let Some(requirements) = Arc::into_inner(exit_requirements) {
                                 let machine_code::exit_requirements::EncodedExitRequirements {
@@ -430,7 +435,7 @@ fn parallel_drop_layout_and_exits(
                                     functions,
                                 } = requirements;
                                 worker_budget::join(
-                                    || functions.into_par_iter().for_each(drop),
+                                    || functions.into_par_iter().with_max_len(16).for_each(drop),
                                     || drop(exit_encoding),
                                 );
                             }
@@ -442,28 +447,45 @@ fn parallel_drop_layout_and_exits(
                         || {
                             worker_budget::join(
                                 || {
+                                    drop(relaxation);
                                     if let Some(resolved) = Arc::into_inner(resolved_layout) {
-                                        resolved.functions.into_par_iter().for_each(drop);
+                                        resolved
+                                            .functions
+                                            .into_par_iter()
+                                            .with_max_len(16)
+                                            .for_each(drop);
                                     }
                                 },
                                 || {
                                     if let Some(origins) = Arc::into_inner(fragment_origins) {
-                                        origins.functions.into_par_iter().for_each(drop);
+                                        origins
+                                            .functions
+                                            .into_par_iter()
+                                            .with_max_len(16)
+                                            .for_each(drop);
                                     }
                                 },
                             );
                         },
                         || {
-                            drop(control_alternatives);
-                            drop(bindings);
-                            drop(frame_demands);
-                            drop(context);
-                            drop(storage);
-                            drop(frame);
-                            drop(protocol);
-                            drop(relaxation);
-                            drop(threaded_for_replay);
-                            drop(callee_saved_units);
+                            worker_budget::join(
+                                || {
+                                    control_alternatives
+                                        .into_par_iter()
+                                        .with_max_len(16)
+                                        .for_each(drop);
+                                },
+                                || {
+                                    drop(bindings);
+                                    drop(frame_demands);
+                                    drop(context);
+                                    drop(storage);
+                                    drop(frame);
+                                    drop(protocol);
+                                    drop(threaded_for_replay);
+                                    drop(callee_saved_units);
+                                },
+                            );
                         },
                     );
                 },

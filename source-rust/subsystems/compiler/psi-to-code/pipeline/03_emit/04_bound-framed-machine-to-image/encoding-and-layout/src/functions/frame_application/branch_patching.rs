@@ -263,7 +263,7 @@ pub(crate) fn patch_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
-    controls: &crate::pgo_layout::ResolvedControls,
+    controls: &crate::pgo_layout::ResolvedControls<'_>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     enum BranchTargets {
         Jump(SelectedBlockId),
@@ -506,7 +506,7 @@ fn widen_out_of_range_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
-    controls: &crate::pgo_layout::ResolvedControls,
+    controls: &crate::pgo_layout::ResolvedControls<'_>,
     loop_headers: &LoopHeaderSet,
     blocks_sorted: bool,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
@@ -666,7 +666,7 @@ struct BranchWidening<'forms> {
 
 fn out_of_reach_short_rows<'forms>(
     function: &FunctionFragment,
-    controls: &'forms crate::pgo_layout::ResolvedControls,
+    controls: &'forms crate::pgo_layout::ResolvedControls<'_>,
     blocks_sorted: bool,
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
     rows: &mut Vec<BranchWidening<'forms>>,
@@ -708,14 +708,14 @@ fn out_of_reach_short_rows<'forms>(
     Ok(())
 }
 
-pub(super) fn required_widening(
-    controls: &crate::pgo_layout::ResolvedControls,
+pub(super) fn required_widening<'a>(
+    controls: &'a crate::pgo_layout::ResolvedControls<'_>,
     instruction: SelectedInstructionId,
     alternative: MachineAlternativeKey,
     width: usize,
     offset: u64,
     target: u64,
-) -> Result<Option<&machine_code::EncodedBranchAlternative>, FunctionFragmentFrameApplicationError>
+) -> Result<Option<&'a machine_code::EncodedBranchAlternative>, FunctionFragmentFrameApplicationError>
 {
     let forms = controls
         .get(instruction)

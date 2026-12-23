@@ -290,7 +290,7 @@ fn validate_function(
     } else {
         (
             FragmentRef::Borrowed(source),
-            crate::pgo_layout::ResolvedControls::unchanged(controls.clone()),
+            crate::pgo_layout::ResolvedControls::unchanged(controls),
         )
     };
     let source = if !run_post_alloc_peephole || is_checked_assembly {
@@ -569,7 +569,7 @@ fn validate_widths(
     candidate: &FunctionFragment,
     prologue: usize,
     epilogue: usize,
-    controls: &crate::pgo_layout::ResolvedControls,
+    controls: &crate::pgo_layout::ResolvedControls<'_>,
     loop_headers: &super::branch_patching::LoopHeaderSet,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let block_count = source.blocks.len();

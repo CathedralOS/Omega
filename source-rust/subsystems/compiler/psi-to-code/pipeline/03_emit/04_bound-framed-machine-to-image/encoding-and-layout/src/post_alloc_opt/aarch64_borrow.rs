@@ -38,7 +38,7 @@ pub(super) fn promote(
     f: &mut FunctionFragment,
     edges: &SuccessorGraph,
     c: &SelectedProgramContracts,
-    controls: &mut crate::pgo_layout::ResolvedControls,
+    controls: &mut crate::pgo_layout::ResolvedControls<'_>,
     writable_gprs: u32,
 ) -> Option<()> {
     let abi = c.function_abi(f.machine)?;

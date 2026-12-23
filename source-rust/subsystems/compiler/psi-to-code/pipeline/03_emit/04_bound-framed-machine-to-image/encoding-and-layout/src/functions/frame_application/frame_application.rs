@@ -147,8 +147,7 @@ pub(super) fn prepare_branch_origins(
                 )?;
                 Ok(branch_origins(&reordered, &resolved_controls))
             } else {
-                let resolved_controls =
-                    crate::pgo_layout::ResolvedControls::unchanged(controls.clone());
+                let resolved_controls = crate::pgo_layout::ResolvedControls::unchanged(controls);
                 Ok(branch_origins(function, &resolved_controls))
             }
         })
@@ -157,11 +156,11 @@ pub(super) fn prepare_branch_origins(
 
 pub(super) fn branch_origins(
     function: &FunctionFragment,
-    controls: &crate::pgo_layout::ResolvedControls,
+    controls: &crate::pgo_layout::ResolvedControls<'_>,
 ) -> FunctionFrameBranchOrigins {
     FunctionFrameBranchOrigins {
         machine: function.machine,
-        controls: controls.clone(),
+        controls: controls.to_owned_clone(),
         branches: function
             .instructions()
             .filter_map(|row| {
