@@ -332,6 +332,7 @@ machine loop_rpo_blocks(
                                 true -> |local_states|::tighten_immutable_param_comparisons(program, facts, machine_idx, states),
                                 false -> {}
                             };
+                            |ssa|::record_block_join_history(block_local_slot, workspace);
                             workspace.history.latest = workspace.dominators[block_local_slot].effect;
                             |check_block|::check_block(
                                 program,

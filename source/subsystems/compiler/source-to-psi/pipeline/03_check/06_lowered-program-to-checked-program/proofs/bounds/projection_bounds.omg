@@ -6,9 +6,14 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
 
+public const MAX_HISTORY_JOIN_BLOCKS: u64 = 4096u64;
+public const MAX_HISTORY_JOIN_PREDS: u64 = 8u64;
+
 public data History {
     latest: u32;
     previous: [u32; |ir|::MAX_LOWERED_INSTS];
+    join_pred_count: [u8; MAX_HISTORY_JOIN_BLOCKS];
+    join_preds: [u32; MAX_HISTORY_JOIN_BLOCKS * MAX_HISTORY_JOIN_PREDS];
 }
 
 // Different incoming histories invalidate earlier observations. A unique
@@ -261,6 +266,189 @@ public machine write_target_sibling_field(
     }
 }
 
+machine effect_preserves_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    write: |ir|::LoweredInst,
+    local: u32,
+    field: u64
+) -> bool8 {
+    let target_local: u32 = write_target_local(program, write.arg_a);
+    let shared_window: bool8 = write.op == |ir|::OP_COLLECTION_WINDOW && |types|::type_kind(@facts.pool, write.type_id) == |types|::TY_KIND_REFERENCE
+        && |types|::type_data_b(@facts.pool, write.type_id) == |types|::REF_ACCESS_SHARED;
+    let sibling_target: bool8 = field != 0u64 && write_target_sibling_field(program, facts, write.arg_a, local, field);
+    let disjoint_target: bool8 = is_disjoint_write_root(program, facts, target_local, local) || sibling_target;
+    match {
+        write.op == |ir|::OP_STRUCT_INIT || write.op == |ir|::OP_CAST || write.op == |ir|::OP_CASE_INIT || write.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
+            true,
+        write.op == |ir|::OP_BORROW && (write.arg_b == |types|::REF_ACCESS_SHARED || disjoint_target) -> true,
+        write.op == |ir|::OP_COLLECTION_WINDOW && (shared_window || disjoint_target) -> true,
+        write.op == |ir|::OP_CALL && call_preserves_field(program, facts, write, local, field) -> true,
+        write.op == |ir|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && program.locals[(write.arg_a as u64) -| 1u64].type_id == write.type_id ->
+            true,
+        (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && disjoint_target -> true,
+        field != 0u64 && write.op == |ir|::OP_FIELD_WRITE && write.imm_u64 != field - 1u64 && |bounds|::loaded_local(program, write.arg_a) == local -> true,
+        _ -> false
+    }
+}
+
+machine join_marker_seen(
+    seen: @[u32],
+    count: u64,
+    marker: u32,
+    index: u64
+) -> bool8
+    requires index <= count && count <= seen.length
+    terminates by count - index {
+    transition index >= count {
+        true -> false,
+        false ->
+            match seen[index] == marker {
+                true -> true,
+                false -> join_marker_seen(seen, count, marker, index + 1u64)
+            }
+    }
+}
+
+machine push_join_preds(
+    history: @History,
+    base_slot: u64,
+    pred_count: u64,
+    pending: @mutable [u32; 32],
+    top: u64,
+    offset: u64
+)
+    requires base_slot <= history.join_preds.length && pred_count <= history.join_preds.length - base_slot
+    requires top <= 32u64 && pred_count <= 32u64 - top && offset <= pred_count
+    terminates by pred_count - offset {
+    transition offset >= pred_count {
+        true -> {},
+        false -> {
+            pending[top + offset] = history.join_preds[base_slot + offset];
+            push_join_preds(history, base_slot, pred_count, pending, top, offset + 1u64)
+        }
+    }
+}
+
+data JoinExpandResult [copy] {
+    ok: bool8;
+    next_count: u64;
+    next_seen: u64;
+}
+
+machine expand_join_marker(
+    history: @History,
+    marker: u32,
+    pending: @mutable [u32; 32],
+    top: u64,
+    seen: @mutable [u32; 32],
+    seen_count: u64
+) -> JoinExpandResult
+    requires top < 32u64 && seen_count <= 32u64
+    ensures result.next_count <= 32u64 && result.next_seen <= 32u64 {
+    let dest: u64 = (marker as u64) -| history.previous.length;
+    let slot: u64 = dest -| 1u64;
+    transition dest == 0u64 || slot >= MAX_HISTORY_JOIN_BLOCKS {
+        true -> JoinExpandResult { .. },
+        false ->
+            match join_marker_seen(@seen[..], seen_count, marker, 0u64) {
+                true -> JoinExpandResult { ok: true, next_count: top, next_seen: seen_count },
+                false -> expand_unseen_join(history, marker, slot, pending, top, seen, seen_count)
+            }
+    }
+}
+
+machine expand_unseen_join(
+    history: @History,
+    marker: u32,
+    slot: u64,
+    pending: @mutable [u32; 32],
+    top: u64,
+    seen: @mutable [u32; 32],
+    seen_count: u64
+) -> JoinExpandResult
+    requires slot < MAX_HISTORY_JOIN_BLOCKS && top < 32u64 && seen_count <= 32u64
+    ensures result.next_count <= 32u64 && result.next_seen <= 32u64 {
+    let pcount: u64 = history.join_pred_count[slot] as u64;
+    let base_slot: u64 = slot *| MAX_HISTORY_JOIN_PREDS;
+    transition pcount == 0u64 || pcount > MAX_HISTORY_JOIN_PREDS || pcount > 32u64 - top || base_slot > history.join_preds.length || pcount > history.join_preds.length - base_slot {
+        true -> JoinExpandResult { .. },
+        false -> {
+            let next_seen: u64 = match seen_count < 32u64 {
+                true -> {
+                    seen[seen_count] = marker;
+                    seen_count + 1u64
+                },
+                false -> seen_count
+            };
+            push_join_preds(history, base_slot, pcount, pending, top, 0u64);
+            JoinExpandResult { ok: true, next_count: top + pcount, next_seen: next_seen }
+        }
+    }
+}
+
+// Verify that every path through forward DAG joins from `effect` back to
+// `prior` preserves `(local, field)`. Loop headers and overflowed joins have
+// `join_pred_count == 0` and fail closed immediately.
+machine unchanged_across_joins(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    effect: u32,
+    prior: u32,
+    local: u32,
+    field: u64,
+    fuel: u64
+) -> bool8 {
+    mutable pending: [u32; 32];
+    mutable seen: [u32; 32];
+    pending[0] = effect;
+    walk_joins(program, facts, history, prior, local, field, @mutable pending, 1u64, @mutable seen, 0u64, fuel)
+}
+
+machine walk_joins(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @History,
+    prior: u32,
+    local: u32,
+    field: u64,
+    pending: @mutable [u32; 32],
+    count: u64,
+    seen: @mutable [u32; 32],
+    seen_count: u64,
+    fuel: u64
+) -> bool8
+    requires count <= 32u64 && seen_count <= 32u64
+    terminates by fuel {
+    transition {
+        count == 0u64 -> true,
+        fuel == 0u64 -> false,
+        _ -> {
+            let top: u64 = count - 1u64;
+            let cur: u32 = pending[top];
+            let id: u64 = cur as u64;
+            transition {
+                cur == prior -> walk_joins(program, facts, history, prior, local, field, pending, top, seen, seen_count, fuel - 1u64),
+                id == 0u64 -> false,
+                id > history.previous.length -> {
+                    let expanded: JoinExpandResult = expand_join_marker(history, cur, pending, top, seen, seen_count);
+                    transition expanded.ok {
+                        true -> walk_joins(program, facts, history, prior, local, field, pending, expanded.next_count, seen, expanded.next_seen, fuel - 1u64),
+                        false -> false
+                    }
+                },
+                id > program.insts.length -> false,
+                effect_preserves_field(program, facts, program.insts[id - 1u64], local, field) -> {
+                    pending[top] = history.previous[id - 1u64];
+                    walk_joins(program, facts, history, prior, local, field, pending, count, seen, seen_count, fuel - 1u64)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 public machine unchanged_with_types(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -275,32 +463,18 @@ public machine unchanged_with_types(
     let id: u64 = effect as u64;
     transition {
         effect == prior -> true,
-        remaining == 0 || id == 0 || id > history.previous.length || id > program.insts.length -> false,
-        _ -> {
-            let write: |ir|::LoweredInst = program.insts[id - 1];
-            let target_local: u32 = write_target_local(program, write.arg_a);
-            let shared_window: bool8 = write.op == |ir|::OP_COLLECTION_WINDOW && |types|::type_kind(@facts.pool, write.type_id) == |types|::TY_KIND_REFERENCE
-                && |types|::type_data_b(@facts.pool, write.type_id) == |types|::REF_ACCESS_SHARED;
-            let sibling_target: bool8 = field != 0u64 && write_target_sibling_field(program, facts, write.arg_a, local, field);
-            let disjoint_target: bool8 = is_disjoint_write_root(program, facts, target_local, local) || sibling_target;
-            transition {
-                write.op == |ir|::OP_STRUCT_INIT || write.op == |ir|::OP_CAST || write.op == |ir|::OP_CASE_INIT || write.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
-                    unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
-                write.op == |ir|::OP_BORROW && (write.arg_b == |types|::REF_ACCESS_SHARED || disjoint_target) ->
-                    unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
-                write.op == |ir|::OP_COLLECTION_WINDOW && (shared_window || disjoint_target) ->
-                    unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
-                write.op == |ir|::OP_CALL && call_preserves_field(program, facts, write, local, field) ->
-                    unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
-                write.op == |ir|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && program.locals[(write.arg_a as u64) -| 1u64].type_id == write.type_id ->
-                    unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
-                (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && disjoint_target ->
-                    unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
-                field == 0 || write.op != |ir|::OP_FIELD_WRITE || write.imm_u64 == field - 1 -> false,
-                |bounds|::loaded_local(program, write.arg_a) != local -> false,
-                _ -> unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1)
-            }
-        }
+        remaining == 0 || id == 0 -> false,
+        id > history.previous.length -> {
+            let fuel: u64 = match remaining <= 2048u64 {
+                true -> remaining,
+                false -> 2048u64
+            };
+            unchanged_across_joins(program, facts, history, effect, prior, local, field, fuel)
+        },
+        id > program.insts.length -> false,
+        effect_preserves_field(program, facts, program.insts[id - 1], local, field) ->
+            unchanged_with_types(program, facts, history, history.previous[id - 1], prior, local, field, remaining - 1),
+        _ -> false
     }
 }
 
