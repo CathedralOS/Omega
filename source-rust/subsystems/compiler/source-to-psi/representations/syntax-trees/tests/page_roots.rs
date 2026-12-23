@@ -61,16 +61,20 @@ fn reserving_from_source_bytes_preserves_counts_and_page_adoption() {
 
 #[test]
 fn syntax_tree_nodes_stay_compact() {
-    use std::mem::size_of;
+    use std::mem::{needs_drop, size_of};
     assert!(
-        size_of::<ExpressionNode>() <= 128,
+        size_of::<ExpressionNode>() <= 32,
         "syntax::ExpressionNode grew to {} bytes",
         size_of::<ExpressionNode>()
     );
     assert!(
-        size_of::<syntax_trees::statement::StatementNode>() <= 96,
+        size_of::<syntax_trees::statement::StatementNode>() <= 24,
         "syntax::StatementNode grew to {} bytes",
         size_of::<syntax_trees::statement::StatementNode>()
+    );
+    assert!(
+        !needs_drop::<syntax_trees::statement::StatementNode>(),
+        "syntax::StatementNode must stay Copy with zero Drop glue"
     );
     assert!(
         size_of::<syntax_trees::types::TypeReferenceNode>() <= 88,

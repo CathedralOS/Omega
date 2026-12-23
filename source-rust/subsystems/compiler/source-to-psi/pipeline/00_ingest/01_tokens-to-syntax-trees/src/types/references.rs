@@ -338,13 +338,33 @@ pub(crate) struct TypeParser {
     pending_checkpoints: Vec<syntax_trees::SyntaxAppendCheckpoint>, // Side stack keeping large checkpoints out of `TypeFrame`.
 }
 
-fn take_type_parser(input: Input<'_, '_>) -> Box<TypeParser> {
-    input
-        .file
-        .and_then(|file| file.types.take())
+#[cold]
+#[inline(never)]
+fn take_nested_type_parser(file: &crate::FileContext<'_>) -> Box<TypeParser> {
+    file.nested_types
+        .borrow_mut()
+        .pop()
         .unwrap_or_else(|| Box::new(TypeParser::default()))
 }
 
+#[cold]
+#[inline(never)]
+fn store_nested_type_parser(file: &crate::FileContext<'_>, parser: Box<TypeParser>) {
+    file.nested_types.borrow_mut().push(parser);
+}
+
+#[inline]
+fn take_type_parser(input: Input<'_, '_>) -> Box<TypeParser> {
+    match input.file {
+        Some(file) => file
+            .types
+            .take()
+            .unwrap_or_else(|| take_nested_type_parser(file)),
+        None => Box::new(TypeParser::default()),
+    }
+}
+
+#[inline]
 fn return_type_parser(parser: Box<TypeParser>, input: Input<'_, '_>) {
     debug_assert!(
         parser.frames.is_empty()
@@ -352,8 +372,10 @@ fn return_type_parser(parser: Box<TypeParser>, input: Input<'_, '_>) {
             && parser.pending_constraints.is_empty()
             && parser.pending_checkpoints.is_empty()
     );
-    if let Some(file) = input.file {
-        file.types.set(Some(parser));
+    if let Some(file) = input.file
+        && let Some(previous) = file.types.replace(Some(parser))
+    {
+        store_nested_type_parser(file, previous);
     }
 }
 

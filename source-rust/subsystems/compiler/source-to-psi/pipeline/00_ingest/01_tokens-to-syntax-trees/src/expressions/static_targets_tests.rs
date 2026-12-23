@@ -199,8 +199,8 @@ fn field_omission_is_one_final_standalone_marker_and_survives_copy() {
             .expressions
             .iter_expressions()
             .find_map(|(handle, node)| {
-                if let ExpressionNode::StructLiteral(literal) = node {
-                    Some((handle, literal))
+                if let ExpressionNode::StructLiteral(literal_handle) = node {
+                    Some((handle, syntax.expressions.struct_literal(*literal_handle)))
                 } else {
                     None
                 }
@@ -213,11 +213,12 @@ fn field_omission_is_one_final_standalone_marker_and_survives_copy() {
         );
         let mut copied = SyntaxTrees::default();
         let copied_handle = copied.copy_expression_from(&syntax, handle);
-        let ExpressionNode::StructLiteral(copied_literal) =
+        let ExpressionNode::StructLiteral(copied_literal_handle) =
             copied.expressions.expression(copied_handle)
         else {
             panic!("copied literal")
         };
+        let copied_literal = copied.expressions.struct_literal(*copied_literal_handle);
         assert_eq!(copied_literal.zero_omitted_fields, omission);
     }
     for literal in [
@@ -361,9 +362,10 @@ fn static_and_value_call_targets_remain_distinct_after_syntax_copy() {
                     if let StatementNode::Call(call) = program.statements.statement(*statement) {
                         statements.push(call.call(program).target_is_static);
                     }
-                    if let StatementNode::LocalData(local) =
+                    if let StatementNode::LocalData(local_handle) =
                         program.statements.statement(*statement)
                     {
+                        let local = program.statements.local_data(*local_handle);
                         let ExpressionNode::Call(call) =
                             program.expressions.expression(local.initial_value)
                         else {

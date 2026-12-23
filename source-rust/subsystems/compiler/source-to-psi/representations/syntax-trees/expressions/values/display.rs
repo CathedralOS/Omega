@@ -145,7 +145,10 @@ impl ExpressionNode {
             }
             Self::Binary(binary) => binary.write_display_name(table, out),
             Self::Boolean(value) => out.push_str(if *value { "true" } else { "false" }),
-            Self::Cast(cast) => cast.write_display_name(table, out),
+            Self::Cast(cast_handle) => table
+                .expressions
+                .cast(*cast_handle)
+                .write_display_name(table, out),
             Self::Call(call) => call.write_display_name(table, out),
             Self::Float(value) => out.push_str(value.as_str(table)),
             Self::UndeterminedNaN(format) => {
@@ -162,7 +165,8 @@ impl ExpressionNode {
             Self::Integer(value) => {
                 let _ = write!(out, "{value}");
             }
-            Self::Membership(membership) => {
+            Self::Membership(membership_handle) => {
+                let membership = table.expressions.membership(*membership_handle);
                 write_expression(table, membership.value, out);
                 out.push_str(" in ");
                 write_joined_path(
@@ -172,7 +176,8 @@ impl ExpressionNode {
                     &mut |part| out.push_str(part),
                 );
             }
-            Self::Member(member) => {
+            Self::Member(member_handle) => {
+                let member = table.expressions.member(*member_handle);
                 write_expression(table, member.receiver, out);
                 out.push('.');
                 match member.position {
@@ -206,7 +211,8 @@ impl ExpressionNode {
                     write_expression(table, range.end, out);
                 }
             }
-            Self::StructLiteral(struct_literal) => {
+            Self::StructLiteral(struct_literal_handle) => {
+                let struct_literal = table.expressions.struct_literal(*struct_literal_handle);
                 out.push_str(struct_literal.constructor_name.as_str(table));
             }
             Self::String(value) => out.push_str(&source_text::display_literal_bytes(value)),

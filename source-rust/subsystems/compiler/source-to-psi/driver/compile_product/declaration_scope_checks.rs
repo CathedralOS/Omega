@@ -30,9 +30,10 @@ pub(super) fn validate_side_table_typed_member_scope(
     data_owners.sort_unstable_by_key(|entry| entry.0);
 
     for (_slot, handle) in typed.dense_index.expressions.handles() {
-        let ExpressionNode::Member(member) = typed.ast.expressions.expression(handle) else {
+        let ExpressionNode::Member(member_handle) = typed.ast.expressions.expression(handle) else {
             continue;
         };
+        let member = typed.ast.expressions.member(*member_handle);
         let Some(receiver_ty) = typed
             .dense_index
             .expression_slot(member.receiver)

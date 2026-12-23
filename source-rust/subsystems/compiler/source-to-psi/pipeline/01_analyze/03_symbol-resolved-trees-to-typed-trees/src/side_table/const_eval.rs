@@ -46,9 +46,11 @@ impl<'input> SideTableTyper<'input> {
         let &[statement] = self.ast.items.statements(state.statements) else {
             return None;
         };
-        let StatementNode::Transition(transfer) = self.ast.statements.statement(statement) else {
+        let StatementNode::Transition(transfer_handle) = self.ast.statements.statement(statement)
+        else {
             return None;
         };
+        let transfer = self.ast.statements.transition(*transfer_handle);
         if matches!(
             transfer.exit,
             syntax_trees::statement::TransitionExit::Ordinary
@@ -173,15 +175,19 @@ impl<'input> SideTableTyper<'input> {
         let statements = self.ast.items.statements(state.statements);
         let (&last_stmt, prefix) = statements.split_last()?;
         let result_expr = match self.ast.statements.statement(last_stmt) {
-            StatementNode::Transition(transfer)
-                if matches!(
-                    transfer.exit,
-                    syntax_trees::statement::TransitionExit::Ordinary
-                ) && matches!(transfer.guard, TransitionGuardNode::Always)
-                    && transfer.patterns.is_empty()
-                    && !transfer.continuation.is_valid()
-                    && transfer.target.is_valid() =>
+            StatementNode::Transition(transfer_handle)
+                if {
+                    let transfer = self.ast.statements.transition(*transfer_handle);
+                    matches!(
+                        transfer.exit,
+                        syntax_trees::statement::TransitionExit::Ordinary
+                    ) && matches!(transfer.guard, TransitionGuardNode::Always)
+                        && transfer.patterns.is_empty()
+                        && !transfer.continuation.is_valid()
+                        && transfer.target.is_valid()
+                } =>
             {
+                let transfer = self.ast.statements.transition(*transfer_handle);
                 let TransitionTargetNode::Value(result_expr) =
                     self.ast.statements.transition_target(transfer.target)
                 else {
@@ -203,9 +209,11 @@ impl<'input> SideTableTyper<'input> {
         };
         let mut local_types: Vec<(SymbolId, TypeReferenceHandle)> = Vec::new();
         for &stmt_handle in prefix {
-            let StatementNode::LocalData(local) = self.ast.statements.statement(stmt_handle) else {
+            let StatementNode::LocalData(local_handle) = self.ast.statements.statement(stmt_handle)
+            else {
                 return None;
             };
+            let local = self.ast.statements.local_data(*local_handle);
             if local.type_reference.is_valid() {
                 let symbol = self.resolved.local_symbol(self.dense_index, stmt_handle)?;
                 local_types.push((symbol, local.type_reference));
@@ -223,10 +231,15 @@ impl<'input> SideTableTyper<'input> {
         if !handle.is_valid() || depth >= 32 {
             return None;
         }
-        if let ExpressionNode::Member(member) = self.ast.expressions.expression(handle)
-            && member.member.as_str(self.ast) == "length"
-        {
-            return self.eval_const_array_length_of_expr(member.receiver, local_types, depth + 1);
+        if let ExpressionNode::Member(member_handle) = self.ast.expressions.expression(handle) {
+            let member = self.ast.expressions.member(*member_handle);
+            if member.member.as_str(self.ast) == "length" {
+                return self.eval_const_array_length_of_expr(
+                    member.receiver,
+                    local_types,
+                    depth + 1,
+                );
+            }
         }
         self.eval_const_u64(handle, depth + 1)
     }
@@ -311,7 +324,8 @@ impl<'input> SideTableTyper<'input> {
                 let &(_, type_ref) = local_types.iter().find(|(local, _)| *local == symbol)?;
                 Some((type_ref, Vec::new()))
             }
-            ExpressionNode::Member(member) => {
+            ExpressionNode::Member(member_handle) => {
+                let member = self.ast.expressions.member(*member_handle);
                 let (owner_ref, _) =
                     self.resolve_const_expr_type_ref(member.receiver, local_types, depth + 1)?;
                 let (owner_sym, arg_handles) =
@@ -445,7 +459,9 @@ impl<'input> SideTableTyper<'input> {
                     | BinaryOperator::ShiftRight => None,
                 }
             }
-            ExpressionNode::Cast(cast) => self.eval_const_i128(cast.value, depth + 1),
+            ExpressionNode::Cast(cast_handle) => {
+                self.eval_const_i128(self.ast.expressions.cast(*cast_handle).value, depth + 1)
+            }
             ExpressionNode::Block(block) => {
                 if self.ast.items.statements(block.statements).is_empty() && block.tail.is_valid() {
                     self.eval_const_i128(block.tail, depth + 1)
@@ -477,10 +493,12 @@ impl<'input> SideTableTyper<'input> {
                     .items
                     .statements(self.ast.items.state(entry_state).statements);
                 let (&last, _) = stmts.split_last()?;
-                let StatementNode::Transition(transfer) = self.ast.statements.statement(last)
+                let StatementNode::Transition(transfer_handle) =
+                    self.ast.statements.statement(last)
                 else {
                     return None;
                 };
+                let transfer = self.ast.statements.transition(*transfer_handle);
                 if !transfer.target.is_valid() {
                     return None;
                 }
@@ -612,7 +630,9 @@ impl<'input> SideTableTyper<'input> {
                     | BinaryOperator::Or => None,
                 }
             }
-            ExpressionNode::Cast(cast) => self.fold_const_u64(cast.value, depth + 1)?,
+            ExpressionNode::Cast(cast_handle) => {
+                self.fold_const_u64(self.ast.expressions.cast(*cast_handle).value, depth + 1)?
+            }
             ExpressionNode::Block(block) => {
                 if self
                     .ast
@@ -671,9 +691,10 @@ impl<'input> SideTableTyper<'input> {
                 self.expression_references_const_generic_param(binary.left, depth + 1)
                     || self.expression_references_const_generic_param(binary.right, depth + 1)
             }
-            ExpressionNode::Cast(cast) => {
-                self.expression_references_const_generic_param(cast.value, depth + 1)
-            }
+            ExpressionNode::Cast(cast_handle) => self.expression_references_const_generic_param(
+                self.ast.expressions.cast(*cast_handle).value,
+                depth + 1,
+            ),
             ExpressionNode::Unary(unary) => {
                 self.expression_references_const_generic_param(unary.operand, depth + 1)
             }
@@ -820,7 +841,8 @@ impl<'input> SideTableTyper<'input> {
                     depth + 1,
                 );
             }
-            ExpressionNode::Membership(membership) => {
+            ExpressionNode::Membership(membership_handle) => {
+                let membership = self.ast.expressions.membership(*membership_handle);
                 if let ExpressionNode::Name { members, .. } =
                     self.ast.expressions.expression(membership.value)
                     && self
@@ -1230,7 +1252,8 @@ impl<'input> SideTableTyper<'input> {
                     _ => None,
                 }
             }
-            ExpressionNode::Member(member) => {
+            ExpressionNode::Member(member_handle) => {
+                let member = self.ast.expressions.member(*member_handle);
                 if let ExpressionNode::Call(call) = self.ast.expressions.expression(member.receiver)
                     && self
                         .resolved

@@ -53,9 +53,13 @@ pub use parallel_ingest::{
 pub(crate) struct FileContext<'tokens> {
     qualifiers: token_input::file_qualifiers::FileQualifiers<'tokens>, // Tracks file-qualified paths, packed instructions, and build/root operands for import finalization.
     expression: std::cell::Cell<Option<Box<expressions::parse::Machine>>>, // 8-byte pointer swap during active expression parses; debug-asserted empty on return.
+    #[allow(clippy::vec_box)] // Preserves the `Box` identity swapped in and out of `expression`.
+    nested_expressions: std::cell::RefCell<Vec<Box<expressions::parse::Machine>>>, // Spare machines for nested expressions inside match arms and blocks.
     transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>, // Scratch buffer for multi-subject transition headers.
     pending_machines: std::cell::RefCell<Vec<Machine>>, // Shared across nested machine bodies by suffix; callers must drain only their own slice.
     types: std::cell::Cell<Option<Box<types::references::TypeParser>>>, // 8-byte pointer swap during active type-reference parses.
+    #[allow(clippy::vec_box)] // Preserves the `Box` identity swapped in and out of `types`.
+    nested_types: std::cell::RefCell<Vec<Box<types::references::TypeParser>>>, // Spare type parsers for nested type references.
 }
 
 /// Parses one 5-byte/token SoA [`TokenStream`] into `syntax_trees`.
@@ -96,18 +100,24 @@ where
     let source_owner = syntax_trees.text.retain(Arc::clone(&shared_source));
     let mut packed_instruction = None;
     let mut expression_machine = Some(Box::new(expressions::parse::Machine::default()));
+    let mut nested_expression_machines = Vec::new();
     let mut transition_subjects = Vec::new();
     let mut pending_machines = Vec::new();
     let mut type_parser = Some(Box::new(types::references::TypeParser::default()));
+    let mut nested_type_parsers = Vec::new();
 
     while let Some(chunk) = next_chunk(scratch).map_err(ParallelIngestError::Producer)? {
         let parse_result = {
             let file = FileContext {
                 qualifiers: Default::default(),
                 expression: std::cell::Cell::new(expression_machine.take()),
+                nested_expressions: std::cell::RefCell::new(std::mem::take(
+                    &mut nested_expression_machines,
+                )),
                 transition_subjects: std::cell::Cell::new(std::mem::take(&mut transition_subjects)),
                 pending_machines: std::cell::RefCell::new(std::mem::take(&mut pending_machines)),
                 types: std::cell::Cell::new(type_parser.take()),
+                nested_types: std::cell::RefCell::new(std::mem::take(&mut nested_type_parsers)),
             };
             let mut input = Input::with_source_owner(source_id, &chunk, source_owner);
             input.file = Some(&file);
@@ -123,9 +133,11 @@ where
                 );
             }
             expression_machine = file.expression.take();
+            nested_expression_machines = file.nested_expressions.take();
             transition_subjects = file.transition_subjects.take();
             pending_machines = file.pending_machines.take();
             type_parser = file.types.take();
+            nested_type_parsers = file.nested_types.take();
             result
         };
         chunk.recycle(scratch);

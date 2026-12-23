@@ -24,10 +24,12 @@ pub(super) fn project_source_literal(
     source_handle: ExpressionHandle,
     explicit_alias: Option<AliasName>,
 ) -> Result<DependencySourceRequest, DependencyProjectionError> {
-    let ExpressionNode::StructLiteral(literal) = syntax_trees.expressions.expression(source_handle)
+    let ExpressionNode::StructLiteral(literal_handle) =
+        syntax_trees.expressions.expression(source_handle)
     else {
         return Err(DependencyProjectionError::SourceNotLiteral);
     };
+    let literal = syntax_trees.expressions.struct_literal(*literal_handle);
     let (type_name, case_name) = constructor_parts(syntax_trees, literal);
     if type_name != SOURCE_TYPE_NAME {
         return Err(DependencyProjectionError::WrongSourceType);
@@ -107,11 +109,12 @@ fn project_package_selection(
     syntax_trees: &SyntaxTrees,
     selection_handle: ExpressionHandle,
 ) -> Result<PackageSelection, DependencyProjectionError> {
-    let ExpressionNode::StructLiteral(literal) =
+    let ExpressionNode::StructLiteral(literal_handle) =
         syntax_trees.expressions.expression(selection_handle)
     else {
         return Err(DependencyProjectionError::SelectionNotLiteral);
     };
+    let literal = syntax_trees.expressions.struct_literal(*literal_handle);
     let (type_name, case_name) = constructor_parts(syntax_trees, literal);
     if type_name != PACKAGE_SELECTION_TYPE_NAME {
         return Err(DependencyProjectionError::WrongSelectionType);

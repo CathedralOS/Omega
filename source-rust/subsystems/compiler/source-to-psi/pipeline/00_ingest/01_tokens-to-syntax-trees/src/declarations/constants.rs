@@ -147,8 +147,14 @@ fn shown_type(syntax_trees: &SyntaxTrees, expression: ExpressionHandle) -> Shown
         ExpressionNode::Boolean(_) => ShownType::NeedsTyping,
         // A cast that adds a domain lands in a qualified type that the cast's
         // carrier alone does not spell.
-        ExpressionNode::Cast(cast) if cast.semantic_domain.is_empty() => {
-            ShownType::Cast(cast.target_type)
+        ExpressionNode::Cast(cast_handle)
+            if syntax_trees
+                .expressions
+                .cast(*cast_handle)
+                .semantic_domain
+                .is_empty() =>
+        {
+            ShownType::Cast(syntax_trees.expressions.cast(*cast_handle).target_type)
         }
         ExpressionNode::Unary(unary) => shown_type(syntax_trees, unary.operand),
         // `2 + 3` is wholly anonymous. `2u8 + 3` has a typed operand, whose

@@ -669,12 +669,16 @@ pub(super) fn is_mathematical_proof_only_machine(
             .iter()
             .all(|&stmt_h| match syntax.statements.statement(stmt_h) {
                 syntax_trees::statement::StatementNode::Call(_) => true,
-                syntax_trees::statement::StatementNode::Transition(transfer)
-                    if matches!(
-                        transfer.guard,
-                        syntax_trees::statement::TransitionGuardNode::Always
-                    ) && transfer.patterns.is_empty() =>
+                syntax_trees::statement::StatementNode::Transition(transfer_handle)
+                    if {
+                        let transfer = syntax.statements.transition(*transfer_handle);
+                        matches!(
+                            transfer.guard,
+                            syntax_trees::statement::TransitionGuardNode::Always
+                        ) && transfer.patterns.is_empty()
+                    } =>
                 {
+                    let transfer = syntax.statements.transition(*transfer_handle);
                     syntax
                         .statements
                         .transition_target(transfer.target)

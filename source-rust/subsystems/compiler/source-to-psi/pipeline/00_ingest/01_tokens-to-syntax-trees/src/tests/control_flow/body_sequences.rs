@@ -17,10 +17,12 @@ fn final_values_are_completion_edges_but_semicolon_expressions_are_not() {
         let machine = crate::tests::root_machine(&trees, "machine");
         let state = crate::tests::entry_state(&trees, machine);
         let statements = trees.items.statements(state.statements);
-        let StatementNode::Transition(completion) = trees.statements.statement(statements[0])
+        let StatementNode::Transition(completion_handle) =
+            trees.statements.statement(statements[0])
         else {
             panic!("final value must carry its completion edge");
         };
+        let completion = trees.statements.transition(*completion_handle);
         assert!(matches!(completion.guard, TransitionGuardNode::Always));
         assert!(!completion.continuation.is_valid());
         assert!(completion.ends_dispatch);
@@ -76,9 +78,10 @@ fn nested_block_statements_keep_their_tails_out_of_the_enclosing_body() {
             trees.expressions.call(call.expression).target.as_str(trees)
         };
         let arm_block = |handle, index: usize| {
-            let StatementNode::LocalData(local) = trees.statements.statement(handle) else {
+            let StatementNode::LocalData(local_handle) = trees.statements.statement(handle) else {
                 panic!("local binding")
             };
+            let local = trees.statements.local_data(*local_handle);
             let ExpressionNode::Match(dispatch) = trees.expressions.expression(local.initial_value)
             else {
                 panic!("match initializer")

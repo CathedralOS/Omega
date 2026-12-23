@@ -18,9 +18,11 @@ fn name_expression_source_custody_retains_complete_authored_paths() {
         let source_id = source_text::SourceId(17);
         let parsed = crate::parse_syntax_trees_with_id(source_id, &tokens).unwrap();
         let statements = first_machine_statements(&parsed);
-        let StatementNode::LocalData(local) = parsed.statements.statement(statements[0]) else {
+        let StatementNode::LocalData(local_handle) = parsed.statements.statement(statements[0])
+        else {
             panic!("local initializer")
         };
+        let local = parsed.statements.local_data(*local_handle);
         assert!(matches!(
             parsed.expressions.expression(local.initial_value),
             ExpressionNode::Name { .. }
@@ -104,9 +106,10 @@ fn member_calls_preserve_their_written_initializer_and_binding_properties() {
             let [local] = statements else {
                 panic!("one authored binding: {source}")
             };
-            let StatementNode::LocalData(local) = parsed.statements.statement(*local) else {
+            let StatementNode::LocalData(local_handle) = parsed.statements.statement(*local) else {
                 panic!("result binding")
             };
+            let local = parsed.statements.local_data(*local_handle);
             assert_eq!(local.is_mutable, mutable);
             assert_eq!(local.relevance, relevance);
             assert!(matches!(
@@ -503,9 +506,11 @@ fn copying_a_dispatch_preserves_wildcard_positions_and_structural_bindings() {
     let ExpressionNode::Binary(comparison) = copied.expressions.expression(guard) else {
         panic!("comparison")
     };
-    let ExpressionNode::Member(field) = copied.expressions.expression(comparison.left) else {
+    let ExpressionNode::Member(field_handle) = copied.expressions.expression(comparison.left)
+    else {
         panic!("bound field")
     };
+    let field = copied.expressions.member(*field_handle);
     let ExpressionNode::SavedSubject(saved) = copied.expressions.expression(field.receiver) else {
         panic!("captured subject")
     };
@@ -642,7 +647,9 @@ fn old_remains_an_ordinary_parameter_and_local_identifier() {
             .iter()
             .any(|statement| matches!(
                 parsed.statements.statement(*statement),
-                StatementNode::LocalData(local) if local.name.as_str(&parsed) == "old_copy"
+                StatementNode::LocalData(local_handle)
+                    if parsed.statements.local_data(*local_handle).name.as_str(&parsed)
+                        == "old_copy"
             ))
     );
 }

@@ -75,12 +75,18 @@ pub(super) fn project_call(
         let Some(required) = identity else {
             return Ok(Some(Proposition::Truth));
         };
-        let (ExpressionNode::StructLiteral(actual), ExpressionNode::StructLiteral(required)) = (
+        let (
+            ExpressionNode::StructLiteral(actual_handle),
+            ExpressionNode::StructLiteral(required_handle),
+        ) = (
             syntax.expressions.expression(result),
             syntax.expressions.expression(required),
-        ) else {
+        )
+        else {
             return Ok(None);
         };
+        let actual = syntax.expressions.struct_literal(*actual_handle);
+        let required = syntax.expressions.struct_literal(*required_handle);
         let [actual_field] = syntax.expressions.struct_fields(actual.fields) else {
             return Ok(None);
         };
@@ -100,10 +106,11 @@ pub(super) fn project_call(
                 actual_field.value,
             );
         }
-        if let (ExpressionNode::StructLiteral(_), ExpressionNode::StructLiteral(expected)) = (
+        if let (ExpressionNode::StructLiteral(_), ExpressionNode::StructLiteral(expected_handle)) = (
             syntax.expressions.expression(actual_field.value),
             syntax.expressions.expression(expected_field.value),
         ) {
+            let expected = syntax.expressions.struct_literal(*expected_handle);
             let owner = context.effective_expression_symbol(None, actual_field.value);
             if owner.is_none()
                 || owner != context.effective_expression_symbol(None, expected_field.value)
@@ -194,10 +201,12 @@ fn compare_record(
     let Some(metadata) = context.record_metadata_for(record_id) else {
         return Ok(None);
     };
-    let ExpressionNode::StructLiteral(literal) = syntax.expressions.expression(literal_expression)
+    let ExpressionNode::StructLiteral(literal_handle) =
+        syntax.expressions.expression(literal_expression)
     else {
         return Ok(None);
     };
+    let literal = syntax.expressions.struct_literal(*literal_handle);
     if context.effective_expression_symbol(None, literal_expression) != metadata.owner
         || metadata.owner.is_none()
     {
@@ -313,10 +322,12 @@ fn projected_identity(
     let ValueType::Record(payload, _, _) = field.value_type else {
         return Ok(None);
     };
-    let ExpressionNode::StructLiteral(literal) = context.syntax.expressions.expression(literal)
+    let ExpressionNode::StructLiteral(literal_handle) =
+        context.syntax.expressions.expression(literal)
     else {
         return Ok(None);
     };
+    let literal = context.syntax.expressions.struct_literal(*literal_handle);
     let [value] = context.syntax.expressions.struct_fields(literal.fields) else {
         return Ok(None);
     };

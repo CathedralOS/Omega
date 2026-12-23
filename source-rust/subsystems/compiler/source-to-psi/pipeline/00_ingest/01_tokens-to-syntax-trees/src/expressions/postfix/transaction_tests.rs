@@ -127,9 +127,11 @@ fn call_receivers_and_test_facet_owners_share_the_callee_path() {
         let owner = if projection {
             // Only the callee, owner, member projection and call are live.
             assert_eq!(expressions.iter_expressions().count(), 4, "{source}");
-            let ExpressionNode::Member(member) = expressions.expression(call.receiver) else {
+            let ExpressionNode::Member(member_handle) = expressions.expression(call.receiver)
+            else {
                 panic!("expected tests projection");
             };
+            let member = expressions.member(*member_handle);
             assert_eq!(member.member.as_str(&syntax), "tests");
             assert_eq!(
                 expressions.source_span(call.receiver),

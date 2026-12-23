@@ -329,7 +329,8 @@ fn a_nested_case_in_a_requirement_keeps_its_owner_and_authored_span() {
                     heads.push(owner.as_str(&parsed));
                 }
             }
-            ExpressionNode::StructLiteral(literal) => {
+            ExpressionNode::StructLiteral(literal_handle) => {
+                let literal = parsed.expressions.struct_literal(*literal_handle);
                 let name = &literal.constructor_name;
                 let at = name.source_span().span;
                 assert_eq!(&source[at.start..at.end], "Operation::Value");

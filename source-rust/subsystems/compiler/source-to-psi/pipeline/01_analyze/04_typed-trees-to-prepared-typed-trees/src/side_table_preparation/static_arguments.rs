@@ -1003,18 +1003,22 @@ pub(super) fn expression_declared_type_ref(
                     }
                 }
                 for &stmt_h in syntax.items.statements(state.statements) {
-                    if let syntax_trees::statement::StatementNode::LocalData(local) =
+                    if let syntax_trees::statement::StatementNode::LocalData(local_handle) =
                         syntax.statements.statement(stmt_h)
-                        && local.name.as_str(syntax) == name
-                        && local.type_reference.is_valid()
                     {
-                        return Some(local.type_reference);
+                        let local = syntax.statements.local_data(*local_handle);
+                        if local.name.as_str(syntax) == name && local.type_reference.is_valid() {
+                            return Some(local.type_reference);
+                        }
                     }
                 }
             }
             None
         }
-        ExpressionNode::Cast(cast) => cast.target_type.is_valid().then_some(cast.target_type),
+        ExpressionNode::Cast(cast_handle) => {
+            let target_type = syntax.expressions.cast(*cast_handle).target_type;
+            target_type.is_valid().then_some(target_type)
+        }
         ExpressionNode::Match(_)
         | ExpressionNode::Block(_)
         | ExpressionNode::SavedSubject(_)

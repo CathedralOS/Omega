@@ -134,11 +134,12 @@ pub(crate) fn plan_git_revision_from_source(
         return Ok(patch(BuildDependencyManualReason::CandidateAlreadyPresent));
     }
     let expressions = &parsed.syntax.expressions;
-    let syntax_trees::expression::ExpressionNode::StructLiteral(literal) =
+    let syntax_trees::expression::ExpressionNode::StructLiteral(literal_handle) =
         expressions.expression(row.source)
     else {
         return Ok(patch(BuildDependencyManualReason::GeneratedEditRejected));
     };
+    let literal = expressions.struct_literal(*literal_handle);
     let Some(field) = expressions
         .struct_fields(literal.fields)
         .iter()

@@ -2646,7 +2646,8 @@ fn assembly_field_place(
     env: &AssemblyClauseEnv<'_>,
     handle: ExpressionHandle,
 ) -> Option<(PlaceId, Vec<CanonicalStructuralPathSegment>, ValueType)> {
-    if let ExpressionNode::Member(member) = context.syntax.expressions.expression(handle) {
+    if let ExpressionNode::Member(member_handle) = context.syntax.expressions.expression(handle) {
+        let member = context.syntax.expressions.member(*member_handle);
         let (root, mut path, ValueType::Record(record, ..)) =
             assembly_field_place(context, env, member.receiver)?
         else {
@@ -2924,10 +2925,14 @@ fn collect_scratch_register_names(
             collect_scratch_register_names(syntax, bin.left, out);
             collect_scratch_register_names(syntax, bin.right, out);
         }
-        ExpressionNode::Cast(cast) => collect_scratch_register_names(syntax, cast.value, out),
-        ExpressionNode::Member(member) => {
-            collect_scratch_register_names(syntax, member.receiver, out)
+        ExpressionNode::Cast(cast_handle) => {
+            collect_scratch_register_names(syntax, syntax.expressions.cast(*cast_handle).value, out)
         }
+        ExpressionNode::Member(member_handle) => collect_scratch_register_names(
+            syntax,
+            syntax.expressions.member(*member_handle).receiver,
+            out,
+        ),
         ExpressionNode::Indexed(indexed) => {
             collect_scratch_register_names(syntax, indexed.collection, out);
             collect_scratch_register_names(syntax, indexed.index, out);

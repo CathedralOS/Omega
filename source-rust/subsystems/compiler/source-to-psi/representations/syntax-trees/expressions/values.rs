@@ -68,6 +68,10 @@ paged_roster! {
         arena match_fields: TableMatchField,
         arena match_subjects: MatchSubjectCapture,
         arena static_members: StaticMachineArgument,
+        arena members: TableMemberExpression,
+        arena casts: TableCastExpression,
+        arena struct_literals: TableStructLiteral,
+        arena memberships: TableMembershipExpression,
     }
 }
 
@@ -356,6 +360,109 @@ impl ExpressionTable {
         self.source_spans.reserve(expressions);
         self.expression_handles.reserve(source_bytes / 40);
         self.identifier_path_members.reserve(source_bytes / 32);
+        self.members.reserve(source_bytes / 64);
+        self.casts.reserve(source_bytes / 256);
+        self.struct_literals.reserve(source_bytes / 256);
+    }
+
+    #[inline]
+    pub fn insert_member(
+        &mut self,
+        member: TableMemberExpression,
+    ) -> Handle<TableMemberExpression> {
+        self.members.insert(member)
+    }
+
+    #[inline]
+    pub fn insert_member_expression(
+        &mut self,
+        member: TableMemberExpression,
+        source_span: SourceSpan,
+    ) -> ExpressionHandle {
+        let handle = self.members.insert(member);
+        self.insert_spanned(ExpressionNode::Member(handle), source_span)
+    }
+
+    #[inline]
+    pub fn member(&self, handle: Handle<TableMemberExpression>) -> &TableMemberExpression {
+        self.members.get(handle)
+    }
+
+    #[inline]
+    pub fn member_mut(
+        &mut self,
+        handle: Handle<TableMemberExpression>,
+    ) -> &mut TableMemberExpression {
+        self.members.get_mut(handle)
+    }
+
+    #[inline]
+    pub fn insert_cast(&mut self, cast: TableCastExpression) -> Handle<TableCastExpression> {
+        self.casts.insert(cast)
+    }
+
+    #[inline]
+    pub fn insert_cast_expression(
+        &mut self,
+        cast: TableCastExpression,
+        source_span: SourceSpan,
+    ) -> ExpressionHandle {
+        let handle = self.casts.insert(cast);
+        self.insert_spanned(ExpressionNode::Cast(handle), source_span)
+    }
+
+    #[inline]
+    pub fn cast(&self, handle: Handle<TableCastExpression>) -> &TableCastExpression {
+        self.casts.get(handle)
+    }
+
+    #[inline]
+    pub fn insert_struct_literal(
+        &mut self,
+        literal: TableStructLiteral,
+    ) -> Handle<TableStructLiteral> {
+        self.struct_literals.insert(literal)
+    }
+
+    #[inline]
+    pub fn insert_struct_literal_expression(
+        &mut self,
+        literal: TableStructLiteral,
+        source_span: SourceSpan,
+    ) -> ExpressionHandle {
+        let handle = self.struct_literals.insert(literal);
+        self.insert_spanned(ExpressionNode::StructLiteral(handle), source_span)
+    }
+
+    #[inline]
+    pub fn struct_literal(&self, handle: Handle<TableStructLiteral>) -> &TableStructLiteral {
+        self.struct_literals.get(handle)
+    }
+
+    #[inline]
+    pub fn insert_membership(
+        &mut self,
+        membership: TableMembershipExpression,
+    ) -> Handle<TableMembershipExpression> {
+        self.memberships.insert(membership)
+    }
+
+    #[inline]
+    pub fn insert_membership_expression(
+        &mut self,
+        membership: TableMembershipExpression,
+        source_span: SourceSpan,
+    ) -> ExpressionHandle {
+        let handle = self.memberships.insert(membership);
+        self.insert_spanned(ExpressionNode::Membership(handle), source_span)
+    }
+
+    #[inline]
+    pub fn membership(
+        &self,
+        handle: Handle<TableMembershipExpression>,
+    ) -> &TableMembershipExpression {
+        self.memberships.get(handle)
     }
 
     #[inline]
@@ -558,8 +665,9 @@ impl ExpressionTable {
                 }
                 *members = qualified;
             }
-            ExpressionNode::Membership(test) => {
-                *self.identifier_path_members.get_mut(test.domain.start()) = head;
+            ExpressionNode::Membership(membership_handle) => {
+                let domain_start = self.memberships.get(*membership_handle).domain.start();
+                *self.identifier_path_members.get_mut(domain_start) = head;
             }
             ExpressionNode::Match(_)
             | ExpressionNode::Block(_)
@@ -676,14 +784,14 @@ pub enum ExpressionNode {
     Atomic(TableAtomicExpression),
     Binary(TableBinaryExpression),
     Boolean(bool),
-    Cast(TableCastExpression),
+    Cast(Handle<TableCastExpression>),
     Call(Box<TableCallExpression>),
     Float(FloatSpelling),
     UndeterminedNaN(numeric_literals::FloatFormat),
     Indexed(TableIndexedExpression),
     Integer(IntegerLiteral),
-    Membership(TableMembershipExpression),
-    Member(TableMemberExpression),
+    Membership(Handle<TableMembershipExpression>),
+    Member(Handle<TableMemberExpression>),
     Borrow(TableBorrowExpression),
     // A declaration query needs each owner's and member's chosen type,
     // constant and lifetime arguments without invoking the declaration.
@@ -693,7 +801,7 @@ pub enum ExpressionNode {
     },
     Range(TableRangeExpression),
     RequirementBinding(Box<TableRequirementBinding>),
-    StructLiteral(TableStructLiteral),
+    StructLiteral(Handle<TableStructLiteral>),
     String(source_text::SourceBytes),
     Unary(TableUnaryExpression),
     TypeExpression(crate::types::TypeReferenceHandle),
@@ -812,6 +920,20 @@ pub struct TableCastExpression {
     pub form: language_core::cast_form::CastForm,
 }
 
+impl Default for TableCastExpression {
+    fn default() -> Self {
+        Self {
+            value: ExpressionHandle::invalid(),
+            target_type: crate::types::TypeReferenceHandle::invalid(),
+            target_label: HandleSpan::empty(),
+            domain: numerics::arithmetic::ArithmeticDomain::Exact,
+            semantic_domain: HandleSpan::empty(),
+            semantic_domain_arguments: HandleSpan::empty(),
+            form: Default::default(),
+        }
+    }
+}
+
 #[derive(
     Debug,
     Clone,
@@ -847,6 +969,7 @@ pub struct TableRangeExpression {
     Debug,
     Clone,
     Copy,
+    Default,
     PartialEq,
     Eq,
     syntax_trees_derive::PlainSyntaxEquivalent,
@@ -862,6 +985,7 @@ pub struct TableMembershipExpression {
 #[derive(
     Debug,
     Clone,
+    Default,
     syntax_trees_derive::SyntaxEquivalent,
     syntax_trees_derive::SyntaxRelocate,
     record_storage::Record,

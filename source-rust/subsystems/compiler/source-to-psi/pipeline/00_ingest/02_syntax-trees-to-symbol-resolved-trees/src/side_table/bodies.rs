@@ -3198,7 +3198,8 @@ fn resolve_statement_inner(
     handle: StatementHandle,
 ) {
     match ast.statements.statement(handle) {
-        StatementNode::LocalData(local) => {
+        StatementNode::LocalData(local_handle) => {
+            let local = ast.statements.local_data(*local_handle);
             // Resolve type and initializer BEFORE introducing the local into scope.
             if local.type_reference.is_valid() {
                 if local.role == language_core::LocalBindingRole::RecordPattern {
@@ -3289,7 +3290,8 @@ fn resolve_statement_inner(
         StatementNode::Expression(expr) => {
             resolve_expression(ast, sink, symbols, scope, source_id, *expr, false);
         }
-        StatementNode::Transition(transition) => {
+        StatementNode::Transition(transition_handle) => {
+            let transition = ast.statements.transition(*transition_handle);
             let patterns = ast.statements.transition_patterns(transition.patterns);
             let arm_scope = if patterns.is_empty() {
                 scope
@@ -3421,7 +3423,8 @@ fn resolve_statement_inner(
                 }
             }
         }
-        StatementNode::RootBinding(binding) => {
+        StatementNode::RootBinding(binding_handle) => {
+            let binding = ast.statements.root_binding(*binding_handle);
             resolve_expression(
                 ast,
                 sink,
@@ -3823,7 +3826,8 @@ fn resolve_expression_inner(
         ExpressionNode::Call(call) => {
             resolve_call_expression(ast, sink, symbols, scope, source_id, handle, call)
         }
-        ExpressionNode::StructLiteral(literal) => {
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = ast.expressions.struct_literal(*literal_handle);
             resolve_struct_literal(ast, sink, symbols, scope, source_id, handle, literal)
         }
         ExpressionNode::Block(block) => {
@@ -3908,7 +3912,8 @@ fn resolve_expression_inner(
             resolve_expression(ast, sink, symbols, scope, source_id, unary.operand, false);
             None
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = ast.expressions.cast(*cast_handle);
             resolve_expression(ast, sink, symbols, scope, source_id, cast.value, false);
             if cast.target_type.is_valid() {
                 resolve_type_reference(ast, sink, symbols, scope, source_id, cast.target_type);
@@ -3984,7 +3989,8 @@ fn resolve_expression_inner(
             resolve_expression(ast, sink, symbols, scope, source_id, range.end, false);
             None
         }
-        ExpressionNode::Membership(membership) => {
+        ExpressionNode::Membership(membership_handle) => {
+            let membership = ast.expressions.membership(*membership_handle);
             resolve_expression(
                 ast,
                 sink,
@@ -4046,7 +4052,8 @@ fn resolve_expression_inner(
             }
             sink.expression_symbol(handle)
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = ast.expressions.member(*member_handle);
             let receiver_sym =
                 resolve_expression(ast, sink, symbols, scope, source_id, member.receiver, false);
             if let Some(receiver_symbol) = receiver_sym {

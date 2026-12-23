@@ -123,10 +123,17 @@ pub(super) fn discover_build_layout(
         .find_map(|handle| {
             if let StatementNode::Dispatch(handle) = syntax.statements.statement(*handle) {
                 Some(syntax.statements.dispatch(*handle).source_span.span.start)
-            } else if let StatementNode::Transition(transition) =
+            } else if let StatementNode::Transition(transition_handle) =
                 syntax.statements.statement(*handle)
             {
-                Some(transition.source_span.span.start)
+                Some(
+                    syntax
+                        .statements
+                        .transition(*transition_handle)
+                        .source_span
+                        .span
+                        .start,
+                )
             } else {
                 None
             }

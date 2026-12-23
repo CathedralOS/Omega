@@ -733,9 +733,10 @@ fn parses_slice_range_indexing_into_range_expression() {
         .copied()
         .expect("tail local");
     let statement = parsed.statements.statement(statement_handle);
-    let StatementNode::LocalData(local) = statement else {
+    let StatementNode::LocalData(local_handle) = statement else {
         panic!("expected local data statement");
     };
+    let local = parsed.statements.local_data(*local_handle);
     let ExpressionNode::Indexed(indexed) = parsed.expressions.expression(local.initial_value)
     else {
         panic!("expected indexed initializer");
@@ -773,7 +774,9 @@ fn borrows_bind_before_casts_and_after_field_and_index_access() {
         .statements(state.statements)
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local) => Some(local),
+            StatementNode::LocalData(local_handle) => {
+                Some(parsed.statements.local_data(*local_handle))
+            }
             StatementNode::Assembly(_)
             | StatementNode::RootBinding(_)
             | StatementNode::AssemblyFact(_)
@@ -791,9 +794,11 @@ fn borrows_bind_before_casts_and_after_field_and_index_access() {
         .iter()
         .zip([ReferenceAccess::Shared, ReferenceAccess::Mutable])
     {
-        let ExpressionNode::Cast(cast) = parsed.expressions.expression(local.initial_value) else {
+        let ExpressionNode::Cast(cast_handle) = parsed.expressions.expression(local.initial_value)
+        else {
             panic!("the cast applies to the completed borrow");
         };
+        let cast = parsed.expressions.cast(*cast_handle);
         let ExpressionNode::Borrow(borrow) = parsed.expressions.expression(cast.value) else {
             panic!("the cast operand retains its borrow");
         };
@@ -829,7 +834,9 @@ fn parses_structural_recast_targets_as_type_references() {
         .statements(state.statements)
         .iter()
         .filter_map(|handle| match parsed.statements.statement(*handle) {
-            StatementNode::LocalData(local) => Some(local),
+            StatementNode::LocalData(local_handle) => {
+                Some(parsed.statements.local_data(*local_handle))
+            }
             StatementNode::Assembly(_)
             | StatementNode::RootBinding(_)
             | StatementNode::AssemblyFact(_)
@@ -843,9 +850,11 @@ fn parses_structural_recast_targets_as_type_references() {
         })
         .collect::<Vec<_>>();
 
-    let ExpressionNode::Cast(fixed) = parsed.expressions.expression(locals[0].initial_value) else {
+    let ExpressionNode::Cast(fixed_handle) = parsed.expressions.expression(locals[0].initial_value)
+    else {
         panic!("the fixed-array recast applies to its completed borrow");
     };
+    let fixed = parsed.expressions.cast(*fixed_handle);
     let ExpressionNode::Borrow(fixed_borrow) = parsed.expressions.expression(fixed.value) else {
         panic!("the fixed-array recast retains its shared borrow operand");
     };
@@ -862,9 +871,11 @@ fn parses_structural_recast_targets_as_type_references() {
         TypeReferenceNode::Named(name) if name.as_str(&parsed) == "u8"
     ));
 
-    let ExpressionNode::Cast(slice) = parsed.expressions.expression(locals[1].initial_value) else {
+    let ExpressionNode::Cast(slice_handle) = parsed.expressions.expression(locals[1].initial_value)
+    else {
         panic!("the slice recast applies to its completed borrow");
     };
+    let slice = parsed.expressions.cast(*slice_handle);
     let ExpressionNode::Borrow(slice_borrow) = parsed.expressions.expression(slice.value) else {
         panic!("the slice recast retains its shared borrow operand");
     };
@@ -1062,9 +1073,10 @@ fn assert_positional_projection(
     subject: &syntax_trees::statement::DispatchPattern,
     position: u32,
 ) {
-    let ExpressionNode::Member(member) = trees.expressions.expression(read) else {
+    let ExpressionNode::Member(member_handle) = trees.expressions.expression(read) else {
         panic!("expected a positional projection");
     };
+    let member = trees.expressions.member(*member_handle);
     assert_eq!(member.position, Some(position));
     assert_eq!(member.member.as_str(trees), "");
     let ExpressionNode::SavedSubject(saved) = trees.expressions.expression(member.receiver) else {

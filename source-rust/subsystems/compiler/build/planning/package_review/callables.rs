@@ -862,7 +862,8 @@ fn collect_traits_in_statement(
         StatementNode::Expression(expr) => {
             collect_traits_in_expression(declarations, *expr, visited, out_traits);
         }
-        StatementNode::LocalData(local) => {
+        StatementNode::LocalData(local_handle) => {
+            let local = ast.statements.local_data(*local_handle);
             collect_traits_in_expression(declarations, local.initial_value, visited, out_traits);
         }
         StatementNode::Dispatch(dispatch_handle) => {
@@ -881,7 +882,8 @@ fn collect_traits_in_statement(
                 }
             }
         }
-        StatementNode::Transition(transition) => {
+        StatementNode::Transition(transition_handle) => {
+            let transition = ast.statements.transition(*transition_handle);
             if let syntax_trees::statement::TransitionGuardNode::When(cond) = transition.guard {
                 collect_traits_in_expression(declarations, cond, visited, out_traits);
             }
@@ -894,7 +896,8 @@ fn collect_traits_in_statement(
                 collect_traits_in_expression(declarations, expr, visited, out_traits);
             }
         }
-        StatementNode::RootBinding(binding) => {
+        StatementNode::RootBinding(binding_handle) => {
+            let binding = ast.statements.root_binding(*binding_handle);
             collect_traits_in_expression(declarations, binding.receiver, visited, out_traits);
             collect_traits_in_expression(
                 declarations,
@@ -994,10 +997,12 @@ fn collect_traits_in_expression(
         ExpressionNode::Borrow(borrow) => {
             collect_traits_in_expression(declarations, borrow.target, visited, out_traits);
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = ast.expressions.cast(*cast_handle);
             collect_traits_in_expression(declarations, cast.value, visited, out_traits);
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = ast.expressions.member(*member_handle);
             collect_traits_in_expression(declarations, member.receiver, visited, out_traits);
         }
         ExpressionNode::Indexed(indexed) => {
@@ -1008,7 +1013,8 @@ fn collect_traits_in_expression(
             collect_traits_in_expression(declarations, range.start, visited, out_traits);
             collect_traits_in_expression(declarations, range.end, visited, out_traits);
         }
-        ExpressionNode::Membership(membership) => {
+        ExpressionNode::Membership(membership_handle) => {
+            let membership = ast.expressions.membership(*membership_handle);
             collect_traits_in_expression(declarations, membership.value, visited, out_traits);
         }
         ExpressionNode::Atomic(atomic) => {
@@ -1020,7 +1026,8 @@ fn collect_traits_in_expression(
                 collect_traits_in_expression(declarations, el, visited, out_traits);
             }
         }
-        ExpressionNode::StructLiteral(literal) => {
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = ast.expressions.struct_literal(*literal_handle);
             for field in ast.expressions.struct_fields(literal.fields) {
                 collect_traits_in_expression(declarations, field.value, visited, out_traits);
             }

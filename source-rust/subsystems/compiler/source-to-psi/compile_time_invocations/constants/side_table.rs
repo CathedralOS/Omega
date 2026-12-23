@@ -164,7 +164,8 @@ fn validate_constant_domain_issuance(
                                 saw_only = true;
                             }
                         }
-                        syntax_trees::expression::ExpressionNode::StructLiteral(lit) => {
+                        syntax_trees::expression::ExpressionNode::StructLiteral(lit_handle) => {
+                            let lit = syntax.expressions.struct_literal(*lit_handle);
                             let ctor = lit.constructor_name.as_str(syntax);
                             if ctor == "Only" || ctor.ends_with("::Only") {
                                 saw_only = true;
@@ -475,7 +476,8 @@ fn discover_type_arg_call_demands(
             }
             collect_type_ref(enclosing_name, machine_sym.raw(), state.return_type);
             for &stmt in syntax.items.statements(state.statements) {
-                if let StatementNode::LocalData(local) = syntax.statements.statement(stmt) {
+                if let StatementNode::LocalData(local_handle) = syntax.statements.statement(stmt) {
+                    let local = syntax.statements.local_data(*local_handle);
                     collect_type_ref(enclosing_name, machine_sym.raw(), local.type_reference);
                 }
             }

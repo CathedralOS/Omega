@@ -1447,12 +1447,12 @@ impl<'input> SideTableTyper<'input> {
                 let [field] = self.ast.expressions.struct_fields(literal.fields) else {
                     return None;
                 };
-                let ExpressionNode::StructLiteral(import) =
+                let ExpressionNode::StructLiteral(import_handle) =
                     self.ast.expressions.expression(field.value)
                 else {
                     return None;
                 };
-                Some(import)
+                Some(self.ast.expressions.struct_literal(*import_handle))
             }
             ("DllImport" | "ForeignExport", _) => Some(literal),
             _ => return None,
@@ -1971,7 +1971,8 @@ impl<'input> SideTableTyper<'input> {
                     )
                 }
             }
-            ExpressionNode::Cast(cast) => {
+            ExpressionNode::Cast(cast_handle) => {
+                let cast = self.ast.expressions.cast(*cast_handle);
                 let is_domain_entry_cast =
                     matches!(cast.form, language_core::cast_form::CastForm::Entry(_));
                 let operand_destination = match cast.form.entry() {
@@ -2151,7 +2152,8 @@ impl<'input> SideTableTyper<'input> {
                     element_type
                 }
             }
-            ExpressionNode::Member(member) => {
+            ExpressionNode::Member(member_handle) => {
+                let member = self.ast.expressions.member(*member_handle);
                 let receiver_type = self.type_expression(member.receiver, None)?;
                 let mut carrier = self.typed.type_pool.peel_references(receiver_type);
                 // Unwrap transparent `LayoutStorage<T, Policy>` wrapper to its underlying carrier `T`.
@@ -2341,7 +2343,8 @@ impl<'input> SideTableTyper<'input> {
             ExpressionNode::Call(call) => {
                 self.type_call_expression(handle, call, span, expected_type, destination)
             }
-            ExpressionNode::StructLiteral(struct_literal) => {
+            ExpressionNode::StructLiteral(struct_literal_handle) => {
+                let struct_literal = self.ast.expressions.struct_literal(*struct_literal_handle);
                 let constructor = self.resolved.expression_symbol(self.dense_index, handle);
                 let variant = self
                     .resolved_variant(handle)
@@ -2496,10 +2499,10 @@ impl<'input> SideTableTyper<'input> {
                         if variant_name.is_none()
                             && self.typed.type_pool.kind(exp_ty) == Some(TypeKind::Reference)
                             && self.binding_domain(fref).is_none()
-                            && let ExpressionNode::Cast(cast) =
+                            && let ExpressionNode::Cast(cast_handle) =
                                 self.ast.expressions.expression(field.value)
                             && matches!(
-                                cast.form,
+                                self.ast.expressions.cast(*cast_handle).form,
                                 language_core::cast_form::CastForm::Entry(entry)
                                     if entry.kind == language_core::cast_form::CastEntryKind::Add
                             )
@@ -2754,7 +2757,8 @@ impl<'input> SideTableTyper<'input> {
                     .or(expected_type)
                     .or(Some(TypeId::U64))
             }
-            ExpressionNode::Membership(membership) => {
+            ExpressionNode::Membership(membership_handle) => {
+                let membership = self.ast.expressions.membership(*membership_handle);
                 let value_type = self.type_expression(membership.value, None);
                 for &arg in self
                     .ast

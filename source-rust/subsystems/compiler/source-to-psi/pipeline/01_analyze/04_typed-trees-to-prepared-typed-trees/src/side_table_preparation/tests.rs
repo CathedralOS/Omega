@@ -568,24 +568,26 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
             value: lit_250,
         },
     ]);
-    let struct_lit = syntax
-        .expressions
-        .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+    let struct_lit = syntax.expressions.insert_struct_literal_expression(
+        TableStructLiteral {
             zero_omitted_fields: false,
             application_type: Default::default(),
             constructor_name: Identifier::generated("Point"),
             fields,
-        }));
-    let member_proj = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+        },
+        Default::default(),
+    );
+    let member_proj = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: struct_lit,
             access_source_span: Default::default(),
             qualifier: None,
             member: Identifier::generated("y"),
             position: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let const_struct_proj =
         syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
             name: Identifier::generated("STRUCT_PROJ"),
@@ -622,9 +624,8 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(300)));
     let u8_type_ref = syntax.type_references.insert_unit();
-    let bad_cast = syntax
-        .expressions
-        .insert(ExpressionNode::Cast(TableCastExpression {
+    let bad_cast = syntax.expressions.insert_cast_expression(
+        TableCastExpression {
             value: lit_300,
             target_type: u8_type_ref,
             target_label: HandleSpan::empty(),
@@ -632,7 +633,9 @@ fn folds_arithmetic_policies_projections_blocks_zero_values_and_narrowing_casts(
             semantic_domain: HandleSpan::empty(),
             semantic_domain_arguments: HandleSpan::empty(),
             form: Default::default(),
-        }));
+        },
+        Default::default(),
+    );
     let const_bad_cast = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
         name: Identifier::generated("NARROW_OVERFLOW"),
         initializer: bad_cast,
@@ -1251,15 +1254,15 @@ fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
             name: Identifier::generated("flag"),
             value: lit_true,
         }]);
-    let inner_literal =
-        syntax
-            .expressions
-            .insert(ExpressionNode::StructLiteral(TableStructLiteral {
-                zero_omitted_fields: false,
-                application_type: Default::default(),
-                constructor_name: Identifier::generated("Inner"),
-                fields: inner_fields,
-            }));
+    let inner_literal = syntax.expressions.insert_struct_literal_expression(
+        TableStructLiteral {
+            zero_omitted_fields: false,
+            application_type: Default::default(),
+            constructor_name: Identifier::generated("Inner"),
+            fields: inner_fields,
+        },
+        Default::default(),
+    );
     let lit_24 = syntax
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(24)));
@@ -1275,15 +1278,15 @@ fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
             value: inner_literal,
         },
     ]);
-    let outer_literal =
-        syntax
-            .expressions
-            .insert(ExpressionNode::StructLiteral(TableStructLiteral {
-                zero_omitted_fields: false,
-                application_type: Default::default(),
-                constructor_name: Identifier::generated("Outer"),
-                fields: outer_fields,
-            }));
+    let outer_literal = syntax.expressions.insert_struct_literal_expression(
+        TableStructLiteral {
+            zero_omitted_fields: false,
+            application_type: Default::default(),
+            constructor_name: Identifier::generated("Outer"),
+            fields: outer_fields,
+        },
+        Default::default(),
+    );
     let const_outer = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
         name: Identifier::generated("OUTER"),
         initializer: outer_literal,
@@ -1294,16 +1297,17 @@ fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
         members: Default::default(),
         application: None,
     });
-    let outer_count = syntax
-        .expressions
-        .insert(ExpressionNode::Member(TableMemberExpression {
+    let outer_count = syntax.expressions.insert_member_expression(
+        TableMemberExpression {
             receiver: ref_outer,
             member: Identifier::generated("count"),
             position: None,
             access_source_span: Default::default(),
             qualifier: None,
             case_variant: None,
-        }));
+        },
+        Default::default(),
+    );
     let const_count = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
         name: Identifier::generated("COUNT"),
         initializer: outer_count,

@@ -463,10 +463,10 @@ fn membership_remains_a_separate_operand_grammar() {
         .expressions
         .iter_expressions()
         .filter_map(|(_, expression)| {
-            let ExpressionNode::Membership(membership) = expression else {
+            let ExpressionNode::Membership(membership_handle) = expression else {
                 return None;
             };
-            Some(membership.value)
+            Some(parsed.expressions.membership(*membership_handle).value)
         })
         .collect();
     assert_eq!(subjects.len(), 3);
@@ -846,9 +846,11 @@ fn cast_entries_preserve_each_sign_and_the_bracketed_run() {
             CastEntryKind::Remove,
             CastEntryKind::Keep,
         ] {
-            let ExpressionNode::Cast(cast) = parsed.expressions.expression(expression) else {
+            let ExpressionNode::Cast(cast_handle) = parsed.expressions.expression(expression)
+            else {
                 panic!("expected cast for {}", kind.sign());
             };
+            let cast = parsed.expressions.cast(*cast_handle);
             let entry = cast.form.entry().expect("domain entry");
             assert_eq!(entry.kind, kind);
             assert_eq!(entry.first, kind == CastEntryKind::Keep);
@@ -861,15 +863,17 @@ fn cast_entries_preserve_each_sign_and_the_bracketed_run() {
     }
 
     let (parsed, expression) = parse_expression("samples as [ /* type */ u8; 4] +Bytes");
-    let ExpressionNode::Cast(outer) = parsed.expressions.expression(expression) else {
+    let ExpressionNode::Cast(outer_handle) = parsed.expressions.expression(expression) else {
         panic!("expected a domain on the carrier");
     };
+    let outer = parsed.expressions.cast(*outer_handle);
     let entry = outer.form.entry().expect("carrier entry");
     assert_eq!(entry.kind, CastEntryKind::Add);
     assert!(entry.first && entry.after_carrier && !entry.slice_element);
-    let ExpressionNode::Cast(carrier) = parsed.expressions.expression(outer.value) else {
+    let ExpressionNode::Cast(carrier_handle) = parsed.expressions.expression(outer.value) else {
         panic!("expected the array type cast");
     };
+    let carrier = parsed.expressions.cast(*carrier_handle);
     assert_eq!(carrier.form, CastForm::Value);
 }
 
@@ -901,9 +905,10 @@ fn cast_labels_borrow_the_complete_consumed_spelling() {
             .expressions
             .iter_expressions()
             .filter_map(|(_, node)| {
-                let ExpressionNode::Cast(cast) = node else {
+                let ExpressionNode::Cast(cast_handle) = node else {
                     return None;
                 };
+                let cast = parsed.expressions.cast(*cast_handle);
                 let [label] = parsed
                     .expressions
                     .identifier_path_members(cast.target_label)
@@ -944,9 +949,10 @@ fn cast_entry_diagnostics_distinguish_carriers_recasts_and_missing_paths() {
 #[test]
 fn a_numeric_prefix_finishes_before_a_following_cast() {
     let (outside, expression) = parse_expression("-1u8 as i32");
-    let ExpressionNode::Cast(cast) = outside.expressions.expression(expression) else {
+    let ExpressionNode::Cast(cast_handle) = outside.expressions.expression(expression) else {
         panic!("the cast follows unsigned negation; typing must reject that negation");
     };
+    let cast = outside.expressions.cast(*cast_handle);
     let ExpressionNode::Integer(negative) = outside.expressions.expression(cast.value) else {
         panic!("the prefix belongs to the original integer carrier");
     };
@@ -955,9 +961,10 @@ fn a_numeric_prefix_finishes_before_a_following_cast() {
         panic!("parentheses make the wider cast the operand of negation");
     };
     assert_eq!(subtract.operator, BinaryOperator::Subtract);
-    let ExpressionNode::Cast(cast) = grouped.expressions.expression(subtract.right) else {
+    let ExpressionNode::Cast(cast_handle) = grouped.expressions.expression(subtract.right) else {
         panic!("the grouped operand retains its cast");
     };
+    let cast = grouped.expressions.cast(*cast_handle);
     let ExpressionNode::Integer(positive) = grouped.expressions.expression(cast.value) else {
         panic!("the grouped cast retains its positive unsigned input");
     };

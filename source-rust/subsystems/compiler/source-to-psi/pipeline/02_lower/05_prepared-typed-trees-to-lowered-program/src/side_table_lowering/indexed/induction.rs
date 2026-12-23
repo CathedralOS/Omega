@@ -165,9 +165,10 @@ pub(in super::super) fn prepare(
                     .find(|field| field.name.as_str(syntax) == field_name)
                     .ok_or_else(invalid)?;
                 let projected = match syntax.expressions.expression(input) {
-                    ExpressionNode::Member(member) => {
+                    ExpressionNode::Member(member_handle) => {
+                        let member = syntax.expressions.member(*member_handle);
                         member.member.as_str(syntax) == field_name
-                            && matches!(syntax.expressions.expression(member.receiver),ExpressionNode::SavedSubject(saved) if saved.capture==capture)
+                            && matches!(syntax.expressions.expression(member.receiver), ExpressionNode::SavedSubject(saved) if saved.capture == capture)
                     }
                     _ => !capture.is_valid() && name(syntax, input) == Some(field_name),
                 };

@@ -132,13 +132,17 @@ impl<'input> SideTableTyper<'input> {
                     ),
                     super::ProofFact::Expression(handle) => {
                         match self.ast.expressions.expression(*handle) {
-                            ExpressionNode::Membership(membership) => (
-                                membership.value,
-                                self.ast
-                                    .expressions
-                                    .identifier_path_members(membership.domain),
-                                Some(*handle),
-                            ),
+                            ExpressionNode::Membership(membership_handle) => {
+                                let membership =
+                                    self.ast.expressions.membership(*membership_handle);
+                                (
+                                    membership.value,
+                                    self.ast
+                                        .expressions
+                                        .identifier_path_members(membership.domain),
+                                    Some(*handle),
+                                )
+                            }
                             ExpressionNode::Match(_)
                             | ExpressionNode::Block(_)
                             | ExpressionNode::SavedSubject(_)
@@ -613,7 +617,10 @@ impl<'input> SideTableTyper<'input> {
         let mut param_lifetimes = Vec::new();
         while let Some(expr) = pending.pop() {
             let expr = self.unwrap_transparent_return_expr(expr);
-            if let ExpressionNode::StructLiteral(literal) = self.ast.expressions.expression(expr) {
+            if let ExpressionNode::StructLiteral(literal_handle) =
+                self.ast.expressions.expression(expr)
+            {
+                let literal = self.ast.expressions.struct_literal(*literal_handle);
                 pending.extend(
                     self.ast
                         .expressions
@@ -665,10 +672,13 @@ impl<'input> SideTableTyper<'input> {
     fn unwrap_transparent_return_expr(&self, mut handle: ExpressionHandle) -> ExpressionHandle {
         for _ in 0..8 {
             match self.ast.expressions.expression(handle) {
-                ExpressionNode::Cast(cast)
-                    if matches!(cast.form, language_core::cast_form::CastForm::Entry(_)) =>
+                ExpressionNode::Cast(cast_handle)
+                    if matches!(
+                        self.ast.expressions.cast(*cast_handle).form,
+                        language_core::cast_form::CastForm::Entry(_)
+                    ) =>
                 {
-                    handle = cast.value;
+                    handle = self.ast.expressions.cast(*cast_handle).value;
                 }
                 ExpressionNode::Match(_)
                 | ExpressionNode::Block(_)
@@ -836,7 +846,8 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                 }
-                ExpressionNode::StructLiteral(literal) => {
+                ExpressionNode::StructLiteral(literal_handle) => {
+                    let literal = self.ast.expressions.struct_literal(*literal_handle);
                     pending.extend(
                         self.ast
                             .expressions

@@ -25,11 +25,17 @@ fn boolean_domain_indices_retain_literal_identity_and_span_in_qualifications_and
                     .expressions
                     .iter_expressions()
                     .find_map(|(_, expression)| {
-                        let syntax_trees::expression::ExpressionNode::Cast(cast) = expression
+                        let syntax_trees::expression::ExpressionNode::Cast(cast_handle) =
+                            expression
                         else {
                             return None;
                         };
-                        Some(cast.semantic_domain_arguments)
+                        Some(
+                            syntax
+                                .expressions
+                                .cast(*cast_handle)
+                                .semantic_domain_arguments,
+                        )
                     })
                     .expect("indexed cast")
             } else {

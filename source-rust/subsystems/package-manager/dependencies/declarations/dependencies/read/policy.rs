@@ -60,11 +60,12 @@ pub(super) fn reject_unprojected_dependency_syntax(
 ) -> Result<(), DependencyProjectionError> {
     let mut accepted_selections = Vec::new();
     for source_handle in accepted_sources {
-        let ExpressionNode::StructLiteral(literal) =
+        let ExpressionNode::StructLiteral(literal_handle) =
             syntax_trees.expressions.expression(*source_handle)
         else {
             continue;
         };
+        let literal = syntax_trees.expressions.struct_literal(*literal_handle);
         for field in syntax_trees.expressions.struct_fields(literal.fields) {
             if field.name.as_str(syntax_trees) == "selection" {
                 accepted_selections.push(field.value);
@@ -73,7 +74,8 @@ pub(super) fn reject_unprojected_dependency_syntax(
     }
 
     for (expression_handle, expression) in syntax_trees.expressions.iter_expressions() {
-        if let ExpressionNode::StructLiteral(literal) = expression {
+        if let ExpressionNode::StructLiteral(literal_handle) = expression {
+            let literal = syntax_trees.expressions.struct_literal(*literal_handle);
             match constructor_parts(syntax_trees, literal).0 {
                 SOURCE_TYPE_NAME if !accepted_sources.contains(&expression_handle) => {
                     return Err(DependencyProjectionError::UnsupportedDependencyShape);

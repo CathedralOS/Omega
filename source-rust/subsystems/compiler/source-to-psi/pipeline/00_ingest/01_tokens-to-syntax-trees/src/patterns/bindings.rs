@@ -127,7 +127,7 @@ impl BoundField {
         }
     }
 
-    fn read(self, trees: &SyntaxTrees) -> ExpressionNode {
+    fn read(self, trees: &mut SyntaxTrees) -> ExpressionNode {
         match self.source {
             BindingSource::Whole(_) => {
                 let ExpressionNode::SavedSubject(saved) =
@@ -146,14 +146,16 @@ impl BoundField {
                         unreachable!("a rest marker never binds")
                     }
                 };
-                ExpressionNode::Member(TableMemberExpression {
+                let member = field.member.clone();
+                let member_handle = trees.expressions.insert_member(TableMemberExpression {
                     receiver: self.subject,
                     access_source_span: Default::default(),
                     qualifier: None,
-                    member: field.member.clone(),
+                    member,
                     position,
                     case_variant: None,
-                })
+                });
+                ExpressionNode::Member(member_handle)
             }
         }
     }
@@ -301,17 +303,24 @@ fn rewrite_expression(
             arguments: call.arguments,
             target_is_static: call.target_is_static,
         },
-        ExpressionNode::Cast(cast) => RewritePlan::Cast(*cast),
+        ExpressionNode::Cast(cast_handle) => {
+            RewritePlan::Cast(*syntax_trees.expressions.cast(*cast_handle))
+        }
         ExpressionNode::Indexed(indexed) => RewritePlan::Indexed(*indexed),
-        ExpressionNode::Membership(membership) => RewritePlan::Membership(*membership),
-        ExpressionNode::Member(member) => RewritePlan::Member {
-            receiver: member.receiver,
+        ExpressionNode::Membership(membership_handle) => {
+            RewritePlan::Membership(*syntax_trees.expressions.membership(*membership_handle))
+        }
+        ExpressionNode::Member(member_handle) => RewritePlan::Member {
+            receiver: syntax_trees.expressions.member(*member_handle).receiver,
         },
         ExpressionNode::Borrow(inner) => RewritePlan::Borrow(*inner),
         ExpressionNode::Range(range) => RewritePlan::Range(*range),
-        ExpressionNode::StructLiteral(struct_literal) => {
-            RewritePlan::StructLiteral(struct_literal.fields)
-        }
+        ExpressionNode::StructLiteral(struct_literal_handle) => RewritePlan::StructLiteral(
+            syntax_trees
+                .expressions
+                .struct_literal(*struct_literal_handle)
+                .fields,
+        ),
         ExpressionNode::Unary(unary) => RewritePlan::Unary(*unary),
     };
 
@@ -451,7 +460,10 @@ fn rewrite_expression(
             if value == cast.value {
                 return expression;
             }
-            ExpressionNode::Cast(TableCastExpression { value, ..cast })
+            let cast_handle = syntax_trees
+                .expressions
+                .insert_cast(TableCastExpression { value, ..cast });
+            ExpressionNode::Cast(cast_handle)
         }
         RewritePlan::Indexed(indexed) => {
             let collection = rewrite_expression(syntax_trees, indexed.collection, fields, captures);
@@ -466,23 +478,29 @@ fn rewrite_expression(
             if value == membership.value {
                 return expression;
             }
-            ExpressionNode::Membership(TableMembershipExpression {
-                value,
-                ..membership
-            })
+            let membership_handle =
+                syntax_trees
+                    .expressions
+                    .insert_membership(TableMembershipExpression {
+                        value,
+                        ..membership
+                    });
+            ExpressionNode::Membership(membership_handle)
         }
         RewritePlan::Member { receiver } => {
             let new_receiver = rewrite_expression(syntax_trees, receiver, fields, captures);
             if new_receiver == receiver {
                 return expression;
             }
-            let ExpressionNode::Member(mut member) =
-                syntax_trees.expressions.expression(expression).clone()
+            let ExpressionNode::Member(member_handle) =
+                syntax_trees.expressions.expression(expression)
             else {
                 unreachable!("member rewrite plan must match Member expression")
             };
+            let mut member = syntax_trees.expressions.member(*member_handle).clone();
             member.receiver = new_receiver;
-            ExpressionNode::Member(member)
+            let rewritten_handle = syntax_trees.expressions.insert_member(member);
+            ExpressionNode::Member(rewritten_handle)
         }
         RewritePlan::Borrow(inner) => {
             let target = rewrite_expression(syntax_trees, inner.target, fields, captures);
@@ -526,17 +544,24 @@ fn rewrite_expression(
             if new_fields == fields_span {
                 return expression;
             }
-            let ExpressionNode::StructLiteral(struct_literal) =
+            let ExpressionNode::StructLiteral(struct_literal_handle) =
                 syntax_trees.expressions.expression(expression)
             else {
                 unreachable!("struct literal rewrite plan must match StructLiteral expression")
             };
-            ExpressionNode::StructLiteral(TableStructLiteral {
+            let struct_literal = syntax_trees
+                .expressions
+                .struct_literal(*struct_literal_handle);
+            let rewritten_literal = TableStructLiteral {
                 zero_omitted_fields: struct_literal.zero_omitted_fields,
                 application_type: struct_literal.application_type,
                 constructor_name: struct_literal.constructor_name.clone(),
                 fields: new_fields,
-            })
+            };
+            let rewritten_handle = syntax_trees
+                .expressions
+                .insert_struct_literal(rewritten_literal);
+            ExpressionNode::StructLiteral(rewritten_handle)
         }
         RewritePlan::Unary(unary) => {
             let operand = rewrite_expression(syntax_trees, unary.operand, fields, captures);
@@ -610,8 +635,11 @@ fn rewrite_block_statements(
             Dispatch(arena::Handle<syntax_trees::statement::TableDispatch>),
         }
         let plan = match syntax_trees.statements.statement(statement) {
-            StatementNode::LocalData(local) => StmtPlan::LocalData {
-                initial_value: local.initial_value,
+            StatementNode::LocalData(local_handle) => StmtPlan::LocalData {
+                initial_value: syntax_trees
+                    .statements
+                    .local_data(*local_handle)
+                    .initial_value,
             },
             StatementNode::Assignment(assignment) => StmtPlan::Assignment(*assignment),
             StatementNode::Call(call) => StmtPlan::Call(call.expression),
@@ -634,21 +662,27 @@ fn rewrite_block_statements(
                     captures,
                 );
                 if new_initial != initial_value {
-                    let StatementNode::LocalData(mut local) =
-                        syntax_trees.statements.statement(statement).clone()
+                    let StatementNode::LocalData(local_handle) =
+                        syntax_trees.statements.statement(statement)
                     else {
                         unreachable!()
                     };
+                    let mut local = syntax_trees.statements.local_data(*local_handle).clone();
                     local.initial_value = new_initial;
+                    let rewritten_handle = syntax_trees.statements.insert_local_data(local);
                     syntax_trees
                         .statements
-                        .replace_statement(statement, StatementNode::LocalData(local));
+                        .replace_statement(statement, StatementNode::LocalData(rewritten_handle));
                 }
                 if !visible.is_empty()
-                    && let StatementNode::LocalData(local) =
+                    && let StatementNode::LocalData(local_handle) =
                         syntax_trees.statements.statement(statement)
                 {
-                    let name = local.name.as_str(syntax_trees);
+                    let name = syntax_trees
+                        .statements
+                        .local_data(*local_handle)
+                        .name
+                        .as_str(syntax_trees);
                     filter_shadowed_bindings(&mut visible, |field| {
                         field.name(syntax_trees) == name
                     });
@@ -671,7 +705,7 @@ fn rewrite_block_statements(
                     rewrite_expression(syntax_trees, call_expression, visible.as_ref(), captures);
                 if new_expr != call_expression {
                     let StatementNode::Call(mut call) =
-                        syntax_trees.statements.statement(statement).clone()
+                        *syntax_trees.statements.statement(statement)
                     else {
                         unreachable!()
                     };

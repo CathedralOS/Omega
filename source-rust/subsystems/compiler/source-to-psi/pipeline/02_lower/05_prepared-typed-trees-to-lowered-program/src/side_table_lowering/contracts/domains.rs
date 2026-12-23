@@ -697,7 +697,8 @@ pub(crate) fn lower_open_generic_layout_requires(
             ExpressionNode::Unary(unary) => {
                 bind_open_layout_queries(context, unary.operand, u64_scalar, layout_slots, out);
             }
-            ExpressionNode::Cast(cast) => {
+            ExpressionNode::Cast(cast_handle) => {
+                let cast = context.syntax.expressions.cast(*cast_handle);
                 bind_open_layout_queries(context, cast.value, u64_scalar, layout_slots, out);
             }
             _ => {}
@@ -1405,15 +1406,18 @@ pub(super) fn lower_signature_fact(
             None,
         ),
         ProofFact::Expression(handle) => match context.syntax.expressions.expression(handle) {
-            ExpressionNode::Membership(membership) => (
-                membership.value,
-                context
-                    .syntax
-                    .expressions
-                    .identifier_path_members(membership.domain),
-                membership.domain_arguments,
-                Some(handle),
-            ),
+            ExpressionNode::Membership(membership_handle) => {
+                let membership = context.syntax.expressions.membership(*membership_handle);
+                (
+                    membership.value,
+                    context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(membership.domain),
+                    membership.domain_arguments,
+                    Some(handle),
+                )
+            }
             _ => return lower_proof_fact(context, scope, fact, out),
         },
     };

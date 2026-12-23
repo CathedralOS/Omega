@@ -488,12 +488,16 @@ impl SyntaxCopy<'_> {
                     primitives,
                 }))
             }
-            StatementNode::RootBinding(binding) => StatementNode::RootBinding(RootBinding {
-                receiver: self.copy_expression_handle(other, binding.receiver),
-                implementation_operand: self
-                    .copy_expression_handle(other, binding.implementation_operand),
-                ..binding.clone()
-            }),
+            StatementNode::RootBinding(binding_handle) => {
+                let binding = other.statements.root_binding(*binding_handle);
+                let copied = RootBinding {
+                    receiver: self.copy_expression_handle(other, binding.receiver),
+                    implementation_operand: self
+                        .copy_expression_handle(other, binding.implementation_operand),
+                    ..binding.clone()
+                };
+                StatementNode::RootBinding(self.statements.insert_root_binding(copied))
+            }
             StatementNode::AssemblyFact(fact) => StatementNode::AssemblyFact(TableAssemblyFact {
                 kind: fact.kind,
                 expression: self.copy_expression_handle(other, fact.expression),
@@ -521,15 +525,20 @@ impl SyntaxCopy<'_> {
             StatementNode::Expression(value) => {
                 StatementNode::Expression(self.copy_expression_handle(other, *value))
             }
-            StatementNode::LocalData(local_data) => StatementNode::LocalData(TableLocalData {
-                role: local_data.role,
-                name: local_data.name.clone(),
-                type_reference: self.copy_type_reference_handle(other, local_data.type_reference),
-                initial_value: self.copy_expression_handle(other, local_data.initial_value),
-                is_mutable: local_data.is_mutable,
-                relevance: local_data.relevance,
-                pattern_fields: self.copy_match_fields(other, local_data.pattern_fields),
-            }),
+            StatementNode::LocalData(local_handle) => {
+                let local_data = other.statements.local_data(*local_handle);
+                let copied = TableLocalData {
+                    role: local_data.role,
+                    name: local_data.name.clone(),
+                    type_reference: self
+                        .copy_type_reference_handle(other, local_data.type_reference),
+                    initial_value: self.copy_expression_handle(other, local_data.initial_value),
+                    is_mutable: local_data.is_mutable,
+                    relevance: local_data.relevance,
+                    pattern_fields: self.copy_match_fields(other, local_data.pattern_fields),
+                };
+                StatementNode::LocalData(self.statements.insert_local_data(copied))
+            }
             StatementNode::Dispatch(handle) => {
                 let dispatch = other.statements.dispatch(*handle);
                 let subjects = self.copy_dispatch_subjects(other, dispatch.subjects);
@@ -569,7 +578,8 @@ impl SyntaxCopy<'_> {
                     },
                 ))
             }
-            StatementNode::Transition(transition) => {
+            StatementNode::Transition(transition_handle) => {
+                let transition = other.statements.transition(*transition_handle);
                 let patterns = if transition.patterns.is_empty() {
                     HandleSpan::empty()
                 } else {
@@ -597,7 +607,7 @@ impl SyntaxCopy<'_> {
                             .cloned(),
                     )
                 };
-                StatementNode::Transition(TableTransition {
+                let copied = TableTransition {
                     patterns,
                     target: self.copy_transition_target(other, transition.target),
                     continuation: self.copy_transition_target(other, transition.continuation),
@@ -612,7 +622,8 @@ impl SyntaxCopy<'_> {
                     subject_count: transition.subject_count,
                     ends_dispatch: transition.ends_dispatch,
                     source_span: transition.source_span,
-                })
+                };
+                StatementNode::Transition(self.statements.insert_transition(copied))
             }
         }
     }
@@ -1213,16 +1224,21 @@ impl SyntaxCopy<'_> {
                 right: self.copy_expression_handle(other, binary.right),
             }),
             ExpressionNode::Boolean(value) => ExpressionNode::Boolean(*value),
-            ExpressionNode::Cast(cast) => ExpressionNode::Cast(TableCastExpression {
-                value: self.copy_expression_handle(other, cast.value),
-                target_type: self.copy_type_reference_handle(other, cast.target_type),
-                target_label: self.copy_expression_identifier_span(other, cast.target_label),
-                domain: cast.domain,
-                semantic_domain: self.copy_expression_identifier_span(other, cast.semantic_domain),
-                semantic_domain_arguments: self
-                    .copy_type_reference_handle_span(other, cast.semantic_domain_arguments),
-                form: cast.form,
-            }),
+            ExpressionNode::Cast(cast_handle) => {
+                let cast = other.expressions.cast(*cast_handle);
+                let copied = TableCastExpression {
+                    value: self.copy_expression_handle(other, cast.value),
+                    target_type: self.copy_type_reference_handle(other, cast.target_type),
+                    target_label: self.copy_expression_identifier_span(other, cast.target_label),
+                    domain: cast.domain,
+                    semantic_domain: self
+                        .copy_expression_identifier_span(other, cast.semantic_domain),
+                    semantic_domain_arguments: self
+                        .copy_type_reference_handle_span(other, cast.semantic_domain_arguments),
+                    form: cast.form,
+                };
+                ExpressionNode::Cast(self.expressions.insert_cast(copied))
+            }
             ExpressionNode::Call(call) => ExpressionNode::Call(Box::new(TableCallExpression {
                 callee: self.copy_expression_handle(other, call.callee),
                 target_is_static: call.target_is_static,
@@ -1249,22 +1265,28 @@ impl SyntaxCopy<'_> {
                 index: self.copy_expression_handle(other, indexed.index),
             }),
             ExpressionNode::Integer(value) => ExpressionNode::Integer(value.clone()),
-            ExpressionNode::Membership(membership) => {
-                ExpressionNode::Membership(TableMembershipExpression {
+            ExpressionNode::Membership(membership_handle) => {
+                let membership = other.expressions.membership(*membership_handle);
+                let copied = TableMembershipExpression {
                     value: self.copy_expression_handle(other, membership.value),
                     domain: self.copy_expression_identifier_span(other, membership.domain),
                     domain_arguments: self
                         .copy_type_reference_handle_span(other, membership.domain_arguments),
-                })
+                };
+                ExpressionNode::Membership(self.expressions.insert_membership(copied))
             }
-            ExpressionNode::Member(member) => ExpressionNode::Member(TableMemberExpression {
-                receiver: self.copy_expression_handle(other, member.receiver),
-                access_source_span: member.access_source_span,
-                qualifier: member.qualifier.clone(),
-                member: member.member.clone(),
-                position: member.position,
-                case_variant: member.case_variant.clone(),
-            }),
+            ExpressionNode::Member(member_handle) => {
+                let member = other.expressions.member(*member_handle);
+                let copied = TableMemberExpression {
+                    receiver: self.copy_expression_handle(other, member.receiver),
+                    access_source_span: member.access_source_span,
+                    qualifier: member.qualifier.clone(),
+                    member: member.member.clone(),
+                    position: member.position,
+                    case_variant: member.case_variant.clone(),
+                };
+                ExpressionNode::Member(self.expressions.insert_member(copied))
+            }
             ExpressionNode::Borrow(expression) => ExpressionNode::Borrow(TableBorrowExpression {
                 target: self.copy_expression_handle(other, expression.target),
                 access: expression.access,
@@ -1306,14 +1328,16 @@ impl SyntaxCopy<'_> {
                     },
                 ))
             }
-            ExpressionNode::StructLiteral(struct_literal) => {
-                ExpressionNode::StructLiteral(TableStructLiteral {
+            ExpressionNode::StructLiteral(literal_handle) => {
+                let struct_literal = other.expressions.struct_literal(*literal_handle);
+                let copied = TableStructLiteral {
                     zero_omitted_fields: struct_literal.zero_omitted_fields,
                     application_type: self
                         .copy_type_reference_handle(other, struct_literal.application_type),
                     constructor_name: struct_literal.constructor_name.clone(),
                     fields: self.copy_struct_field_span(other, struct_literal.fields),
-                })
+                };
+                ExpressionNode::StructLiteral(self.expressions.insert_struct_literal(copied))
             }
             ExpressionNode::String(value) => ExpressionNode::String(value.clone()),
             ExpressionNode::Unary(unary) => {

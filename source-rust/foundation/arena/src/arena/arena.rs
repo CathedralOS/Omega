@@ -650,11 +650,22 @@ impl<T: Default> Arena<T> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn append_fresh(&mut self, item: T) -> Handle<T> {
         self.bump_revision();
         let arena_index = next_arena_index(self.items.len());
         self.items.push(item);
+        self.active_count = self.items.len();
+        Handle::from_parts(arena_index, self.fresh_generation)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn append_with_metadata_cold(&mut self, item: T) -> Handle<T> {
+        self.bump_revision();
+        let arena_index = next_arena_index(self.items.len());
+        self.items.push(item);
+        self.append_slot_metadata_cold();
         self.active_count = self
             .active_count
             .checked_add(1)
@@ -706,18 +717,10 @@ impl<T: Default> Arena<T> {
         self.append_fresh(item)
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn append(&mut self, item: T) -> Handle<T> {
         if !self.implicit_slot_metadata {
-            self.bump_revision();
-            let arena_index = next_arena_index(self.items.len());
-            self.items.push(item);
-            self.append_slot_metadata_cold();
-            self.active_count = self
-                .active_count
-                .checked_add(1)
-                .expect("arena active count overflow");
-            return Handle::from_parts(arena_index, self.fresh_generation);
+            return self.append_with_metadata_cold(item);
         }
         self.append_fresh(item)
     }

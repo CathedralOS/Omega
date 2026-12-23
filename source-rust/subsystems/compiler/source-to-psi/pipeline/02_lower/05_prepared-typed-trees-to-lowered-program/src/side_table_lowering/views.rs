@@ -667,8 +667,8 @@ impl BodyLowerer<'_, '_> {
                 self.check_mutable_view_target(&place, source)?;
             }
             let rejection_origin = match expressions.expression(borrow.target) {
-                ExpressionNode::Member(member) => {
-                    crate::SourceOrigin::of(member.member.source_span())
+                ExpressionNode::Member(member_handle) => {
+                    crate::SourceOrigin::of(expressions.member(*member_handle).member.source_span())
                 }
                 _ => place.source,
             };

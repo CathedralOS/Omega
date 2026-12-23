@@ -110,7 +110,8 @@ fn extract_build_operand_path(syntax: &SyntaxTrees, handle: ExpressionHandle) ->
                 _ => None,
             }
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
             let base = extract_build_operand_path(syntax, member.receiver)?;
             let field = member.member.as_str(syntax);
             Some(format!("{base}::{field}"))

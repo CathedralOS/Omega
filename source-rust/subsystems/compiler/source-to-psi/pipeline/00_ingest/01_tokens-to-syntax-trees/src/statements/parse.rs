@@ -52,9 +52,7 @@ pub(crate) fn parse_statement_handles<'tokens, 'source>(
                     return Ok(parsed);
                 }
                 if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
-                    let statement = syntax_trees
-                        .statements
-                        .insert(StatementNode::LocalData(binding));
+                    let statement = syntax_trees.statements.insert_local_data_statement(binding);
                     let handle = syntax_trees.items.append_statement_handle(statement);
                     return Ok((HandleSpan::from_parts(handle, 1), rest));
                 }
@@ -76,9 +74,8 @@ pub(crate) fn parse_statement_handles<'tokens, 'source>(
                     }
                     (7, Some(b'm')) if bytes == b"mutable" => {
                         if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
-                            let statement = syntax_trees
-                                .statements
-                                .insert(StatementNode::LocalData(binding));
+                            let statement =
+                                syntax_trees.statements.insert_local_data_statement(binding);
                             let handle = syntax_trees.items.append_statement_handle(statement);
                             return Ok((HandleSpan::from_parts(handle, 1), rest));
                         }
@@ -163,7 +160,7 @@ fn parse_statement_handle<'tokens, 'source>(
             return Ok((
                 syntax_trees
                     .statements
-                    .insert(StatementNode::Transition(TableTransition {
+                    .insert_transition_statement(TableTransition {
                         patterns: HandleSpan::empty(),
                         target,
                         continuation: TransitionTargetHandle::invalid(),
@@ -173,7 +170,7 @@ fn parse_statement_handle<'tokens, 'source>(
                         subject_count: 0,
                         ends_dispatch: true,
                         source_span,
-                    })),
+                    }),
                 input,
             ));
         }
@@ -328,7 +325,7 @@ fn parse_statement_handle<'tokens, 'source>(
             return Ok((
                 syntax_trees
                     .statements
-                    .insert(StatementNode::Transition(TableTransition {
+                    .insert_transition_statement(TableTransition {
                         patterns: HandleSpan::empty(),
                         target,
                         continuation: TransitionTargetHandle::invalid(),
@@ -338,7 +335,7 @@ fn parse_statement_handle<'tokens, 'source>(
                         subject_count: 0,
                         ends_dispatch: true,
                         source_span,
-                    })),
+                    }),
                 input,
             ));
         }

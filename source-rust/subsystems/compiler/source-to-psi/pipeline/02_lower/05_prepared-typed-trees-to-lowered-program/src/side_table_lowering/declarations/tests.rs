@@ -16,7 +16,7 @@ use typed_trees::side_table::{TypeKind, TypedSideTable, TypedSideTableCounts};
 
 fn test_ident_in(name: &str, source_id: SourceId) -> Identifier {
     Identifier::new(
-        name.to_owned(),
+        name,
         SourceSpan {
             source_id,
             span: source_text::Span {
@@ -1195,20 +1195,20 @@ fn builtin_atomic_local_only_and_nested_placements_lower_without_data_field() {
 
     let cell_stmt = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: test_ident("cell"),
             type_reference: atomic_u32_ref,
             is_mutable: true,
             ..Default::default()
-        }));
+        });
     let flags_stmt = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: test_ident("flags"),
             type_reference: atomic_bool_array_ref,
             is_mutable: true,
             ..Default::default()
-        }));
+        });
     let first_stmt = syntax.items.append_statement_handle(cell_stmt);
     let _second_stmt = syntax.items.append_statement_handle(flags_stmt);
 
@@ -1336,28 +1336,28 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
 
     let stmt_user_data = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: test_ident("user_record"),
             type_reference: user_data_ref,
             is_mutable: true,
             ..Default::default()
-        }));
+        });
     let stmt_user_alias = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: test_ident("user_alias"),
             type_reference: user_alias_ref,
             is_mutable: true,
             ..Default::default()
-        }));
+        });
     let stmt_builtin = syntax
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             name: test_ident("builtin_cell"),
             type_reference: builtin_atomic_ref,
             is_mutable: true,
             ..Default::default()
-        }));
+        });
     let first_stmt = syntax.items.append_statement_handle(stmt_user_data);
     let _second_stmt = syntax.items.append_statement_handle(stmt_user_alias);
     let _third_stmt = syntax.items.append_statement_handle(stmt_builtin);

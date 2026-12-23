@@ -511,7 +511,7 @@ impl<T: Default> PagedArenaSet<T> {
         freed
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn append(&mut self, item: T) -> Handle<T> {
         let handle = self.current_mut().append(item);
         self.active_count += 1;
@@ -855,7 +855,7 @@ impl<T: Default> PagedArenaSet<T> {
         self.page_for_generation(self.current_generation)
     }
 
-    #[inline]
+    #[inline(always)]
     fn current_mut(&mut self) -> &mut Arena<T> {
         self.revision.invalidate();
         let generation = self.current_generation;

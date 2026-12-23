@@ -95,9 +95,17 @@ pub fn project_dependency_rows(
                 calls,
                 call_count,
             });
-        } else if let StatementNode::LocalData(local) = syntax_trees.statements.statement(handle)
-            && let Some(source) = fresh_description(syntax_trees, local.initial_value)
+        } else if let StatementNode::LocalData(local_handle) =
+            syntax_trees.statements.statement(handle)
+            && let Some(source) = fresh_description(
+                syntax_trees,
+                syntax_trees
+                    .statements
+                    .local_data(*local_handle)
+                    .initial_value,
+            )
         {
+            let local = syntax_trees.statements.local_data(*local_handle);
             let group = statements[position..]
                 .first_chunk::<3>()
                 .ok_or(DependencyRowError::WrongArguments)?;
@@ -127,10 +135,21 @@ fn registration(
     let (expression, discarded) =
         if let StatementNode::Call(statement) = syntax_trees.statements.statement(statement) {
             (statement.expression, Some(statement.discards_result))
-        } else if let StatementNode::LocalData(local) = syntax_trees.statements.statement(statement)
-            && local.initial_value.is_valid()
+        } else if let StatementNode::LocalData(local_handle) =
+            syntax_trees.statements.statement(statement)
+            && syntax_trees
+                .statements
+                .local_data(*local_handle)
+                .initial_value
+                .is_valid()
         {
-            (local.initial_value, None)
+            (
+                syntax_trees
+                    .statements
+                    .local_data(*local_handle)
+                    .initial_value,
+                None,
+            )
         } else {
             return Ok(None);
         };

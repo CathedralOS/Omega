@@ -1192,9 +1192,9 @@ fn collect_private_fields_in_expression(
                     }
                 } else {
                     match syntax.expressions.expression(args[1]) {
-                        ExpressionNode::StructLiteral(lit) => syntax
+                        ExpressionNode::StructLiteral(lit_handle) => syntax
                             .expressions
-                            .struct_fields(lit.fields)
+                            .struct_fields(syntax.expressions.struct_literal(*lit_handle).fields)
                             .iter()
                             .find(|field| field.name.as_str(syntax) == "offset")
                             .and_then(|field| match syntax.expressions.expression(field.value) {
@@ -1259,14 +1259,16 @@ fn collect_private_fields_in_statements(
     use syntax_trees::statement::StatementNode;
     for &stmt_handle in syntax.items.statements(statements) {
         match syntax.statements.statement(stmt_handle) {
-            StatementNode::Transition(transition) => {
+            StatementNode::Transition(transition_handle) => {
+                let transition = syntax.statements.transition(*transition_handle);
                 if let syntax_trees::statement::TransitionTargetNode::Value(expr) =
                     syntax.statements.transition_target(transition.target)
                 {
                     collect_private_fields_in_expression(syntax, dense_index, resolved, *expr, out);
                 }
             }
-            StatementNode::LocalData(local) => {
+            StatementNode::LocalData(local_handle) => {
+                let local = syntax.statements.local_data(*local_handle);
                 collect_private_fields_in_expression(
                     syntax,
                     dense_index,

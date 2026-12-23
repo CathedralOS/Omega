@@ -156,14 +156,33 @@ pub(crate) enum Parsed {
     DestructureFields(DestructureFields),
 }
 
+#[cold]
+#[inline(never)]
+fn take_nested_machine(file: &crate::FileContext<'_>) -> Box<Machine> {
+    file.nested_expressions
+        .borrow_mut()
+        .pop()
+        .unwrap_or_else(|| Box::new(Machine::default()))
+}
+
+#[cold]
+#[inline(never)]
+fn store_nested_machine(file: &crate::FileContext<'_>, machine: Box<Machine>) {
+    file.nested_expressions.borrow_mut().push(machine);
+}
+
+#[inline]
 fn with_machine<'tokens, 'source, Output>(
     input: Input<'tokens, 'source>,
     parse: impl FnOnce(&mut Machine) -> ParseResult<'tokens, 'source, Output>,
 ) -> ParseResult<'tokens, 'source, Output> {
-    let mut machine = input
-        .file
-        .and_then(|file| file.expression.take())
-        .unwrap_or_else(|| Box::new(Machine::default()));
+    let mut machine = match input.file {
+        Some(file) => file
+            .expression
+            .take()
+            .unwrap_or_else(|| take_nested_machine(file)),
+        None => Box::new(Machine::default()),
+    };
     machine.inline_parent = InlineParent::None;
     let result = parse(&mut machine)?;
     if let Some(file) = input.file {
@@ -182,7 +201,9 @@ fn with_machine<'tokens, 'source, Output>(
                 && machine.pending_matches.is_empty()
                 && machine.pending_destructure_members.is_empty()
         );
-        file.expression.set(Some(machine));
+        if let Some(previous) = file.expression.replace(Some(machine)) {
+            store_nested_machine(file, previous);
+        }
     }
     Ok(result)
 }
@@ -895,23 +916,12 @@ impl Machine {
 
         let start_input = *input;
         let mut expression = if code.0 == CompactTokenKind::IDENTIFIER {
-            let bytes = start_input.first_spelling_bytes().unwrap_or_default();
-            if matches!(
-                (bytes.len(), bytes.first().copied()),
-                (10, Some(b'z')) | (5, Some(b'u' | b's'))
-            ) {
-                return self.descend_postfix_slow(
-                    syntax_trees,
-                    PostfixContext {
-                        expression: context,
-                        stage: SuffixStage::AfterPrefixes,
-                    },
-                    input,
-                );
-            }
             let after_first = start_input.restarted_after_first();
             let next_code = after_first.first_compact_kind().map(|kind| kind.0);
+            // `zero_value::<T>()` needs `::`, `spawn { ... }` needs `{`, and `utf16 "..."`
+            // needs a string literal; all other identifiers skip source-text inspection.
             if next_code == Some(COLON_COLON)
+                || next_code == Some(CompactTokenKind::STRING_LITERAL)
                 || (context.allows_struct_literal() && next_code == Some(LEFT_BRACE))
                 || (context.allows_type_expression()
                     && (next_code == Some(LESS)
@@ -2459,7 +2469,9 @@ impl Machine {
             constructor_name: frame.constructor_name,
             fields,
         };
-        let expression = spanned(syntax_trees, ExpressionNode::StructLiteral(literal), source);
+        let expression = syntax_trees
+            .expressions
+            .insert_struct_literal_expression(literal, source);
         Ok(Step::Value(expression, input.after_raw_prefix(1)))
     }
 

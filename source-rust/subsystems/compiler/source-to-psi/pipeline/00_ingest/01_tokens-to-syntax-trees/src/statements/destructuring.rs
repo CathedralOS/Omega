@@ -76,8 +76,9 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     // project fields directly from it; otherwise bind a synthetic local so a
     // computed expression is evaluated once before reading each field.
     let mut base = syntax_trees.expressions.expression(value);
-    while let ExpressionNode::Member(member) = base {
-        base = syntax_trees.expressions.expression(member.receiver);
+    while let ExpressionNode::Member(member_handle) = base {
+        let receiver = syntax_trees.expressions.member(*member_handle).receiver;
+        base = syntax_trees.expressions.expression(receiver);
     }
     let mut statements = HandleSpan::empty();
     let value = if matches!(base, ExpressionNode::Name { .. }) {
@@ -89,11 +90,11 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
         let name = Identifier::generated(format!("__pattern_subject#{}", subject_span.span.start));
         let capture = syntax_trees
             .statements
-            .insert(StatementNode::LocalData(TableLocalData {
+            .insert_local_data_statement(TableLocalData {
                 name: name.clone(),
                 initial_value: value,
                 ..Default::default()
-            }));
+            });
         statements.push_contiguous(syntax_trees.items.append_statement_handle(capture));
         let member = syntax_trees.expressions.append_identifier_path_member(name);
         let subject = syntax_trees.expressions.insert(ExpressionNode::Name {
@@ -113,7 +114,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     // each entry its field.
     let marker = syntax_trees
         .statements
-        .insert(StatementNode::LocalData(TableLocalData {
+        .insert_local_data_statement(TableLocalData {
             role: language_core::LocalBindingRole::RecordPattern,
             name: Identifier::generated("__destructure"),
             type_reference: head,
@@ -121,7 +122,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
             is_mutable: false,
             relevance: language_core::BindingRelevance::Relevant,
             pattern_fields: fields,
-        }));
+        });
     let marker = syntax_trees.items.append_statement_handle(marker);
     statements.push_contiguous(marker);
 
@@ -138,24 +139,26 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
         let binding = binding.clone();
         let member = row.member.clone();
         let written = member.source_span();
-        let read = syntax_trees
-            .expressions
-            .insert(ExpressionNode::Member(TableMemberExpression {
+        let read = syntax_trees.expressions.insert_member_expression(
+            TableMemberExpression {
                 receiver: value,
                 access_source_span: Default::default(),
                 qualifier: None,
                 member,
                 position,
                 case_variant: None,
-            }));
-        if position.is_some() {
-            // A positional read has no field name to point at. Its place in
-            // the pattern is where a wrong arity or subject is reported.
-            syntax_trees.expressions.set_source_span(read, written);
-        }
+            },
+            if position.is_some() {
+                // A positional read has no field name to point at. Its place in
+                // the pattern is where a wrong arity or subject is reported.
+                written
+            } else {
+                Default::default()
+            },
+        );
         let statement = syntax_trees
             .statements
-            .insert(StatementNode::LocalData(TableLocalData {
+            .insert_local_data_statement(TableLocalData {
                 role: language_core::LocalBindingRole::Value,
                 name: binding,
                 type_reference: syntax_trees::types::TypeReferenceHandle::invalid(),
@@ -163,7 +166,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
                 is_mutable: false,
                 relevance: language_core::BindingRelevance::Relevant,
                 pattern_fields: Default::default(),
-            }));
+            });
         statements.push_contiguous(syntax_trees.items.append_statement_handle(statement));
     }
 

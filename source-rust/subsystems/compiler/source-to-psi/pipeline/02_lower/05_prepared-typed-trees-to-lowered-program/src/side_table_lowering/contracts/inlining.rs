@@ -42,9 +42,12 @@ pub(super) fn can_narrow_generic_callback_crash(
     // Only narrow when the specialized machine's own body does not directly `crash <cause>`.
     if let Some(state_node) = state {
         for &stmt_handle in context.syntax.items.statements(state_node.statements) {
-            if let StatementNode::Transition(transition) =
+            if let StatementNode::Transition(transition_handle) =
                 context.syntax.statements.statement(stmt_handle)
-                && matches!(transition.exit, TransitionExit::Crash(c) if c == cause)
+                && matches!(
+                    context.syntax.statements.transition(*transition_handle).exit,
+                    TransitionExit::Crash(c) if c == cause
+                )
             {
                 return false;
             }
@@ -167,8 +170,13 @@ fn collect_clause_calls_in_expr(
         ExpressionNode::Unary(unary) => {
             collect_clause_calls_in_expr(context, scope, unary.operand, out)?;
         }
-        ExpressionNode::Cast(cast) => {
-            collect_clause_calls_in_expr(context, scope, cast.value, out)?;
+        ExpressionNode::Cast(cast_handle) => {
+            collect_clause_calls_in_expr(
+                context,
+                scope,
+                context.syntax.expressions.cast(cast_handle).value,
+                out,
+            )?;
         }
         ExpressionNode::Call(call) => {
             let args = context
@@ -205,12 +213,14 @@ fn collect_clause_calls_in_expr(
                 }
             }
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = context.syntax.expressions.member(member_handle);
             let mut member_chain = vec![member.member.as_str(context.syntax)];
             let mut root_expr = member.receiver;
-            while let ExpressionNode::Member(inner) =
+            while let ExpressionNode::Member(inner_handle) =
                 context.syntax.expressions.expression(root_expr)
             {
+                let inner = context.syntax.expressions.member(*inner_handle);
                 member_chain.push(inner.member.as_str(context.syntax));
                 root_expr = inner.receiver;
             }
@@ -303,11 +313,15 @@ fn resolve_inline_struct_field_chain<'a>(
         else {
             return Ok(None);
         };
-        let ExpressionNode::StructLiteral(struct_lit) =
+        let ExpressionNode::StructLiteral(struct_lit_handle) =
             context.syntax.expressions.expression(body_expr)
         else {
             return Ok(None);
         };
+        let struct_lit = context
+            .syntax
+            .expressions
+            .struct_literal(*struct_lit_handle);
         let field_expr = context
             .syntax
             .expressions
@@ -369,7 +383,10 @@ pub(super) fn try_lower_inline_call_struct_member(
 ) -> Checked<Option<(ScalarTerm, ScalarType)>> {
     let mut member_chain = vec![member_name];
     let mut root_expr = receiver_expr;
-    while let ExpressionNode::Member(inner) = context.syntax.expressions.expression(root_expr) {
+    while let ExpressionNode::Member(inner_handle) =
+        context.syntax.expressions.expression(root_expr)
+    {
+        let inner = context.syntax.expressions.member(*inner_handle);
         member_chain.push(inner.member.as_str(context.syntax));
         root_expr = inner.receiver;
     }
@@ -743,10 +760,12 @@ pub(super) fn project_state_result(
     }
     // Bind pure leading `let name = expr;` statements sequentially as substitutions.
     for &stmt_handle in &stmts[..stmts.len() - 1] {
-        let StatementNode::LocalData(local) = context.syntax.statements.statement(stmt_handle)
+        let StatementNode::LocalData(local_handle) =
+            context.syntax.statements.statement(stmt_handle)
         else {
             return Ok(None);
         };
+        let local = context.syntax.statements.local_data(*local_handle);
         if !local.initial_value.is_valid() {
             return Ok(None);
         }
@@ -761,10 +780,14 @@ pub(super) fn project_state_result(
     let last_stmt = stmts[stmts.len() - 1];
     match context.syntax.statements.statement(last_stmt) {
         StatementNode::Expression(expr) => project(&inlined_scope, *expr),
-        StatementNode::Transition(transition)
-            if matches!(transition.guard, TransitionGuardNode::Always)
-                && transition.exit == TransitionExit::Ordinary =>
+        StatementNode::Transition(transition_handle)
+            if {
+                let transition = context.syntax.statements.transition(*transition_handle);
+                matches!(transition.guard, TransitionGuardNode::Always)
+                    && transition.exit == TransitionExit::Ordinary
+            } =>
         {
+            let transition = context.syntax.statements.transition(*transition_handle);
             match context
                 .syntax
                 .statements
@@ -990,10 +1013,14 @@ pub(super) fn inline_state_expression(
     }
     let body_expr = match context.syntax.statements.statement(stmts[0]) {
         StatementNode::Expression(expr) => *expr,
-        StatementNode::Transition(transition)
-            if matches!(transition.guard, TransitionGuardNode::Always)
-                && transition.exit == TransitionExit::Ordinary =>
+        StatementNode::Transition(transition_handle)
+            if {
+                let transition = context.syntax.statements.transition(*transition_handle);
+                matches!(transition.guard, TransitionGuardNode::Always)
+                    && transition.exit == TransitionExit::Ordinary
+            } =>
         {
+            let transition = context.syntax.statements.transition(*transition_handle);
             match context
                 .syntax
                 .statements
@@ -1079,7 +1106,8 @@ pub(super) fn inlined_argument_semantic_domain(
     expr_handle: ExpressionHandle,
 ) -> Option<symbol_resolved_trees::side_table::SymbolId> {
     match context.syntax.expressions.expression(expr_handle) {
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = context.syntax.expressions.cast(*cast_handle);
             if !cast.semantic_domain.is_empty()
                 && matches!(
                     cast.form,

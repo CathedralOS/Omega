@@ -92,19 +92,19 @@ fn parse_test<'tokens, 'source>(
     } else {
         (arena::HandleSpan::empty(), rest)
     };
-    let test =
-        syntax_trees
-            .expressions
-            .insert(ExpressionNode::Membership(TableMembershipExpression {
-                value,
-                domain,
-                domain_arguments,
-            }));
     // A proof fact records one source span for the entire authored fact.
-    if matches!(form, MembershipForm::Expression) {
-        syntax_trees
-            .expressions
-            .set_source_span(test, input.source_span_until(rest));
-    }
+    let source_span = if matches!(form, MembershipForm::Expression) {
+        input.source_span_until(rest)
+    } else {
+        Default::default()
+    };
+    let test = syntax_trees.expressions.insert_membership_expression(
+        TableMembershipExpression {
+            value,
+            domain,
+            domain_arguments,
+        },
+        source_span,
+    );
     Ok((test, rest))
 }

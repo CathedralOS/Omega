@@ -96,15 +96,18 @@ impl BodyLowerer<'_, '_> {
         }
         let is_marker_initializer = matches!(
             syntax.expressions.expression(initializer),
-            ExpressionNode::Cast(cast)
-                if matches!(
-                    cast.form,
-                    CastForm::Entry(entry) if entry.kind == CastEntryKind::Add
-                ) && syntax
-                    .expressions
-                    .identifier_path_members(cast.semantic_domain)
-                    .len()
-                    == 1
+            ExpressionNode::Cast(cast_handle)
+                if {
+                    let cast = syntax.expressions.cast(*cast_handle);
+                    matches!(
+                        cast.form,
+                        CastForm::Entry(entry) if entry.kind == CastEntryKind::Add
+                    ) && syntax
+                        .expressions
+                        .identifier_path_members(cast.semantic_domain)
+                        .len()
+                        == 1
+                }
         ) || self
             .context
             .effective_expression_symbol(self.active_spec, initializer)
@@ -123,7 +126,9 @@ impl BodyLowerer<'_, '_> {
         {
             return Ok(None);
         }
-        let value = if let ExpressionNode::Cast(cast) = syntax.expressions.expression(initializer)
+        let value = if let ExpressionNode::Cast(cast_handle) =
+            syntax.expressions.expression(initializer)
+            && let cast = syntax.expressions.cast(*cast_handle)
             && let CastForm::Entry(entry) = cast.form
             && entry.kind == CastEntryKind::Add
             && let [name] = syntax

@@ -30,7 +30,7 @@ fn span(start: usize, end: usize) -> SourceSpan {
 }
 
 fn ident(name: &str, pos: usize) -> Identifier {
-    Identifier::new(name.to_owned(), span(pos, pos + name.len()))
+    Identifier::new(name, span(pos, pos + name.len()))
 }
 
 fn make_name_expr(syntax: &mut SyntaxTrees, name: &str, pos: usize) -> ExpressionHandle {
@@ -694,7 +694,7 @@ fn lowers_exact_and_identity_integer_cast_and_refuses_narrowing_cast() {
             });
         let params = push_params(&mut syntax, &[p_val]);
         let val_ref = make_name_expr(&mut syntax, "value", 20);
-        let cast_expr = syntax.expressions.insert(ExpressionNode::Cast(
+        let cast_expr = syntax.expressions.insert_cast_expression(
             syntax_trees::expression::TableCastExpression {
                 value: val_ref,
                 target_type: dst_ty,
@@ -704,7 +704,8 @@ fn lowers_exact_and_identity_integer_cast_and_refuses_narrowing_cast() {
                 semantic_domain_arguments: HandleSpan::empty(),
                 form: language_core::cast_form::CastForm::default(),
             },
-        ));
+            Default::default(),
+        );
         let bound = syntax
             .expressions
             .insert(ExpressionNode::Integer(IntegerLiteral::from_value(60)));
@@ -1168,7 +1169,7 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
 fn unresolved_contract_projection_points_to_the_member() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let receiver = make_name_expr(&mut syntax, "record", 1);
-    let projection = syntax.expressions.insert(ExpressionNode::Member(
+    let projection = syntax.expressions.insert_member_expression(
         syntax_trees::expression::TableMemberExpression {
             receiver,
             access_source_span: span(7, 15),
@@ -1177,7 +1178,8 @@ fn unresolved_contract_projection_points_to_the_member() {
             position: None,
             case_variant: None,
         },
-    ));
+        Default::default(),
+    );
     let (dense, resolved, typed, prepared) = build_tables(&syntax);
     let context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
     let scope = super::ClauseScope::for_domain_entry(
@@ -1238,13 +1240,14 @@ fn lowers_inline_call_struct_member_projection_soundly() {
             value: v_expr,
         },
     ]);
-    let lit_expr = syntax.expressions.insert(ExpressionNode::StructLiteral(
+    let lit_expr = syntax.expressions.insert_struct_literal_expression(
         syntax_trees::expression::TableStructLiteral {
             constructor_name: ident("Mark", 12),
             fields: struct_fields,
             ..Default::default()
         },
-    ));
+        Default::default(),
+    );
     let helper_stmt = syntax
         .statements
         .insert(StatementNode::Expression(lit_expr));
@@ -1275,7 +1278,7 @@ fn lowers_inline_call_struct_member_projection_soundly() {
     let entry_params = push_params(&mut syntax, &[p_flag]);
     let flag_arg = make_name_expr(&mut syntax, "flag", 50);
     let call_project = make_call_expr(&mut syntax, "project", &[flag_arg], 45);
-    let kept_member = syntax.expressions.insert(ExpressionNode::Member(
+    let kept_member = syntax.expressions.insert_member_expression(
         syntax_trees::expression::TableMemberExpression {
             receiver: call_project,
             access_source_span: span(56, 62),
@@ -1284,7 +1287,8 @@ fn lowers_inline_call_struct_member_projection_soundly() {
             position: None,
             case_variant: None,
         },
-    ));
+        Default::default(),
+    );
     let fact_h = syntax
         .items
         .append_proof_fact(ProofFact::Expression(kept_member));
@@ -1401,14 +1405,15 @@ fn inlined_local_let_preserves_enclosing_formals() {
             policy: numerics::arithmetic::ArithmeticDomain::Exact,
             negation: false,
         }));
-    let let_prev = syntax.statements.insert(StatementNode::LocalData(
-        syntax_trees::statement::TableLocalData {
-            name: ident("prev", 20),
-            type_reference: u64_ty,
-            initial_value: x_minus_1,
-            ..Default::default()
-        },
-    ));
+    let let_prev =
+        syntax
+            .statements
+            .insert_local_data_statement(syntax_trees::statement::TableLocalData {
+                name: ident("prev", 20),
+                type_reference: u64_ty,
+                initial_value: x_minus_1,
+                ..Default::default()
+            });
     let prev_ref = make_name_expr(&mut syntax, "prev", 26);
     let x_ref2 = make_name_expr(&mut syntax, "x", 32);
     let prev_lt_x = syntax
@@ -1954,7 +1959,7 @@ fn deref_shared_float_bits_cast_lowers_and_refuses_wrong_width() {
                 target: val_ref,
             },
         ));
-        let cast_expr = syntax.expressions.insert(ExpressionNode::Cast(
+        let cast_expr = syntax.expressions.insert_cast_expression(
             syntax_trees::expression::TableCastExpression {
                 value: borrow_val,
                 target_type: target_ref_ty,
@@ -1966,7 +1971,8 @@ fn deref_shared_float_bits_cast_lowers_and_refuses_wrong_width() {
                     language_core::ReferenceAccess::Shared,
                 ),
             },
-        ));
+            Default::default(),
+        );
         let deref_expr = syntax.expressions.insert(ExpressionNode::Unary(
             syntax_trees::expression::TableUnaryExpression {
                 operator: super::UnaryOperator::Dereference,
@@ -2511,7 +2517,7 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
                 .insert_transition_target(TransitionTargetNode::Value(helper_body_expr));
             syntax
                 .statements
-                .insert(StatementNode::Transition(TableTransition {
+                .insert_transition_statement(TableTransition {
                     patterns: HandleSpan::empty(),
                     target: target_h,
                     continuation: TransitionTargetHandle::invalid(),
@@ -2521,7 +2527,7 @@ fn pure_boolean_literal_body_synthesizes_ensures_for_transition_and_call_bodies(
                     subject_count: 0,
                     ends_dispatch: true,
                     source_span: SourceSpan::default(),
-                }))
+                })
         } else {
             syntax
                 .statements

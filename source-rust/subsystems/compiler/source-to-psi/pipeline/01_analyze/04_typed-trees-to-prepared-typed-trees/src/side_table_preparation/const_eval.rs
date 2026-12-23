@@ -227,11 +227,15 @@ fn extent_result(
         };
         expression = match syntax.statements.statement(*statement) {
             StatementNode::Expression(value) => *value,
-            StatementNode::Transition(transition)
-                if matches!(transition.guard, TransitionGuardNode::Always)
-                    && transition.patterns.is_empty()
-                    && !transition.continuation.is_valid() =>
+            StatementNode::Transition(transition_handle)
+                if {
+                    let transition = syntax.statements.transition(*transition_handle);
+                    matches!(transition.guard, TransitionGuardNode::Always)
+                        && transition.patterns.is_empty()
+                        && !transition.continuation.is_valid()
+                } =>
             {
+                let transition = syntax.statements.transition(*transition_handle);
                 match syntax.statements.transition_target(transition.target) {
                     syntax_trees::statement::TransitionTargetNode::Value(value) => *value,
                     syntax_trees::statement::TransitionTargetNode::Named(_)
@@ -595,7 +599,8 @@ pub(super) fn evaluate_const_expression_inner(
                 prepared.metrics.const_folded_count.saturating_add(1);
             return Some(value_id);
         }
-        ExpressionNode::StructLiteral(literal) => {
+        ExpressionNode::StructLiteral(literal_handle) => {
+            let literal = syntax.expressions.struct_literal(*literal_handle);
             let fields = syntax.expressions.struct_fields(literal.fields);
             let mut evaluated_fields = Vec::with_capacity(fields.len());
             for field in fields {
@@ -779,16 +784,21 @@ pub(super) fn evaluate_const_expression_inner(
             }
             return None;
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
             let resolved_struct = if member.receiver.is_valid() {
                 match syntax.expressions.expression(member.receiver) {
-                    ExpressionNode::StructLiteral(literal) => Some(literal.fields),
+                    ExpressionNode::StructLiteral(literal_handle) => {
+                        Some(syntax.expressions.struct_literal(*literal_handle).fields)
+                    }
                     ExpressionNode::Name { .. } => resolved
                         .expression_symbol(dense_index, member.receiver)
                         .and_then(|symbol| index.const_by_symbol(symbol.raw()))
                         .and_then(|const_decl| {
                             match syntax.expressions.expression(const_decl.initializer) {
-                                ExpressionNode::StructLiteral(literal) => Some(literal.fields),
+                                ExpressionNode::StructLiteral(literal_handle) => {
+                                    Some(syntax.expressions.struct_literal(*literal_handle).fields)
+                                }
                                 ExpressionNode::Match(_)
                                 | ExpressionNode::Block(_)
                                 | ExpressionNode::SavedSubject(_)
@@ -1061,7 +1071,8 @@ pub(super) fn evaluate_const_expression_inner(
                 )
             }
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = syntax.expressions.cast(*cast_handle);
             let inner_id = evaluate_const_expression_in_env_tracked(
                 inputs, prepared, cast.value, context, folds,
             )?;

@@ -93,7 +93,10 @@ fn subject<'syntax>(
     expression: ExpressionHandle,
 ) -> Option<Subject<'syntax>> {
     let (root, field) = match syntax.expressions.expression(expression) {
-        ExpressionNode::Member(member) => (member.receiver, Some(member.member.as_str(syntax))),
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
+            (member.receiver, Some(member.member.as_str(syntax)))
+        }
         _ => (expression, None),
     };
     let name = local(syntax, root)?;

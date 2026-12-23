@@ -71,7 +71,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             && expected.is_some_and(|ty|matches!(ty,ValueType::Scalar(ScalarType::Callable(_),_)) || matches!(ty,ValueType::Record(record,..) if self.context.finite_contracts.iter().any(|(known,_)|*known==record)))
         {
             expected
-        } else if let ExpressionNode::StructLiteral(literal) = node
+        } else if let ExpressionNode::StructLiteral(literal_handle) = node
             && let Some(ValueType::Record(record_id, ..)) = expected
             && self
                 .context
@@ -79,6 +79,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .get(record_id)
                 .is_some_and(|record| record.erased.iter().any(|field| field.value_parameter.is_some()))
         {
+            let literal = self.context.syntax.expressions.struct_literal(*literal_handle);
             let destination_symbol = self
                 .context
                 .type_reference_type(destination)
@@ -132,7 +133,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ));
             }
             expected
-        } else if matches!(node, ExpressionNode::Member(member) if self.package_receiver(member.receiver))
+        } else if matches!(
+            node,
+            ExpressionNode::Member(member_handle)
+                if self.package_receiver(
+                    self.context.syntax.expressions.member(*member_handle).receiver
+                )
+        )
         {
             // The stored schema owns the binder. Only the receiver can open it.
             None
@@ -1872,7 +1879,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 })
             }
-            ExpressionNode::Cast(cast) => {
+            ExpressionNode::Cast(cast_handle) => {
+                let cast = self.context.syntax.expressions.cast(*cast_handle);
                 let restricted_view = cast.form.is_recast()
                     && (!cast.semantic_domain.is_empty()
                         || self
@@ -1893,7 +1901,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 suspension_position,
                 source,
             ),
-            ExpressionNode::StructLiteral(literal) => {
+            ExpressionNode::StructLiteral(literal_handle) => {
+                let literal = self
+                    .context
+                    .syntax
+                    .expressions
+                    .struct_literal(*literal_handle);
                 let result_type = match (result_type, expected) {
                     (
                         Some(ValueType::Record(expr_id, _, _)),
@@ -2177,7 +2190,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .trait_field_is_machine_requirement(target_owner, field_name)
                         {
                             match self.context.syntax.expressions.expression(field.value) {
-                                ExpressionNode::Member(member) => {
+                                ExpressionNode::Member(member_handle) => {
+                                    let member =
+                                        self.context.syntax.expressions.member(*member_handle);
                                     let recv_expr = self.lower_expression(member.receiver)?;
                                     let recv_base = match recv_expr.kind {
                                         ExpressionKind::Borrow { place, .. } => *place,
@@ -2385,7 +2400,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     })
                 }
             }
-            ExpressionNode::Member(member) => {
+            ExpressionNode::Member(member_handle) => {
+                let member = self.context.syntax.expressions.member(*member_handle);
                 if let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) =
                     result_type.or(expected)
                     && let Some(symbol) = self
@@ -2771,7 +2787,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 self.block_floor = prev_block_floor;
                 block_result
             }
-            ExpressionNode::Membership(membership) => {
+            ExpressionNode::Membership(membership_handle) => {
+                let membership = self
+                    .context
+                    .syntax
+                    .expressions
+                    .membership(*membership_handle);
                 let members = self
                     .context
                     .syntax

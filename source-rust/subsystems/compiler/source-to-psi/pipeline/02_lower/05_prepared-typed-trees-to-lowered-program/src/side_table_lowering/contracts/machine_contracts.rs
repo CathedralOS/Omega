@@ -886,7 +886,8 @@ pub(super) fn write_clause_text_from_syntax(
                 out.push_text(")");
             }
         }
-        ExpressionNode::Member(member) => {
+        ExpressionNode::Member(member_handle) => {
+            let member = syntax.expressions.member(*member_handle);
             write_clause_text_from_syntax(
                 syntax,
                 formal_names,
@@ -962,7 +963,8 @@ pub(super) fn write_clause_text_from_syntax(
                 out,
             );
         }
-        ExpressionNode::Cast(cast) => {
+        ExpressionNode::Cast(cast_handle) => {
+            let cast = syntax.expressions.cast(*cast_handle);
             write_clause_text_from_syntax(
                 syntax,
                 formal_names,
@@ -983,7 +985,8 @@ pub(super) fn write_clause_text_from_syntax(
                 out.push_text(part.as_str(syntax));
             }
         }
-        ExpressionNode::Membership(membership) => {
+        ExpressionNode::Membership(membership_handle) => {
+            let membership = syntax.expressions.membership(*membership_handle);
             write_clause_text_from_syntax(
                 syntax,
                 formal_names,
