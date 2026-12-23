@@ -536,14 +536,9 @@ public machine interferes_with_inlined(
             // namespace and may alias any caller place at any offset. Only reads,
             // outgoing-argument staging, and private `SLOT_INLINED` stack slots are
             // disjoint from caller structural places; every other role fails closed.
-            match access.role {
-                0u8 -> false, // ROLE_READ_PLACE
-                1u8 -> false, // ROLE_READ_BYTE_SEQUENCE
-                12u8 -> false, // ROLE_OTHER_NON_INTERFERING
-                10u8 -> access.slot_kind != SLOT_INLINED, // ROLE_WRITE_LOCAL
-                11u8 -> access.slot_kind != SLOT_INLINED, // ROLE_ADDRESS_LOCAL
-                _ -> true
-            }
+            let non_interfering: bool8 = access.role == ROLE_READ_PLACE || access.role == ROLE_READ_BYTE_SEQUENCE || access.role == ROLE_OTHER_NON_INTERFERING;
+            let private_slot: bool8 = access.slot_kind == SLOT_INLINED && (access.role == ROLE_WRITE_LOCAL || access.role == ROLE_ADDRESS_LOCAL);
+            !non_interfering && !private_slot
         },
         false -> {
             transition access.role == ROLE_WRITE_BACKING || access.role == ROLE_WRITE_BACKING_SPAN {
