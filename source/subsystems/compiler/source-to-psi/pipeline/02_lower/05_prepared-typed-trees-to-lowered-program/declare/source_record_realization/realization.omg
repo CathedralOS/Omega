@@ -483,15 +483,50 @@ public machine find_arg_by_key_loop(
 ) -> u64
     requires count <= args.length
     requires idx <= count
-    terminates by count - idx
     ensures result <= count {
-    match idx >= count {
-        true -> count,
-        false ->
-            match args[idx].key == key {
-                true -> idx,
-                false -> find_arg_by_key_loop(args, count, key, idx + 1u64)
-            }
+    match idx == 0u64 && count > 0u64 {
+        true ->
+            match key > 0u64 && key - 1u64 < count && args[key - 1u64].key == key {
+                true -> key - 1u64,
+                false ->
+                    match key < count && args[key].key == key {
+                        true -> key,
+                        false -> {
+                            let first_key: u64 = args[0u64].key;
+                            match key >= first_key {
+                                true -> {
+                                    let delta: u64 = key - first_key;
+                                    match delta < count && args[delta].key == key {
+                                        true -> delta,
+                                        false -> scan(args, count, key, 0u64)
+                                    }
+                                },
+                                false -> scan(args, count, key, 0u64)
+                            }
+                        }
+                    }
+            },
+        false -> scan(args, count, key, idx)
+    }
+
+    machine scan(
+        rows: @[PublishedSchemaField],
+        limit: u64,
+        wanted: u64,
+        pos: u64
+    ) -> u64
+        requires limit <= rows.length
+        requires pos <= limit
+        terminates by limit - pos
+        ensures result <= limit {
+        match pos >= limit {
+            true -> limit,
+            false ->
+                match rows[pos].key == wanted {
+                    true -> pos,
+                    false -> scan(rows, limit, wanted, pos + 1u64)
+                }
+        }
     }
 }
 
