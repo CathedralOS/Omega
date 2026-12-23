@@ -3118,7 +3118,12 @@ public machine count_bitmask_token_starts_64b(
     requires |x86|::cpu_supports(|x86|::Feature::Avx2) {
     transition src.length >= 64u64 {
         false -> 0u64,
-        true -> scan_chunks(src, 0u64, src.length - 64u64, 0u64, 0u64)
+        true -> {
+            transition |x86|::cpu_supports(|x86|::Feature::Sse4_2) {
+                true -> scan_chunks_popcnt(src, 0u64, src.length - 64u64, 0u64, 0u64),
+                false -> scan_chunks(src, 0u64, src.length - 64u64, 0u64, 0u64)
+            }
+        }
     }
 
     machine scan_chunks(
@@ -3200,6 +3205,99 @@ public machine count_bitmask_token_starts_64b(
         let next_in_bit: u64 = (str_masks.next_prev_in_string & 1u64) <<% 2u64;
         let next_carry: u64 = str_masks.next_prev_escaped | next_non_ws_bit | next_in_bit;
         scan_chunks(src, pos + 64u64, limit, next_carry, total_starts +% count)
+    }
+
+    machine scan_chunks_popcnt(
+        src: @[u8],
+        pos: u64,
+        limit: u64,
+        carry_flags: u64,
+        total_starts: u64
+    ) -> u64
+        requires src.length >= 64u64 && limit == src.length - 64u64 && pos <= src.length
+        requires |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        terminates by src.length - pos {
+        transition pos <= limit {
+            false -> total_starts,
+            true -> {
+                let lo1: |simd|::Lanes<u8, 32> = |u8x32|::load(@C1_FAST_LO_BYTES_32);
+                let hi1: |simd|::Lanes<u8, 32> = |u8x32|::load(@C1_FAST_HI_BYTES_32);
+                let mask0f: |simd|::Lanes<u8, 32> = |u8x32|::splat(15u8);
+                let zero: |simd|::Lanes<u8, 32> = |u8x32|::splat(0u8);
+                let v_ws: |simd|::Lanes<u8, 32> = |u8x32|::splat(3u8);
+                let v_qt: |simd|::Lanes<u8, 32> = |u8x32|::splat(34u8);
+                let v_bs: |simd|::Lanes<u8, 32> = |u8x32|::splat(92u8);
+
+                let prev_escaped: u64 = carry_flags & 1u64;
+                let prev_non_ws: u64 = (carry_flags >> 1u64) & 1u64;
+                let prev_in_string: u64 = 0u64 -% ((carry_flags >> 2u64) & 1u64);
+
+                let v0: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(src, pos);
+                let v0_hr: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@v0);
+                let lo_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0, @mask0f);
+                let hi_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v0_hr, @mask0f);
+                let c1_0: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo1, @lo_0), @|u8x32|::shuffle_bytes(@hi1, @hi_0));
+
+                let v1: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(src, pos + 32u64);
+                let v1_hr: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@v1);
+                let lo_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1, @mask0f);
+                let hi_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@v1_hr, @mask0f);
+                let c1_1: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@|u8x32|::shuffle_bytes(@lo1, @lo_1), @|u8x32|::shuffle_bytes(@hi1, @hi_1));
+
+                let non_ws: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@|u8x32|::bit_and(@c1_0, @v_ws), @zero)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(
+                    @|u8x32|::bit_and(@c1_1, @v_ws),
+                    @zero
+                )) as u64) <<% 32u64);
+                let quote_mask: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@v0, @v_qt)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@v1, @v_qt)) as u64) <<% 32u64);
+                let bs_mask: u64 = (|u8x32|::to_bitmask(@|u8x32|::equal_mask(@v0, @v_bs)) as u64) | ((|u8x32|::to_bitmask(@|u8x32|::equal_mask(@v1, @v_bs)) as u64) <<% 32u64);
+
+                let run_starts: u64 = non_ws & (~((non_ws <<% 1u64) | prev_non_ws));
+                let next_non_ws_bit: u64 = (non_ws >> 63u64) <<% 1u64;
+                transition (quote_mask | bs_mask | prev_escaped | prev_in_string) == 0u64 {
+                    true -> {
+                        let count: u64 = |int_ops|::count_ones_u64(run_starts);
+                        scan_chunks_popcnt(src, pos + 64u64, limit, next_non_ws_bit, total_starts +% count)
+                    },
+                    false ->
+                        handle_string_chunk_popcnt(
+                            src,
+                            pos,
+                            limit,
+                            quote_mask,
+                            bs_mask,
+                            prev_escaped,
+                            prev_in_string,
+                            run_starts,
+                            next_non_ws_bit,
+                            total_starts
+                        )
+                }
+            }
+        }
+    }
+
+    machine handle_string_chunk_popcnt(
+        src: @[u8],
+        pos: u64,
+        limit: u64,
+        quote_mask: u64,
+        bs_mask: u64,
+        prev_escaped: u64,
+        prev_in_string: u64,
+        run_starts: u64,
+        next_non_ws_bit: u64,
+        total_starts: u64
+    ) -> u64
+        requires src.length >= 64u64 && limit == src.length - 64u64 && pos <= limit
+        requires prev_escaped <= 1u64
+        requires |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
+        terminates by src.length - pos {
+        let str_masks: |simd_masks|::StringChunkMasks = |simd_masks|::classify_string_chunk(quote_mask, bs_mask, prev_escaped, prev_in_string);
+        let starts: u64 = mask_token_starts_in_register(run_starts, str_masks.string_interior, str_masks.string_starts);
+        let count: u64 = |int_ops|::count_ones_u64(starts);
+        let next_in_bit: u64 = (str_masks.next_prev_in_string & 1u64) <<% 2u64;
+        let next_carry: u64 = str_masks.next_prev_escaped | next_non_ws_bit | next_in_bit;
+        scan_chunks_popcnt(src, pos + 64u64, limit, next_carry, total_starts +% count)
     }
 }
 

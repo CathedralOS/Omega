@@ -587,7 +587,10 @@ machine prepare_count_chunk64(
     let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
     let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
     let digit_starts: u64 = id_starts & m.digit;
-    let bad_digits: u64 = match digit_starts != 0u64 && (m.possible_first | m.operators.exponents) != 0u64 {
+    let ident_ends: u64 = (~m.ident_cont) & (m.ident_cont <<% 1u64);
+    let digit_needs_scan: bool8 = digit_starts != 0u64 && ((m.ident_cont & (1u64 <<% 63u64)) != 0u64 || (ident_ends & m.possible_first) != 0u64
+        || (m.operators.exponents & m.ident_cont) != 0u64);
+    let bad_digits: u64 = match digit_needs_scan {
         true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
         _ -> 0u64
     };
@@ -625,7 +628,10 @@ machine prepare_chunk64(
     let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
     let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
     let digit_starts: u64 = id_starts & m.digit;
-    let bad_digits: u64 = match digit_starts != 0u64 && (m.possible_first | m.operators.exponents) != 0u64 {
+    let ident_ends: u64 = (~m.ident_cont) & (m.ident_cont <<% 1u64);
+    let digit_needs_scan: bool8 = digit_starts != 0u64 && ((m.ident_cont & (1u64 <<% 63u64)) != 0u64 || (ident_ends & m.possible_first) != 0u64
+        || (m.operators.exponents & m.ident_cont) != 0u64);
+    let bad_digits: u64 = match digit_needs_scan {
         true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
         _ -> 0u64
     };
@@ -667,7 +673,10 @@ machine prepare_count_chunk64_avx2(
     let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
     let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
     let digit_starts: u64 = id_starts & m.digit;
-    let bad_digits: u64 = match digit_starts != 0u64 && (m.possible_first | m.operators.exponents) != 0u64 {
+    let ident_ends: u64 = (~m.ident_cont) & (m.ident_cont <<% 1u64);
+    let digit_needs_scan: bool8 = digit_starts != 0u64 && ((m.ident_cont & (1u64 <<% 63u64)) != 0u64 || (ident_ends & m.possible_first) != 0u64
+        || (m.operators.exponents & m.ident_cont) != 0u64);
+    let bad_digits: u64 = match digit_needs_scan {
         true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
         _ -> 0u64
     };
@@ -707,7 +716,10 @@ machine prepare_chunk64_avx2(
     let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
     let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
     let digit_starts: u64 = id_starts & m.digit;
-    let bad_digits: u64 = match digit_starts != 0u64 && (m.possible_first | m.operators.exponents) != 0u64 {
+    let ident_ends: u64 = (~m.ident_cont) & (m.ident_cont <<% 1u64);
+    let digit_needs_scan: bool8 = digit_starts != 0u64 && ((m.ident_cont & (1u64 <<% 63u64)) != 0u64 || (ident_ends & m.possible_first) != 0u64
+        || (m.operators.exponents & m.ident_cont) != 0u64);
+    let bad_digits: u64 = match digit_needs_scan {
         true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
         _ -> 0u64
     };
@@ -1324,7 +1336,22 @@ public machine lex_compact_soa(
                         match chunk_toks <= cap - out_len {
                             true -> {
                                 let p_end: u64 = pos + 72u64;
-                                let next_out: u64 = drain_bits_avx2(win, pos, valid, ch.ident_cont, ch.digit, ch.operators, kinds, starts, lens, cap, out_len);
+                                let single_kind: @[u8; 256] = @|ftab|::SINGLE_TOK_KIND;
+                                let next_out: u64 = drain_bits_avx2(
+                                    win,
+                                    pos,
+                                    valid,
+                                    ch.ident_cont,
+                                    ch.digit,
+                                    ch.operators.pairs,
+                                    ch.operators.triples,
+                                    single_kind,
+                                    kinds,
+                                    starts,
+                                    lens,
+                                    cap,
+                                    out_len
+                                );
                                 transition {
                                     first_bad < ch.last_bit && first_bad < 64u64 -> {
                                         let spos: u64 = p_end - (72u64 - first_bad);
@@ -1416,7 +1443,9 @@ public machine lex_compact_soa(
         starts_mask: u64,
         ident_cont: u64,
         digit: u64,
-        operators: OperatorStarts,
+        op_pairs: u64,
+        op_triples: u64,
+        single_kind: @[u8; 256],
         kinds: @mutable [u8],
         starts: @mutable [u32],
         lens: @mutable [u32],
@@ -1424,20 +1453,61 @@ public machine lex_compact_soa(
         index: u64
     ) -> u64
         requires win.length == 72u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && index <= cap
+        requires |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         ensures result <= cap
         terminates by cap - index {
-        match starts_mask != 0u64 && index < cap {
+        transition starts_mask != 0u64 && index < cap {
+            false -> index,
             true -> {
                 let lane: u64 = |int_ops|::trailing_zeros_u64(starts_mask) % 64u64;
+                let bit: u64 = 1u64 <<% lane;
                 let remaining: u64 = starts_mask & (starts_mask -% 1u64);
-                let token: |lex|::Token = token_at(win, lane, ident_cont, digit, operators);
-                let start: u64 = (pos +% token.start) % 4294967296u64;
-                kinds[index] = (token.kind % 256u16) as u8;
-                starts[index] = start as u32;
-                lens[index] = (token.len % 4294967296u64) as u32;
-                drain_bits_avx2(win, pos, remaining, ident_cont, digit, operators, kinds, starts, lens, cap, index + 1u64)
-            },
-            _ -> index
+                let start: u32 = ((pos +% lane) % 4294967296u64) as u32;
+                transition {
+                    (ident_cont & bit) != 0u64 -> {
+                        let width: u64 = |int_ops|::trailing_zeros_u64((~ident_cont) >> lane) % 64u64;
+                        let length: u64 = match width > 0u64 && width <= 64u64 - lane {
+                            true -> width,
+                            false -> 1u64
+                        };
+                        let tok_kind: u8 = match (digit & bit) != 0u64 {
+                            true -> (|lex|::TOK_INT % 256u16) as u8,
+                            false ->
+                                match length < 2u64 || length > 10u64 {
+                                    true -> (|lex|::TOK_IDENT % 256u16) as u8,
+                                    false -> (|ftab|::classify_keyword_fast(win, lane, length) % 256u16) as u8
+                                }
+                        };
+                        kinds[index] = tok_kind;
+                        starts[index] = start;
+                        lens[index] = (length % 4294967296u64) as u32;
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, starts, lens, cap, index + 1u64)
+                    },
+                    (op_pairs & bit) != 0u64 -> {
+                        let first: u8 = win[lane];
+                        let second: u8 = win[lane + 1u64];
+                        let is_triple: bool8 = (op_triples & bit) != 0u64;
+                        let op_len: u32 = match is_triple {
+                            true -> 3u32,
+                            false -> 2u32
+                        };
+                        let op_kind: u16 = match is_triple {
+                            true -> triple_kind(first, second, win[lane + 2u64]),
+                            false -> pair_kind(first, second)
+                        };
+                        kinds[index] = (op_kind % 256u16) as u8;
+                        starts[index] = start;
+                        lens[index] = op_len;
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, starts, lens, cap, index + 1u64)
+                    },
+                    _ -> {
+                        kinds[index] = single_kind[win[lane] as u64];
+                        starts[index] = start;
+                        lens[index] = 1u32;
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, starts, lens, cap, index + 1u64)
+                    }
+                }
+            }
         }
     }
 
@@ -1509,7 +1579,7 @@ public machine lex_compact_soa_packed(
     transition {
         !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) ->
             CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
-        |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) ->
+        cap <= 1073741824u64 && cap * 8u64 <= packed_spans.length && |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1) ->
             loop_packed_avx2(src, start, end, kinds, packed_spans, cap, 0u64),
         _ -> loop_packed(@mutable masks, src, start, end, kinds, packed_spans, cap, 0u64)
     }
@@ -1740,7 +1810,7 @@ public machine lex_compact_soa_packed(
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= 1073741824u64, cap * 8u64 <= packed_spans.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Avx2)
             && |x86|::cpu_supports(|x86|::Feature::Sse4_2)
             && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         terminates by end - pos {
@@ -1769,7 +1839,21 @@ public machine lex_compact_soa_packed(
                         match chunk_toks <= cap - out_len {
                             true -> {
                                 let p_end: u64 = pos + 72u64;
-                                let next_out: u64 = drain_bits_avx2(win, pos, valid, ch.ident_cont, ch.digit, ch.operators, kinds, packed_spans, cap, out_len);
+                                let single_kind: @[u8; 256] = @|ftab|::SINGLE_TOK_KIND;
+                                let next_out: u64 = drain_bits_avx2(
+                                    win,
+                                    pos,
+                                    valid,
+                                    ch.ident_cont,
+                                    ch.digit,
+                                    ch.operators.pairs,
+                                    ch.operators.triples,
+                                    single_kind,
+                                    kinds,
+                                    packed_spans,
+                                    cap,
+                                    out_len
+                                );
                                 transition {
                                     first_bad < ch.last_bit && first_bad < 64u64 -> {
                                         let spos: u64 = p_end - (72u64 - first_bad);
@@ -1863,26 +1947,68 @@ public machine lex_compact_soa_packed(
         starts_mask: u64,
         ident_cont: u64,
         digit: u64,
-        operators: OperatorStarts,
+        op_pairs: u64,
+        op_triples: u64,
+        single_kind: @[u8; 256],
         kinds: @mutable [u8],
         packed_spans: @mutable [u8],
         cap: u64,
         index: u64
     ) -> u64
-        requires win.length == 72u64 && cap <= kinds.length && cap <= 1073741824u64 && index <= cap
+        requires win.length == 72u64 && cap <= kinds.length && cap <= 1073741824u64 && cap * 8u64 <= packed_spans.length && index <= cap
+        requires |x86|::cpu_supports(|x86|::Feature::Avx2) && |x86|::cpu_supports(|x86|::Feature::Sse4_2) && |x86|::cpu_supports(|x86|::Feature::Bmi1)
         ensures result <= cap
         terminates by cap - index {
-        match starts_mask != 0u64 && index < cap {
+        transition starts_mask != 0u64 && index < cap {
+            false -> index,
             true -> {
                 let lane: u64 = |int_ops|::trailing_zeros_u64(starts_mask) % 64u64;
+                let bit: u64 = 1u64 <<% lane;
                 let remaining: u64 = starts_mask & (starts_mask -% 1u64);
-                let token: |lex|::Token = token_at(win, lane, ident_cont, digit, operators);
-                let start: u64 = (pos +% token.start) % 4294967296u64;
-                kinds[index] = (token.kind % 256u16) as u8;
-                write_packed_span(packed_spans, index, start | (token.len <<% 32u64));
-                drain_bits_avx2(win, pos, remaining, ident_cont, digit, operators, kinds, packed_spans, cap, index + 1u64)
-            },
-            _ -> index
+                let start: u64 = (pos +% lane) % 4294967296u64;
+                let span_off: u64 = index * 8u64;
+                transition {
+                    (ident_cont & bit) != 0u64 -> {
+                        let width: u64 = |int_ops|::trailing_zeros_u64((~ident_cont) >> lane) % 64u64;
+                        let length: u64 = match width > 0u64 && width <= 64u64 - lane {
+                            true -> width,
+                            false -> 1u64
+                        };
+                        let tok_kind: u8 = match (digit & bit) != 0u64 {
+                            true -> (|lex|::TOK_INT % 256u16) as u8,
+                            false ->
+                                match length < 2u64 || length > 10u64 {
+                                    true -> (|lex|::TOK_IDENT % 256u16) as u8,
+                                    false -> (|ftab|::classify_keyword_fast(win, lane, length) % 256u16) as u8
+                                }
+                        };
+                        kinds[index] = tok_kind;
+                        |bytes|::store_u64_le(packed_spans, span_off, start | (length <<% 32u64));
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, packed_spans, cap, index + 1u64)
+                    },
+                    (op_pairs & bit) != 0u64 -> {
+                        let first: u8 = win[lane];
+                        let second: u8 = win[lane + 1u64];
+                        let is_triple: bool8 = (op_triples & bit) != 0u64;
+                        let op_len: u64 = match is_triple {
+                            true -> 3u64,
+                            false -> 2u64
+                        };
+                        let op_kind: u16 = match is_triple {
+                            true -> triple_kind(first, second, win[lane + 2u64]),
+                            false -> pair_kind(first, second)
+                        };
+                        kinds[index] = (op_kind % 256u16) as u8;
+                        |bytes|::store_u64_le(packed_spans, span_off, start | (op_len <<% 32u64));
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, packed_spans, cap, index + 1u64)
+                    },
+                    _ -> {
+                        kinds[index] = single_kind[win[lane] as u64];
+                        |bytes|::store_u64_le(packed_spans, span_off, start | (1u64 <<% 32u64));
+                        drain_bits_avx2(win, pos, remaining, ident_cont, digit, op_pairs, op_triples, single_kind, kinds, packed_spans, cap, index + 1u64)
+                    }
+                }
+            }
         }
     }
 
