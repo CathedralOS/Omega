@@ -28,7 +28,6 @@ pub(crate) mod representation_geometry;
 pub(crate) mod boundary_results;
 #[path = "declared_results/declared_results.rs"]
 mod declared_results;
-pub(crate) use boundary_results::provider_lifetime_debts;
 pub use boundary_results::{
     boundary_descriptor_access, boundary_lifetime_slots, boundary_result_lifetimes,
     boundary_result_lifetimes_match, boundary_result_slots, mutable_result_capture_candidate,

@@ -33,7 +33,9 @@ use crate::descriptors::descriptor_lifetimes::{DescriptorPathSegment, descriptor
 use crate::descriptors::descriptor_results::*;
 
 mod input_contents;
-pub(crate) use input_contents::{retained_input_debts_indexed, retained_parameter_debts};
+pub(crate) use input_contents::{
+    retained_input_debts_indexed, retained_parameter_debts, retained_parameter_debts_indexed,
+};
 mod location_map;
 use location_map::LocationMap;
 

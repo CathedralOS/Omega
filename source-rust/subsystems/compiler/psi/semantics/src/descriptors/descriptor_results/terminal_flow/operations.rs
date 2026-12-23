@@ -101,7 +101,7 @@ impl FlowAdapter<'_> {
             OperationKind::EstablishNativeCodeLayout { .. } if self.slot_kind.tracks_views() => {
                 let result = result?;
                 let destination =
-                    native_code_layout_regions(&self.module.types.structural_types, result)?;
+                    native_code_layout_regions_indexed(self.zeroed_cases.types(), result)?;
                 step.definitions.push(destination.clone());
                 self.graph.originations.entry_or_default(position).push((
                     destination,

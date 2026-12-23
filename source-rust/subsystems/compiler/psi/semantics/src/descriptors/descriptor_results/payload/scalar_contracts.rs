@@ -446,6 +446,16 @@ pub fn case_payload_scalar_types(
     case_payload_scalar_types_in(types.iter(), root, path, case, fields)
 }
 
+pub fn case_payload_scalar_types_indexed(
+    types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: semantic_vocabulary::StructuralTypeId,
+    path: &[terminal_psi::StructuralPathSegment],
+    case: semantic_vocabulary::StructuralCaseId,
+    fields: &[semantic_vocabulary::StructuralFieldId],
+) -> Result<Vec<semantic_vocabulary::ScalarType>, &'static str> {
+    case_payload_scalar_types_in(types, root, path, case, fields)
+}
+
 pub(crate) fn case_payload_scalar_types_in<'types>(
     types: impl crate::StructuralDeclarations<'types>,
     root: semantic_vocabulary::StructuralTypeId,

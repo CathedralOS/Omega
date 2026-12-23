@@ -20,9 +20,9 @@ where
         if callee.parameters.len() != actuals.len() {
             return None;
         }
-        self.graph.bind_native_address_arguments(
+        self.graph.bind_native_address_arguments_indexed(
             call,
-            self.types,
+            self.type_index,
             position,
             &callee.structural_parameters,
             result,
@@ -254,13 +254,12 @@ where
             let mut projection = Projection::new(&[]);
             projection.forget_address();
             let root_type = *self.graph.place_types.get(&source.place)?;
-            let alternatives =
-                terminal_semantics::descriptor_lifetimes::fixed_runtime_index_alternatives(
-                    self.types,
-                    source.place,
-                    root_type,
-                    &source.path,
-                );
+            let alternatives = indexed_queries::fixed_runtime_index_alternatives_indexed(
+                self.type_index,
+                source.place,
+                root_type,
+                &source.path,
+            );
             if let Some(alternatives) = alternatives {
                 for alternative in alternatives {
                     step.derivations
@@ -308,8 +307,7 @@ where
                 terminal_semantics::access_view_reference_slot(self.types, result.structural_type)
             {
                 self.graph.originations.entry_or_default(position).push((
-                    descriptor_location(
-                        self.types,
+                    self.type_index.descriptor_location(
                         result.place,
                         result.structural_type,
                         &path,
@@ -370,8 +368,8 @@ where
                     .map(|row| &row.shape),
                 Some(terminal_psi::StructuralTypeShape::Reference { .. })
             ) {
-                self.graph.native_address_borrow(
-                    self.types,
+                self.graph.native_address_borrow_indexed(
+                    self.type_index,
                     position,
                     step,
                     operation.psi_operation()?,
@@ -386,7 +384,7 @@ where
         let unique_declaration = self.find_unique_boundary(boundary);
         let preserved = match unique_declaration {
             Some(declaration) => kernel::boundary_completion_preserves_descriptor_storage(
-                self.types.iter(),
+                self.type_index,
                 declaration,
                 match result {
                     abstract_operations::AbstractBoundaryResult::Unit => {
@@ -448,10 +446,10 @@ where
             self.record_escaped_invocation(step, structural_arguments, position)?;
         }
         if let Some(declaration) = unique_declaration {
-            if let Some(invocation) = kernel::owned_activation_prepare_invocation(
+            if let Some(invocation) = kernel::owned_activation_prepare_invocation_indexed(
                 self.function.machine,
                 node.operation.psi_operation()?,
-                self.types,
+                self.type_index,
                 self.slot_kind,
                 declaration,
                 structural_arguments,
@@ -492,9 +490,9 @@ where
                 kernel::insert_invocation(
                     &mut self.graph.calls,
                     position,
-                    kernel::provider_invocation(
+                    kernel::provider_invocation_indexed(
                         node.operation.psi_operation()?,
-                        self.types,
+                        self.type_index,
                         self.slot_kind,
                         declaration,
                         structural_arguments,
@@ -513,9 +511,9 @@ where
     }
 }
 
-pub(crate) fn element_coordinates_preserved<'a>(
+pub(crate) fn element_coordinates_preserved_indexed(
     function: &PsiOptimizationFunction,
-    types: impl Iterator<Item = &'a StructuralTypeDeclaration> + Clone,
+    type_index: &StructuralTypeIndex<'_>,
     source: &StructuralArgument,
     element: StructuralTypeId,
     region: terminal_psi::ElementViewRegion,
@@ -525,12 +523,15 @@ pub(crate) fn element_coordinates_preserved<'a>(
     };
     let path = match source.path.split_last() {
         Some((StructuralPathSegment::FixedRange { .. }, backing)) => {
-            if !types.clone().any(|declaration| {
-                declaration.id == element
-                    && matches!(declaration.shape,
-                        StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(integer))
-                            if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
-                                && integer.bits() == Some(8) && !integer.is_address())
+            if !type_index.find(element).is_some_and(|declaration| {
+                matches!(
+                    declaration.shape,
+                    StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(
+                        integer
+                    )) if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        && integer.bits() == Some(8)
+                        && !integer.is_address()
+                )
             }) {
                 return false;
             }
@@ -538,11 +539,16 @@ pub(crate) fn element_coordinates_preserved<'a>(
         }
         _ => source.path.as_slice(),
     };
-    let Some(collection) = runtime_structural_path_tip(types.clone(), root.structural_type, path)
+    let Some(collection) = runtime_structural_path_tip(type_index, root.structural_type, path)
     else {
         return false;
     };
-    terminal_semantics::collection_view_preserves_coordinates(types, collection.id, element, region)
+    terminal_semantics::collection_view_preserves_coordinates(
+        type_index,
+        collection.id,
+        element,
+        region,
+    )
 }
 
 pub(crate) fn scalar_call_guarantees<'function>(
