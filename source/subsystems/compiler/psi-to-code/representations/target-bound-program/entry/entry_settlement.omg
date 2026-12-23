@@ -1,3 +1,4 @@
+use {target_bound_program_native_execution_scope}/provider_identity.omg as pi;
 // Native ProgramEntry settlement, calling-plan pairing, physical entry admission,
 // and semantic entry call binding.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/entry_settlement/` 1:1.
@@ -59,8 +60,8 @@ public data EntrySettlementInput [copy] {
     has_paired_calling_plans: bool8;
     paired_calling_plans_valid: bool8;
     expected_target: u32;
-    checked_source_sig_digest: u64;
-    source_sig_digest: u64;
+    checked_source_sig_digest: [u8; 32];
+    source_sig_digest: [u8; 32];
     checked_decl_name_id: u32;
     source_decl_name_id: u32;
     artifact_view_psi: u64;
@@ -89,7 +90,7 @@ public data ValidatedEntrySettlement [copy] {
     physical_adapter_machine: u32;
     physical_adapter_psi: u64;
     has_direct_physical_ordinals: bool8;
-    source_sig_digest: u64;
+    source_sig_digest: [u8; 32];
 }
 
 public data ValidateSettlementOutcome [copy] {
@@ -177,7 +178,7 @@ public machine empty_validated_settlement(
         physical_adapter_machine: 0u32,
         physical_adapter_psi: 0u64,
         has_direct_physical_ordinals: false,
-        source_sig_digest: 0u64
+        ..
     }
 }
 
@@ -200,7 +201,7 @@ public machine validate_native_program_entry_settlement(
                         validated: empty_validated_settlement()
                     },
                 false -> {
-                    transition (inp.checked_source_sig_digest != inp.source_sig_digest) {
+                    transition (|pi|::compare(@inp.checked_source_sig_digest, @inp.source_sig_digest) != 0) {
                         true -> ValidateSettlementOutcome {
                                 status: SETTLE_ERR_SIGNATURE_SUBSTITUTION,
                                 validated: empty_validated_settlement()

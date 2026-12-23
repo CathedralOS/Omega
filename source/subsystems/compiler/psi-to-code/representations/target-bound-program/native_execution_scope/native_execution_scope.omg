@@ -1,30 +1,8 @@
-/*
-1:1 structurally total Omega port of
-`source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/native_execution_scope.rs`.
-
-Covers:
-- `NativeRoot` (`Program`, `Component`, `SharedLibrary`) target/callable/entry/extra_roots
-- `admit_scope_source` (`NativeScopeSource::admit`: adapter selection check,
-  program artifact identity & physical-adapter selection digest check,
-  component supplier identity check)
-- `with_cohort_extra_roots` (owned free Program root check, absence/Unit-machine
-  validation across extra roots)
-- `bind_target_reach` (guarded sorts for `assembly_returns`,
-  `assembly_hardware_entries`, and `prepared_workers`; prepared-worker artifact,
-  reached boundary/entry, and duplicate preparation checks; parent-inherited
-  `selected_provider_closure`)
-- `NativeExecutionScope` queries: `permits_extended_arguments`,
-  `prepared_worker`, `assembly_call_plan`, `assembly_hardware_entry`,
-  `require_source_input`, `require_source`, and `bind_scoped_provider_selection`
-
-All loops are structurally total (`terminates by`, zero `terminates?`).
-*/
-
-public const MAX_ROOTS: u64 = 16;
-public const MAX_MACHINES: u64 = 32;
-public const MAX_BOUNDARIES: u64 = 16;
-public const MAX_PLANS: u64 = 16;
-public const MAX_WORKERS: u64 = 16;
+use {native_execution_reach}/reach.omg as er;
+use bound_reach.omg as reach;
+use provider_identity.omg as pi;
+// One source admits the program, component or shared library before reach.
+// Scope rows live in caller storage and counts describe the sorted prefixes.
 
 // NativeRoot kind tags.
 public const ROOT_PROGRAM: u64 = 1;
@@ -51,47 +29,28 @@ public const NES_ERR_UNSORTED_INPUT: u64 = 15;
 public const NES_ERR_DUPLICATE_PLAN: u64 = 16;
 public const NES_ERR_INVALID_SOURCE: u64 = 17;
 
-public data NativeRootHeader [copy] {
-    kind: u64;
-    target_profile: u64;
-    entry_machine: u64;
-    program_artifact_id: u64;
-    physical_adapter_selection_digest: u64;
-    component_provider_psi: u64;
-    has_physical_adapter: bool8;
-}
+public const NES_ERR_OMITTED_ENTRY: u64 = 18;
+public const NES_ERR_CANDIDATE_OUT_OF_RANGE: u64 = 19;
+public const NES_ERR_PARENT_TARGET_MISMATCH: u64 = 20;
 
 public data NativeRoot [copy] {
     kind: u64;
     target_profile: u64;
     entry_machine: u64;
     program_artifact_id: u64;
-    has_physical_adapter: bool8;
-    physical_adapter_selection_digest: u64;
+    physical_adapter_selection_digest: |pi|::SelectedProviderClosureDigest;
     component_provider_psi: u64;
-    shared_extra_count: u64;
-    shared_extra_roots: [u64; 16];
-}
-
-public data NativeScopeSourceHeader [copy] {
-    status: u64;
-    artifact_id: u64;
-    root: NativeRootHeader;
-    cohort_extra_count: u64;
-    selection_digest: u64;
-    adapters_digest: u64;
-    native_bindings_digest: u64;
+    has_physical_adapter: bool8;
 }
 
 public data NativeScopeSource [copy] {
     status: u64;
     artifact_id: u64;
+    artifact_psi: u64;
     root: NativeRoot;
     cohort_extra_count: u64;
-    cohort_extra_roots: [u64; 16];
-    selection_digest: u64;
-    adapters_digest: u64;
-    native_bindings_digest: u64;
+    adapters: |pi|::SelectedProviderAdapters;
+    native_bindings_digest: [u8; 32];
 }
 
 public data ModuleMachineSig [copy] {
@@ -118,64 +77,28 @@ public data PreparedWorkerRow [copy] {
     worker_id: u64;
 }
 
-public data BindTargetReachHeader [copy] {
-    artifact_id: u64;
-    entry_machine: u64;
-    parent_closure_digest: u64;
-    has_parent: bool8;
-}
-
 public data BindTargetReachInput [copy] {
     artifact_id: u64;
     entry_machine: u64;
-    has_parent: bool8;
-    parent_closure_digest: u64;
-    emitted_machine_count: u64;
-    emitted_machines: [u64; 32]; // sorted
-    emitted_boundary_count: u64;
-    emitted_boundaries: [u64; 16]; // sorted
-    direct_only_count: u64;
-    direct_only: [u64; 16]; // sorted
-    asm_return_count: u64;
-    asm_returns: [AssemblyCallingPlan; 16];
-    asm_hw_count: u64;
-    asm_hw_entries: [AssemblyHardwareEntryPlan; 16];
-    worker_count: u64;
-    workers: [PreparedWorkerRow; 16];
-}
-
-public data NativeExecutionScopeHeader [copy] {
-    status: u64;
-    artifact_id: u64;
-    entry_machine: u64;
+    target_psi: u64;
     target_profile: u64;
-    selection_digest: u64;
-    adapters_digest: u64;
-    selected_provider_closure: u64;
-    direct_only_count: u64;
-    asm_return_count: u64;
-    asm_hw_count: u64;
-    worker_count: u64;
-    program_entry: bool8;
+    layouts_digest: [u8; 32];
+    demands_digest: [u8; 32];
+    candidate_catalog_count: u64;
+    parent: NativeExecutionScope;
+    has_parent: bool8;
 }
 
 public data NativeExecutionScope [copy] {
     status: u64;
-    artifact_id: u64;
-    entry_machine: u64;
-    target_profile: u64;
-    program_entry: bool8;
-    selection_digest: u64;
-    adapters_digest: u64;
-    selected_provider_closure: u64;
+    source: NativeScopeSource;
+    reach: |reach|::TargetBoundReach;
+    selected_provider_closure: |pi|::SelectedProviderClosureDigest;
     direct_only_count: u64;
-    direct_only: [u64; 16];
     asm_return_count: u64;
-    asm_returns: [AssemblyCallingPlan; 16];
     asm_hw_count: u64;
-    asm_hw_entries: [AssemblyHardwareEntryPlan; 16];
     worker_count: u64;
-    workers: [PreparedWorkerRow; 16];
+    program_entry: bool8;
 }
 
 public data LookupU64 [copy] {
@@ -187,35 +110,6 @@ public data LookupU64 [copy] {
 // Pure helpers & guarded sorts
 // =========================================================================
 
-machine bsearch_u64(
-    arr: @[u64],
-    lo: u64,
-    hi: u64,
-    target: u64
-) -> bool8
-    requires lo <= hi && hi <= arr.length
-    terminates by hi - lo {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
-                true ->
-                    match arr[mid] == target {
-                        true -> true,
-                        _ ->
-                            match arr[mid] < target {
-                                true -> bsearch_u64(arr, mid + 1, hi, target),
-                                _ -> bsearch_u64(arr, lo, mid, target)
-                            }
-                    },
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-}
-
-// AssemblyCallingPlan guarded sort + bsearch
 machine asm_ret_is_sorted(
     arr: @[AssemblyCallingPlan],
     i: u64,
@@ -229,7 +123,7 @@ machine asm_ret_is_sorted(
                 true -> false,
                 _ -> asm_ret_is_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -362,7 +256,7 @@ machine asm_hw_is_sorted(
                 true -> false,
                 _ -> asm_hw_is_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -495,7 +389,7 @@ machine workers_is_sorted(
                 true -> false,
                 _ -> workers_is_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -512,7 +406,7 @@ machine workers_is_strictly_sorted(
                 true -> false,
                 _ -> workers_is_strictly_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -617,9 +511,8 @@ machine workers_valid_loop(
     transition i < n {
         true -> {
             let w: PreparedWorkerRow = arr[i];
-            match w.artifact_id != artifact_id || !bsearch_u64(emitted_b, 0, emitted_b_n, w.preparation_boundary) || !bsearch_u64(
+            match w.artifact_id != artifact_id || !|er|::contains_id(emitted_b, emitted_b_n, w.preparation_boundary) || !|er|::contains_id(
                     emitted_m,
-                    0,
                     emitted_m_n,
                     w.entry_machine
                 ) || (i > 0 && arr[i].preparation_boundary == arr[i - 1].preparation_boundary) {
@@ -627,7 +520,7 @@ machine workers_valid_loop(
                 _ -> workers_valid_loop(arr, i + 1, n, artifact_id, emitted_b, emitted_b_n, emitted_m, emitted_m_n)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -673,7 +566,7 @@ machine u64_is_sorted(
                 true -> false,
                 _ -> u64_is_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -715,53 +608,6 @@ machine asm_hw_has_duplicates(
 // NativeScopeSource::admit & with_cohort_extra_roots
 // =========================================================================
 
-machine root_to_header(
-    root: @NativeRoot
-) -> NativeRootHeader {
-    NativeRootHeader {
-        kind: root.kind,
-        target_profile: root.target_profile,
-        entry_machine: root.entry_machine,
-        program_artifact_id: root.program_artifact_id,
-        physical_adapter_selection_digest: root.physical_adapter_selection_digest,
-        component_provider_psi: root.component_provider_psi,
-        has_physical_adapter: root.has_physical_adapter
-    }
-}
-
-machine source_to_header(
-    source: @NativeScopeSource
-) -> NativeScopeSourceHeader {
-    NativeScopeSourceHeader {
-        status: source.status,
-        artifact_id: source.artifact_id,
-        root: root_to_header(@source.root),
-        cohort_extra_count: source.cohort_extra_count,
-        selection_digest: source.selection_digest,
-        adapters_digest: source.adapters_digest,
-        native_bindings_digest: source.native_bindings_digest
-    }
-}
-
-machine scope_to_header(
-    scope: @NativeExecutionScope
-) -> NativeExecutionScopeHeader {
-    NativeExecutionScopeHeader {
-        status: scope.status,
-        artifact_id: scope.artifact_id,
-        entry_machine: scope.entry_machine,
-        target_profile: scope.target_profile,
-        selection_digest: scope.selection_digest,
-        adapters_digest: scope.adapters_digest,
-        selected_provider_closure: scope.selected_provider_closure,
-        direct_only_count: scope.direct_only_count,
-        asm_return_count: scope.asm_return_count,
-        asm_hw_count: scope.asm_hw_count,
-        worker_count: scope.worker_count,
-        program_entry: scope.program_entry
-    }
-}
-
 // Compare every provider plan with its intrinsic rows before admitting a program.
 machine aligned(
     plan_rows: @[u64],
@@ -778,21 +624,20 @@ machine aligned(
     }
 }
 
-public machine admit_scope_source_header(
+public machine admit_scope_source(
     auth_artifact_id: u64,
     artifact_psi: u64,
-    root: @NativeRootHeader,
-    selection_digest: u64,
-    adapters_selection_digest: u64,
-    adapters_digest: u64,
-    native_bindings_digest: u64,
+    root: @NativeRoot,
+    selection_digest: |pi|::SelectedProviderClosureDigest,
+    adapters: |pi|::SelectedProviderAdapters,
+    native_bindings_digest: [u8; 32],
     plan_rows: @[u64],
     execution_rows: @[u64]
-) -> NativeScopeSourceHeader {
+) -> NativeScopeSource {
     let status: u64 = match {
-        adapters_selection_digest != selection_digest -> NES_ERR_ADAPTER_SELECTION_MISMATCH,
+        !|pi|::same_selection(adapters.selection, selection_digest) -> NES_ERR_ADAPTER_SELECTION_MISMATCH,
         root.kind == ROOT_PROGRAM && root.program_artifact_id != auth_artifact_id -> NES_ERR_ARTIFACT_MISMATCH,
-        root.kind == ROOT_PROGRAM && root.has_physical_adapter && root.physical_adapter_selection_digest != adapters_selection_digest ->
+        root.kind == ROOT_PROGRAM && root.has_physical_adapter && !|pi|::same_selection(root.physical_adapter_selection_digest, adapters.selection) ->
             NES_ERR_PHYSICAL_ADAPTER_MISMATCH,
         root.kind == ROOT_PROGRAM && !aligned(plan_rows, execution_rows, 0) -> NES_ERR_PLAN_ALIGNMENT,
         root.kind == ROOT_COMPONENT && root.component_provider_psi != artifact_psi -> NES_ERR_COMPONENT_SUPPLIER_MISMATCH,
@@ -800,64 +645,16 @@ public machine admit_scope_source_header(
         _ -> NES_ERR_UNKNOWN_ROOT_KIND
     };
     transition status == NES_OK {
-        false -> NativeScopeSourceHeader { status: status, .. },
+        false -> NativeScopeSource { status: status, .. },
         true ->
-            NativeScopeSourceHeader {
+            NativeScopeSource {
                 status: NES_OK,
                 artifact_id: auth_artifact_id,
                 root: $root,
-                selection_digest: selection_digest,
-                adapters_digest: adapters_digest,
+                artifact_psi: artifact_psi,
+                adapters: adapters,
                 native_bindings_digest: native_bindings_digest,
                 ..
-            }
-    }
-}
-
-public machine admit_scope_source(
-    auth_artifact_id: u64,
-    artifact_psi: u64,
-    root: @NativeRoot,
-    selection_digest: u64,
-    adapters_selection_digest: u64,
-    adapters_digest: u64,
-    native_bindings_digest: u64,
-    plan_rows: @[u64],
-    execution_rows: @[u64]
-) -> NativeScopeSource {
-    mutable out: NativeScopeSource;
-    let r_hdr: NativeRootHeader = root_to_header(root);
-    let h: NativeScopeSourceHeader = admit_scope_source_header(
-        auth_artifact_id,
-        artifact_psi,
-        @r_hdr,
-        selection_digest,
-        adapters_selection_digest,
-        adapters_digest,
-        native_bindings_digest,
-        plan_rows,
-        execution_rows
-    );
-    match h.status != NES_OK {
-        true -> {
-            out.status = h.status;
-            out
-        },
-        _ ->
-            match root.kind == ROOT_SHARED_LIBRARY && root.shared_extra_count > MAX_ROOTS {
-                true -> {
-                    out.status = NES_ERR_CAPACITY_EXCEEDED;
-                    out
-                },
-                _ -> {
-                    out.status = NES_OK;
-                    out.artifact_id = h.artifact_id;
-                    out.root = $root;
-                    out.selection_digest = h.selection_digest;
-                    out.adapters_digest = h.adapters_digest;
-                    out.native_bindings_digest = h.native_bindings_digest;
-                    out
-                }
             }
     }
 }
@@ -910,7 +707,7 @@ machine validate_cohort_roots_loop(
                 }
             }
         },
-        _ -> NES_OK
+        false -> NES_OK
     }
 }
 
@@ -927,7 +724,7 @@ machine copy_u64_prefix(
             dst[i] = src[i];
             copy_u64_prefix(dst, src, i + 1, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -944,7 +741,7 @@ machine copy_asm_ret_prefix(
             dst[i] = src[i];
             copy_asm_ret_prefix(dst, src, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -961,7 +758,7 @@ machine copy_asm_hw_prefix(
             dst[i] = src[i];
             copy_asm_hw_prefix(dst, src, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -978,18 +775,18 @@ machine copy_workers_prefix(
             dst[i] = src[i];
             copy_workers_prefix(dst, src, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
-public machine with_cohort_extra_roots_into(
-    source: @NativeScopeSourceHeader,
+public machine with_cohort_extra_roots(
+    source: @NativeScopeSource,
     auth_artifact_id: u64,
     extra_roots: @[u64],
     machines: @[ModuleMachineSig],
     cohort_extra_out: @mutable [u64]
-) -> NativeScopeSourceHeader {
-    mutable out: NativeScopeSourceHeader = $source;
+) -> NativeScopeSource {
+    mutable out: NativeScopeSource = $source;
     transition source.status != NES_OK {
         true -> out,
         _ -> {
@@ -1030,50 +827,17 @@ public machine with_cohort_extra_roots_into(
     }
 }
 
-public machine with_cohort_extra_roots(
-    source: @NativeScopeSource,
-    auth_artifact_id: u64,
-    extra_roots: @[u64],
-    extra_count: u64,
-    machines: @[ModuleMachineSig],
-    machine_count: u64
-) -> NativeScopeSource {
-    mutable out: NativeScopeSource = $source;
-    transition source.status != NES_OK {
-        true -> out,
-        _ -> {
-            transition extra_count > MAX_ROOTS || extra_count > extra_roots.length || machine_count > machines.length {
-                true -> {
-                    out.status = NES_ERR_CAPACITY_EXCEEDED;
-                    out
-                },
-                _ -> {
-                    let s_hdr: NativeScopeSourceHeader = source_to_header(source);
-                    let res: NativeScopeSourceHeader = with_cohort_extra_roots_into(
-                        @s_hdr,
-                        auth_artifact_id,
-                        @extra_roots[0u64..extra_count],
-                        @machines[0u64..machine_count],
-                        @mutable out.cohort_extra_roots[..]
-                    );
-                    out.status = res.status;
-                    out.cohort_extra_count = res.cohort_extra_count;
-                    out
-                }
-            }
-        }
-    }
-}
-
 // =========================================================================
 // NativeScopeBinding::bind_target_reach & NativeExecutionScope queries
 // =========================================================================
 
-public machine bind_target_reach_into(
-    source: @NativeScopeSourceHeader,
-    header: @BindTargetReachHeader,
+public machine bind_target_reach(
+    source: @NativeScopeSource,
+    header: @BindTargetReachInput,
     emitted_machines: @[u64],
     emitted_boundaries: @[u64],
+    emitted_callbacks: @[|er|::ReachedCallback],
+    candidate_positions: @mutable [u64],
     direct_only_in: @[u64],
     asm_returns_in: @[AssemblyCallingPlan],
     asm_hw_entries_in: @[AssemblyHardwareEntryPlan],
@@ -1082,197 +846,94 @@ public machine bind_target_reach_into(
     asm_returns_out: @mutable [AssemblyCallingPlan],
     asm_hw_entries_out: @mutable [AssemblyHardwareEntryPlan],
     workers_out: @mutable [PreparedWorkerRow]
-) -> NativeExecutionScopeHeader {
-    mutable out: NativeExecutionScopeHeader;
-    transition source.status != NES_OK {
-        true -> {
-            out.status = NES_ERR_INVALID_SOURCE;
-            out
-        },
-        _ ->
-            match header.artifact_id != source.artifact_id {
-                true -> {
-                    out.status = NES_ERR_ARTIFACT_MISMATCH;
-                    out
-                },
-                _ -> {
-                    let asm_ret_n: u64 = asm_returns_in.length;
-                    let asm_hw_n: u64 = asm_hw_entries_in.length;
-                    let workers_n: u64 = workers_in.length;
-                    let em_b_n: u64 = emitted_boundaries.length;
-                    let em_m_n: u64 = emitted_machines.length;
-                    let dir_n: u64 = direct_only_in.length;
-                    transition dir_n > direct_only_out.length || asm_ret_n > asm_returns_out.length || asm_hw_n > asm_hw_entries_out.length || workers_n > workers_out.length {
-                        true -> {
-                            out.status = NES_ERR_CAPACITY_EXCEEDED;
-                            out
-                        },
-                        _ -> {
-                            let sorted_ok: bool8 = u64_is_sorted(emitted_boundaries, 0u64, em_b_n) && u64_is_sorted(emitted_machines, 0u64, em_m_n)
-                                && u64_is_sorted(direct_only_in, 0u64, dir_n);
-                            match !sorted_ok {
-                                true -> {
-                                    out.status = NES_ERR_UNSORTED_INPUT;
-                                    out
-                                },
-                                _ -> {
-                                    copy_asm_ret_prefix(asm_returns_out, asm_returns_in, 0u64, asm_ret_n);
-                                    match asm_ret_n > 1u64 && !asm_ret_is_sorted(asm_returns_out, 1u64, asm_ret_n) {
-                                        true -> sort_asm_ret_heapsort(asm_returns_out, asm_ret_n),
-                                        _ -> {}
-                                    };
-                                    copy_asm_hw_prefix(asm_hw_entries_out, asm_hw_entries_in, 0u64, asm_hw_n);
-                                    match asm_hw_n > 1u64 && !asm_hw_is_sorted(asm_hw_entries_out, 1u64, asm_hw_n) {
-                                        true -> sort_asm_hw_heapsort(asm_hw_entries_out, asm_hw_n),
-                                        _ -> {}
-                                    };
-                                    match asm_ret_has_duplicates(asm_returns_out, 0u64, asm_ret_n) || asm_hw_has_duplicates(asm_hw_entries_out, 0u64, asm_hw_n) {
-                                        true -> {
-                                            out.status = NES_ERR_DUPLICATE_PLAN;
-                                            out
-                                        },
-                                        _ -> {
-                                            copy_workers_prefix(workers_out, workers_in, 0u64, workers_n);
-                                            mutable workers_ok: bool8 = true;
-                                            match workers_n > 0u64 {
-                                                true -> {
-                                                    match workers_n > 1u64 && !workers_is_sorted(workers_out, 1u64, workers_n) {
-                                                        true -> sort_workers_heapsort(workers_out, workers_n),
-                                                        _ -> {}
-                                                    };
-                                                    workers_ok = workers_valid_loop(
-                                                        workers_out,
-                                                        0u64,
-                                                        workers_n,
-                                                        source.artifact_id,
-                                                        emitted_boundaries,
-                                                        em_b_n,
-                                                        emitted_machines,
-                                                        em_m_n
-                                                    );
-                                                },
-                                                _ -> {}
-                                            };
-                                            match !workers_ok {
-                                                true -> {
-                                                    out.status = NES_ERR_PREPARED_WORKER_INVALID;
-                                                    out
-                                                },
-                                                _ -> {
-                                                    copy_u64_prefix(direct_only_out, direct_only_in, 0u64, dir_n);
-                                                    out.status = NES_OK;
-                                                    out.artifact_id = source.artifact_id;
-                                                    out.entry_machine = header.entry_machine;
-                                                    out.target_profile = source.root.target_profile;
-                                                    out.program_entry = !header.has_parent;
-                                                    out.selection_digest = source.selection_digest;
-                                                    out.adapters_digest = source.adapters_digest;
-                                                    out.selected_provider_closure = match header.has_parent {
-                                                        true -> header.parent_closure_digest,
-                                                        _ -> source.selection_digest
-                                                    };
-                                                    out.direct_only_count = dir_n;
-                                                    out.asm_return_count = asm_ret_n;
-                                                    out.asm_hw_count = asm_hw_n;
-                                                    out.worker_count = workers_n;
-                                                    out
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-public machine bind_target_reach(
-    source: @NativeScopeSource,
-    input: @BindTargetReachInput
 ) -> NativeExecutionScope {
-    mutable out: NativeExecutionScope;
-    transition source.status != NES_OK {
-        true -> {
-            out.status = NES_ERR_INVALID_SOURCE;
-            out
-        },
-        _ ->
-            match input.artifact_id != source.artifact_id {
-                true -> {
-                    out.status = NES_ERR_ARTIFACT_MISMATCH;
-                    out
-                },
+    let nr: u64 = asm_returns_in.length;
+    let nh: u64 = asm_hw_entries_in.length;
+    let nw: u64 = workers_in.length;
+    let nd: u64 = direct_only_in.length;
+    let nm: u64 = emitted_machines.length;
+    let nb: u64 = emitted_boundaries.length;
+    transition {
+        source.status != NES_OK -> NativeExecutionScope { status: NES_ERR_INVALID_SOURCE, .. },
+        header.artifact_id != source.artifact_id || header.target_psi != source.artifact_psi -> NativeExecutionScope { status: NES_ERR_ARTIFACT_MISMATCH, .. },
+        header.target_profile != source.root.target_profile -> NativeExecutionScope { status: NES_ERR_TARGET_MISMATCH, .. },
+        header.has_parent && (header.parent.status != NES_OK || header.parent.reach.target_psi != header.target_psi || header.parent.reach.target_profile != header.target_profile) ->
+            NativeExecutionScope { status: NES_ERR_PARENT_TARGET_MISMATCH, .. },
+        nd > direct_only_out.length || nr > asm_returns_out.length || nh > asm_hw_entries_out.length || nw > workers_out.length ->
+            NativeExecutionScope { status: NES_ERR_CAPACITY_EXCEEDED, .. },
+        !u64_is_sorted(emitted_boundaries, 0, nb) || !u64_is_sorted(emitted_machines, 0, nm) || !u64_is_sorted(direct_only_in, 0, nd) ->
+            NativeExecutionScope { status: NES_ERR_UNSORTED_INPUT, .. },
+        !|er|::contains_id(emitted_machines, nm, header.entry_machine) -> NativeExecutionScope { status: NES_ERR_OMITTED_ENTRY, .. },
+        !|reach|::order_candidates(candidate_positions, header.candidate_catalog_count) -> NativeExecutionScope { status: NES_ERR_CANDIDATE_OUT_OF_RANGE, .. },
+        _ -> {
+            copy_asm_ret_prefix(asm_returns_out, asm_returns_in, 0, nr);
+            copy_asm_hw_prefix(asm_hw_entries_out, asm_hw_entries_in, 0, nh);
+            copy_workers_prefix(workers_out, workers_in, 0, nw);
+            match nr > 1 && !asm_ret_is_sorted(asm_returns_out, 1, nr) {
+                true -> sort_asm_ret_heapsort(asm_returns_out, nr),
+                false -> {}
+            };
+            match nh > 1 && !asm_hw_is_sorted(asm_hw_entries_out, 1, nh) {
+                true -> sort_asm_hw_heapsort(asm_hw_entries_out, nh),
+                false -> {}
+            };
+            match nw > 1 && !workers_is_sorted(workers_out, 1, nw) {
+                true -> sort_workers_heapsort(workers_out, nw),
+                false -> {}
+            };
+            transition {
+                asm_ret_has_duplicates(asm_returns_out, 0, nr) || asm_hw_has_duplicates(asm_hw_entries_out, 0, nh) ->
+                    NativeExecutionScope { status: NES_ERR_DUPLICATE_PLAN, .. },
+                !workers_valid_loop(workers_out, 0, nw, source.artifact_id, emitted_boundaries, nb, emitted_machines, nm) ->
+                    NativeExecutionScope { status: NES_ERR_PREPARED_WORKER_INVALID, .. },
                 _ -> {
-                    transition input.asm_return_count > MAX_PLANS || input.asm_hw_count > MAX_PLANS || input.worker_count > MAX_WORKERS || input.emitted_boundary_count > MAX_BOUNDARIES
-                            || input.emitted_machine_count > MAX_MACHINES || input.direct_only_count > MAX_PLANS {
-                        true -> {
-                            out.status = NES_ERR_CAPACITY_EXCEEDED;
-                            out
+                    copy_u64_prefix(direct_only_out, direct_only_in, 0, nd);
+                    NativeExecutionScope {
+                        status: NES_OK,
+                        source: $source,
+                        reach: |reach|::TargetBoundReach {
+                            target_psi: header.target_psi,
+                            target_profile: header.target_profile,
+                            entry_machine: header.entry_machine,
+                            emitted: |er|::ExecutionReach {
+                                machine_count: nm,
+                                boundary_count: nb,
+                                callback_count: emitted_callbacks.length
+                            },
+                            candidate_count: candidate_positions.length,
+                            layouts_digest: match header.has_parent {
+                                true -> header.parent.reach.layouts_digest,
+                                false -> header.layouts_digest
+                            },
+                            demands_digest: header.demands_digest
                         },
-                        _ -> {
-                            let s_hdr: NativeScopeSourceHeader = source_to_header(source);
-                            let b_hdr: BindTargetReachHeader = BindTargetReachHeader {
-                                artifact_id: input.artifact_id,
-                                entry_machine: input.entry_machine,
-                                parent_closure_digest: input.parent_closure_digest,
-                                has_parent: input.has_parent
-                            };
-                            let h: NativeExecutionScopeHeader = bind_target_reach_into(
-                                @s_hdr,
-                                @b_hdr,
-                                @input.emitted_machines[0u64..input.emitted_machine_count],
-                                @input.emitted_boundaries[0u64..input.emitted_boundary_count],
-                                @input.direct_only[0u64..input.direct_only_count],
-                                @input.asm_returns[0u64..input.asm_return_count],
-                                @input.asm_hw_entries[0u64..input.asm_hw_count],
-                                @input.workers[0u64..input.worker_count],
-                                @mutable out.direct_only[..],
-                                @mutable out.asm_returns[..],
-                                @mutable out.asm_hw_entries[..],
-                                @mutable out.workers[..]
-                            );
-                            out.status = h.status;
-                            out.artifact_id = h.artifact_id;
-                            out.entry_machine = h.entry_machine;
-                            out.target_profile = h.target_profile;
-                            out.program_entry = h.program_entry;
-                            out.selection_digest = h.selection_digest;
-                            out.adapters_digest = h.adapters_digest;
-                            out.selected_provider_closure = h.selected_provider_closure;
-                            out.direct_only_count = h.direct_only_count;
-                            out.asm_return_count = h.asm_return_count;
-                            out.asm_hw_count = h.asm_hw_count;
-                            out.worker_count = h.worker_count;
-                            out
-                        }
+                        program_entry: !header.has_parent,
+                        selected_provider_closure: match header.has_parent {
+                            true -> header.parent.selected_provider_closure,
+                            false -> source.adapters.selection
+                        },
+                        direct_only_count: nd,
+                        asm_return_count: nr,
+                        asm_hw_count: nh,
+                        worker_count: nw
                     }
                 }
             }
+        }
     }
-}
-
-public machine permits_extended_arguments_slices(
-    scope: @NativeExecutionScopeHeader,
-    direct_only: @[u64],
-    machine_id: u64
-) -> bool8 {
-    scope.status == NES_OK && scope.program_entry && scope.direct_only_count <= direct_only.length && u64_is_sorted(direct_only, 0u64, scope.direct_only_count)
-        && bsearch_u64(direct_only, 0u64, scope.direct_only_count, machine_id)
 }
 
 public machine permits_extended_arguments(
     scope: @NativeExecutionScope,
+    direct_only: @[u64],
     machine_id: u64
 ) -> bool8 {
-    let h: NativeExecutionScopeHeader = scope_to_header(scope);
-    permits_extended_arguments_slices(@h, @scope.direct_only[..], machine_id)
+    scope.status == NES_OK && scope.program_entry && scope.direct_only_count <= direct_only.length && u64_is_sorted(direct_only, 0u64, scope.direct_only_count)
+        && |er|::contains_id(direct_only, scope.direct_only_count, machine_id)
 }
 
-public machine lookup_prepared_worker_slices(
-    scope: @NativeExecutionScopeHeader,
+public machine lookup_prepared_worker(
+    scope: @NativeExecutionScope,
     workers: @[PreparedWorkerRow],
     boundary_id: u64
 ) -> LookupU64 {
@@ -1288,16 +949,8 @@ public machine lookup_prepared_worker_slices(
     }
 }
 
-public machine lookup_prepared_worker(
+public machine lookup_assembly_call_plan(
     scope: @NativeExecutionScope,
-    boundary_id: u64
-) -> LookupU64 {
-    let h: NativeExecutionScopeHeader = scope_to_header(scope);
-    lookup_prepared_worker_slices(@h, @scope.workers[..], boundary_id)
-}
-
-public machine lookup_assembly_call_plan_slices(
-    scope: @NativeExecutionScopeHeader,
     asm_returns: @[AssemblyCallingPlan],
     machine_id: u64
 ) -> LookupU64 {
@@ -1314,16 +967,8 @@ public machine lookup_assembly_call_plan_slices(
     }
 }
 
-public machine lookup_assembly_call_plan(
+public machine lookup_assembly_hardware_entry(
     scope: @NativeExecutionScope,
-    machine_id: u64
-) -> LookupU64 {
-    let h: NativeExecutionScopeHeader = scope_to_header(scope);
-    lookup_assembly_call_plan_slices(@h, @scope.asm_returns[..], machine_id)
-}
-
-public machine lookup_assembly_hardware_entry_slices(
-    scope: @NativeExecutionScopeHeader,
     asm_hw_entries: @[AssemblyHardwareEntryPlan],
     machine_id: u64
 ) -> LookupU64 {
@@ -1340,59 +985,22 @@ public machine lookup_assembly_hardware_entry_slices(
     }
 }
 
-public machine lookup_assembly_hardware_entry(
-    scope: @NativeExecutionScope,
-    machine_id: u64
-) -> LookupU64 {
-    let h: NativeExecutionScopeHeader = scope_to_header(scope);
-    lookup_assembly_hardware_entry_slices(@h, @scope.asm_hw_entries[..], machine_id)
-}
-
-public machine require_source_input_header(
-    scope: @NativeExecutionScopeHeader,
-    artifact_id: u64,
-    entry_machine: u64,
-    target_profile: u64,
-    selection_digest: u64,
-    adapters_digest: u64
-) -> u64 {
-    transition scope.status != NES_OK {
-        true -> NES_ERR_INVALID_SOURCE,
-        _ ->
-            match artifact_id != scope.artifact_id || entry_machine != scope.entry_machine || target_profile != scope.target_profile || selection_digest != scope.selection_digest
-                    || adapters_digest != scope.adapters_digest {
-                true -> NES_ERR_SOURCE_INPUT_DRIFT,
-                _ -> NES_OK
-            }
-    }
-}
-
 public machine require_source_input(
     scope: @NativeExecutionScope,
     artifact_id: u64,
     entry_machine: u64,
     target_profile: u64,
-    selection_digest: u64,
-    adapters_digest: u64
+    selection_digest: |pi|::SelectedProviderClosureDigest,
+    retained: @[|pi|::SelectedProviderAdapter],
+    given: @[|pi|::SelectedProviderAdapter]
 ) -> u64 {
-    let h: NativeExecutionScopeHeader = scope_to_header(scope);
-    require_source_input_header(@h, artifact_id, entry_machine, target_profile, selection_digest, adapters_digest)
-}
-
-public machine require_source_header(
-    scope: @NativeExecutionScopeHeader,
-    source: @NativeScopeSourceHeader
-) -> u64 {
-    transition scope.status != NES_OK || source.status != NES_OK {
+    transition scope.status != NES_OK || scope.source.status != NES_OK {
         true -> NES_ERR_INVALID_SOURCE,
         _ ->
-            match scope.target_profile != source.root.target_profile {
-                true -> NES_ERR_TARGET_MISMATCH,
-                _ ->
-                    match scope.artifact_id != source.artifact_id || scope.selection_digest != source.selection_digest || scope.adapters_digest != source.adapters_digest {
-                        true -> NES_ERR_SOURCE_CONTEXT_MISMATCH,
-                        _ -> NES_OK
-                    }
+            match artifact_id != scope.source.artifact_id || entry_machine != scope.reach.entry_machine || target_profile != scope.source.root.target_profile
+                    || !|pi|::same_selection(selection_digest, scope.source.adapters.selection) || !|pi|::matches(scope.source.adapters, retained, given) {
+                true -> NES_ERR_SOURCE_INPUT_DRIFT,
+                false -> NES_OK
             }
     }
 }
@@ -1401,7 +1009,29 @@ public machine require_source(
     scope: @NativeExecutionScope,
     source: @NativeScopeSource
 ) -> u64 {
-    let sh: NativeExecutionScopeHeader = scope_to_header(scope);
-    let src_h: NativeScopeSourceHeader = source_to_header(source);
-    require_source_header(@sh, @src_h)
+    let captured: NativeScopeSource = scope.source;
+    transition {
+        scope.status != NES_OK || captured.status != NES_OK || source.status != NES_OK -> NES_ERR_INVALID_SOURCE,
+        captured.root.target_profile != source.root.target_profile -> NES_ERR_TARGET_MISMATCH,
+        captured.artifact_id != source.artifact_id || captured.artifact_psi != source.artifact_psi || captured.root.kind != source.root.kind || captured.root.entry_machine != source.root.entry_machine ->
+            NES_ERR_SOURCE_CONTEXT_MISMATCH,
+        captured.cohort_extra_count != source.cohort_extra_count || captured.adapters.start != source.adapters.start || captured.adapters.count != source.adapters.count ->
+            NES_ERR_SOURCE_CONTEXT_MISMATCH,
+        !|pi|::same_selection(captured.adapters.selection, source.adapters.selection) || |pi|::compare(@captured.native_bindings_digest, @source.native_bindings_digest) != 0 ->
+            NES_ERR_SOURCE_CONTEXT_MISMATCH,
+        captured.root.kind == ROOT_PROGRAM && !same_program(@captured.root, @source.root) -> NES_ERR_SOURCE_CONTEXT_MISMATCH,
+        captured.root.kind == ROOT_COMPONENT && captured.root.component_provider_psi != source.root.component_provider_psi -> NES_ERR_SOURCE_CONTEXT_MISMATCH,
+        captured.root.kind == ROOT_PROGRAM || captured.root.kind == ROOT_COMPONENT || captured.root.kind == ROOT_SHARED_LIBRARY -> NES_OK,
+        _ -> NES_ERR_UNKNOWN_ROOT_KIND
+    }
+
+    machine same_program(
+        a: @NativeRoot,
+        b: @NativeRoot
+    ) -> bool8 {
+        a.program_artifact_id == b.program_artifact_id && a.has_physical_adapter == b.has_physical_adapter && (!a.has_physical_adapter || |pi|::same_selection(
+            a.physical_adapter_selection_digest,
+            b.physical_adapter_selection_digest
+        ))
+    }
 }

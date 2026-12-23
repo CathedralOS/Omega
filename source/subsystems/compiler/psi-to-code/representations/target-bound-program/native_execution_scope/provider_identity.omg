@@ -1,0 +1,94 @@
+// An individual provider plan and the closure selecting it are distinct
+// identities. Report fingerprints are never keys for either one.
+public data ProviderPlanDigest [copy] {
+    bytes: [u8; 32];
+}
+
+public data SelectedProviderClosureDigest [copy] {
+    bytes: [u8; 32];
+}
+
+public machine compare(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> i32 {
+    compare_at(left, right, 0)
+
+    machine compare_at(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> i32
+        requires i <= 32
+        terminates by 32 - i {
+        transition {
+            i == 32 -> 0,
+            a[i] < b[i] -> -1,
+            a[i] > b[i] -> 1,
+            _ -> compare_at(a, b, i + 1)
+        }
+    }
+}
+
+public machine same_selection(
+    a: SelectedProviderClosureDigest,
+    b: SelectedProviderClosureDigest
+) -> bool8 {
+    compare(@a.bytes, @b.bytes) == 0
+}
+
+public machine same_plan(
+    a: ProviderPlanDigest,
+    b: ProviderPlanDigest
+) -> bool8 {
+    compare(@a.bytes, @b.bytes) == 0
+}
+
+public data SelectedProviderAdapter [copy] {
+    provider_declaration_id: u32;
+    provider_plan_digest: ProviderPlanDigest;
+    selected_requirement_id: u32;
+    requirement_id: u32;
+    provider_identity_id: u32;
+    machine_identity_id: u32;
+}
+
+// A range into the immutable adapter rows retained by this proposal.
+public data SelectedProviderAdapters [copy] {
+    selection: SelectedProviderClosureDigest;
+    start: u64;
+    count: u64;
+}
+
+public machine matches(
+    span: SelectedProviderAdapters,
+    retained: @[SelectedProviderAdapter],
+    given: @[SelectedProviderAdapter]
+) -> bool8 {
+    transition {
+        span.start > retained.length || span.count > retained.length - span.start || span.count != given.length -> false,
+        _ -> compare_rows(@retained[span.start..span.start + span.count], given, 0)
+    }
+
+    machine compare_rows(
+        a: @[SelectedProviderAdapter],
+        b: @[SelectedProviderAdapter],
+        i: u64
+    ) -> bool8
+        requires i <= a.length && a.length == b.length
+        terminates by a.length - i {
+        transition i < a.length {
+            false -> true,
+            true -> {
+                let x: SelectedProviderAdapter = a[i];
+                let y: SelectedProviderAdapter = b[i];
+                transition {
+                    x.requirement_id != y.requirement_id || x.selected_requirement_id != y.selected_requirement_id -> false,
+                    x.provider_declaration_id != y.provider_declaration_id || x.provider_identity_id != y.provider_identity_id -> false,
+                    x.machine_identity_id != y.machine_identity_id || !same_plan(x.provider_plan_digest, y.provider_plan_digest) -> false,
+                    _ -> compare_rows(a, b, i + 1)
+                }
+            }
+        }
+    }
+}

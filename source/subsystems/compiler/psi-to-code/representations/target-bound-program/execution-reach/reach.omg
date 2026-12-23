@@ -20,8 +20,8 @@ public machine finish_reach(
     callbacks: @[ReachedCallback]
 ) -> ExecutionReach
     ensures result.machine_count == machines.length && result.boundary_count == boundaries.length && result.callback_count == callbacks.length {
-    sort_u64(machines, machines.length);
-    sort_u64(boundaries, boundaries.length);
+    sort_ids(machines);
+    sort_ids(boundaries);
     ExecutionReach {
         machine_count: machines.length,
         boundary_count: boundaries.length,
@@ -57,11 +57,12 @@ machine is_non_decreasing_u64_arr(
     }
 }
 
-machine sort_u64(
-    arr: @mutable [u64],
-    n: u64
-)
-    requires n <= arr.length {
+// Candidate positions share the ordering used for emitted machine and boundary IDs.
+// Position zero is a valid catalogue index.
+public machine sort_ids(
+    arr: @mutable [u64]
+) {
+    let n: u64 = arr.length;
     match n <= 1u64 || is_non_decreasing_u64_arr(@arr[..], n) {
         true -> {},
         false -> {

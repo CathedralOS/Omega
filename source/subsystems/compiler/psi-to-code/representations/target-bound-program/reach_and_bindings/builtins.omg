@@ -1,5 +1,5 @@
+use {target_bound_program_native_execution_scope}/provider_identity.omg as pi;
 // Builtins selected for reachable Psi boundaries, before native instruction selection.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/builtins.rs` 1:1.
 
 public const BLT_OK: u32 = 0u32;
 public const BLT_ERR_COMPETING_DIRECT: u32 = 1u32;
@@ -9,9 +9,9 @@ public const BLT_ERR_EXTERNAL_FAILED: u32 = 4u32;
 public const BLT_ERR_NUMERIC_DISAGREES: u32 = 5u32;
 
 public data DirectBoundaryLeafSummary [copy] {
-    plan_digest: u64;
+    plan_digest: |pi|::ProviderPlanDigest;
     calling_custody_ok: bool8;
-    satisfied_schema_digest: u64;
+    satisfied_schema_digest: [u8; 32];
     is_intrinsic_execution: bool8;
     has_execution: bool8;
     execution_id: u32;
@@ -20,15 +20,15 @@ public data DirectBoundaryLeafSummary [copy] {
 public data SelectedCompilerBuiltin [copy] {
     requirement_id: u32;
     plan_index: u64;
-    selection_digest: u64;
-    artifact_psi: u64;
+    selection_digest: |pi|::SelectedProviderClosureDigest;
+    artifact_psi: [u8; 32];
     boundary_id: u32;
     has_identity: bool8;
     identity: u32;
     has_format: bool8;
     format_code: u8;
     has_override_schema: bool8;
-    satisfied_schema_digest: u64;
+    satisfied_schema_digest: [u8; 32];
 }
 
 public data SelectOneBuiltinOutcome [copy] {
@@ -43,7 +43,7 @@ data MatchLeafOutcome [copy] {
 
 machine find_direct_leaf_iter(
     leaves: @[DirectBoundaryLeafSummary],
-    plan_digest: u64,
+    plan_digest: |pi|::ProviderPlanDigest,
     idx: u64,
     count: u64,
     first_idx: u64
@@ -53,7 +53,7 @@ machine find_direct_leaf_iter(
     transition (idx >= leaves.length) {
         true -> MatchLeafOutcome { count: count, first_idx: first_idx },
         false -> {
-            transition (leaves[idx].plan_digest != plan_digest) {
+            transition (!|pi|::same_plan(leaves[idx].plan_digest, plan_digest)) {
                 true -> find_direct_leaf_iter(leaves, plan_digest, idx + 1u64, count, first_idx),
                 false -> {
                     transition (count == 0u64) {
@@ -66,125 +66,81 @@ machine find_direct_leaf_iter(
     }
 }
 
-public machine empty_builtin(
-) -> SelectedCompilerBuiltin {
-    SelectedCompilerBuiltin {
-        requirement_id: 0u32,
-        plan_index: 0u64,
-        selection_digest: 0u64,
-        artifact_psi: 0u64,
-        boundary_id: 0u32,
-        has_identity: false,
-        identity: 0u32,
-        has_format: false,
-        format_code: 0u8,
-        has_override_schema: false,
-        satisfied_schema_digest: 0u64
-    }
+public data BuiltinDemand [copy] {
+    requirement_id: u32;
+    plan_index: u64;
+    plan_digest: |pi|::ProviderPlanDigest;
+    plan_schema_digest: [u8; 32];
+    semantic_schema_digest: [u8; 32];
+    selection_digest: |pi|::SelectedProviderClosureDigest;
+    artifact_psi: [u8; 32];
+    boundary_id: u32;
+    has_row_exec: bool8;
+    row_exec_id: u32;
+    boundary_has_numeric: bool8;
+    boundary_numeric_exec_id: u32;
+    has_format: bool8;
+    format_code: u8;
+}
+
+public data ExternalExecution [copy] {
+    resolved: bool8;
+    has_execution: bool8;
+    execution_id: u32;
 }
 
 public machine builtin_belongs_to(
     builtin: SelectedCompilerBuiltin,
-    selection_digest: u64
+    selection_digest: |pi|::SelectedProviderClosureDigest
 ) -> bool8 {
-    builtin.selection_digest == selection_digest
+    |pi|::same_selection(builtin.selection_digest, selection_digest)
 }
 
 public machine select_one_compiler_builtin(
-    requirement_id: u32,
-    plan_index: u64,
-    plan_digest: u64,
-    plan_schema_digest: u64,
-    semantic_schema_digest: u64,
-    selection_digest: u64,
-    artifact_psi: u64,
-    boundary_id: u32,
-    has_row_exec: bool8,
-    row_exec_id: u32,
-    external_ok: bool8,
-    external_has_exec: bool8,
-    external_exec_id: u32,
-    boundary_has_numeric: bool8,
-    boundary_numeric_exec_id: u32,
-    has_format: bool8,
-    format_code: u8,
-    direct_leaves: @[DirectBoundaryLeafSummary]
+    demand: BuiltinDemand,
+    direct_leaves: @[DirectBoundaryLeafSummary],
+    external: ExternalExecution
 ) -> SelectOneBuiltinOutcome {
-    let found: MatchLeafOutcome = find_direct_leaf_iter(direct_leaves, plan_digest, 0u64, 0u64, 0u64);
-    transition (found.count > 1u64) {
-        true -> SelectOneBuiltinOutcome { status: BLT_ERR_COMPETING_DIRECT, builtin: empty_builtin() },
-        false -> {
-            transition (found.count == 1u64 && found.first_idx < direct_leaves.length) {
-                true -> {
-                    let leaf: DirectBoundaryLeafSummary = direct_leaves[found.first_idx];
-                    transition (!leaf.calling_custody_ok) {
-                        true -> SelectOneBuiltinOutcome {
-                                status: BLT_ERR_DIRECT_CUSTODY_INVALID,
-                                builtin: empty_builtin()
-                            },
-                        false -> {
-                            let exec_matches: bool8 = leaf.is_intrinsic_execution && leaf.has_execution == has_row_exec && (!has_row_exec || leaf.execution_id == row_exec_id);
-                            transition (leaf.satisfied_schema_digest != semantic_schema_digest || !exec_matches) {
-                                true -> SelectOneBuiltinOutcome {
-                                        status: BLT_ERR_DIRECT_SETTLEMENT_DRIFT,
-                                        builtin: empty_builtin()
-                                    },
-                                false -> {
-                                    let num_ok: bool8 = !boundary_has_numeric || (has_row_exec && row_exec_id == boundary_numeric_exec_id);
-                                    transition (!num_ok) {
-                                        true -> SelectOneBuiltinOutcome { status: BLT_ERR_NUMERIC_DISAGREES, builtin: empty_builtin() },
-                                        false ->
-                                            SelectOneBuiltinOutcome {
-                                                status: BLT_OK,
-                                                builtin: SelectedCompilerBuiltin {
-                                                    requirement_id: requirement_id,
-                                                    plan_index: plan_index,
-                                                    selection_digest: selection_digest,
-                                                    artifact_psi: artifact_psi,
-                                                    boundary_id: boundary_id,
-                                                    has_identity: has_row_exec,
-                                                    identity: row_exec_id,
-                                                    has_format: has_format,
-                                                    format_code: format_code,
-                                                    has_override_schema: semantic_schema_digest != plan_schema_digest,
-                                                    satisfied_schema_digest: semantic_schema_digest
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    transition (!external_ok) {
-                        true -> SelectOneBuiltinOutcome { status: BLT_ERR_EXTERNAL_FAILED, builtin: empty_builtin() },
-                        false -> {
-                            let num_ok: bool8 = !boundary_has_numeric || (external_has_exec && external_exec_id == boundary_numeric_exec_id);
-                            transition (!num_ok) {
-                                true -> SelectOneBuiltinOutcome { status: BLT_ERR_NUMERIC_DISAGREES, builtin: empty_builtin() },
-                                false ->
-                                    SelectOneBuiltinOutcome {
-                                        status: BLT_OK,
-                                        builtin: SelectedCompilerBuiltin {
-                                            requirement_id: requirement_id,
-                                            plan_index: plan_index,
-                                            selection_digest: selection_digest,
-                                            artifact_psi: artifact_psi,
-                                            boundary_id: boundary_id,
-                                            has_identity: external_has_exec,
-                                            identity: external_exec_id,
-                                            has_format: has_format,
-                                            format_code: format_code,
-                                            has_override_schema: semantic_schema_digest != plan_schema_digest,
-                                            satisfied_schema_digest: semantic_schema_digest
-                                        }
-                                    }
-                            }
-                        }
+    let found: MatchLeafOutcome = find_direct_leaf_iter(direct_leaves, demand.plan_digest, 0, 0, 0);
+    transition {
+        found.count == 0 && !external.resolved -> SelectOneBuiltinOutcome { status: BLT_ERR_EXTERNAL_FAILED, .. },
+        found.count == 0 -> selected(demand, external.has_execution, external.execution_id),
+        found.count != 1 || found.first_idx >= direct_leaves.length -> SelectOneBuiltinOutcome { status: BLT_ERR_COMPETING_DIRECT, .. },
+        _ -> {
+            let leaf: DirectBoundaryLeafSummary = direct_leaves[found.first_idx];
+            transition {
+                !leaf.calling_custody_ok -> SelectOneBuiltinOutcome { status: BLT_ERR_DIRECT_CUSTODY_INVALID, .. },
+                !leaf.is_intrinsic_execution || leaf.has_execution != demand.has_row_exec || (leaf.has_execution && leaf.execution_id != demand.row_exec_id) || |pi|::compare(@leaf.satisfied_schema_digest, @demand.semantic_schema_digest) != 0 ->
+                    SelectOneBuiltinOutcome { status: BLT_ERR_DIRECT_SETTLEMENT_DRIFT, .. },
+                _ -> selected(demand, demand.has_row_exec, demand.row_exec_id)
+            }
+        }
+    }
+
+    machine selected(
+        row: BuiltinDemand,
+        has_execution: bool8,
+        execution_id: u32
+    ) -> SelectOneBuiltinOutcome {
+        transition row.boundary_has_numeric && (!has_execution || execution_id != row.boundary_numeric_exec_id) {
+            true -> SelectOneBuiltinOutcome { status: BLT_ERR_NUMERIC_DISAGREES, .. },
+            false ->
+                SelectOneBuiltinOutcome {
+                    status: BLT_OK,
+                    builtin: SelectedCompilerBuiltin {
+                        requirement_id: row.requirement_id,
+                        plan_index: row.plan_index,
+                        selection_digest: row.selection_digest,
+                        artifact_psi: row.artifact_psi,
+                        boundary_id: row.boundary_id,
+                        has_identity: has_execution,
+                        identity: execution_id,
+                        has_format: row.has_format,
+                        format_code: row.format_code,
+                        has_override_schema: |pi|::compare(@row.semantic_schema_digest, @row.plan_schema_digest) != 0,
+                        satisfied_schema_digest: row.semantic_schema_digest
                     }
                 }
-            }
         }
     }
 }

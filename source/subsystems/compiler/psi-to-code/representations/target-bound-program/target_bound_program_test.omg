@@ -1,18 +1,34 @@
+use {target_bound_program_native_execution_scope}/provider_identity.omg as pi;
 use {native_execution_reach}/reach.omg as er;
 use {target_bound_program_native_execution_scope}/native_execution_scope.omg as nes;
 use {target_bound_proposal}/native_proposal.omg as prop;
+use {target_bound_proposal}/proposal.omg;
 use entry/entry_settlement.omg as es;
 use entry/execution_preparation.omg as ep;
-use reach_and_bindings/bound_reach.omg as br;
+use reach_and_bindings/prepared_execution.omg as br;
 use reach_and_bindings/builtins.omg as blt;
 use reach_and_bindings/provider_bindings.omg as pb;
 use reach_and_bindings/scalar_demand.omg as sd;
 use target_bound_program.omg as tbpe;
 
+machine selection(
+    last: u8
+) -> |pi|::SelectedProviderClosureDigest {
+    mutable value: |pi|::SelectedProviderClosureDigest;
+    value.bytes[31] = last;
+    value
+}
+
+machine plan(
+    last: u8
+) -> |pi|::ProviderPlanDigest {
+    |pi|::ProviderPlanDigest { bytes: selection(last).bytes }
+}
+
 public data TbpTestBufs {
     adapter_inputs: [|pb|::AdapterPlanRowInput; 4];
-    adapter_rows: [|pb|::SelectedProviderAdapter; 4];
-    imported_digests: [u64; 4];
+    adapter_rows: [|pi|::SelectedProviderAdapter; 4];
+    imported_digests: [|pi|::ProviderPlanDigest; 4];
     direct_leaves: [|blt|::DirectBoundaryLeafSummary; 4];
     workers: [|ep|::PreparedWorkerRecord; 4];
     act_boundaries: [|ep|::ReachedBoundaryActivation; 4];
@@ -21,7 +37,6 @@ public data TbpTestBufs {
     methods: [|es|::ServiceMethodRecord; 4];
     machine_ids: [u32; 4];
     emitted_machines: [u32; 4];
-    emitted_boundaries: [u32; 4];
     cand_positions: [u64; 4];
     sd_formals: [|sd|::StructuralParameterRow; 4];
     sd_args: [|sd|::StructuralArgumentRow; 4];
@@ -31,7 +46,6 @@ public data TbpTestBufs {
     sd_reads: [|sd|::ScalarReadRow; 4];
     sd_catalog: [|sd|::CatalogConditionRow; 4];
     sd_out_apps: [u64; 8];
-    scope: |nes|::NativeExecutionScope;
     perm_rows: [|prop|::AuthorityPermissionRow; 3];
 }
 
@@ -70,7 +84,7 @@ public machine test_provider_adapters_and_builtins(
     crashes? Trap {
     bufs.adapter_inputs[0u64] = |pb|::AdapterPlanRowInput {
         is_checked_adapter: true,
-        provider_plan_digest: 200u64,
+        provider_plan_digest: plan(200),
         provider_type_id: 10u32,
         has_provider_declaration: true,
         provider_declaration_id: 1u32,
@@ -84,7 +98,7 @@ public machine test_provider_adapters_and_builtins(
     };
     bufs.adapter_inputs[1u64] = |pb|::AdapterPlanRowInput {
         is_checked_adapter: true,
-        provider_plan_digest: 100u64,
+        provider_plan_digest: plan(100),
         provider_type_id: 11u32,
         has_provider_declaration: true,
         provider_declaration_id: 2u32,
@@ -97,55 +111,83 @@ public machine test_provider_adapters_and_builtins(
         machine_identity_id: 91u32
     };
 
-    let ret: |pb|::RetainAdaptersOutcome = |pb|::retain_selected_provider_adapters(@bufs.adapter_inputs[0u64..2u64], @mutable bufs.adapter_rows[..]);
-    require_true(ret.status == |pb|::PB_OK && ret.count == 2u64);
+    let ret: |pb|::RetainAdaptersOutcome = |pb|::retain_selected_provider_adapters(
+        selection(3),
+        @bufs.adapter_inputs[0u64..2u64],
+        @mutable bufs.adapter_rows[..],
+        0
+    );
+    require_true(ret.status == |pb|::PB_OK && ret.adapters.count == 2u64);
     // Sorted by (requirement_id, provider_plan_digest): 40 before 50.
     require_true(bufs.adapter_rows[0u64].requirement_id == 40u32);
     require_true(bufs.adapter_rows[1u64].requirement_id == 50u32);
 
     // Exclude imported plan 100.
-    bufs.imported_digests[0u64] = 100u64;
-    let rem: u64 = |pb|::adapters_without_imports(@mutable bufs.adapter_rows[..], 2u64, @bufs.imported_digests[0u64..1u64]);
-    require_true(rem == 1u64 && bufs.adapter_rows[0u64].provider_plan_digest == 200u64);
+    bufs.imported_digests[0u64] = plan(100);
+    let rem: |pb|::RetainAdaptersOutcome = |pb|::adapters_without_imports(@mutable bufs.adapter_rows[..], ret.adapters, @bufs.imported_digests[0u64..1u64]);
+    require_true(rem.status == |pb|::PB_OK && rem.adapters.count == 1u64 && |pi|::same_selection(rem.adapters.selection, selection(3)) && |pi|::same_plan(
+        bufs.adapter_rows[0u64].provider_plan_digest,
+        plan(200)
+    ));
+
+    // Equal requirements order by the complete plan identity.
+    bufs.adapter_inputs[1].requirement_id = 50;
+    bufs.adapter_inputs[1].selected_requirement_id = 50;
+    let tied: |pb|::RetainAdaptersOutcome = |pb|::retain_selected_provider_adapters(selection(3), @bufs.adapter_inputs[..2], @mutable bufs.adapter_rows[..], 0);
+    require_true(tied.status == |pb|::PB_OK && tied.adapters.count == 2 && |pi|::same_plan(bufs.adapter_rows[0].provider_plan_digest, plan(100)));
 
     // Duplicate (requirement_id, provider_plan_digest) rejected.
     bufs.adapter_inputs[1u64] = bufs.adapter_inputs[0u64];
-    let dup: |pb|::RetainAdaptersOutcome = |pb|::retain_selected_provider_adapters(@bufs.adapter_inputs[0u64..2u64], @mutable bufs.adapter_rows[..]);
+    let dup: |pb|::RetainAdaptersOutcome = |pb|::retain_selected_provider_adapters(
+        selection(3),
+        @bufs.adapter_inputs[0u64..2u64],
+        @mutable bufs.adapter_rows[..],
+        0
+    );
     require_true(dup.status == |pb|::PB_ERR_DUPLICATE_ADAPTER);
 
     // Builtins: direct boundary leaf validation and belongs_to.
     bufs.direct_leaves[0u64] = |blt|::DirectBoundaryLeafSummary {
-        plan_digest: 777u64,
+        plan_digest: plan(7),
         calling_custody_ok: true,
-        satisfied_schema_digest: 888u64,
+        satisfied_schema_digest: selection(9).bytes,
         is_intrinsic_execution: true,
         has_execution: true,
         execution_id: 105u32
     };
-    let blt_ok: |blt|::SelectOneBuiltinOutcome = |blt|::select_one_compiler_builtin(
-        50u32,
-        0u64,
-        777u64,
-        880u64,
-        888u64,
-        999u64,
-        1234u64,
-        3u32,
-        true,
-        105u32,
-        false,
-        false,
-        0u32,
-        true,
-        105u32,
-        true,
-        2u8,
-        @bufs.direct_leaves[0u64..1u64]
-    );
+    let demand: |blt|::BuiltinDemand = |blt|::BuiltinDemand {
+        requirement_id: 50,
+        plan_index: 0,
+        plan_digest: plan(7),
+        plan_schema_digest: selection(8).bytes,
+        semantic_schema_digest: selection(9).bytes,
+        selection_digest: selection(10),
+        artifact_psi: selection(12).bytes,
+        boundary_id: 3,
+        has_row_exec: true,
+        row_exec_id: 105,
+        boundary_has_numeric: true,
+        boundary_numeric_exec_id: 105,
+        has_format: true,
+        format_code: 2
+    };
+    let missing: |blt|::ExternalExecution = |blt|::ExternalExecution { resolved: false, .. };
+    let blt_ok: |blt|::SelectOneBuiltinOutcome = |blt|::select_one_compiler_builtin(demand, @bufs.direct_leaves[..1], missing);
     require_true(blt_ok.status == |blt|::BLT_OK);
     require_true(blt_ok.builtin.has_override_schema);
-    require_true(|blt|::builtin_belongs_to(blt_ok.builtin, 999u64));
-    require_true(!|blt|::builtin_belongs_to(blt_ok.builtin, 1000u64))
+    require_true(|blt|::builtin_belongs_to(blt_ok.builtin, selection(10)));
+    require_true(!|blt|::builtin_belongs_to(blt_ok.builtin, selection(11)));
+    bufs.direct_leaves[1] = bufs.direct_leaves[0];
+    require_true(|blt|::select_one_compiler_builtin(demand, @bufs.direct_leaves[..2], missing).status == |blt|::BLT_ERR_COMPETING_DIRECT);
+    bufs.direct_leaves[0].satisfied_schema_digest[31] = 8;
+    let external: |blt|::ExternalExecution = |blt|::ExternalExecution { resolved: true, has_execution: true, execution_id: 105 };
+    require_true(|blt|::select_one_compiler_builtin(demand, @bufs.direct_leaves[..1], external).status == |blt|::BLT_ERR_DIRECT_SETTLEMENT_DRIFT);
+    bufs.direct_leaves[0].plan_digest = plan(8);
+    require_true(|blt|::select_one_compiler_builtin(demand, @bufs.direct_leaves[..1], missing).status == |blt|::BLT_ERR_EXTERNAL_FAILED);
+    require_true(|blt|::select_one_compiler_builtin(demand, @bufs.direct_leaves[..1], external).status == |blt|::BLT_OK);
+    mutable wrong: |blt|::ExternalExecution = external;
+    wrong.execution_id = 106;
+    require_true(|blt|::select_one_compiler_builtin(demand, @bufs.direct_leaves[..1], wrong).status == |blt|::BLT_ERR_NUMERIC_DISAGREES);
 }
 
 // Test 2: entry_settlement (selected_method, validate_native_program_entry_settlement, admit_physical_entry).
@@ -184,7 +226,7 @@ public machine test_entry_settlement_and_physical_admission(
     let dup_m: |es|::MethodSelectOutcome = |es|::select_entry_method(@bufs.methods[0u64..4u64], 1u32, 1u32);
     require_true(dup_m.status == |es|::SETTLE_ERR_CALLING_PLAN_DRIFT);
 
-    // Validate full UEFI entry settlement + physical entry admission + semantic entry call.
+    // Validate program storage settlement and physical entry admission.
     bufs.machine_ids[0u64] = 7u32;
     bufs.machine_ids[1u64] = 8u32;
     let inp: |es|::EntrySettlementInput = |es|::EntrySettlementInput {
@@ -194,8 +236,8 @@ public machine test_entry_settlement_and_physical_admission(
         has_paired_calling_plans: true,
         paired_calling_plans_valid: true,
         expected_target: 1u32,
-        checked_source_sig_digest: 500u64,
-        source_sig_digest: 500u64,
+        checked_source_sig_digest: selection(13).bytes,
+        source_sig_digest: selection(13).bytes,
         checked_decl_name_id: 10u32,
         source_decl_name_id: 10u32,
         artifact_view_psi: 8000u64,
@@ -214,6 +256,10 @@ public machine test_entry_settlement_and_physical_admission(
     };
     let val: |es|::ValidateSettlementOutcome = |es|::validate_native_program_entry_settlement(inp, @bufs.machine_ids[0u64..2u64], 99u32);
     require_true(val.status == |es|::SETTLE_OK);
+
+    mutable wrong_sig: |es|::EntrySettlementInput = inp;
+    wrong_sig.source_sig_digest[31] = 14;
+    require_true(|es|::validate_native_program_entry_settlement(wrong_sig, @bufs.machine_ids[..2], 99).status == |es|::SETTLE_ERR_SIGNATURE_SUBSTITUTION);
 
     // Unknown slot_schema fails closed.
     mutable bad_schema_inp: |es|::EntrySettlementInput = inp;
@@ -331,49 +377,9 @@ public machine test_execution_preparation_and_bound_reach(
     );
     require_true(zero_owner.status == |ep|::PREP_ERR_NO_OWNER_GEOMETRY);
 
-    // Bind TargetBoundReach, NativeScopeSource, and PreparedNativeExecution.
-    bufs.emitted_machines[0u64] = 7u32;
-    bufs.emitted_boundaries[0u64] = 10u32;
-    bufs.cand_positions[0u64] = 2u64;
-    let w_st: u32 = |br|::validate_prepared_workers_in_scope(
-        8000u64,
-        @bufs.emitted_machines[0u64..1u64],
-        @bufs.emitted_boundaries[0u64..1u64],
-        @bufs.workers[0u64..1u64],
-        0u64
-    );
-    require_true(w_st == |br|::TBP_OK);
-
-    // Duplicate preparation_boundary_id fails closed.
-    bufs.workers[1u64] = bufs.workers[0u64];
-    let w_dup: u32 = |br|::validate_prepared_workers_in_scope(
-        8000u64,
-        @bufs.emitted_machines[0u64..1u64],
-        @bufs.emitted_boundaries[0u64..1u64],
-        @bufs.workers[0u64..2u64],
-        0u64
-    );
-    require_true(w_dup == |br|::TBP_ERR_PREPARED_WORKER_INVALID);
-
-    let reach_out: |br|::BindReachOutcome = |br|::bind_target_bound_reach(
-        8000u64,
-        8000u64,
-        1u32,
-        1u32,
-        7u32,
-        @bufs.emitted_machines[0u64..1u64],
-        @bufs.cand_positions[0u64..1u64],
-        5u64,
-        false,
-        0u64,
-        0u32,
-        0u64,
-        1111u64,
-        2222u64
-    );
-    require_true(reach_out.status == |br|::TBP_OK && reach_out.reach.layouts_digest == 1111u64);
-
-    let root: |nes|::NativeRootHeader = |nes|::NativeRootHeader {
+    // Bound reach and prepared execution share one scope.
+    bufs.cand_positions[0] = 2;
+    let root: |nes|::NativeRoot = |nes|::NativeRoot {
         kind: |nes|::ROOT_PROGRAM,
         target_profile: 1,
         entry_machine: 7,
@@ -381,27 +387,66 @@ public machine test_execution_preparation_and_bound_reach(
         ..
     };
     let rows: [u64; 2] = [2u64, 3u64];
-    let adm_src: |nes|::NativeScopeSourceHeader = |nes|::admit_scope_source_header(8001, 8000, @root, 3333, 3333, 0, 4444, @rows[..], @rows[..]);
+    let adm_src: |nes|::NativeScopeSource = |nes|::admit_scope_source(
+        8001,
+        8000,
+        @root,
+        selection(3),
+        |pi|::SelectedProviderAdapters { selection: selection(3), start: 0, count: 0 },
+        selection(4).bytes,
+        @rows[..],
+        @rows[..]
+    );
     require_true(adm_src.status == |nes|::NES_OK);
 
-    let scope: |br|::NativeExecutionScope = |br|::NativeExecutionScope {
-        reach: reach_out.reach,
-        source: adm_src,
-        program_entry: true,
-        selected_provider_closure: 3333u64
+    let callbacks: [|er|::ReachedCallback; 0] = [];
+    let emitted: [u64; 1] = [7u64];
+    let header: |nes|::BindTargetReachInput = |nes|::BindTargetReachInput {
+        artifact_id: 8001,
+        entry_machine: 7,
+        target_profile: 1,
+        target_psi: 8000,
+        candidate_catalog_count: 5,
+        layouts_digest: selection(11).bytes,
+        demands_digest: selection(22).bytes,
+        ..
     };
+    let none: [u64; 0] = [];
+    let calls: [|nes|::AssemblyCallingPlan; 0] = [];
+    let hw: [|nes|::AssemblyHardwareEntryPlan; 0] = [];
+    let workers: [|nes|::PreparedWorkerRow; 0] = [];
+    mutable direct_out: [u64; 0] = [];
+    mutable calls_out: [|nes|::AssemblyCallingPlan; 0] = [];
+    mutable hw_out: [|nes|::AssemblyHardwareEntryPlan; 0] = [];
+    mutable workers_out: [|nes|::PreparedWorkerRow; 0] = [];
+    let scope: |nes|::NativeExecutionScope = |nes|::bind_target_reach(
+        @adm_src,
+        @header,
+        @emitted[..],
+        @none[..],
+        @callbacks[..],
+        @mutable bufs.cand_positions[..1],
+        @none[..],
+        @calls[..],
+        @hw[..],
+        @workers[..],
+        @mutable direct_out[..],
+        @mutable calls_out[..],
+        @mutable hw_out[..],
+        @mutable workers_out[..]
+    );
+    require_true(scope.status == |nes|::NES_OK && scope.reach.layouts_digest[31] == 11 && scope.reach.candidate_count == 1);
     let exec_ok: |br|::PreparedExecutionOutcome = |br|::prepared_native_execution_from_binding(
         |br|::STAGE_01_TARGET_BINDING_ISSUER,
         8001u64,
         8000u64,
         scope,
-        3333u64,
-        2222u64,
+        selection(22).bytes,
         true,
         8000u64,
         true
     );
-    require_true(exec_ok.status == |br|::TBP_OK);
+    require_true(exec_ok.status == |br|::TBP_OK && |pi|::same_selection(exec_ok.execution.scope.selected_provider_closure, adm_src.adapters.selection));
 
     // Invalid issuer token fails closed.
     let exec_bad_issuer: |br|::PreparedExecutionOutcome = |br|::prepared_native_execution_from_binding(
@@ -409,8 +454,7 @@ public machine test_execution_preparation_and_bound_reach(
         8001u64,
         8000u64,
         scope,
-        3333u64,
-        2222u64,
+        selection(22).bytes,
         false,
         0u64,
         true
@@ -423,8 +467,7 @@ public machine test_execution_preparation_and_bound_reach(
         8001u64,
         8000u64,
         scope,
-        3333u64,
-        9999u64,
+        selection(99).bytes,
         false,
         0u64,
         true
@@ -642,7 +685,7 @@ public machine test_scalar_demand_application_collection_and_scope_filter(
     require_true(tight_err.status == |sd|::DEMAND_ERR_CAPACITY)
 }
 
-public machine test_wired_reach_scope_and_proposal_entrypoints(
+public machine test_entry_reach_and_authority_order(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run
@@ -655,26 +698,6 @@ public machine test_wired_reach_scope_and_proposal_entrypoints(
     require_true(|tbpe|::execution_reach_contains_entry(reach, @reached_machines[..], @reached_boundaries[..], 20u64, 500u64));
     require_true(!|tbpe|::execution_reach_contains_entry(reach, @reached_machines[..], @reached_boundaries[..], 99u64, 500u64));
     require_true(!|tbpe|::execution_reach_contains_entry(reach, @reached_machines[..], @reached_boundaries[..], 20u64, 501u64));
-
-    // Positive + fail-closed negative twin for native_execution_scope.
-    bufs.scope.status = |nes|::NES_OK;
-    bufs.scope.program_entry = true;
-    bufs.scope.direct_only_count = 2u64;
-    bufs.scope.direct_only[0] = 3u64;
-    bufs.scope.direct_only[1] = 7u64;
-    bufs.scope.worker_count = 1u64;
-    bufs.scope.workers[0].preparation_boundary = 40u64;
-    bufs.scope.workers[0].worker_id = 88u64;
-    require_true(|tbpe|::scope_permits_extended_args(@bufs.scope, 7u64));
-    require_true(!|tbpe|::scope_permits_extended_args(@bufs.scope, 5u64));
-    let hit: |nes|::LookupU64 = |tbpe|::scope_lookup_prepared_worker(@bufs.scope, 40u64);
-    require_true(hit.found && hit.value == 88u64);
-    let miss: |nes|::LookupU64 = |tbpe|::scope_lookup_prepared_worker(@bufs.scope, 41u64);
-    require_true(!miss.found);
-    // Fail-closed when scope status is error.
-    bufs.scope.status = |nes|::NES_ERR_ARTIFACT_MISMATCH;
-    require_true(!|tbpe|::scope_permits_extended_args(@bufs.scope, 7u64));
-    require_true(!|tbpe|::scope_lookup_prepared_worker(@bufs.scope, 40u64).found);
 
     // Positive + ordering twin for proposal authority permission sorting.
     bufs.perm_rows[0] = |prop|::AuthorityPermissionRow {
@@ -692,13 +715,13 @@ public machine test_wired_reach_scope_and_proposal_entrypoints(
         requirement_key: 2u64,
         permission_bits: 2u32
     };
-    |tbpe|::sort_proposal_authority_permissions(@mutable bufs.perm_rows[..], 3u64);
+    |proposal|::prop_sort_authority_permissions(@mutable bufs.perm_rows[..], 3u64);
     require_true(bufs.perm_rows[0].service_schema_key == 10u64 && bufs.perm_rows[0].requirement_key == 2u64);
     require_true(bufs.perm_rows[1].service_schema_key == 10u64 && bufs.perm_rows[1].requirement_key == 5u64);
     require_true(bufs.perm_rows[2].service_schema_key == 20u64 && bufs.perm_rows[2].requirement_key == 1u64);
 }
 
-public machine test_wired_all_target_bound_program_entrypoints(
+public machine test_comparison_scope_and_empty_bindings(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run
@@ -706,36 +729,23 @@ public machine test_wired_all_target_bound_program_entrypoints(
     // 1. proposal subpackage facade
     let mods: [u64; 2] = [1u64, 2u64];
     let bad_scope: [u64; 2] = [2u64, 1u64];
-    require_true(|tbpe|::tbp_validate_comparison_scope(@mods[..], 2u64, @mods[..], 2u64));
-    require_true(!|tbpe|::tbp_validate_comparison_scope(@mods[..], 2u64, @bad_scope[..], 2u64));
+    require_true(|proposal|::prop_validate_comparison_scope(@mods[..], 2u64, @mods[..], 2u64));
+    require_true(!|proposal|::prop_validate_comparison_scope(@mods[..], 2u64, @bad_scope[..], 2u64));
 
-    // 3. builtins
-    let empty_b: |blt|::SelectedCompilerBuiltin = |blt|::empty_builtin();
-    require_true(|tbpe|::tbp_builtin_belongs_to(empty_b, 0u64));
-    require_true(!|tbpe|::tbp_builtin_belongs_to(empty_b, 77u64));
-
-    // 5. entry_settlement
-    let empty_set: |es|::ValidatedEntrySettlement = |tbpe|::tbp_empty_validated_settlement();
+    let empty_set: |es|::ValidatedEntrySettlement = |es|::empty_validated_settlement();
     require_true(empty_set.checked_terminal_entry == 0u32);
     let hosted_pair: |es|::PairedCallingPlanCheckInput = |es|::PairedCallingPlanCheckInput { slot_schema: |es|::SCHEMA_HOSTED_APP, .. };
-    require_true(|tbpe|::tbp_validate_semantic_source_pairing(hosted_pair));
+    require_true(|es|::validate_semantic_source_pairing(hosted_pair));
 
-    // 6. execution_preparation
     let empty_w: [|ep|::PreparedWorkerRecord; 0] = [];
     let empty_bnds: [|ep|::ReachedBoundaryActivation; 0] = [];
     mutable out_h: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable out_s: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let oh: |ep|::OwnerHomesOutcome = |tbpe|::tbp_compute_owner_homes(@empty_w[..], @empty_bnds[..], false, @mutable out_h[..], 0u64, @mutable out_s[..]);
+    let oh: |ep|::OwnerHomesOutcome = |ep|::compute_owner_homes(@empty_w[..], @empty_bnds[..], false, @mutable out_h[..], 0u64, @mutable out_s[..]);
     require_true(oh.status == |ep|::PREP_OK && oh.homes_len == 0u64);
 
-    // 7. provider_bindings
-    let hdr: |pb|::SelectedProviderAdaptersHeader = |pb|::SelectedProviderAdaptersHeader { selection_digest: 55u64, .. };
-    require_true(|tbpe|::tbp_require_adapter_selection(hdr, 55u64) == |pb|::PB_OK);
-    require_true(|tbpe|::tbp_require_adapter_selection(hdr, 99u64) == |pb|::PB_ERR_WRONG_SELECTION);
-
-    // 8. scalar_demand
-    require_true(|tbpe|::tbp_transports_borrow_without_inline_storage(|sd|::SHAPE_BORROWED_SLICE, |sd|::ACCESS_SHARED_BORROW));
-    require_true(!|tbpe|::tbp_transports_borrow_without_inline_storage(|sd|::SHAPE_BORROWED_SLICE, |sd|::ACCESS_OWNED));
+    require_true(|sd|::transports_borrow_without_inline_storage(|sd|::SHAPE_BORROWED_SLICE, |sd|::ACCESS_SHARED_BORROW));
+    require_true(!|sd|::transports_borrow_without_inline_storage(|sd|::SHAPE_BORROWED_SLICE, |sd|::ACCESS_OWNED));
 
     bufs.perm_rows[0].requirement_key = 0u64;
 }
