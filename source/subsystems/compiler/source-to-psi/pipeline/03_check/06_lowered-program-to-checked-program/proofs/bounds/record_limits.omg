@@ -46,10 +46,23 @@ public machine valid_field(
     id > 0 && id <= program.locals.length && owner <= program.local_count && !program.locals[id - 1].is_mutable && unsigned_cursor(carrier) && leaf_type(
         program,
         facts,
-        program.locals[id - 1].type_id,
+        root_type(facts, program.locals[id - 1]),
         path,
         program.field_prefix_count as u64
     ) == carrier
+
+    // An immutable value or a shared input is fixed for the call.
+    // Do not unwrap writable references or local aliases.
+    machine root_type(
+        facts: @|types|::LoweredTypes,
+        row: |ir|::LoweredLocal
+    ) -> u32 {
+        let ty: u32 = row.type_id;
+        match row.is_param && |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, ty) == |types|::REF_ACCESS_SHARED {
+            true -> |types|::reference_carrier(@facts.pool, ty),
+            false -> ty
+        }
+    }
 
     // Visit declaration types from the root, in insertion order.
     machine leaf_type(
