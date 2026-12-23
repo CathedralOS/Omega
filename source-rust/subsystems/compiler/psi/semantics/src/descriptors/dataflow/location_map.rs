@@ -1510,10 +1510,12 @@ impl<Value: Clone + PartialEq> LocationMap<Value> {
     /// Existing keys are overwritten by the incoming values, matching `insert`.
     pub(super) fn extend_sorted(&mut self, entries: ChunkRows<Value>) {
         debug_assert!(entries.windows(2).all(|pair| pair[0].0 < pair[1].0));
-        if entries.len() <= 4 {
-            for (location, value) in entries {
-                self.insert(location, value);
-            }
+        if entries.is_empty() {
+            return;
+        }
+        if entries.len() == 1 {
+            let (location, value) = entries.into_iter().next().expect("len == 1");
+            self.insert(location, value);
             return;
         }
         self.apply_sorted_pages(entries, extend_sorted_page);
@@ -1879,7 +1881,7 @@ fn replace_subtrees_page<Value: Clone + PartialEq>(
     };
     let start = match page.as_ref() {
         PageData::Flat(rows) => {
-            if Arc::strong_count(page) > 1 && replace_slice_already_matches(rows, &incoming, None) {
+            if replace_slice_already_matches(rows, &incoming, None) {
                 return;
             }
             let merged = if let Some(PageData::Flat(owned)) = Arc::get_mut(page) {
@@ -1916,9 +1918,7 @@ fn replace_subtrees_page<Value: Clone + PartialEq>(
             let batch = &remaining[..count];
             let skipped = coverage.advance(&chunk, batch, next_first);
             if skipped == 0
-                && (count == 0
-                    || (Arc::strong_count(&chunk) > 1
-                        && replace_slice_already_matches(&chunk, batch, next_first)))
+                && (count == 0 || replace_slice_already_matches(&chunk, batch, next_first))
             {
                 if count > 0 {
                     replacements.nth(count - 1);

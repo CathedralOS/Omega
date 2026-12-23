@@ -379,12 +379,14 @@ impl Slots {
         entries: Vec<(DescriptorLocation, Value)>,
         operation: SlotWrite,
     ) {
-        if entries.len() <= 4 {
-            for (location, value) in entries {
-                match operation {
-                    SlotWrite::Insert => self.insert(location, value),
-                    SlotWrite::ReplaceSubtrees => self.replace_subtree(location, value),
-                }
+        if entries.is_empty() {
+            return;
+        }
+        if entries.len() == 1 {
+            let (location, value) = entries.into_iter().next().expect("len == 1");
+            match operation {
+                SlotWrite::Insert => self.insert(location, value),
+                SlotWrite::ReplaceSubtrees => self.replace_subtree(location, value),
             }
             return;
         }
