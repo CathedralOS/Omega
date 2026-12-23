@@ -78,11 +78,6 @@ public data AppliedOperationOut [copy] {
     remapped_count: u64;
 }
 
-public data PublishForwardedResult [copy] {
-    applied_count: u64;
-    skipped_unmatched_clauses: u64;
-}
-
 public data PropMentionsResult [copy] {
     ok: bool8;
     mentions: bool8;
@@ -312,14 +307,6 @@ public machine validate_requirements_slice(
                     }
             }
     }
-}
-
-public machine validate_requirements(
-    requirements: @[u64],
-    bodies: @[BodySummarySpec]
-) -> ValidateReqsResult {
-    mutable sorted: [u64; 64];
-    validate_requirements_slice(requirements, bodies, @mutable sorted[..])
 }
 
 machine find_relation_decl_step(
@@ -664,29 +651,6 @@ public machine proposition_mentions_remap_slice(
             }
         }
     }
-}
-
-public machine proposition_mentions_remap(
-    nodes: @[PropNode],
-    children: @[u64],
-    app_decls: @[u64],
-    root_idx: u64,
-    remap: @[DeclRemapPair],
-    remap_count: u64
-) -> bool8 {
-    mutable stack: [u64; 64];
-    mutable visited: [u64; 16];
-    let res: PropMentionsResult = proposition_mentions_remap_slice(
-        nodes,
-        children,
-        app_decls,
-        root_idx,
-        remap,
-        remap_count,
-        @mutable stack[..],
-        @mutable visited[..]
-    );
-    res.ok && res.mentions
 }
 
 machine remap_decls_slice_step(
@@ -1165,38 +1129,6 @@ public machine publish_forwarded_callback_relations_slice(
                 0u64,
                 0u64
             )
-    }
-}
-
-public machine publish_forwarded_callback_relations(
-    relations: @[CallbackRelationEntry],
-    applications: @[StaticReachApplicationSpec],
-    args: @[ForwardArgSpec],
-    ensures_roots: @[u64],
-    nodes: @[PropNode],
-    children: @[u64],
-    app_decls: @mutable [u64],
-    out_applied: @mutable [AppliedOperationOut]
-) -> PublishForwardedResult {
-    mutable remap_scratch: [DeclRemapPair; 32];
-    mutable prop_stack: [u64; 64];
-    mutable prop_visited_words: [u64; 16];
-    let res: PublishForwardedSliceResult = publish_forwarded_callback_relations_slice(
-        relations,
-        applications,
-        args,
-        ensures_roots,
-        nodes,
-        children,
-        app_decls,
-        out_applied,
-        @mutable remap_scratch[..],
-        @mutable prop_stack[..],
-        @mutable prop_visited_words[..]
-    );
-    PublishForwardedResult {
-        applied_count: res.applied_count,
-        skipped_unmatched_clauses: res.skipped_unmatched_clauses
     }
 }
 

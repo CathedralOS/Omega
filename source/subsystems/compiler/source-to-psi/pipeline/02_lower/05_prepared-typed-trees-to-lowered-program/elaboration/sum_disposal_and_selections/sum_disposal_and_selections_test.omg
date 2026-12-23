@@ -173,7 +173,11 @@ public machine test_provider_selection_validation()
         surface_matches_schema_application: true,
         has_empty_provider_application: false
     };
-    assert_equal_u32(|provider_selection_validation|::validate_provider_selection_rows(@rows[..]), |provider_selection_validation|::PROVIDER_VALIDATION_OK);
+    mutable order_scratch: [u64; 2];
+    assert_equal_u32(
+        |provider_selection_validation|::validate_provider_selection_rows_with_scratch(@rows[..], @mutable order_scratch[..]),
+        |provider_selection_validation|::PROVIDER_VALIDATION_OK
+    );
 
     rows[1u64] = |provider_selection_validation|::SourceProviderRow {
         row_kind: |provider_selection_validation|::PROVIDER_ROW_KIND_SELECTION,
@@ -187,7 +191,7 @@ public machine test_provider_selection_validation()
         has_empty_provider_application: false
     };
     assert_equal_u32(
-        |provider_selection_validation|::validate_provider_selection_rows(@rows[..]),
+        |provider_selection_validation|::validate_provider_selection_rows_with_scratch(@rows[..], @mutable order_scratch[..]),
         |provider_selection_validation|::PROVIDER_VALIDATION_DUPLICATE_SELECTION
     );
 }

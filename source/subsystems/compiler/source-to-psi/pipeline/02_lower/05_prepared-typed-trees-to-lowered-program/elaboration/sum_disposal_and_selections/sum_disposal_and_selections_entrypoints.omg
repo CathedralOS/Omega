@@ -1,12 +1,6 @@
 use provider_selection_validation.omg as psv;
 use sum_disposal_reachability.omg as sdr;
 
-public machine validate_provider_selection_rows(
-    rows: @[|psv|::SourceProviderRow]
-) -> u32 {
-    |psv|::validate_provider_selection_rows(rows)
-}
-
 public machine validate_provider_selection_rows_with_scratch(
     rows: @[|psv|::SourceProviderRow],
     order_scratch: @mutable [u64]

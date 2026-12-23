@@ -196,21 +196,22 @@ public machine test_requirement_validation_and_fast_paths()
     bodies[1u64] = |prg|::BodySummarySpec { machine_id: 2u64, statement_count: 0u64 };
     bodies[2u64] = |prg|::BodySummarySpec { machine_id: 3u64, statement_count: 4u64 };
 
+    mutable req_scratch: [u64; 4];
     mutable valid_reqs: [u64; 2];
     valid_reqs[0u64] = 2u64;
     valid_reqs[1u64] = 1u64;
-    let r_ok: |prg|::ValidateReqsResult = |prg|::validate_requirements(@valid_reqs[..], @bodies[..]);
+    let r_ok: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@valid_reqs[..], @bodies[..], @mutable req_scratch[..]);
     require_true(r_ok.status == |prg|::REQ_OK);
 
     mutable dup_reqs: [u64; 2];
     dup_reqs[0u64] = 2u64;
     dup_reqs[1u64] = 2u64;
-    let r_dup: |prg|::ValidateReqsResult = |prg|::validate_requirements(@dup_reqs[..], @bodies[..]);
+    let r_dup: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@dup_reqs[..], @bodies[..], @mutable req_scratch[..]);
     require_true(r_dup.status == |prg|::REQ_ERR_DUPLICATE);
 
     mutable body_reqs: [u64; 1];
     body_reqs[0u64] = 3u64;
-    let r_body: |prg|::ValidateReqsResult = |prg|::validate_requirements(@body_reqs[..], @bodies[..]);
+    let r_body: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@body_reqs[..], @bodies[..], @mutable req_scratch[..]);
     require_true(r_body.status == |prg|::REQ_ERR_NON_EMPTY_BODY && r_body.offending_machine == 3u64);
 }
 
@@ -288,7 +289,10 @@ public machine test_forwarded_callback_relation_remapping()
     };
 
     mutable out_applied: [|prg|::AppliedOperationOut; 4];
-    let res: |prg|::PublishForwardedResult = |prg|::publish_forwarded_callback_relations(
+    mutable remap_scratch: [|prg|::DeclRemapPair; 4];
+    mutable prop_stack: [u64; 16];
+    mutable prop_visited_words: [u64; 1];
+    let res: |prg|::PublishForwardedSliceResult = |prg|::publish_forwarded_callback_relations_slice(
         @relations[..],
         @apps[..],
         @args[..],
@@ -296,8 +300,12 @@ public machine test_forwarded_callback_relation_remapping()
         @nodes[..],
         @children[..],
         @mutable app_decls[..],
-        @mutable out_applied[..]
+        @mutable out_applied[..],
+        @mutable remap_scratch[..],
+        @mutable prop_stack[..],
+        @mutable prop_visited_words[..]
     );
+    require_true(res.ok);
     require_true(res.applied_count == 1u64);
     require_true(res.skipped_unmatched_clauses == 1u64);
     require_true(out_applied[0u64].caller == 1u64 && out_applied[0u64].callee == 5u64 && out_applied[0u64].site_id == 77u64);
@@ -371,16 +379,7 @@ public machine test_requirements_ascending_and_callee_summaries_fast_paths()
     satisfies Stage05ElaborationTests::run
     crashes? Trap {
     let asc: [u64; 10] = [
-        1u64,
-        3u64,
-        5u64,
-        7u64,
-        9u64,
-        11u64,
-        13u64,
-        15u64,
-        17u64,
-        19u64
+        1u64, 3u64, 5u64, 7u64, 9u64, 11u64, 13u64, 15u64, 17u64, 19u64
     ];
     let dup: [u64; 3] = [1u64, 5u64, 5u64];
     require_true(|prg|::requirements_strictly_ascending(@asc[..]));
@@ -859,16 +858,16 @@ public machine test_program_unbounded_slice_validation_and_remapping()
     let desc_res: |prg|::ValidateReqsResult = |elab_ep|::elaboration_validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[..]);
     require_true(desc_res.status == |prg|::REQ_OK);
 
-    // Negative twin: legacy validate_requirements fails closed with REQ_ERR_CAPACITY on unsorted >64.
-    let legacy_cap: |prg|::ValidateReqsResult = |prg|::validate_requirements(@desc_reqs[..], @bodies[..]);
-    require_true(legacy_cap.status == |prg|::REQ_ERR_CAPACITY);
+    // Negative twin: 64-slot scratch fails closed with REQ_ERR_CAPACITY on unsorted >64.
+    let short_cap: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[0u64..64u64]);
+    require_true(short_cap.status == |prg|::REQ_ERR_CAPACITY);
 
     // Soundness check: duplicate inside >64 unsorted requirements is caught (not silently ignored!).
     desc_reqs[70u64] = desc_reqs[5u64];
     let dup_res: |prg|::ValidateReqsResult = |elab_ep|::elaboration_validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[..]);
     require_true(dup_res.status == |prg|::REQ_ERR_DUPLICATE);
-    let legacy_dup_cap: |prg|::ValidateReqsResult = |prg|::validate_requirements(@desc_reqs[..], @bodies[..]);
-    require_true(legacy_dup_cap.status == |prg|::REQ_ERR_CAPACITY);
+    let short_dup_cap: |prg|::ValidateReqsResult = |prg|::validate_requirements_slice(@desc_reqs[..], @bodies[..], @mutable sort_scratch[0u64..64u64]);
+    require_true(short_dup_cap.status == |prg|::REQ_ERR_CAPACITY);
 
     // 2. Proposition graph with 1060 nodes (> legacy 1024-node visited cap, needs 17 words).
     require_true(|prg|::prop_visited_word_count(1060u64) == 17u64);
