@@ -471,18 +471,8 @@ impl SourceStorage {
                 ]);
             }
         }
-        let mut supplier_filesystem =
-            build_consent::source_acquisition::capture::SourceFileSystem::new();
-        supplier_filesystem
-            .add_capture(root.clone(), capture.tree().clone())
-            .map_err(|error| {
-                vec![
-                    Diagnostic::error(format!("cannot retain toolchain source capture: {error}"))
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                ]
-            })?;
         self.filesystem
-            .join_captures(&supplier_filesystem)
+            .mount_or_verify_capture(root, capture.tree().clone())
             .map_err(|error| {
                 vec![
                     Diagnostic::error(format!(

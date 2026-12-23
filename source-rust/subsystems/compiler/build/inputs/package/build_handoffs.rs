@@ -414,7 +414,7 @@ impl PackageCompilationInputs {
                 });
                 continue;
             }
-            if bundle.dependency_closure() != &self.dependency_closure_for(package) {
+            if !self.matches_dependency_closure(package, bundle.dependency_closure()) {
                 errors.push(PackageCompilationInputError::BuildHandoffClosureMismatch { package });
             }
             if generated.last().is_some_and(|(last, _)| *last < key) || generated.is_empty() {
