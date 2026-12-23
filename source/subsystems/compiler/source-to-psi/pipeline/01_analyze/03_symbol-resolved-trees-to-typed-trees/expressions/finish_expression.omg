@@ -91,61 +91,59 @@ machine record_expression_result(
         false -> {}
     };
 
-    let local_node_kind: u32 = match node {
-        |exprs|::ExpressionNode::Binary { .. } -> |local_ty|::EXPR_NODE_BINARY,
-        |exprs|::ExpressionNode::Unary { .. } -> |local_ty|::EXPR_NODE_UNARY,
-        |exprs|::ExpressionNode::Indexed { .. } -> |local_ty|::EXPR_NODE_INDEXED,
-        |exprs|::ExpressionNode::Cast { .. } -> |local_ty|::EXPR_NODE_CAST,
-        |exprs|::ExpressionNode::Member { .. } -> |local_ty|::EXPR_NODE_MEMBER,
-        |exprs|::ExpressionNode::SavedSubject { .. } -> |local_ty|::EXPR_NODE_SAVED_SUBJECT,
-        |exprs|::ExpressionNode::Borrow { .. } -> |local_ty|::EXPR_NODE_BORROW,
-        |exprs|::ExpressionNode::StructLiteral { .. } -> |local_ty|::EXPR_NODE_STRUCT_LITERAL,
-        |exprs|::ExpressionNode::Call { .. } -> |local_ty|::EXPR_NODE_CALL,
-        |exprs|::ExpressionNode::Name { .. } -> |local_ty|::EXPR_NODE_NAME,
-        |exprs|::ExpressionNode::Boolean { .. } -> |local_ty|::EXPR_NODE_BOOLEAN,
-        |exprs|::ExpressionNode::Membership { .. } -> |local_ty|::EXPR_NODE_MEMBERSHIP,
-        _ -> |local_ty|::EXPR_NODE_OTHER
-    };
-    let meaning_flags: u32 = |local_ty|::classify_expression_meaning_site(
-        local_node_kind,
-        local_node_kind == |local_ty|::EXPR_NODE_BINARY,
-        false,
-        false,
-        false,
-        local_node_kind == |local_ty|::EXPR_NODE_CAST,
-        false
-    );
-    typed.expr_meaning_kinds[slot] = |queries|::clamp_u32_to_u8(meaning_flags);
-
-    let query_expr_kind: u32 = match node {
-        |exprs|::ExpressionNode::SavedSubject { .. } -> |tq_res|::EXPR_KIND_SAVED_SUBJECT,
-        |exprs|::ExpressionNode::Borrow { .. } -> |tq_res|::EXPR_KIND_BORROW,
-        |exprs|::ExpressionNode::Member { .. } -> |tq_res|::EXPR_KIND_MEMBER,
-        |exprs|::ExpressionNode::StructLiteral { .. } -> |tq_res|::EXPR_KIND_STRUCT_LITERAL,
-        |exprs|::ExpressionNode::Call { .. } -> |tq_res|::EXPR_KIND_CALL,
-        |exprs|::ExpressionNode::Name { .. } -> |tq_res|::EXPR_KIND_NAME,
-        |exprs|::ExpressionNode::Indexed { .. } -> |tq_res|::EXPR_KIND_INDEXED,
-        |exprs|::ExpressionNode::Boolean { .. } -> |tq_res|::EXPR_KIND_BOOLEAN_RESULT,
-        |exprs|::ExpressionNode::Membership { .. } -> |tq_res|::EXPR_KIND_BOOLEAN_RESULT,
-        _ -> |tq_res|::EXPR_KIND_OTHER
-    };
-    let result_route: u32 = |tq_res|::classify_expression_result_route(
-        |tq_res|::ExprResultFlags {
-            expr_kind: query_expr_kind,
-            saved_has_pattern_head: match node {
-                |exprs|::ExpressionNode::SavedSubject { value } -> value.pattern_head.arena_index != 0,
-                _ -> false
-            },
-            saved_is_fields_component: match node {
-                |exprs|::ExpressionNode::SavedSubject { value } -> value.component == |semantics|::PATTERN_COMPONENT_FIELDS,
-                _ -> false
-            },
-            member_is_length_measure: false,
-            struct_has_type: query_expr_kind == |tq_res|::EXPR_KIND_STRUCT_LITERAL,
-            call_is_layout_query: false
+    match node {
+        |exprs|::ExpressionNode::Binary { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_OPERATOR as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_NONE as u8;
+        },
+        |exprs|::ExpressionNode::Cast { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_CAST as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_NONE as u8;
+        },
+        |exprs|::ExpressionNode::Indexed { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_OPERATOR as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_PROJECTION_WALK as u8;
+        },
+        |exprs|::ExpressionNode::Member { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_NONE as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_PROJECTION_WALK as u8;
+        },
+        |exprs|::ExpressionNode::Name { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_NONE as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_PROJECTION_WALK as u8;
+        },
+        |exprs|::ExpressionNode::SavedSubject { value } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_NONE as u8;
+            typed.expr_result_routes[slot] = match value.pattern_head.arena_index == 0 && value.component == |semantics|::PATTERN_COMPONENT_FIELDS {
+                true -> |tq_res|::ROUTE_UNWRAP_SAVED_SUBJECT as u8,
+                false -> |tq_res|::ROUTE_NONE as u8
+            };
+        },
+        |exprs|::ExpressionNode::Borrow { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_NONE as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_WRAP_REFERENCE as u8;
+        },
+        |exprs|::ExpressionNode::StructLiteral { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_NONE as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_STRUCT_TYPE as u8;
+        },
+        |exprs|::ExpressionNode::Call { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_NONE as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_CALL_DECLARED_RETURN as u8;
+        },
+        |exprs|::ExpressionNode::Boolean { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_NONE as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_BUILTIN_BOOL as u8;
+        },
+        |exprs|::ExpressionNode::Membership { .. } -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_NONE as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_BUILTIN_BOOL as u8;
+        },
+        _ -> {
+            typed.expr_meaning_kinds[slot] = |local_ty|::SITE_FLAG_NONE as u8;
+            typed.expr_result_routes[slot] = |tq_res|::ROUTE_NONE as u8;
         }
-    );
-    typed.expr_result_routes[slot] = |queries|::clamp_u32_to_u8(result_route);
+    };
 }
 
 machine finish_expression_type(
@@ -706,6 +704,7 @@ machine finish_expression_type(
                                         },
                                         false -> {
                                             typed.member_fields[slot] = field_sym;
+                                            typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_MEMBER_FIELDS;
                                             let declared: u32 = |records|::field_type(resolved, typed, recv_ty, field_sym);
                                             |input_indices|::bind_projection(@tables.expressions, resolved, value, declared, typed)
                                         }
@@ -784,6 +783,7 @@ machine finish_expression_type(
                                 |tside|::is_variant(typed, selected) -> |tside|::TYPE_BOOL,
                                 _ -> {
                                     typed.membership_domains[slot] = selected;
+                                    typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_MEMBERSHIP_DOMAINS;
                                     |tside|::TYPE_BOOL
                                 }
                             }

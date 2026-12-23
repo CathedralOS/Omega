@@ -582,6 +582,7 @@ machine requirement_signature(
                     |tside|::TYPE_NONE,
                 _ -> {
                     typed.default_trait_applications[slot] = application;
+                    typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_DEFAULT_TRAIT_APPS;
                     |substitution|::instantiate(resolved, application, signature, typed)
                 }
             }
@@ -657,6 +658,7 @@ machine direct_signature(
                             match partial || is_sealed_prim {
                                 true -> {
                                     typed.inferred_calls[slot] = receiver;
+                                    typed.expr_dirty = typed.expr_dirty | |tside|::EXPR_DIRTY_INFERRED_CALLS;
                                 },
                                 false -> {}
                             };

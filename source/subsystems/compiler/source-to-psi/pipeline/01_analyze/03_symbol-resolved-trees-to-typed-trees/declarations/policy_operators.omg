@@ -253,6 +253,7 @@ public machine select(
                                     match applied != |side|::TYPE_NONE {
                                         true -> {
                                             typed.inferred_calls[slot] = applied;
+                                            typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
                                             typed.call_targets[slot] = target;
                                             left
                                         },
@@ -311,6 +312,7 @@ public machine select(
                                     match applied != |side|::TYPE_NONE {
                                         true -> {
                                             typed.inferred_calls[slot] = applied;
+                                            typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
                                             typed.call_targets[slot] = target;
                                             match comparison(op) {
                                                 true -> {
@@ -453,6 +455,7 @@ public machine select_local(
                         true -> 0,
                         false -> {
                             typed.inferred_calls[slot] = applied;
+                            typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
                             typed.call_targets[slot] = target;
                             |side|::type_data_c(@typed.pool, typed.sym_types[index - 1])
                         }

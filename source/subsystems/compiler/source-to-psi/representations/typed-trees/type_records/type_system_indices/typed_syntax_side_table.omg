@@ -492,6 +492,13 @@ machine clear_expression_columns(
     clear_expr_result_routes(typed);
 }
 
+public const EXPR_DIRTY_MEMBER_FIELDS: u32 = 1u32 << 0u32;
+public const EXPR_DIRTY_INITIALIZER_FIELDS: u32 = 1u32 << 1u32;
+public const EXPR_DIRTY_SELECTION_IDS: u32 = 1u32 << 2u32;
+public const EXPR_DIRTY_INFERRED_CALLS: u32 = 1u32 << 3u32;
+public const EXPR_DIRTY_DEFAULT_TRAIT_APPS: u32 = 1u32 << 4u32;
+public const EXPR_DIRTY_MEMBERSHIP_DOMAINS: u32 = 1u32 << 5u32;
+
 machine clear_expressions(
     typed: @mutable TypedSyntaxSideTable
 ) {
@@ -503,6 +510,7 @@ machine clear_expressions(
                 false -> clear_expression_columns(typed)
             }
     };
+    typed.expr_dirty = 0u32;
 }
 
 public machine clear_expression_rows(
@@ -510,14 +518,33 @@ public machine clear_expression_rows(
     count: u64
 )
     requires count <= MAX_EXPR_TYPES {
+    let dirty: u32 = typed.expr_dirty;
     clear_u32_prefix(@mutable typed.expr_types[..], 0u64, count);
-    clear_u32_prefix(@mutable typed.member_fields[..], 0u64, count);
-    clear_u32_prefix(@mutable typed.initializer_fields[..], 0u64, count);
     clear_u32_prefix(@mutable typed.call_targets[..], 0u64, count);
-    clear_u32_prefix(@mutable typed.selection_ids[..], 0u64, count);
-    clear_u32_prefix(@mutable typed.inferred_calls[..], 0u64, count);
-    clear_u32_prefix(@mutable typed.default_trait_applications[..], 0u64, count);
-    clear_u32_prefix(@mutable typed.membership_domains[..], 0u64, count);
+    match (dirty & EXPR_DIRTY_MEMBER_FIELDS) != 0u32 {
+        true -> clear_u32_prefix(@mutable typed.member_fields[..], 0u64, count),
+        false -> {}
+    };
+    match (dirty & EXPR_DIRTY_INITIALIZER_FIELDS) != 0u32 {
+        true -> clear_u32_prefix(@mutable typed.initializer_fields[..], 0u64, count),
+        false -> {}
+    };
+    match (dirty & EXPR_DIRTY_SELECTION_IDS) != 0u32 {
+        true -> clear_u32_prefix(@mutable typed.selection_ids[..], 0u64, count),
+        false -> {}
+    };
+    match (dirty & EXPR_DIRTY_INFERRED_CALLS) != 0u32 {
+        true -> clear_u32_prefix(@mutable typed.inferred_calls[..], 0u64, count),
+        false -> {}
+    };
+    match (dirty & EXPR_DIRTY_DEFAULT_TRAIT_APPS) != 0u32 {
+        true -> clear_u32_prefix(@mutable typed.default_trait_applications[..], 0u64, count),
+        false -> {}
+    };
+    match (dirty & EXPR_DIRTY_MEMBERSHIP_DOMAINS) != 0u32 {
+        true -> clear_u32_prefix(@mutable typed.membership_domains[..], 0u64, count),
+        false -> {}
+    };
     clear_u8_prefix(@mutable typed.expr_meaning_kinds[..], 0u64, count);
     clear_u8_prefix(@mutable typed.expr_result_routes[..], 0u64, count);
 
@@ -528,12 +555,19 @@ public machine clear_expression_rows(
     )
         requires index <= limit && limit <= rows.length
         terminates by limit - index {
-        transition index < limit {
-            true -> {
+        transition {
+            limit >= 4u64 && index <= limit - 4u64 -> {
+                rows[index] = 0u32;
+                rows[index + 1u64] = 0u32;
+                rows[index + 2u64] = 0u32;
+                rows[index + 3u64] = 0u32;
+                clear_u32_prefix(rows, index + 4u64, limit)
+            },
+            index < limit -> {
                 rows[index] = 0u32;
                 clear_u32_prefix(rows, index + 1u64, limit)
             },
-            false -> {}
+            _ -> {}
         }
     }
 
@@ -544,12 +578,19 @@ public machine clear_expression_rows(
     )
         requires index <= limit && limit <= rows.length
         terminates by limit - index {
-        transition index < limit {
-            true -> {
+        transition {
+            limit >= 4u64 && index <= limit - 4u64 -> {
+                rows[index] = 0u8;
+                rows[index + 1u64] = 0u8;
+                rows[index + 2u64] = 0u8;
+                rows[index + 3u64] = 0u8;
+                clear_u8_prefix(rows, index + 4u64, limit)
+            },
+            index < limit -> {
                 rows[index] = 0u8;
                 clear_u8_prefix(rows, index + 1u64, limit)
             },
-            false -> {}
+            _ -> {}
         }
     }
 }
@@ -907,6 +948,7 @@ public data TypedSyntaxSideTable {
     field_application_count: u64;
     field_application_indexed_count: u64;
     field_application_epoch: u16;
+    expr_dirty: u32;
     selection_count: u64;
     boundary_count: u64;
     boundary_indexed_count: u64;

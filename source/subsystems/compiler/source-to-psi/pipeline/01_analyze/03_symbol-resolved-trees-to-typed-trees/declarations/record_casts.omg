@@ -107,6 +107,7 @@ public machine byte_field(
                         _ -> {
                             typed.expr_types[id - 1] = expected;
                             typed.membership_domains[id - 1] = resolved.expr_syms[id - 1];
+                            typed.expr_dirty = typed.expr_dirty | |types|::EXPR_DIRTY_MEMBERSHIP_DOMAINS;
                             true
                         }
                     }
@@ -443,6 +444,7 @@ machine publish(
                                 false -> false,
                                 true -> {
                                     typed.membership_domains[id - 1] = domains[site.atom_id as u64].symbol;
+                                    typed.expr_dirty = typed.expr_dirty | |types|::EXPR_DIRTY_MEMBERSHIP_DOMAINS;
                                     typed.expr_types[id - 1] = carrier;
                                     publish(table, sites, domains, carrier, typed, offset + 1)
                                 }
