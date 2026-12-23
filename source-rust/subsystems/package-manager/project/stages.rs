@@ -554,6 +554,7 @@ impl SourceHost<'_, '_> {
                 child: AcquiredBuildSource,
                 execution: package_compilation::BuildExecutionInputs,
                 isolated_bundled: bool,
+                local_alias: Option<(PathBuf, ExternalSourceContext)>,
             },
             SessionFailed,
             Skipped,
@@ -573,7 +574,12 @@ impl SourceHost<'_, '_> {
                     reservation,
                 } => {
                     let run = || {
-                        AcquiredBuildSource::capture_local(&root_path, limits, source_context).ok()
+                        AcquiredBuildSource::capture_local(
+                            &root_path,
+                            limits,
+                            source_context.clone(),
+                        )
+                        .ok()
                     };
                     let Some(child) = (match scope {
                         Some(scope) => scope.enter(run),
@@ -586,6 +592,7 @@ impl SourceHost<'_, '_> {
                             child,
                             execution,
                             isolated_bundled: false,
+                            local_alias: Some((root_path, source_context)),
                         },
                         Err(_) => PreparedTarget::SessionFailed,
                     }
@@ -606,6 +613,7 @@ impl SourceHost<'_, '_> {
                             child,
                             execution,
                             isolated_bundled: true,
+                            local_alias: None,
                         },
                         Err(_) => PreparedTarget::SessionFailed,
                     }
@@ -654,6 +662,7 @@ impl SourceHost<'_, '_> {
                     AcquiredBuildSource,
                     DeclaredBuildSource,
                     project_build::ReturnedPlanningStage,
+                    Option<(PathBuf, ExternalSourceContext)>,
                 ),
             }
 
@@ -708,13 +717,14 @@ impl SourceHost<'_, '_> {
                             sender,
                             event: None,
                         };
-                        let (child, mut execution, isolated_bundled) =
+                        let (child, mut execution, isolated_bundled, local_alias) =
                             match prepare_in_worker(target, context.read_scope.clone()) {
                                 PreparedTarget::Ready {
                                     child,
                                     execution,
                                     isolated_bundled,
-                                } => (child, execution, isolated_bundled),
+                                    local_alias,
+                                } => (child, execution, isolated_bundled, local_alias),
                                 PreparedTarget::SessionFailed => {
                                     guard.event = Some(WorkEvent::SessionFailed);
                                     return;
@@ -819,7 +829,8 @@ impl SourceHost<'_, '_> {
                         // parallel on worker threads so sequential `join_sources` hits
                         // the in-process binding in O(1).
                         let _ = declared.source_binding();
-                        guard.event = Some(WorkEvent::Finished(child, declared, stage));
+                        guard.event =
+                            Some(WorkEvent::Finished(child, declared, stage, local_alias));
                     });
                 }
             };
@@ -836,13 +847,24 @@ impl SourceHost<'_, '_> {
                         session_ok = false;
                     }
                     WorkEvent::Skipped => {}
-                    WorkEvent::Finished(child, declared, stage) => {
+                    WorkEvent::Finished(child, declared, stage, local_alias) => {
                         if self
                             .acquisitions
                             .retain_pre_captured(child.clone())
                             .is_err()
                         {
                             continue;
+                        }
+                        if let (
+                            Some((root_path, source_context)),
+                            SourceLineage::ExternalLocal(canonical),
+                        ) = (local_alias, child.lineage())
+                        {
+                            self.acquisitions.record_canonical_local_root(
+                                root_path,
+                                source_context,
+                                canonical.clone(),
+                            );
                         }
                         if session_ok {
                             let mut newly_discovered = Vec::new();
@@ -904,6 +926,7 @@ impl SourceHost<'_, '_> {
                     child,
                     execution,
                     isolated_bundled,
+                    local_alias: _,
                 } = prepare_in_worker(target, read_scope.clone())
                 {
                     let duplicate_local = match child.lineage() {
@@ -946,6 +969,7 @@ impl SourceHost<'_, '_> {
                             child,
                             execution,
                             isolated_bundled,
+                            local_alias: _,
                         } => {
                             if let SourceLineage::ExternalLocal(lineage) = child.lineage()
                                 && !seen_canonical

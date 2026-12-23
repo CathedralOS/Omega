@@ -569,6 +569,28 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         self.retain_source(acquired).map(|_| ())
     }
 
+    /// Record a canonicalization already performed in parallel by `pre_execute`
+    /// so sequential `acquire_source` avoids repeating the OS canonicalize call.
+    pub(crate) fn record_canonical_local_root(
+        &mut self,
+        root: PathBuf,
+        context: ExternalSourceContext,
+        resolved: ExternalLocalLineage,
+    ) {
+        if let Err(slot) =
+            self.canonical_local_roots
+                .binary_search_by(|(existing_root, existing_context, _)| {
+                    existing_root
+                        .as_path()
+                        .cmp(root.as_path())
+                        .then_with(|| existing_context.cmp(&context))
+                })
+        {
+            self.canonical_local_roots.push((root, context, resolved));
+            self.canonical_local_roots[slot..].rotate_right(1);
+        }
+    }
+
     pub(super) fn retain_source(
         &mut self,
         acquired: AcquiredBuildSource,
