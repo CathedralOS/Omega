@@ -215,6 +215,71 @@ machine x_show(
     }
 }
 
+// Read a resource from the live X11 connection. Both names include a
+// trailing NUL. A missing, empty or oversized value returns zero.
+public machine x11_default(
+    window: @|api|::Window,
+    program: @[u8],
+    option: @[u8],
+    output: @mutable [u8]
+) -> u64 {
+    transition window.cache {
+        |imports|::Cache::Ready { symbols } ->
+            match window.backend == 2 {
+                true -> |imports|::read_default(window.display, program, option, output, @symbols),
+                false -> 0
+            },
+        _ -> 0
+    }
+}
+
+machine set_minimum(
+    window: @|api|::Window,
+    symbols: @|imports|::Symbols
+) {
+    match window.minimum_width <= 2147483647 && window.minimum_height <= 2147483647 {
+        true -> {
+            let hints: |x11|::SizeHints = |x11|::SizeHints {
+                flags: |x11|::P_MIN_SIZE,
+                minimum_width: window.minimum_width as i32,
+                minimum_height: window.minimum_height as i32,
+                ..
+            };
+            |imports|::Calls::set_normal_hints(window.display, window.handle, @hints, symbols);
+        },
+        false -> {}
+    };
+}
+
+// Before mapping, XResizeWindow sets the initial client size directly.
+// As with ConfigureNotify, the drawing buffer is independent.
+public machine x11_resize_hidden(
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32,
+    minimum_width: u32,
+    minimum_height: u32
+) -> bool8 {
+    transition window.cache {
+        |imports|::Cache::Ready { symbols } -> {
+            transition {
+                window.backend != 2 || !window.hidden -> false,
+                width == 0 || width > 8192 || height == 0 || height > 8192 || minimum_width > width || minimum_height > height -> false,
+                |imports|::Calls::resize_window(window.display, window.handle, width, height, @symbols) == 0 -> false,
+                _ -> {
+                    window.client_width = width;
+                    window.client_height = height;
+                    window.minimum_width = minimum_width;
+                    window.minimum_height = minimum_height;
+                    set_minimum(window, @symbols);
+                    true
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
 machine setup(
     window: @mutable |api|::Window,
     title: @[u8],
@@ -245,16 +310,8 @@ machine setup(
                     symbols
                 ) != 0 && (!hidden || set_title(display, window.handle, title, symbols)) {
                 true -> {
-                    match (window.minimum_width != 0 || window.minimum_height != 0) && window.minimum_width <= 2147483647 && window.minimum_height <= 2147483647 {
-                        true -> {
-                            let hints: |x11|::SizeHints = |x11|::SizeHints {
-                                flags: |x11|::P_MIN_SIZE,
-                                minimum_width: window.minimum_width as i32,
-                                minimum_height: window.minimum_height as i32,
-                                ..
-                            };
-                            |imports|::Calls::set_normal_hints(display, window.handle, @hints, symbols);
-                        },
+                    match window.minimum_width != 0 || window.minimum_height != 0 {
+                        true -> set_minimum(window, symbols),
                         false -> {}
                     };
                     _ = |imports|::Calls::select_input(display, window.handle, 2261071, symbols);

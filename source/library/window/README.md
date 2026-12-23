@@ -36,6 +36,12 @@ Use the reported client size for layout even when it is smaller. The
 hints persist on reuse and do not constrain the submitted pixel buffer.
 Win32 and AppKit do not send these hints.
 
+On X11, use `x11_default` from [linux.omg](platforms/linux/linux.omg)
+to read a resource from the current display. For example, pass `"Xft\0"`
+and `"dpi\0"`. Leave room in the output for a trailing zero. The returned
+length excludes it and is zero for missing, empty or oversized values.
+Before showing the window, `x11_resize_hidden` can revise the client and
+minimum sizes in pixels. This leaves the drawing buffer unchanged.
 
 Call `WindowHost::show(@mutable window)` once the initial layout is ready.
 It is safe to call again. Submit the first frame after showing the window.
