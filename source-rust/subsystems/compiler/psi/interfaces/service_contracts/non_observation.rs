@@ -43,19 +43,22 @@ impl DenseTypeSet {
                 std::cmp::Ordering::Equal => false,
                 std::cmp::Ordering::Greater => match self.sparse[0].cmp(&id) {
                     std::cmp::Ordering::Greater => {
-                        self.sparse.insert(0, id);
+                        self.sparse.push(id);
+                        self.sparse.rotate_right(1);
                         true
                     }
                     std::cmp::Ordering::Equal => false,
                     std::cmp::Ordering::Less => {
                         if last_index == 1 {
-                            self.sparse.insert(1, id);
+                            self.sparse.push(id);
+                            self.sparse[1..].rotate_right(1);
                             true
                         } else {
                             match self.sparse[1..last_index].binary_search(&id) {
                                 Ok(_) => false,
                                 Err(slot) => {
-                                    self.sparse.insert(1 + slot, id);
+                                    self.sparse.push(id);
+                                    self.sparse[1 + slot..].rotate_right(1);
                                     true
                                 }
                             }

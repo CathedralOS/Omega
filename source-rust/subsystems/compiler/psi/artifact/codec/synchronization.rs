@@ -1051,7 +1051,7 @@ fn local_provider_choice(
     fn visit_entries(
         module: &TerminalModule,
         requirement: &terminal_psi::BoundaryMachineDeclaration,
-        local: &dyn Fn(&terminal_psi::BoundaryMachineDeclaration) -> bool,
+        local: &impl Fn(&terminal_psi::BoundaryMachineDeclaration) -> bool,
         visited: &mut Vec<BoundaryMachineId>,
         visiting: &mut Vec<BoundaryMachineId>,
     ) -> bool {

@@ -34,20 +34,23 @@ impl DenseMachineSet {
                 let first = self.sparse[0];
                 match id.cmp(&first) {
                     std::cmp::Ordering::Less => {
-                        self.sparse.insert(0, id);
+                        self.sparse.push(id);
+                        self.sparse.rotate_right(1);
                         true
                     }
                     std::cmp::Ordering::Equal => false,
                     std::cmp::Ordering::Greater => {
                         let last_index = self.sparse.len() - 1;
                         if last_index <= 1 {
-                            self.sparse.insert(1, id);
+                            self.sparse.push(id);
+                            self.sparse[1..].rotate_right(1);
                             true
                         } else {
                             match self.sparse[1..last_index].binary_search(&id) {
                                 Ok(_) => false,
                                 Err(offset) => {
-                                    self.sparse.insert(1 + offset, id);
+                                    self.sparse.push(id);
+                                    self.sparse[1 + offset..].rotate_right(1);
                                     true
                                 }
                             }

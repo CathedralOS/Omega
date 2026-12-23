@@ -120,7 +120,8 @@ fn insert_unique_sorted<T: Ord>(items: &mut Vec<T>, item: T) {
     }
     match items[0].cmp(&item) {
         std::cmp::Ordering::Greater => {
-            items.insert(0, item);
+            items.push(item);
+            items.rotate_right(1);
             return;
         }
         std::cmp::Ordering::Equal => return,
@@ -128,11 +129,13 @@ fn insert_unique_sorted<T: Ord>(items: &mut Vec<T>, item: T) {
     }
     let last_index = items.len() - 1;
     if last_index == 1 {
-        items.insert(1, item);
+        items.push(item);
+        items[1..].rotate_right(1);
         return;
     }
     if let Err(insert_index) = items[1..last_index].binary_search(&item) {
-        items.insert(1 + insert_index, item);
+        items.push(item);
+        items[1 + insert_index..].rotate_right(1);
     }
 }
 

@@ -20,7 +20,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/native_artifact.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/package_publication.rs
 5 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
-1 source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith/div_sqrt_ops.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/comparison.rs
