@@ -1,7 +1,6 @@
 /*
 1:1 structurally total Omega port of `provider-admission` modules:
 - `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/entries/installed_interrupt_helpers.rs`
-- `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/admission_source.rs`
 - `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/src/installation/adapters.rs`
 
 All loops are structurally total (`terminates by`, zero `terminates?`).
@@ -40,11 +39,6 @@ public const ERR_GRAPH_INSTALL_MISMATCH: u64 = 24;
 public const ERR_GRAPH_TARGET_MEMBER_ABSENT: u64 = 25;
 public const ERR_GRAPH_CAPACITY: u64 = 26;
 public const ERR_GRAPH_INVALID_INPUT: u64 = 27;
-
-public data OperationSite [copy] {
-    machine_id: u64;
-    op_id: u64;
-}
 
 public data ModuleOperation [copy] {
     machine_id: u64;
@@ -105,12 +99,6 @@ public data PreparedHelpers [copy] {
     cohort_psi: u64;
     answer_count: u64;
     answers: [HelperAnswer; 8];
-}
-
-public data ReachedOperations [copy] {
-    status: u64;
-    count: u64;
-    sites: [OperationSite; 16];
 }
 
 public data ProgramProviderContext [copy] {
@@ -178,34 +166,6 @@ machine validate_helpers_loop(
                 _ -> validate_helpers_loop(helpers, helper_count, helper_index + 1)
             },
         _ -> true
-    }
-}
-
-machine site_less_than(
-    left: OperationSite,
-    right: OperationSite
-) -> bool8 {
-    match left.machine_id < right.machine_id {
-        true -> true,
-        _ ->
-            match left.machine_id > right.machine_id {
-                true -> false,
-                _ -> left.op_id < right.op_id
-            }
-    }
-}
-
-machine site_less_or_equal(
-    left: OperationSite,
-    right: OperationSite
-) -> bool8 {
-    match left.machine_id < right.machine_id {
-        true -> true,
-        _ ->
-            match left.machine_id > right.machine_id {
-                true -> false,
-                _ -> left.op_id <= right.op_id
-            }
     }
 }
 
@@ -551,87 +511,6 @@ public machine verify_installed_interrupt_helper(
 }
 
 // =========================================================================
-// admission_source.rs: collect_reached_operations (guarded sort + dedup)
-// =========================================================================
-
-machine copy_sites_loop(
-    source_sites: @[OperationSite],
-    dest_sites: @mutable [OperationSite],
-    site_count: u64,
-    site_index: u64
-)
-    requires site_count <= source_sites.length && site_count <= dest_sites.length && site_index <= site_count
-    terminates by site_count - site_index {
-    transition site_index < site_count {
-        true -> {
-            dest_sites[site_index] = source_sites[site_index];
-            copy_sites_loop(source_sites, dest_sites, site_count, site_index + 1)
-        },
-        _ -> {}
-    }
-}
-
-machine sites_are_sorted(
-    sites: @[OperationSite],
-    site_count: u64,
-    site_index: u64
-) -> bool8
-    requires site_count <= sites.length && site_index <= site_count
-    terminates by site_count - site_index {
-    transition site_index < site_count && site_index + 1 < site_count {
-        true ->
-            match site_less_or_equal(sites[site_index], sites[site_index + 1]) {
-                true -> sites_are_sorted(sites, site_count, site_index + 1),
-                _ -> false
-            },
-        _ -> true
-    }
-}
-
-machine dedup_sites_loop(
-    sites: @mutable [OperationSite],
-    site_count: u64,
-    read_index: u64,
-    write_index: u64
-) -> u64
-    requires site_count <= sites.length && read_index <= site_count && write_index <= read_index
-    ensures result <= site_count
-    terminates by site_count - read_index {
-    transition read_index < site_count {
-        true -> {
-            let current_site: OperationSite = sites[read_index];
-            match write_index > 0 && sites[write_index - 1].machine_id == current_site.machine_id && sites[write_index - 1].op_id == current_site.op_id {
-                true -> dedup_sites_loop(sites, site_count, read_index + 1, write_index),
-                _ -> {
-                    sites[write_index] = current_site;
-                    dedup_sites_loop(sites, site_count, read_index + 1, write_index + 1)
-                }
-            }
-        },
-        _ -> write_index
-    }
-}
-
-public machine collect_reached_operations(
-    raw_sites: @[OperationSite],
-    site_count: u64
-) -> ReachedOperations {
-    mutable reached: ReachedOperations;
-    match site_count > MAX_OPS || site_count > raw_sites.length {
-        true -> {
-            reached.status = ERR_CAPACITY;
-            reached
-        },
-        _ -> {
-            let collected: UnboundedReachedResult = collect_reached_operations_unbounded(@raw_sites[0u64..site_count], @mutable reached.sites[..]);
-            reached.count = collected.count;
-            reached.status = collected.status;
-            reached
-        }
-    }
-}
-
-// =========================================================================
 // installation/adapters.rs: context check and synchronous provider calls
 // =========================================================================
 
@@ -850,11 +729,6 @@ public data UnboundedPreparedHelpersResult [copy] {
     psi: u64;
     cohort_psi: u64;
     answer_count: u64;
-}
-
-public data UnboundedReachedResult [copy] {
-    status: u64;
-    count: u64;
 }
 
 public data UnboundedSyncCallGraphResult [copy] {
@@ -1795,109 +1669,6 @@ public machine verify_installed_interrupt_helper_unbounded(
             }
     }
 }
-
-// --- Unbounded collect_reached_operations (O(n log n) heapsort + dedup) ---
-
-machine sift_down_sites(
-    sites: @mutable [OperationSite],
-    root_index: u64,
-    heap_count: u64
-)
-    requires heap_count <= sites.length && root_index < heap_count
-    terminates by heap_count - root_index {
-    let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
-        false -> {},
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
-                    match site_less_than(sites[left_child], sites[right_child]) {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            match best_child > root_index && heap_count - best_child < heap_count - root_index && site_less_than(sites[root_index], sites[best_child]) {
-                false -> {},
-                true -> {
-                    let saved_root: OperationSite = sites[root_index];
-                    sites[root_index] = sites[best_child];
-                    sites[best_child] = saved_root;
-                    sift_down_sites(sites, best_child, heap_count)
-                }
-            }
-        }
-    }
-}
-
-machine build_sites_heap(
-    sites: @mutable [OperationSite],
-    remaining_roots: u64,
-    site_count: u64
-)
-    requires site_count <= sites.length && remaining_roots <= site_count
-    terminates by remaining_roots {
-    match remaining_roots == 0u64 {
-        true -> {},
-        false -> {
-            let root_index: u64 = remaining_roots - 1u64;
-            sift_down_sites(sites, root_index, site_count);
-            build_sites_heap(sites, root_index, site_count)
-        }
-    }
-}
-
-machine drain_sites_heap(
-    sites: @mutable [OperationSite],
-    heap_count: u64
-)
-    requires heap_count <= sites.length
-    terminates by heap_count {
-    match heap_count <= 1u64 {
-        true -> {},
-        false -> {
-            let last_index: u64 = heap_count - 1u64;
-            let top_site: OperationSite = sites[0u64];
-            sites[0u64] = sites[last_index];
-            sites[last_index] = top_site;
-            sift_down_sites(sites, 0u64, last_index);
-            drain_sites_heap(sites, last_index)
-        }
-    }
-}
-
-public machine collect_reached_operations_unbounded(
-    raw_sites: @[OperationSite],
-    out_sites: @mutable [OperationSite]
-) -> UnboundedReachedResult {
-    let site_count: u64 = raw_sites.length;
-    match site_count > out_sites.length {
-        true -> UnboundedReachedResult { status: ERR_CAPACITY, count: 0u64 },
-        false -> {
-            copy_sites_loop(raw_sites, out_sites, site_count, 0u64);
-            let unique_count: u64 = match site_count > 1u64 {
-                true -> {
-                    match !sites_are_sorted(@out_sites[..], site_count, 0u64) {
-                        true -> {
-                            build_sites_heap(out_sites, site_count / 2u64, site_count);
-                            drain_sites_heap(out_sites, site_count);
-                        },
-                        false -> {}
-                    };
-                    dedup_sites_loop(out_sites, site_count, 0u64, 0u64)
-                },
-                false -> site_count
-            };
-            UnboundedReachedResult { status: IIH_OK, count: unique_count }
-        }
-    }
-}
-
-// --- Unbounded build_synchronous_provider_calls (O(T log T + I log T)) ---
 
 machine copy_u64_slice(
     source_values: @[u64],
