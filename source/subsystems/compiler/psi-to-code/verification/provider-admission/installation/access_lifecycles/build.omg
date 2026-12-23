@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_access_lifecycles" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/semantics/access/lifecycles" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/semantics/descriptors/results-core" }));
     _ = builder.tests.group::<|altest|::AccessLifecyclesTests::run, |altest|::run_access_lifecycles_test>();
 }
