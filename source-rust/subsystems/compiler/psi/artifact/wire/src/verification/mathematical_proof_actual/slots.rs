@@ -95,18 +95,21 @@ impl CarrierIndex {
                     if id.0 == first {
                         return false;
                     }
-                    self.sparse.insert(0, id.0);
+                    self.sparse.push(id.0);
+                    self.sparse.rotate_right(1);
                     return true;
                 }
                 let last_index = self.sparse.len() - 1;
                 if last_index <= 1 {
-                    self.sparse.insert(1, id.0);
+                    self.sparse.push(id.0);
+                    self.sparse[1..].rotate_right(1);
                     return true;
                 }
                 match self.sparse[1..last_index].binary_search(&id.0) {
                     Ok(_) => false,
                     Err(offset) => {
-                        self.sparse.insert(1 + offset, id.0);
+                        self.sparse.push(id.0);
+                        self.sparse[1 + offset..].rotate_right(1);
                         true
                     }
                 }

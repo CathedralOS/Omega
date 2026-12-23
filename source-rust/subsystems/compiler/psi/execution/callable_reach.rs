@@ -98,16 +98,21 @@ fn join_ordered<T: Ord>(values: &mut Vec<T>, mut incoming: Vec<T>) {
                     std::cmp::Ordering::Greater => {
                         let first = &values[0];
                         match item.cmp(first) {
-                            std::cmp::Ordering::Less => values.insert(0, item),
+                            std::cmp::Ordering::Less => {
+                                values.push(item);
+                                values.rotate_right(1);
+                            }
                             std::cmp::Ordering::Equal => {}
                             std::cmp::Ordering::Greater => {
                                 let last_index = values.len() - 1;
                                 if last_index <= 1 {
-                                    values.insert(1, item);
+                                    values.push(item);
+                                    values[1..].rotate_right(1);
                                 } else if let Err(offset) =
                                     values[1..last_index].binary_search(&item)
                                 {
-                                    values.insert(1 + offset, item);
+                                    values.push(item);
+                                    values[1 + offset..].rotate_right(1);
                                 }
                             }
                         }

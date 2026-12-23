@@ -135,14 +135,12 @@ impl TerminalMachineProvenance {
                         if entry == first {
                             provenance.machines[0].1 = (name.to_owned(), span);
                         } else {
-                            provenance
-                                .machines
-                                .insert(0, (entry, (name.to_owned(), span)));
+                            provenance.machines.push((entry, (name.to_owned(), span)));
+                            provenance.machines.rotate_right(1);
                         }
                     } else if last_index <= 1 {
-                        provenance
-                            .machines
-                            .insert(1, (entry, (name.to_owned(), span)));
+                        provenance.machines.push((entry, (name.to_owned(), span)));
+                        provenance.machines[1..].rotate_right(1);
                     } else {
                         match provenance.machines[1..last_index]
                             .binary_search_by_key(&entry, |&(id, _)| id)
@@ -150,9 +148,10 @@ impl TerminalMachineProvenance {
                             Ok(offset) => {
                                 provenance.machines[1 + offset].1 = (name.to_owned(), span);
                             }
-                            Err(offset) => provenance
-                                .machines
-                                .insert(1 + offset, (entry, (name.to_owned(), span))),
+                            Err(offset) => {
+                                provenance.machines.push((entry, (name.to_owned(), span)));
+                                provenance.machines[1 + offset..].rotate_right(1);
+                            }
                         }
                     }
                 }
@@ -340,19 +339,22 @@ impl TerminalMachineProvenance {
         let first = self.machines[0].0;
         if machine <= first {
             if machine < first {
-                self.machines.insert(0, (machine, (name, span)));
+                self.machines.push((machine, (name, span)));
+                self.machines.rotate_right(1);
             }
             return;
         }
         let last_index = self.machines.len() - 1;
         if last_index <= 1 {
-            self.machines.insert(1, (machine, (name, span)));
+            self.machines.push((machine, (name, span)));
+            self.machines[1..].rotate_right(1);
             return;
         }
         if let Err(offset) =
             self.machines[1..last_index].binary_search_by_key(&machine, |&(id, _)| id)
         {
-            self.machines.insert(1 + offset, (machine, (name, span)));
+            self.machines.push((machine, (name, span)));
+            self.machines[1 + offset..].rotate_right(1);
         }
     }
 
@@ -442,18 +444,21 @@ impl VisitedMachines {
             if machine == first {
                 return false;
             }
-            self.overflow.insert(0, machine);
+            self.overflow.push(machine);
+            self.overflow.rotate_right(1);
             return true;
         }
         let last_index = self.overflow.len() - 1;
         if last_index <= 1 {
-            self.overflow.insert(1, machine);
+            self.overflow.push(machine);
+            self.overflow[1..].rotate_right(1);
             return true;
         }
         match self.overflow[1..last_index].binary_search(&machine) {
             Ok(_) => false,
             Err(offset) => {
-                self.overflow.insert(1 + offset, machine);
+                self.overflow.push(machine);
+                self.overflow[1 + offset..].rotate_right(1);
                 true
             }
         }

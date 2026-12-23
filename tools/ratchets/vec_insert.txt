@@ -6,14 +6,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/control_flow/storage/primitive_storage.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/bytes/byte_replay/correspondence/packed/regions/literal_transfers.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/aegraph/bytes/byte_replay/correspondence/transfers.rs
-3 source-rust/subsystems/compiler/psi/artifact/publication/machine_provenance.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/installed_interrupts.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/task_activation.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/verification/mathematical_proof_actual/slots.rs
-1 source-rust/subsystems/compiler/psi/execution/callable_reach.rs
-1 source-rust/subsystems/compiler/psi/interfaces/service_contracts/non_observation.rs
-1 source-rust/subsystems/compiler/psi/machines/effect-contracts/effect_contracts.rs
-1 source-rust/subsystems/compiler/psi/machines/operations/instructions.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/signature.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/storage/activation/activation_storage/flow.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs
