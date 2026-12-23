@@ -679,141 +679,32 @@ machine p1_bytes_equal(
 public machine select_wasi_preview1_operation(
     name: @[u8]
 ) -> u8 {
-    match p1_bytes_equal(name, "fd_write") {
-        true -> WASI_P1_OP_FD_WRITE,
-        false ->
-            match p1_bytes_equal(name, "fd_read") {
-                true -> WASI_P1_OP_FD_READ,
-                false ->
-                    match p1_bytes_equal(name, "fd_pread") {
-                        true -> WASI_P1_OP_FD_PREAD,
-                        false ->
-                            match p1_bytes_equal(name, "fd_pwrite") {
-                                true -> WASI_P1_OP_FD_PWRITE,
-                                false ->
-                                    match p1_bytes_equal(name, "fd_close") {
-                                        true -> WASI_P1_OP_FD_CLOSE,
-                                        false ->
-                                            match p1_bytes_equal(name, "fd_sync") {
-                                                true -> WASI_P1_OP_FD_SYNC,
-                                                false ->
-                                                    match p1_bytes_equal(name, "fd_datasync") {
-                                                        true -> WASI_P1_OP_FD_DATASYNC,
-                                                        false ->
-                                                            match p1_bytes_equal(name, "fd_filestat_get") {
-                                                                true -> WASI_P1_OP_FD_FILESTAT_GET,
-                                                                false ->
-                                                                    match p1_bytes_equal(name, "fd_filestat_set_size") {
-                                                                        true -> WASI_P1_OP_FD_FILESTAT_SET_SIZE,
-                                                                        false ->
-                                                                            match p1_bytes_equal(name, "fd_filestat_set_times") {
-                                                                                true -> WASI_P1_OP_FD_FILESTAT_SET_TIMES,
-                                                                                false ->
-                                                                                    match p1_bytes_equal(name, "fd_readdir") {
-                                                                                        true -> WASI_P1_OP_FD_READDIR,
-                                                                                        false ->
-                                                                                            match p1_bytes_equal(name, "path_open") {
-                                                                                                true -> WASI_P1_OP_PATH_OPEN,
-                                                                                                false ->
-                                                                                                    match p1_bytes_equal(name, "path_filestat_get") {
-                                                                                                        true -> WASI_P1_OP_PATH_FILESTAT_GET,
-                                                                                                        false ->
-                                                                                                            match p1_bytes_equal(name, "path_create_directory") {
-                                                                                                                true -> WASI_P1_OP_PATH_CREATE_DIRECTORY,
-                                                                                                                false ->
-                                                                                                                    match p1_bytes_equal(
-                                                                                                                            name,
-                                                                                                                            "path_unlink_file"
-                                                                                                                        ) {
-                                                                                                                        true -> WASI_P1_OP_PATH_UNLINK_FILE,
-                                                                                                                        false ->
-                                                                                                                            match p1_bytes_equal(
-                                                                                                                                    name,
-                                                                                                                                    "path_remove_directory"
-                                                                                                                                ) {
-                                                                                                                                true ->
-                                                                                                                                    WASI_P1_OP_PATH_REMOVE_DIRECTORY,
-                                                                                                                                false ->
-                                                                                                                                    match p1_bytes_equal(
-                                                                                                                                            name,
-                                                                                                                                            "path_rename"
-                                                                                                                                        ) {
-                                                                                                                                        true ->
-                                                                                                                                            WASI_P1_OP_PATH_RENAME,
-                                                                                                                                        false ->
-                                                                                                                                            match p1_bytes_equal(
-                                                                                                                                                    name,
-                                                                                                                                                    "path_symlink"
-                                                                                                                                                ) {
-                                                                                                                                                true ->
-                                                                                                                                                    WASI_P1_OP_PATH_SYMLINK,
-                                                                                                                                                false ->
-                                                                                                                                                    match p1_bytes_equal(
-                                                                                                                                                            name,
-                                                                                                                                                            "path_readlink"
-                                                                                                                                                        ) {
-                                                                                                                                                        true ->
-                                                                                                                                                            WASI_P1_OP_PATH_READLINK,
-                                                                                                                                                        false ->
-                                                                                                                                                            match p1_bytes_equal(
-                                                                                                                                                                    name,
-                                                                                                                                                                    "path_link"
-                                                                                                                                                                ) {
-                                                                                                                                                                true ->
-                                                                                                                                                                    WASI_P1_OP_PATH_LINK,
-                                                                                                                                                                false ->
-                                                                                                                                                                    match p1_bytes_equal(
-                                                                                                                                                                            name,
-                                                                                                                                                                            "args_sizes_get"
-                                                                                                                                                                        ) {
-                                                                                                                                                                        true ->
-                                                                                                                                                                            WASI_P1_OP_ARGS_SIZES_GET,
-                                                                                                                                                                        false ->
-                                                                                                                                                                            match p1_bytes_equal(
-                                                                                                                                                                                    name,
-                                                                                                                                                                                    "args_get"
-                                                                                                                                                                                ) {
-                                                                                                                                                                                true ->
-                                                                                                                                                                                    WASI_P1_OP_ARGS_GET,
-                                                                                                                                                                                false ->
-                                                                                                                                                                                    match p1_bytes_equal(
-                                                                                                                                                                                            name,
-                                                                                                                                                                                            "clock_time_get"
-                                                                                                                                                                                        ) {
-                                                                                                                                                                                        true ->
-                                                                                                                                                                                            WASI_P1_OP_CLOCK_TIME_GET,
-                                                                                                                                                                                        false ->
-                                                                                                                                                                                            match p1_bytes_equal(
-                                                                                                                                                                                                    name,
-                                                                                                                                                                                                    "poll_oneoff"
-                                                                                                                                                                                                ) {
-                                                                                                                                                                                                true ->
-                                                                                                                                                                                                    WASI_P1_OP_POLL_ONEOFF,
-                                                                                                                                                                                                false ->
-                                                                                                                                                                                                    WASI_P1_OP_NONE
-                                                                                                                                                                                            }
-                                                                                                                                                                                    }
-                                                                                                                                                                            }
-                                                                                                                                                                    }
-                                                                                                                                                            }
-                                                                                                                                                    }
-                                                                                                                                            }
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        p1_bytes_equal(name, "fd_write") -> WASI_P1_OP_FD_WRITE,
+        p1_bytes_equal(name, "fd_read") -> WASI_P1_OP_FD_READ,
+        p1_bytes_equal(name, "fd_pread") -> WASI_P1_OP_FD_PREAD,
+        p1_bytes_equal(name, "fd_pwrite") -> WASI_P1_OP_FD_PWRITE,
+        p1_bytes_equal(name, "fd_close") -> WASI_P1_OP_FD_CLOSE,
+        p1_bytes_equal(name, "fd_sync") -> WASI_P1_OP_FD_SYNC,
+        p1_bytes_equal(name, "fd_datasync") -> WASI_P1_OP_FD_DATASYNC,
+        p1_bytes_equal(name, "fd_filestat_get") -> WASI_P1_OP_FD_FILESTAT_GET,
+        p1_bytes_equal(name, "fd_filestat_set_size") -> WASI_P1_OP_FD_FILESTAT_SET_SIZE,
+        p1_bytes_equal(name, "fd_filestat_set_times") -> WASI_P1_OP_FD_FILESTAT_SET_TIMES,
+        p1_bytes_equal(name, "fd_readdir") -> WASI_P1_OP_FD_READDIR,
+        p1_bytes_equal(name, "path_open") -> WASI_P1_OP_PATH_OPEN,
+        p1_bytes_equal(name, "path_filestat_get") -> WASI_P1_OP_PATH_FILESTAT_GET,
+        p1_bytes_equal(name, "path_create_directory") -> WASI_P1_OP_PATH_CREATE_DIRECTORY,
+        p1_bytes_equal(name, "path_unlink_file") -> WASI_P1_OP_PATH_UNLINK_FILE,
+        p1_bytes_equal(name, "path_remove_directory") -> WASI_P1_OP_PATH_REMOVE_DIRECTORY,
+        p1_bytes_equal(name, "path_rename") -> WASI_P1_OP_PATH_RENAME,
+        p1_bytes_equal(name, "path_symlink") -> WASI_P1_OP_PATH_SYMLINK,
+        p1_bytes_equal(name, "path_readlink") -> WASI_P1_OP_PATH_READLINK,
+        p1_bytes_equal(name, "path_link") -> WASI_P1_OP_PATH_LINK,
+        p1_bytes_equal(name, "args_sizes_get") -> WASI_P1_OP_ARGS_SIZES_GET,
+        p1_bytes_equal(name, "args_get") -> WASI_P1_OP_ARGS_GET,
+        p1_bytes_equal(name, "clock_time_get") -> WASI_P1_OP_CLOCK_TIME_GET,
+        p1_bytes_equal(name, "poll_oneoff") -> WASI_P1_OP_POLL_ONEOFF,
+        _ -> WASI_P1_OP_NONE
     }
 }
 
@@ -1069,37 +960,16 @@ public machine wasm_one_based_handle_to_slot(
 public machine map_io_error_kind_to_wasi(
     io_kind: u8
 ) -> i32 {
-    match io_kind == IO_ERROR_NOT_FOUND {
-        true -> WASI_P1_ENOENT,
-        false ->
-            match io_kind == IO_ERROR_PERMISSION_DENIED {
-                true -> WASI_P1_EACCES,
-                false ->
-                    match io_kind == IO_ERROR_ALREADY_EXISTS {
-                        true -> WASI_P1_EEXIST,
-                        false ->
-                            match io_kind == IO_ERROR_INVALID_INPUT {
-                                true -> WASI_P1_EINVAL,
-                                false ->
-                                    match io_kind == IO_ERROR_WOULD_BLOCK {
-                                        true -> WASI_P1_EAGAIN,
-                                        false ->
-                                            match io_kind == IO_ERROR_IS_A_DIRECTORY {
-                                                true -> WASI_P1_EISDIR,
-                                                false ->
-                                                    match io_kind == IO_ERROR_NOT_A_DIRECTORY {
-                                                        true -> WASI_P1_ENOTDIR,
-                                                        false ->
-                                                            match io_kind == IO_ERROR_DIRECTORY_NOT_EMPTY {
-                                                                true -> WASI_P1_ENOTEMPTY,
-                                                                false -> WASI_P1_EIO
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        io_kind == IO_ERROR_NOT_FOUND -> WASI_P1_ENOENT,
+        io_kind == IO_ERROR_PERMISSION_DENIED -> WASI_P1_EACCES,
+        io_kind == IO_ERROR_ALREADY_EXISTS -> WASI_P1_EEXIST,
+        io_kind == IO_ERROR_INVALID_INPUT -> WASI_P1_EINVAL,
+        io_kind == IO_ERROR_WOULD_BLOCK -> WASI_P1_EAGAIN,
+        io_kind == IO_ERROR_IS_A_DIRECTORY -> WASI_P1_EISDIR,
+        io_kind == IO_ERROR_NOT_A_DIRECTORY -> WASI_P1_ENOTDIR,
+        io_kind == IO_ERROR_DIRECTORY_NOT_EMPTY -> WASI_P1_ENOTEMPTY,
+        _ -> WASI_P1_EIO
     }
 }
 
