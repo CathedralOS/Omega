@@ -131,12 +131,6 @@ public machine names_classify_root_extension_entry(
     |ste|::classify_root_extension_entry(kind, has_alias, has_lexical_parent)
 }
 
-public machine names_template_subjects_reset(
-    tbl: @mutable |ts|::TemplateSubjectTable
-) {
-    |ts|::ts_reset(tbl);
-}
-
 public machine names_dp_finalize_slices(
     edges: @mutable [|dp|::DomainProjectionEdge],
     len: u64,

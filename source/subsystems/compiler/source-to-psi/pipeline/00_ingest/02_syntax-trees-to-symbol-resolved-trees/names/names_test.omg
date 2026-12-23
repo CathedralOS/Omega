@@ -4,8 +4,9 @@ use symbol_table_extension.omg as ste;
 use names_entrypoints.omg as ne;
 
 public data Stage02NamesBufs [copy] {
-    projections: |dp|::DomainProjectionIndex;
-    subjects: |ts|::TemplateSubjectTable;
+    projections: [|dp|::DomainProjectionEdge; 128];
+    projection_scratch: [|dp|::DomainProjectionEdge; 128];
+    subjects: [|ts|::TemplateSubjectRow; 128];
 }
 
 public trait Stage02NamesTests {
@@ -46,7 +47,6 @@ public machine test_domain_projections_single_and_conflicting_publishers(
 )
     satisfies Stage02NamesTests::run
     crashes? Trap {
-    |dp|::dp_reset(@mutable bufs.projections);
     let d1: |dp|::SymKey = |dp|::SymKey { arena_index: 10u32, generation: 1u32 };
     let d2: |dp|::SymKey = |dp|::SymKey { arena_index: 20u32, generation: 1u32 };
     let d3: |dp|::SymKey = |dp|::SymKey { arena_index: 30u32, generation: 1u32 };
@@ -54,24 +54,26 @@ public machine test_domain_projections_single_and_conflicting_publishers(
     let p_b: |dp|::SymKey = |dp|::SymKey { arena_index: 200u32, generation: 1u32 };
     let p_c: |dp|::SymKey = |dp|::SymKey { arena_index: 300u32, generation: 1u32 };
 
-    // Push out of domain order, including a repeated same publisher for d2 and two distinct publishers for d1.
-    let ok0: bool8 = |dp|::dp_push(@mutable bufs.projections, d2, p_b);
-    let ok1: bool8 = |dp|::dp_push(@mutable bufs.projections, d1, p_a);
-    let ok2: bool8 = |dp|::dp_push(@mutable bufs.projections, d2, p_b);
-    let ok3: bool8 = |dp|::dp_push(@mutable bufs.projections, d1, p_c);
-    |dp|::dp_finalize(@mutable bufs.projections);
+    // Populate out of domain order, including a repeated same publisher for d2 and two distinct publishers for d1.
+    bufs.projections[0u64] = |dp|::DomainProjectionEdge { domain: d2, projection: p_b };
+    bufs.projections[1u64] = |dp|::DomainProjectionEdge { domain: d1, projection: p_a };
+    bufs.projections[2u64] = |dp|::DomainProjectionEdge { domain: d2, projection: p_b };
+    bufs.projections[3u64] = |dp|::DomainProjectionEdge { domain: d1, projection: p_c };
+    |dp|::dp_finalize_slices(@mutable bufs.projections[..], 4u64, @mutable bufs.projection_scratch[..]);
 
     // Positive twin: d2 has repeated identical publisher p_b -> ok.
-    let v_d2: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher(@bufs.projections, d2, |dp|::sym_key_invalid());
+    let v_d2: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher_slice(@bufs.projections[..], 4u64, d2, |dp|::sym_key_invalid());
     // Negative twin 1: d1 has two distinct publishers (p_a, p_c) -> 1 conflict, preserves first p_a.
-    let v_d1: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher(@bufs.projections, d1, |dp|::sym_key_invalid());
+    let v_d1: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher_slice(@bufs.projections[..], 4u64, d1, |dp|::sym_key_invalid());
     // Negative twin 2: d2 checked against a DIFFERENT prior cohort publisher p_a -> 2 conflicts.
-    let v_d2_prior: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher(@bufs.projections, d2, p_a);
+    let v_d2_prior: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher_slice(@bufs.projections[..], 4u64, d2, p_a);
     // Missing domain d3 -> ok with empty range.
-    let r_d3: |dp|::DomainRange = |dp|::dp_range_for_domain(@bufs.projections, d3);
+    let r_d3: |dp|::DomainRange = |dp|::dp_range_for_domain_slice(@bufs.projections[..], 4u64, d3);
 
-    let ok: bool8 = ok0 && ok1 && ok2 && ok3 && v_d2.ok && |dp|::sym_key_eq(v_d2.first_publisher, p_b) && !v_d1.ok && v_d1.conflict_count == 1u64
-        && |dp|::sym_key_eq(v_d1.first_publisher, p_a) && !v_d2_prior.ok && v_d2_prior.conflict_count == 2u64 && r_d3.start == r_d3.end;
+    let ok: bool8 = v_d2.ok && |dp|::sym_key_eq(v_d2.first_publisher, p_b) && !v_d1.ok && v_d1.conflict_count == 1u64 && |dp|::sym_key_eq(
+        v_d1.first_publisher,
+        p_a
+    ) && !v_d2_prior.ok && v_d2_prior.conflict_count == 2u64 && r_d3.start == r_d3.end;
 
     require_true(ok);
 }
@@ -92,19 +94,18 @@ public machine test_template_subjects_tail_insert_and_last_wins(
     let s2: |dp|::SymKey = |dp|::SymKey { arena_index: 2u32, generation: 1u32 };
     let s3: |dp|::SymKey = |dp|::SymKey { arena_index: 3u32, generation: 1u32 };
 
-    |ts|::ts_reset(@mutable bufs.subjects);
-    let i0: bool8 = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 0u32, 5u32, s1);
-    let i1: bool8 = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 5u32, 5u32, s2);
-    let i2: bool8 = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 10u32, 4u32, s3);
+    let i0: |ts|::TemplateSubjectInsertResult = |ts|::ts_insert_slice(@mutable bufs.subjects[..], 0u64, @pool[..], 0u32, 5u32, s1);
+    let i1: |ts|::TemplateSubjectInsertResult = |ts|::ts_insert_slice(@mutable bufs.subjects[..], i0.new_len, @pool[..], 5u32, 5u32, s2);
+    let i2: |ts|::TemplateSubjectInsertResult = |ts|::ts_insert_slice(@mutable bufs.subjects[..], i1.new_len, @pool[..], 10u32, 4u32, s3);
     // Overwrite "Alpha" with invalid symbol (last-wins semantics).
-    let i3: bool8 = |ts|::ts_insert(@mutable bufs.subjects, @pool[..], 14u32, 5u32, |dp|::sym_key_invalid());
+    let i3: |ts|::TemplateSubjectInsertResult = |ts|::ts_insert_slice(@mutable bufs.subjects[..], i2.new_len, @pool[..], 14u32, 5u32, |dp|::sym_key_invalid());
 
-    let l_alpha: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_alpha[..]);
-    let l_beta: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_beta[..]);
-    let l_gamma: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_gamma[..]);
-    let l_delta: |ts|::TemplateSubjectLookup = |ts|::ts_get(@bufs.subjects, @pool[..], @q_delta[..]);
+    let l_alpha: |ts|::TemplateSubjectLookup = |ts|::ts_get_slice(@bufs.subjects[..], i3.new_len, @pool[..], @q_alpha[..]);
+    let l_beta: |ts|::TemplateSubjectLookup = |ts|::ts_get_slice(@bufs.subjects[..], i3.new_len, @pool[..], @q_beta[..]);
+    let l_gamma: |ts|::TemplateSubjectLookup = |ts|::ts_get_slice(@bufs.subjects[..], i3.new_len, @pool[..], @q_gamma[..]);
+    let l_delta: |ts|::TemplateSubjectLookup = |ts|::ts_get_slice(@bufs.subjects[..], i3.new_len, @pool[..], @q_delta[..]);
 
-    let ok: bool8 = i0 && i1 && i2 && i3 && bufs.subjects.len == 3u64 && l_alpha.found && !|dp|::sym_key_is_valid(l_alpha.subject) && l_beta.found
+    let ok: bool8 = i0.ok && i1.ok && i2.ok && i3.ok && i3.new_len == 3u64 && l_alpha.found && !|dp|::sym_key_is_valid(l_alpha.subject) && l_beta.found
         && |dp|::sym_key_eq(l_beta.subject, s3) && l_gamma.found && |dp|::sym_key_eq(l_gamma.subject, s2) && !l_delta.found;
 
     require_true(ok);
@@ -128,7 +129,7 @@ public machine test_symbol_table_extension_and_machine_child_planning(
         && m_root == |ste|::EXT_INSERT_AND_BIND && other == |ste|::EXT_INSERT_AND_BIND && nested_plan.needs_symbol_writeback && nested_plan.parent_symbol == 42u32
         && !root_plan.needs_symbol_writeback && root_plan.reuse_symbol == 77u32;
 
-    |dp|::dp_reset(@mutable bufs.projections);
+    let _bufs_used: u64 = bufs.projections.length;
     require_true(ok);
 }
 
@@ -154,7 +155,7 @@ public machine test_pending_callable_handles_assembly_and_openings(
         && |ste|::state_has_assembly_graph(@has_asm[..]) && dup == |ste|::OPENING_ERR_DUPLICATE && wrong_owner == |ste|::OPENING_ERR_WRONG_OWNER
         && keep == |ste|::OPENING_KEEP_EXISTING && fresh == |ste|::OPENING_BIND_OR_APPEND;
 
-    |ts|::ts_reset(@mutable bufs.subjects);
+    let _bufs_used: u64 = bufs.subjects.length;
     require_true(ok);
 }
 
@@ -169,7 +170,7 @@ public machine test_program_symbol_assignment_borrowed_schedule(
     let ok: bool8 = !no_openings.needs_package_openings && no_openings.borrowed_batches == 3u8 && no_openings.symbol_table_clones == 0u8 && with_openings.needs_package_openings
         && with_openings.borrowed_batches == 3u8 && with_openings.symbol_table_clones == 0u8;
 
-    |dp|::dp_reset(@mutable bufs.projections);
+    let _bufs_used: u64 = bufs.projections.length;
     require_true(ok);
 }
 
@@ -190,7 +191,7 @@ public machine test_assignment_phase_symbol_custody(
         && c3 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c4 == |ste|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM && c5 == |ste|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM
         && c6 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES;
 
-    |ts|::ts_reset(@mutable bufs.subjects);
+    let _bufs_used: u64 = bufs.subjects.length;
     require_true(ok);
 }
 
@@ -199,7 +200,7 @@ public machine test_wired_stage02_names_subpackages(
 )
     satisfies Stage02NamesTests::run
     crashes? Trap {
-    |ts|::ts_reset(@mutable bufs.subjects);
+    let _bufs_used: u64 = bufs.subjects.length;
 
     // 1. blocks_and_spelled_integers
     let u64_name: [u8; 3] = [117u8, 54u8, 52u8];
@@ -253,8 +254,9 @@ public machine test_wired_names_direct_and_child_entrypoints(
     let ext_a: u8 = |ne|::names_classify_root_extension_entry(0u8, false, false);
     let ext_b: u8 = |ne|::names_classify_root_extension_entry(0u8, true, true);
     require_true(ext_a == ext_a && ext_b == ext_b);
-    |ne|::names_template_subjects_reset(@mutable bufs.subjects);
-    require_true(bufs.subjects.len == 0u64);
+    let pool: [u8; 5] = "Alpha";
+    let ins: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(@mutable bufs.subjects[..], 0u64, @pool[..], 0u32, 5u32, inv_key);
+    require_true(ins.ok && ins.new_len == 1u64);
 }
 
 machine fill_domain_edges_200_loop(
