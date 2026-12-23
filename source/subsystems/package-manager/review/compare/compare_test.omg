@@ -261,8 +261,10 @@ public machine test_source_replacements_and_blake3_fingerprints(
         selected_digest: make_digest(30u8)
     };
 
+    mutable old_ord: [u32; 4];
+    mutable new_ord: [u32; 4];
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
-    let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements(
+    let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
         true,
         root_old,
         root_new,
@@ -271,6 +273,8 @@ public machine test_source_replacements_and_blake3_fingerprints(
         @ctx_fp,
         @mutable bufs.budget,
         @mutable bufs.enc,
+        @mutable old_ord[..],
+        @mutable new_ord[..],
         @mutable bufs.replacements[..]
     );
     assert_true(rep_res.status == |lim|::CMP_OK && rep_res.count == 2u64);
@@ -280,7 +284,7 @@ public machine test_source_replacements_and_blake3_fingerprints(
 
     // Oversized dependency alias_len fails closed with CMP_ERR_INVALID_INPUT instead of truncating into fingerprints.
     bufs.old_deps[1u64].alias_len = |rep|::MAX_ALIAS_LEN + 1u64;
-    let bad_rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements(
+    let bad_rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements_unbounded(
         true,
         root_old,
         root_new,
@@ -289,6 +293,8 @@ public machine test_source_replacements_and_blake3_fingerprints(
         @ctx_fp,
         @mutable bufs.budget,
         @mutable bufs.enc,
+        @mutable old_ord[..],
+        @mutable new_ord[..],
         @mutable bufs.replacements[..]
     );
     assert_true(bad_rep_res.status == |lim|::CMP_ERR_INVALID_INPUT && bad_rep_res.count == 0u64);

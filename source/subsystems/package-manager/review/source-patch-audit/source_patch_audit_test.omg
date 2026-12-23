@@ -123,10 +123,10 @@ public machine test_lines_snapshot_merge_and_hunks(
     require_true(|spa|::source_line_count("") == 0u64);
     require_true(|spa|::source_line_count("a\nb\n") == 2u64);
     require_true(|spa|::source_line_count("a\nb") == 2u64);
-    let split_res: |spa|::SplitLinesResult = |spa|::split_lines("alpha\nbeta", @mutable bufs.lines);
+    let split_res: |spa|::SplitLinesResult = |spa|::split_lines_into("alpha\nbeta", @mutable bufs.lines[..]);
     require_true(!split_res.capacity_exceeded && split_res.count == 2u64 && bufs.lines[0].start == 0u64 && bufs.lines[0].len == 5u64 && bufs.lines[0].has_lf
         && bufs.lines[1].start == 6u64 && bufs.lines[1].len == 4u64 && !bufs.lines[1].has_lf);
-    let split_ov: |spa|::SplitLinesResult = |spa|::split_lines("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17", @mutable bufs.lines);
+    let split_ov: |spa|::SplitLinesResult = |spa|::split_lines_into("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17", @mutable bufs.lines[..]);
     require_true(split_ov.capacity_exceeded && split_ov.count == 16u64);
 
     mutable with_nul: [u8; 3];
@@ -194,13 +194,13 @@ public machine test_lines_snapshot_merge_and_hunks(
     bufs.edits[11] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 11 };
     bufs.edits[12] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 12 };
     bufs.edits[13] = |spa|::EditStep { kind: |spa|::EDIT_ADD, line_idx: 13 };
-    let hc: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges(@bufs.edits[..], 14u64, @mutable bufs.hunks);
+    let hc: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@bufs.edits[0u64..14u64], @mutable bufs.hunks[..]);
     require_true(!hc.capacity_exceeded && hc.count == 2u64 && bufs.hunks[0].start == 0u64 && bufs.hunks[0].end == 9u64 && bufs.hunks[1].start == 10u64
         && bufs.hunks[1].end == 14u64);
 
     // Unknown EditStep.kind fails closed without mutating hunks.
     bufs.edits[13] = |spa|::EditStep { kind: 99u8, line_idx: 13 };
-    let hc_bad: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges(@bufs.edits[..], 14u64, @mutable bufs.hunks);
+    let hc_bad: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@bufs.edits[0u64..14u64], @mutable bufs.hunks[..]);
     require_true(hc_bad.capacity_exceeded && hc_bad.count == 0u64 && bufs.hunks[0].start == 0u64 && bufs.hunks[0].end == 9u64);
 }
 

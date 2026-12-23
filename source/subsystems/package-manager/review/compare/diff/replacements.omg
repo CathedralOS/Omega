@@ -6,7 +6,6 @@ use diff/limits.omg as lim;
 use diff/merge.omg as mrg;
 use diff/fingerprints.omg as fp;
 
-public const MAX_DEPS: u64 = 64u64;
 public const MAX_ALIAS_LEN: u64 = 32u64;
 
 public data DependencySelectionRecord [copy] {
@@ -507,43 +506,5 @@ public machine compare_replacements_unbounded(
             },
             _ -> written
         }
-    }
-}
-
-// Fixed-buffer convenience wrapper over `compare_replacements_unbounded` for <= 64 deps.
-public machine compare_replacements(
-    has_baseline: bool8,
-    old_root: [u8; 32],
-    new_root: [u8; 32],
-    old_deps: @[DependencySelectionRecord],
-    new_deps: @[DependencySelectionRecord],
-    comparison_fp: @[u8; 32],
-    budget: @mutable |lim|::Budget,
-    enc: @mutable |dde|::DomainDigestEncoder,
-    out: @mutable [SourceReplacementRecord]
-) -> ReplacementsResult {
-    match !has_baseline {
-        true -> ReplacementsResult { status: |lim|::CMP_OK, count: 0u64 },
-        _ ->
-            match old_deps.length > MAX_DEPS || new_deps.length > MAX_DEPS {
-                true -> ReplacementsResult { status: |lim|::CMP_ERR_CAPACITY, count: 0u64 },
-                _ -> {
-                    mutable old_ord: [u32; 64];
-                    mutable new_ord: [u32; 64];
-                    compare_replacements_unbounded(
-                        has_baseline,
-                        old_root,
-                        new_root,
-                        old_deps,
-                        new_deps,
-                        comparison_fp,
-                        budget,
-                        enc,
-                        @mutable old_ord[..],
-                        @mutable new_ord[..],
-                        out
-                    )
-                }
-            }
     }
 }

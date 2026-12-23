@@ -675,6 +675,8 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
     ];
     let checked_context: |compare_merge|::CheckedContextSummary = sample_checked_context(76u8);
     mutable aligned_scratch: [|compare_assembly|::AlignedPackagePair; 8];
+    mutable old_dep_order_scratch: [u32; 8];
+    mutable new_dep_order_scratch: [u32; 8];
     mutable replacement_scratch: [|compare_replacements|::SourceReplacementRecord; 8];
     mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 8];
     let review_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
@@ -697,6 +699,8 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         "baseline-source",
         "candidate-source",
         @mutable aligned_scratch[..],
+        @mutable old_dep_order_scratch[..],
+        @mutable new_dep_order_scratch[..],
         @mutable replacement_scratch[..],
         @mutable row_changes_scratch[..]
     );
@@ -731,6 +735,8 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         "baseline-source",
         "candidate-source",
         @mutable aligned_scratch[..],
+        @mutable old_dep_order_scratch[..],
+        @mutable new_dep_order_scratch[..],
         @mutable replacement_scratch[..],
         @mutable row_changes_scratch[..]
     );
@@ -757,6 +763,8 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         "same",
         "same",
         @mutable aligned_scratch[..],
+        @mutable old_dep_order_scratch[..],
+        @mutable new_dep_order_scratch[..],
         @mutable replacement_scratch[..],
         @mutable row_changes_scratch[..]
     );
@@ -3314,6 +3322,8 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
 
     let checked_context: |compare_merge|::CheckedContextSummary = sample_checked_context(76u8);
     mutable aligned_scratch: [|compare_assembly|::AlignedPackagePair; 40];
+    mutable old_dep_order_scratch: [u32; 20];
+    mutable new_dep_order_scratch: [u32; 20];
     mutable replacement_scratch: [|compare_replacements|::SourceReplacementRecord; 20];
     mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 40];
 
@@ -3337,6 +3347,8 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
         "baseline-source",
         "candidate-source",
         @mutable aligned_scratch[..],
+        @mutable old_dep_order_scratch[..],
+        @mutable new_dep_order_scratch[..],
         @mutable replacement_scratch[..],
         @mutable row_changes_scratch[..]
     );
@@ -3365,6 +3377,8 @@ public machine test_upgrade_review_diff_unbounded_with_scratch()
         "baseline-source",
         "candidate-source",
         @mutable aligned_scratch[0u64..39u64],
+        @mutable old_dep_order_scratch[..],
+        @mutable new_dep_order_scratch[..],
         @mutable replacement_scratch[..],
         @mutable row_changes_scratch[..]
     );
