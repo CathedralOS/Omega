@@ -682,3 +682,112 @@ public machine packed_uqrshrn_u16x8_to_u8x8(
         }
     }
 }
+
+public data LanesI16x16Outcome [copy] {
+    status: u32;
+    lanes: [i16; 16];
+}
+
+machine i16_to_u16_bits(
+    value: i16
+) -> u16 {
+    match value < 0i16 {
+        true -> ((value as i32) + 65536i32) as u16,
+        false -> value as u16
+    }
+}
+
+machine u16_bits_to_i16(
+    bits: u16
+) -> i16 {
+    match bits >= 32768u16 {
+        true -> ((bits as i32) - 65536i32) as i16,
+        false -> bits as i16
+    }
+}
+
+machine movemask_u8x32_step(
+    src: @[u8],
+    idx: u64,
+    acc: u32
+) -> u32
+    requires src.length == 32u64 && idx <= 32u64
+    terminates by 32u64 - idx {
+    transition idx == 32u64 {
+        true -> acc,
+        false -> {
+            let next: u32 = match (src[idx] & 128u8) != 0u8 {
+                true -> acc | (1u32 << (idx as u32)),
+                false -> acc
+            };
+            movemask_u8x32_step(src, idx + 1u64, next)
+        }
+    }
+}
+
+// Mirrors `PackedIntegerUnaryOperation::MovemaskU8x32`.
+public machine packed_movemask_u8x32(
+    src: [u8; 32]
+) -> u32 {
+    movemask_u8x32_step(@src[..], 0u64, 0u32)
+}
+
+machine srl_i16x16_step(
+    src: @[i16],
+    count: u8,
+    out: @mutable [i16],
+    idx: u64
+)
+    requires count < 16u8 && src.length == 16u64 && out.length == 16u64 && idx <= 16u64
+    terminates by 16u64 - idx {
+    transition idx == 16u64 {
+        true -> {},
+        false -> {
+            let shifted: u16 = i16_to_u16_bits(src[idx]) >>(count as u16);
+            out[idx] = u16_bits_to_i16(shifted);
+            srl_i16x16_step(src, count, out, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `PackedIntegerUnaryOperation::ShiftRightLogicalI16x16` (`count < 16`).
+public machine packed_shift_right_logical_i16x16(
+    src: [i16; 16],
+    count: u8
+) -> LanesI16x16Outcome {
+    mutable out: [i16; 16];
+    match count >= 16u8 {
+        true -> LanesI16x16Outcome { status: SAO_ERR_MALFORMED, lanes: out },
+        false -> {
+            srl_i16x16_step(@src[..], count, @mutable out[..], 0u64);
+            LanesI16x16Outcome { status: SAO_OK, lanes: out }
+        }
+    }
+}
+
+machine bitcast_u8x32_to_i16x16_step(
+    src: @[u8],
+    out: @mutable [i16],
+    lane: u64
+)
+    requires src.length == 32u64 && out.length == 16u64 && lane <= 16u64
+    terminates by 16u64 - lane {
+    transition lane == 16u64 {
+        true -> {},
+        false -> {
+            let lo: u16 = src[lane * 2u64] as u16;
+            let hi: u16 = src[lane * 2u64 + 1u64] as u16;
+            out[lane] = u16_bits_to_i16(lo | (hi << 8u16));
+            bitcast_u8x32_to_i16x16_step(src, out, lane + 1u64)
+        }
+    }
+}
+
+// Mirrors `PackedIntegerUnaryOperation::BitcastU8x32ToI16x16`.
+public machine packed_bitcast_u8x32_to_i16x16(
+    src: [u8; 32]
+) -> [i16; 16] {
+    mutable out: [i16; 16];
+    bitcast_u8x32_to_i16x16_step(@src[..], @mutable out[..], 0u64);
+    out
+}
