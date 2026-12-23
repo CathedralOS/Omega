@@ -165,9 +165,9 @@ public data Step [copy] {
     case Evaluate(request: Embedded, cursor: |input|::ParserCursor);
     case Cast(action: |casts|::Action);
     case Domain(base: |spans|::PageHandle, first: u64, rest: |input|::ParserCursor);
-    case Enter(frame: SmallFrame, rest: |input|::ParserCursor);
+    case EnterPending;
     case Static;
-    case Selection(post_check: |args|::NamedPostCheck, position: |generic|::SelectionPosition);
+    case SelectionPending;
     case Emit(node: |types|::TypeReferenceNode, rest: |input|::ParserCursor);
     case Stop(result: TypeResult);
 }
@@ -200,8 +200,9 @@ machine next_domain_constraint(
     base: |spans|::PageHandle,
     start: u64,
     table: @mutable |types|::TypeReferenceTable,
-    argument_start: u64
+    stack: @mutable Stack
 ) -> Step {
+    let argument_start: u64 = stack.pending_arguments.argument_count;
     transition |names|::parse_static_name(stream, cursor, base.generation, true, table) {
         |names|::NameResult::Full -> Step::Stop { result: TypeResult::Incomplete },
         |names|::NameResult::Expected { site, code } -> expected(site, code),
@@ -215,10 +216,9 @@ machine next_domain_constraint(
                         allows_some: false,
                         start: argument_start
                     };
-                    Step::Enter {
-                        frame: SmallFrame::Application { call: call },
-                        rest: |input|::cursor_advance(stream, rest)
-                    }
+                    stack.pending_frame = SmallFrame::Application { call: call };
+                    stack.pending_frame_rest = |input|::cursor_advance(stream, rest);
+                    Step::EnterPending
                 },
                 false -> finish_domain(stream, rest, base, start, |types|::DomainConstraint { name: name,.. }, table)
             }
@@ -266,6 +266,7 @@ machine begin_generic(
     first: u64,
     start: u64,
     table: @mutable |types|::TypeReferenceTable,
+    stack: @mutable Stack,
     allows_some: bool8,
     post_check: |args|::NamedPostCheck,
     remaining: u64
@@ -276,7 +277,7 @@ machine begin_generic(
     transition {
         first > slot || slot > table.lifetimes.length -> Step::Stop { result: TypeResult::Incomplete },
         |input|::cursor_code(stream, cursor) == APOSTROPHE -> {
-            let after: |input|::ParserCursor = simple_advance_cursor(stream, cursor);
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |input|::take_identifier(stream, after, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> expected(after, |tokens|::KIND_IDENTIFIER),
                 |input|::IdentifierResult::Taken { member, rest } -> {
@@ -295,21 +296,23 @@ machine begin_generic(
                                         first,
                                         start,
                                         table,
+                                        stack,
                                         allows_some,
                                         post_check,
                                         remaining - 1
                                     ),
                                 false -> {
-                                    let empty: [|spans|::PageHandle; 0] = [];
                                     finish_generic(
                                         source,
                                         stream,
                                         rest,
                                         name,
                                         |args|::span(first, slot + 1 - first, generation),
-                                        @empty[..],
+                                        0,
+                                        0,
                                         |spans|::PageHandle { .. },
                                         post_check,
+                                        stack,
                                         table
                                     )
                                 }
@@ -330,7 +333,9 @@ machine begin_generic(
                 allows_some: allows_some,
                 start: start
             };
-            Step::Enter { frame: SmallFrame::Application { call: call }, rest: cursor }
+            stack.pending_frame = SmallFrame::Application { call: call };
+            stack.pending_frame_rest = cursor;
+            Step::EnterPending
         }
     }
 }
@@ -341,16 +346,18 @@ machine finish_generic(
     cursor: |input|::ParserCursor,
     name: |types|::StaticName,
     lifetimes: |spans|::PageHandleSpan,
-    preceding: @[|spans|::PageHandle],
+    preceding_start: u64,
+    preceding_end: u64,
     last: |spans|::PageHandle,
     post_check: |args|::NamedPostCheck,
+    stack: @mutable Stack,
     table: @mutable |types|::TypeReferenceTable
 ) -> Step
-    requires preceding.length <= |types|::TYPE_NODE_CAPACITY {
+    requires preceding_start <= preceding_end && preceding_end <= |types|::TYPE_NODE_CAPACITY {
     let index: u64 = name.path.start.arena_index as u64;
     let argument_count: u64 = match last.arena_index == 0 {
         true -> 0,
-        false -> preceding.length + 1
+        false -> (preceding_end - preceding_start) + 1
     };
     transition {
         |input|::cursor_code(stream, cursor) != GREATER -> expected(cursor, GREATER),
@@ -375,11 +382,11 @@ machine finish_generic(
                         }
                     },
                 // A bounded expression receiver has its own selection frame.
-                !post_check.application_only && !post_check.domain_target && post_check.authored.pos < post_check.authored.end && |input|::at_path_member(stream, rest) ->
-                    Step::Selection {
-                        post_check: post_check,
-                        position: |generic|::SelectionPosition::Type
-                    },
+                !post_check.application_only && !post_check.domain_target && post_check.authored.pos < post_check.authored.end && |input|::at_path_member(stream, rest) -> {
+                    stack.pending_selection_post_check = post_check;
+                    stack.pending_selection_position = |generic|::SelectionPosition::Type;
+                    Step::SelectionPending
+                },
                 kind == |dispatch|::GENERIC_COMPLETION_SLICE -> Step::Emit {
                         node: |types|::TypeReferenceNode::Slice { element_type: last },
                         rest: rest
@@ -387,7 +394,13 @@ machine finish_generic(
                 _ -> {
                     let arguments: |spans|::PageHandleSpan = match argument_count == 0 {
                         true -> |spans|::PageHandleSpan { .. },
-                        false -> |args|::publish_arguments(preceding, last, table, name.path.start.generation)
+                        false ->
+                            |args|::publish_arguments(
+                                @stack.pending_arguments.arguments[preceding_start..preceding_end],
+                                last,
+                                table,
+                                name.path.start.generation
+                            )
                     };
                     transition (arguments.count as u64) == argument_count {
                         false -> Step::Stop { result: TypeResult::Incomplete },
@@ -414,6 +427,7 @@ machine enter_argument(
     generation: u32,
     call: |args|::Application,
     start: u64,
+    stack: @mutable Stack,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Step {
     let head: u8 = |input|::cursor_code(stream, cursor);
@@ -465,7 +479,7 @@ machine enter_argument(
                 request: Embedded::Argument { required: false },
                 cursor: cursor
             },
-        _ -> enter_type(source, stream, cursor, generation, tables, start, false)
+        _ -> enter_type(source, stream, cursor, generation, tables, stack, start, false)
     }
 }
 
@@ -631,6 +645,7 @@ machine argument_fallback(
     generation: u32,
     start: u64,
     required: bool8,
+    stack: @mutable Stack,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Step {
     transition required {
@@ -641,7 +656,7 @@ machine argument_fallback(
                     site: cursor
                 }
             },
-        false -> enter_type(source, stream, cursor, generation, tables, start, false)
+        false -> enter_type(source, stream, cursor, generation, tables, stack, start, false)
     }
 }
 
@@ -651,33 +666,39 @@ machine finish_argument(
     cursor: |input|::ParserCursor,
     call: |args|::Application,
     current: |spans|::PageHandle,
-    pending: @mutable |args|::HandleList,
+    stack: @mutable Stack,
     table: @mutable |types|::TypeReferenceTable
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let end: u64 = pending.argument_count;
+    let end: u64 = stack.pending_arguments.argument_count;
     transition {
         code == |input|::PUNCT_COMMA -> {
-            transition |args|::push_argument(pending, current) {
+            transition |args|::push_argument(@mutable stack.pending_arguments, current) {
                 false -> Step::Stop { result: TypeResult::Incomplete },
-                true -> Step::Enter {
-                        frame: SmallFrame::Application { call: call },
-                        rest: |input|::cursor_advance(stream, cursor)
-                    }
+                true -> {
+                    stack.pending_frame = SmallFrame::Application { call: call };
+                    stack.pending_frame_rest = |input|::cursor_advance(stream, cursor);
+                    Step::EnterPending
+                }
             }
         },
         code != GREATER -> expected(cursor, GREATER),
-        call.start > end || end > pending.arguments.length -> Step::Stop { result: TypeResult::Incomplete },
+        call.start > end || end > stack.pending_arguments.arguments.length -> Step::Stop { result: TypeResult::Incomplete },
         _ -> {
-            pending.argument_count = call.start;
+            stack.pending_arguments.argument_count = call.start;
             transition call.target {
                 |args|::Target::Generic { lifetimes, post_check } ->
-                    finish_generic(source, stream, cursor, call.name, lifetimes, @pending.arguments[call.start..end], current, post_check, table),
+                    finish_generic(source, stream, cursor, call.name, lifetimes, call.start, end, current, post_check, stack, table),
                 _ -> {
-                    let range: |spans|::PageHandleSpan = |args|::publish_arguments(@pending.arguments[call.start..end], current, table, current.generation);
+                    let range: |spans|::PageHandleSpan = |args|::publish_arguments(
+                        @stack.pending_arguments.arguments[call.start..end],
+                        current,
+                        table,
+                        current.generation
+                    );
                     transition range.count == 0 {
                         true -> Step::Stop { result: TypeResult::Incomplete },
-                        false -> finish_domain_arguments(stream, |input|::cursor_advance(stream, cursor), call, range, table)
+                        false -> finish_domain_arguments(stack, stream, |input|::cursor_advance(stream, cursor), call, range, table)
                     }
                 }
             }
@@ -686,6 +707,7 @@ machine finish_argument(
 }
 
 machine finish_domain_arguments(
+    stack: @mutable Stack,
     stream: @|tokens|::CompactTokenStream,
     rest: |input|::ParserCursor,
     call: |args|::Application,
@@ -696,11 +718,8 @@ machine finish_domain_arguments(
         |args|::Target::Membership { test } -> {
             mutable complete: |membership|::Test = test;
             complete.node.domain_arguments = range;
-            Step::Expression {
-                next: |expressions|::Step::Membership {
-                    action: |membership|::Action::Publish { test: complete, rest: rest }
-                }
-            }
+            stack.expressions.pending_membership = |membership|::Action::Publish { test: complete, rest: rest };
+            Step::Expression { next: |expressions|::Step::Membership }
         },
         |args|::Target::Cast { site } -> {
             mutable cast: |casts|::Site = site;
@@ -721,14 +740,15 @@ machine borrow_prefix(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    stack: @mutable Stack,
     allows_some: bool8
 ) -> Step {
     transition |input|::cursor_code(stream, cursor) == APOSTROPHE {
-        false -> access_mode(source, stream, cursor, |ids|::ident_missing(), allows_some),
+        false -> access_mode(source, stream, cursor, |ids|::ident_missing(), stack, allows_some),
         true -> {
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |input|::take_identifier(stream, after, generation) {
-                |input|::IdentifierResult::Taken { member, rest } -> access_mode(source, stream, rest, member, allows_some),
+                |input|::IdentifierResult::Taken { member, rest } -> access_mode(source, stream, rest, member, stack, allows_some),
                 |input|::IdentifierResult::Refused { refusal } -> expected(after, |tokens|::KIND_IDENTIFIER)
             }
         }
@@ -740,15 +760,15 @@ machine access_mode(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     lifetime: |ids|::Identifier,
+    stack: @mutable Stack,
     allows_some: bool8
 ) -> Step {
     let parsed: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, cursor);
     let access: u8 = parsed.mode;
     let rest: |input|::ParserCursor = parsed.rest;
-    Step::Enter {
-        frame: SmallFrame::Borrow { access: access, lifetime: lifetime, allows_some: allows_some },
-        rest: rest
-    }
+    stack.pending_frame = SmallFrame::Borrow { access: access, lifetime: lifetime, allows_some: allows_some };
+    stack.pending_frame_rest = rest;
+    Step::EnterPending
 }
 
 machine enter_type(
@@ -757,6 +777,7 @@ machine enter_type(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack,
     start: u64,
     allows_some: bool8
 ) -> Step {
@@ -764,8 +785,12 @@ machine enter_type(
     let kind: u32 = |dispatch|::classify_enter_type_head(|input|::cursor_code(stream, cursor), word);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
-        kind == |dispatch|::ENTER_TYPE_BORROW -> borrow_prefix(source, stream, after, generation, allows_some),
-        kind == |dispatch|::ENTER_TYPE_BRACKET -> Step::Enter { frame: SmallFrame::BracketElement, rest: after },
+        kind == |dispatch|::ENTER_TYPE_BORROW -> borrow_prefix(source, stream, after, generation, stack, allows_some),
+        kind == |dispatch|::ENTER_TYPE_BRACKET -> {
+            stack.pending_frame = SmallFrame::BracketElement;
+            stack.pending_frame_rest = after;
+            Step::EnterPending
+        },
         kind == |dispatch|::ENTER_TYPE_UNIT -> {
             transition |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_PAREN {
                 true -> Step::Emit {
@@ -785,7 +810,7 @@ machine enter_type(
         kind == |dispatch|::ENTER_TYPE_RETIRED_MACHINE -> Step::Stop {
                 result: TypeResult::Refused { error: inline_callable_error(), site: cursor }
             },
-        _ -> enter_named(source, stream, cursor, generation, tables, start, allows_some, TypePosition::Ordinary)
+        _ -> enter_named(source, stream, cursor, generation, tables, stack, start, allows_some, TypePosition::Ordinary)
     }
 }
 
@@ -797,6 +822,7 @@ machine enter_named(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack,
     start: u64,
     allows_some: bool8,
     position: TypePosition
@@ -847,6 +873,7 @@ machine enter_named(
                         first,
                         start,
                         @mutable tables.type_references,
+                        stack,
                         allows_some,
                         post_check,
                         |tokens|::COMPACT_MAX_TOKENS
@@ -906,10 +933,11 @@ machine unwind(
             let index: u64 = current.arena_index as u64;
             transition cursor.pos == cursor.end && index > 0 && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic {
                 false -> Step::Stop { result: TypeResult::Incomplete },
-                true -> Step::Selection {
-                        post_check: post_check,
-                        position: |generic|::SelectionPosition::Expression
-                    }
+                true -> {
+                    stack.pending_selection_post_check = post_check;
+                    stack.pending_selection_position = |generic|::SelectionPosition::Expression;
+                    Step::SelectionPending
+                }
             }
         },
         TypeFrame::StaticType { base, target,.. } -> {
@@ -979,8 +1007,7 @@ machine unwind(
                 false -> Step::Stop { result: TypeResult::Incomplete }
             }
         },
-        TypeFrame::Application { call } ->
-            finish_argument(source, stream, cursor, call, current, @mutable stack.pending_arguments, @mutable tables.type_references),
+        TypeFrame::Application { call } -> finish_argument(source, stream, cursor, call, current, stack, @mutable tables.type_references),
         TypeFrame::Borrow { access, lifetime,.. } ->
             Step::Emit {
                 node: |types|::TypeReferenceNode::Reference { referee: current, access: access, lifetime: lifetime },
@@ -1086,6 +1113,10 @@ public data Stack {
     frames: [TypeFrame; 128];
     depth: u64;
     pending_static: StaticTarget;
+    pending_frame: SmallFrame;
+    pending_frame_rest: |input|::ParserCursor;
+    pending_selection_post_check: |args|::NamedPostCheck;
+    pending_selection_position: |generic|::SelectionPosition;
     expressions: |expressions|::ExpressionStack;
 }
 
@@ -1132,10 +1163,9 @@ public machine parse_domain_argument_handles_with_stack(
         true -> {
             initialize(stack);
             let call: |args|::Application = |args|::Application { target: |args|::Target::DomainIndices, .. };
-            let first: Step = Step::Enter {
-                frame: SmallFrame::Application { call: call },
-                rest: |input|::cursor_advance(stream, cursor)
-            };
+            stack.pending_frame = SmallFrame::Application { call: call };
+            stack.pending_frame_rest = |input|::cursor_advance(stream, cursor);
+            let first: Step = Step::EnterPending;
             transition run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
                 Step::DomainIndices { arguments, rest } -> DomainArguments::Parsed { arguments: arguments, rest: rest },
                 Step::Stop { result } ->
@@ -1363,32 +1393,6 @@ machine is_in_domain_suffix(
     allows_domain_suffix && code == |tokens|::KIND_IDENTIFIER && |input|::at_contextual(source, stream, cursor, "in")
 }
 
-machine simple_advance_cursor(
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor
-) -> |input|::ParserCursor {
-    let limit: u64 = cursor.end;
-    let next_pos: u64 = match limit <= stream.token_len && limit <= |tokens|::COMPACT_MAX_TOKENS && cursor.pos < limit {
-        false -> |input|::cursor_advance(stream, cursor).pos,
-        true -> {
-            let step_one: u64 = cursor.pos + 1u64;
-            match step_one < limit {
-                false -> limit,
-                true -> {
-                    let kind_one: u8 = stream.kinds[step_one];
-                    match kind_one < 2u8 || kind_one > 4u8 {
-                        true -> step_one,
-                        false -> |input|::skip_trivia_within(stream, step_one + 1u64, limit)
-                    }
-                }
-            }
-        }
-    };
-    mutable out: |input|::ParserCursor = cursor;
-    out.pos = next_pos;
-    out
-}
-
 machine simple_type_miss(
 ) -> SimpleTypeResult {
     SimpleTypeResult {
@@ -1420,7 +1424,7 @@ machine try_parse_contiguous_qualified_type(
         true -> {
             mutable name_cursor: |input|::ParserCursor = cursor;
             name_cursor.pos = start_pos + 4u64;
-            let after: |input|::ParserCursor = simple_advance_cursor(stream, name_cursor);
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, name_cursor);
             let next_code: u8 = |input|::cursor_code(stream, after);
             let name_slot: u64 = table.used;
             let node_slot: u64 = table.count;
@@ -2007,7 +2011,8 @@ public machine parse_proof_membership_with_stack(
         false -> |membership|::Form::Conjunct
     };
     let action: |membership|::Action = |membership|::begin(stream, separator, subject, 0, 0, form);
-    let first: Step = Step::Expression { next: |expressions|::Step::Membership { action: action } };
+    stack.expressions.pending_membership = action;
+    let first: Step = Step::Expression { next: |expressions|::Step::Membership };
     transition run(source, stream, subject.generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
         Step::Conjunct { test, rest } -> ProofMember::Conjunct { test: test, rest: rest },
         Step::Stop { result } -> ProofMember::Expression { result: expression_result(result) },
@@ -2064,11 +2069,11 @@ machine parse_with_stack(
         Start::Symbol -> begin_symbol(source, stream, cursor, generation, @mutable tables.expressions, stack, |generic|::SelectionPosition::Declaration),
         Start::Type { position } ->
             match position {
-                TypePosition::DomainTarget -> enter_named(source, stream, cursor, generation, tables, argument_start, false, position),
-                TypePosition::Effect -> enter_named(source, stream, cursor, generation, tables, argument_start, false, position),
-                TypePosition::StaticApplication { .. } -> enter_named(source, stream, cursor, generation, tables, argument_start, false, position),
-                TypePosition::TraitApplication -> enter_named(source, stream, cursor, generation, tables, argument_start, false, position),
-                _ -> enter_type(source, stream, cursor, generation, tables, argument_start, position in TypePosition::BindingAnnotation)
+                TypePosition::DomainTarget -> enter_named(source, stream, cursor, generation, tables, stack, argument_start, false, position),
+                TypePosition::Effect -> enter_named(source, stream, cursor, generation, tables, stack, argument_start, false, position),
+                TypePosition::StaticApplication { .. } -> enter_named(source, stream, cursor, generation, tables, stack, argument_start, false, position),
+                TypePosition::TraitApplication -> enter_named(source, stream, cursor, generation, tables, stack, argument_start, false, position),
+                _ -> enter_type(source, stream, cursor, generation, tables, stack, argument_start, position in TypePosition::BindingAnnotation)
             },
         Start::Expression { goal } -> {
             stack.expressions.goal = goal;
@@ -2264,7 +2269,7 @@ machine finish_argument_probe(
                         true -> applied_argument_name(source, tables, handle, probe.cursor, rest),
                         false -> {
                             rewind_probe(stack, tables, probe);
-                            enter_type(source, stream, probe.cursor, generation, tables, probe.first, false)
+                            enter_type(source, stream, probe.cursor, generation, tables, stack, probe.first, false)
                         }
                     }
                 },
@@ -2272,12 +2277,12 @@ machine finish_argument_probe(
                     rewind_probe(stack, tables, probe);
                     transition required {
                         true -> grouped_argument_name(stream, probe.cursor, generation, rest, @mutable tables.type_references),
-                        false -> enter_type(source, stream, probe.cursor, generation, tables, probe.first, false)
+                        false -> enter_type(source, stream, probe.cursor, generation, tables, stack, probe.first, false)
                     }
                 },
                 ArgumentResult::Rejected -> {
                     rewind_probe(stack, tables, probe);
-                    argument_fallback(source, stream, probe.cursor, generation, probe.first, required, tables)
+                    argument_fallback(source, stream, probe.cursor, generation, probe.first, required, stack, tables)
                 }
             }
         }
@@ -2297,7 +2302,11 @@ machine cast_step(
         |casts|::Action::Refused { issue, cursor } -> Step::Stop {
                 result: TypeResult::Refused { error: TypeError::Expression { issue: issue }, site: cursor }
             },
-        |casts|::Action::Target { site, cursor } -> Step::Enter { frame: SmallFrame::CastTarget { site: site }, rest: cursor },
+        |casts|::Action::Target { site, cursor } -> {
+            stack.pending_frame = SmallFrame::CastTarget { site: site };
+            stack.pending_frame_rest = cursor;
+            Step::EnterPending
+        },
         |casts|::Action::Domain { site as selected_site, cursor } -> {
             let site: |casts|::Site = selected_site;
             transition |names|::parse_static_name(stream, cursor, generation, true, @mutable tables.type_references) {
@@ -2312,10 +2321,9 @@ machine cast_step(
                                 start: stack.pending_arguments.argument_count,
                                 allows_some: false
                             };
-                            Step::Enter {
-                                frame: SmallFrame::Application { call: call },
-                                rest: |input|::cursor_advance(stream, rest)
-                            }
+                            stack.pending_frame = SmallFrame::Application { call: call };
+                            stack.pending_frame_rest = |input|::cursor_advance(stream, rest);
+                            Step::EnterPending
                         },
                         false -> {
                             mutable cast: |casts|::Site = site;
@@ -2344,6 +2352,7 @@ machine begin_requirement_type(
     rest: |input|::ParserCursor,
     generation: u32,
     table: @mutable |types|::TypeReferenceTable,
+    stack: @mutable Stack,
     start: u64
 ) -> Step {
     transition |names|::parse_static_name(stream, rest, generation, true, table) {
@@ -2358,6 +2367,7 @@ machine begin_requirement_type(
                 first,
                 start,
                 table,
+                stack,
                 false,
                 |args|::NamedPostCheck { .. },
                 |tokens|::COMPACT_MAX_TOKENS
@@ -2396,7 +2406,8 @@ machine advance_type(
         Step::Expression { next as selected_next } -> {
             let next: |expressions|::Step = selected_next;
             transition next {
-                |expressions|::Step::Membership { action as selected_action } -> {
+                |expressions|::Step::Membership -> {
+                    let selected_action: |membership|::Action = stack.expressions.pending_membership;
                     let action: |membership|::Action = selected_action;
                     transition action {
                         |membership|::Action::Arguments { test, cursor } -> {
@@ -2409,7 +2420,9 @@ machine advance_type(
                                         start: stack.pending_arguments.argument_count,
                                         ..
                                     };
-                                    Step::Enter { frame: SmallFrame::Application { call: call }, rest: cursor }
+                                    stack.pending_frame = SmallFrame::Application { call: call };
+                                    stack.pending_frame_rest = cursor;
+                                    Step::EnterPending
                                 }
                             }
                         },
@@ -2417,12 +2430,10 @@ machine advance_type(
                             stack.expressions.base = test.base;
                             transition test.form in |membership|::Form::Conjunct {
                                 true -> Step::Conjunct { test: test.node, rest: rest },
-                                false ->
-                                    Step::Expression {
-                                        next: |expressions|::Step::Membership {
-                                            action: |membership|::publish(stream, @mutable tables.expressions, test, rest)
-                                        }
-                                    }
+                                false -> {
+                                    stack.expressions.pending_membership = |membership|::publish(stream, @mutable tables.expressions, test, rest);
+                                    Step::Expression { next: |expressions|::Step::Membership }
+                                }
                             }
                         },
                         |membership|::Action::Complete { value, rest, depth as level } -> {
@@ -2472,7 +2483,10 @@ machine advance_type(
                     stack.pending_static = StaticTarget::Call { call: stack.expressions.pending_static_type };
                     Step::Static
                 },
-                |expressions|::Step::TypePrimary { cursor, depth as level, fallback } -> {
+                |expressions|::Step::TypePrimary -> {
+                    let cursor: |input|::ParserCursor = stack.expressions.pending_type_cursor;
+                    let level: u64 = stack.expressions.pending_type_depth;
+                    let fallback: |expressions|::TypeFallback = stack.expressions.pending_type_fallback;
                     let probe: Probe = begin_probe(stack, tables, cursor);
                     transition level <= stack.expressions.frames.length {
                         false -> Step::Stop { result: TypeResult::Incomplete },
@@ -2483,7 +2497,7 @@ machine advance_type(
                                 true -> {
                                     stack.frames[depth] = TypeFrame::TypePrimary { probe: probe, level: level, fallback: fallback };
                                     stack.depth = depth + 1;
-                                    enter_type(source, stream, cursor, generation, tables, stack.pending_arguments.argument_count, false)
+                                    enter_type(source, stream, cursor, generation, tables, stack, stack.pending_arguments.argument_count, false)
                                 }
                             }
                         }
@@ -2495,30 +2509,34 @@ machine advance_type(
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = level + 1;
-                            Step::Enter {
-                                frame: SmallFrame::ZeroValue { base: base, level: level },
-                                rest: cursor
-                            }
+                            stack.pending_frame = SmallFrame::ZeroValue { base: base, level: level };
+                            stack.pending_frame_rest = cursor;
+                            Step::EnterPending
                         }
                     }
                 },
-                |expressions|::Step::AppliedRequirement { cursor, separator, head_end, target, rest, depth as level } -> {
+                |expressions|::Step::AppliedRequirement -> {
+                    let cursor: |input|::ParserCursor = stack.expressions.pending_applied_cursor;
+                    let separator: u64 = stack.expressions.pending_applied_separator;
+                    let head_end: u64 = stack.expressions.pending_applied_head_end;
+                    let target: |ids|::Identifier = stack.expressions.pending_applied_target;
+                    let rest: |input|::ParserCursor = stack.expressions.pending_applied_rest;
+                    let level: u64 = stack.expressions.pending_applied_depth;
                     let base: u64 = stack.expressions.base;
                     transition level <= stack.expressions.frames.length {
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = level + 1;
-                            Step::Enter {
-                                frame: SmallFrame::AppliedRequirement {
-                                    separator: separator,
-                                    base: base,
-                                    head_end: head_end,
-                                    level: level,
-                                    target: target,
-                                    after_member: rest
-                                },
-                                rest: cursor
-                            }
+                            stack.pending_frame = SmallFrame::AppliedRequirement {
+                                separator: separator,
+                                base: base,
+                                head_end: head_end,
+                                level: level,
+                                target: target,
+                                after_member: rest
+                            };
+                            stack.pending_frame_rest = cursor;
+                            Step::EnterPending
                         }
                     }
                 },
@@ -2570,18 +2588,17 @@ machine advance_type(
                     let start: u64 = stack.pending_arguments.argument_count;
                     transition operand.as_value {
                         true -> Step::Evaluate { request: Embedded::CallValue, cursor: operand.cursor },
-                        false -> enter_type(source, stream, operand.cursor, generation, tables, start, false)
+                        false -> enter_type(source, stream, operand.cursor, generation, tables, stack, start, false)
                     }
                 }
             }
         },
         Step::Evaluate { request, cursor } -> evaluate(stack, tables, request, cursor),
         Step::Cast { action } -> cast_step(stream, generation, tables, stack, action),
-        Step::Domain { base, first, rest } ->
-            next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, stack.pending_arguments.argument_count),
-        Step::Enter { frame as selected_frame, rest as selected_rest } -> {
-            let rest: |input|::ParserCursor = selected_rest;
-            let frame: TypeFrame = expand_small_frame(selected_frame);
+        Step::Domain { base, first, rest } -> next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, stack),
+        Step::EnterPending -> {
+            let rest: |input|::ParserCursor = stack.pending_frame_rest;
+            let frame: TypeFrame = expand_small_frame(stack.pending_frame);
             transition depth < stack.frames.length {
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
@@ -2591,42 +2608,44 @@ machine advance_type(
                     transition frame {
                         TypeFrame::AppliedRequirement { head_end,.. } -> {
                             transition {
-                                head_end == rest.end -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, start),
+                                head_end == rest.end -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, stack, start),
                                 head_end > rest.pos && head_end < rest.end -> {
                                     // Validate just the first generic before retaining the full selection.
                                     mutable head: |input|::ParserCursor = rest;
                                     head.end = head_end;
-                                    Step::Enter {
-                                        frame: SmallFrame::SelectedReceiver {
-                                            post_check: |args|::NamedPostCheck {
-                                                authored: rest,
-                                                application_only: false,
-                                                domain_target: false,
-                                                checkpoint: |trees|::operand_checkpoint(tables)
-                                            }
-                                        },
-                                        rest: head
-                                    }
+                                    stack.pending_frame = SmallFrame::SelectedReceiver {
+                                        post_check: |args|::NamedPostCheck {
+                                            authored: rest,
+                                            application_only: false,
+                                            domain_target: false,
+                                            checkpoint: |trees|::operand_checkpoint(tables)
+                                        }
+                                    };
+                                    stack.pending_frame_rest = head;
+                                    Step::EnterPending
                                 },
                                 _ -> Step::Stop { result: TypeResult::Incomplete }
                             }
                         },
-                        TypeFrame::SelectedReceiver { .. } -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, start),
+                        TypeFrame::SelectedReceiver { .. } ->
+                            begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, stack, start),
                         TypeFrame::StaticType { target,.. } -> {
                             let operand: |generic|::TypeOperand = static_operand(target);
                             transition operand.as_value {
                                 true -> Step::Evaluate { request: Embedded::CallValue, cursor: rest },
-                                false -> enter_type(source, stream, rest, generation, tables, start, false)
+                                false -> enter_type(source, stream, rest, generation, tables, stack, start, false)
                             }
                         },
-                        TypeFrame::Application { call } -> enter_argument(source, stream, rest, generation, call, start, tables),
-                        TypeFrame::Borrow { allows_some,.. } -> enter_type(source, stream, rest, generation, tables, start, allows_some),
-                        _ -> enter_type(source, stream, rest, generation, tables, start, false)
+                        TypeFrame::Application { call } -> enter_argument(source, stream, rest, generation, call, start, stack, tables),
+                        TypeFrame::Borrow { allows_some,.. } -> enter_type(source, stream, rest, generation, tables, stack, start, allows_some),
+                        _ -> enter_type(source, stream, rest, generation, tables, stack, start, false)
                     }
                 }
             }
         },
-        Step::Selection { post_check, position } -> {
+        Step::SelectionPending -> {
+            let post_check: |args|::NamedPostCheck = stack.pending_selection_post_check;
+            let position: |generic|::SelectionPosition = stack.pending_selection_position;
             // The provisional generic validated the head. Keep only the
             // selection and its arguments, including the original qualifier.
             |trees|::rewind_operand(tables, post_check.checkpoint);

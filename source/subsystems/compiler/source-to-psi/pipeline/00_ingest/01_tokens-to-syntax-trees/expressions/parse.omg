@@ -229,6 +229,16 @@ public data ExpressionStack {
     fast_expected_code: u8;
     fast_error: ExpressionError;
     pending_static_type: StaticTypeCall;
+    pending_membership: |membership|::Action;
+    pending_applied_cursor: |input|::ParserCursor;
+    pending_applied_separator: u64;
+    pending_applied_head_end: u64;
+    pending_applied_target: |identifiers|::Identifier;
+    pending_applied_rest: |input|::ParserCursor;
+    pending_applied_depth: u64;
+    pending_type_cursor: |input|::ParserCursor;
+    pending_type_depth: u64;
+    pending_type_fallback: TypeFallback;
     handoff: Step;
 }
 public data ArgumentsPurpose [copy] {
@@ -270,20 +280,13 @@ public data TypeFallback [copy] {
 }
 
 public data Step [copy] {
-    case TypePrimary(cursor: |input|::ParserCursor, depth: u64, fallback: TypeFallback);
-    case Membership(action: |membership|::Action);
+    case TypePrimary;
+    case Membership;
     case ProofSelectors(start: |input|::ParserCursor, depth: u64, first: u64);
     case Block(opening: |input|::ParserCursor, depth: u64);
     case StaticType;
     case ZeroValue(cursor: |input|::ParserCursor, depth: u64);
-    case AppliedRequirement(
-        cursor: |input|::ParserCursor,
-        separator: u64,
-        head_end: u64,
-        target: |identifiers|::Identifier,
-        rest: |input|::ParserCursor,
-        depth: u64
-    );
+    case AppliedRequirement;
     case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
     case Operand(cursor: |input|::ParserCursor, depth: u64);
     case Value(result: ExpressionResult, depth: u64);
@@ -2500,9 +2503,11 @@ machine fast_dispatch_step(
                         ExpressionResult::Incomplete -> FAST_INCOMPLETE
                     }
                 },
-                Step::Membership { action as membership_action } -> {
+                Step::Membership -> {
+                    let membership_action: |membership|::Action = stack.pending_membership;
                     transition membership_action {
-                        |membership|::Action::Path { test } ->
+                        |membership|::Action::Path { test } -> {
+                            stack.pending_membership = |membership|::read_path(source, stream, table, test);
                             fast_dispatch_step(
                                 source,
                                 stream,
@@ -2513,9 +2518,10 @@ machine fast_dispatch_step(
                                 table,
                                 types,
                                 stack,
-                                Step::Membership { action: |membership|::read_path(source, stream, table, test) },
+                                Step::Membership,
                                 remaining - 1u64
-                            ),
+                            )
+                        },
                         |membership|::Action::Arguments { .. } -> {
                             stack.handoff = step;
                             FAST_HANDOFF
@@ -2528,6 +2534,7 @@ machine fast_dispatch_step(
                                 },
                                 false -> {
                                     stack.base = test.base;
+                                    stack.pending_membership = |membership|::publish(stream, table, test, rest);
                                     fast_dispatch_step(
                                         source,
                                         stream,
@@ -2538,7 +2545,7 @@ machine fast_dispatch_step(
                                         table,
                                         types,
                                         stack,
-                                        Step::Membership { action: |membership|::publish(stream, table, test, rest) },
+                                        Step::Membership,
                                         remaining - 1u64
                                     )
                                 }
@@ -3687,35 +3694,21 @@ public machine run_until_handoff(
                         _ -> Step::Stop { result: value_result }
                     }
                 },
-                Step::Membership { action as membership_action } -> {
+                Step::Membership -> {
+                    let membership_action: |membership|::Action = stack.pending_membership;
                     transition membership_action {
-                        |membership|::Action::Path { test } ->
-                            run_until_handoff(
-                                source,
-                                stream,
-                                generation,
-                                table,
-                                types,
-                                stack,
-                                Step::Membership { action: |membership|::read_path(source, stream, table, test) },
-                                remaining - 1u64
-                            ),
+                        |membership|::Action::Path { test } -> {
+                            stack.pending_membership = |membership|::read_path(source, stream, table, test);
+                            run_until_handoff(source, stream, generation, table, types, stack, Step::Membership, remaining - 1u64)
+                        },
                         |membership|::Action::Arguments { .. } -> step,
                         |membership|::Action::Publish { test, rest } -> {
                             transition test.form in |membership|::Form::Conjunct {
                                 true -> step,
                                 false -> {
                                     stack.base = test.base;
-                                    run_until_handoff(
-                                        source,
-                                        stream,
-                                        generation,
-                                        table,
-                                        types,
-                                        stack,
-                                        Step::Membership { action: |membership|::publish(stream, table, test, rest) },
-                                        remaining - 1u64
-                                    )
+                                    stack.pending_membership = |membership|::publish(stream, table, test, rest);
+                                    run_until_handoff(source, stream, generation, table, types, stack, Step::Membership, remaining - 1u64)
                                 }
                             }
                         },
@@ -3765,15 +3758,21 @@ public machine advance(
     transition step {
         Step::Stop { .. } -> step,
         Step::StaticType -> step,
-        Step::TypePrimary { .. } -> step,
+        Step::TypePrimary -> step,
         Step::ZeroValue { .. } -> step,
-        Step::AppliedRequirement { .. } -> step,
-        Step::Membership { action } -> {
-            let membership_action: |membership|::Action = action;
+        Step::AppliedRequirement -> step,
+        Step::Membership -> {
+            let membership_action: |membership|::Action = stack.pending_membership;
             transition membership_action {
-                |membership|::Action::Path { test } -> Step::Membership { action: |membership|::read_path(source, stream, table, test) },
+                |membership|::Action::Path { test } -> {
+                    stack.pending_membership = |membership|::read_path(source, stream, table, test);
+                    Step::Membership
+                },
                 |membership|::Action::Arguments { .. } -> step,
-                |membership|::Action::Publish { test, rest } -> Step::Membership { action: |membership|::publish(stream, table, test, rest) },
+                |membership|::Action::Publish { test, rest } -> {
+                    stack.pending_membership = |membership|::publish(stream, table, test, rest);
+                    Step::Membership
+                },
                 |membership|::Action::Complete { value, rest, depth } -> {
                     // A domain test closes the arithmetic chain. Parentheses
                     // can make the boolean result a new arithmetic operand.
@@ -4110,10 +4109,10 @@ machine chain_operand(
     };
     let code: u8 = |input|::cursor_code(stream, rest);
     transition {
-        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in") && accepts_membership(stack, depth) ->
-            Step::Membership {
-                action: |membership|::begin(stream, rest, right, stack.base, depth, |membership|::Form::Expression)
-            },
+        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in") && accepts_membership(stack, depth) -> {
+            stack.pending_membership = |membership|::begin(stream, rest, right, stack.base, depth, |membership|::Form::Expression);
+            Step::Membership
+        },
         depth > stack.base && depth <= stack.frames.length -> {
             let frame: Frame = stack.frames[depth - 1];
             // Prefixes reduce after postfixes and before any infix.
@@ -4306,12 +4305,12 @@ machine begin_array(
     transition {
         // A static value probe cannot start a type expression. Let its
         // array parser reject a semicolon so the enclosing list can rewind.
-        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..opening.end], opening.pos) ->
-            Step::TypePrimary {
-                cursor: opening,
-                depth: depth,
-                fallback: TypeFallback::Required
-            },
+        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..opening.end], opening.pos) -> {
+            stack.pending_type_cursor = opening;
+            stack.pending_type_depth = depth;
+            stack.pending_type_fallback = TypeFallback::Required;
+            Step::TypePrimary
+        },
         |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACKET ->
             finish_array(stream, generation, table, stack, depth, span.start as u64, base, after),
         _ -> descend(stack, depth, Frame::ArrayLiteral { byte_start: span.start as u64, value_base: base }, after)
@@ -4822,25 +4821,25 @@ machine begin_primary(
                         |generic|::RequirementHead::Called { separator, head_end, receiver_end, target, rest } -> {
                             mutable receiver: |input|::ParserCursor = cursor;
                             receiver.end = receiver_end;
-                            Step::AppliedRequirement {
-                                cursor: receiver,
-                                separator: separator,
-                                head_end: head_end,
-                                target: target,
-                                rest: rest,
-                                depth: depth
-                            }
+                            stack.pending_applied_cursor = receiver;
+                            stack.pending_applied_separator = separator;
+                            stack.pending_applied_head_end = head_end;
+                            stack.pending_applied_target = target;
+                            stack.pending_applied_rest = rest;
+                            stack.pending_applied_depth = depth;
+                            Step::AppliedRequirement
                         },
                         _ -> primary_path_head(source, stream, cursor, generation, table, stack, depth)
                     }
             }
         },
         |lookahead|::PRIMARY_DISPATCH_MATCH -> begin_match(source, stream, generation, table, stack, depth, cursor),
-        |lookahead|::PRIMARY_DISPATCH_LIFETIME_REF_TYPE -> Step::TypePrimary {
-                cursor: cursor,
-                depth: depth,
-                fallback: TypeFallback::Required
-            },
+        |lookahead|::PRIMARY_DISPATCH_LIFETIME_REF_TYPE -> {
+            stack.pending_type_cursor = cursor;
+            stack.pending_type_depth = depth;
+            stack.pending_type_fallback = TypeFallback::Required;
+            Step::TypePrimary
+        },
         |lookahead|::PRIMARY_DISPATCH_GROUP -> descend(stack, depth, Frame::Group, |input|::cursor_advance(stream, cursor)),
         |lookahead|::PRIMARY_DISPATCH_BRACKET -> begin_array(stream, generation, table, stack, depth, cursor),
         _ -> Step::Value {
@@ -5267,11 +5266,12 @@ machine primary_name_value(
                             }
                     };
                     transition candidate && !(stack.goal in Goal::ConstInteger) {
-                        true -> Step::TypePrimary {
-                                cursor: cursor,
-                                depth: depth,
-                                fallback: TypeFallback::Name { name: name, members: members, rest: rest }
-                            },
+                        true -> {
+                            stack.pending_type_cursor = cursor;
+                            stack.pending_type_depth = depth;
+                            stack.pending_type_fallback = TypeFallback::Name { name: name, members: members, rest: rest };
+                            Step::TypePrimary
+                        },
                         false -> ordinary_name(rest, generation, table, depth, name, members)
                     }
                 }
