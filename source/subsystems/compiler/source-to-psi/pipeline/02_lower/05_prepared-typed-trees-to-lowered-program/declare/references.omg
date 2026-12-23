@@ -775,17 +775,3 @@ public machine targets_referenced_outside_into(
         }
     }
 }
-
-public machine targets_referenced_outside(
-    units: @[VisitUnitSpec],
-    refs: @[SymbolHandleSpec],
-    targets: @[SymbolHandleSpec],
-    lowered_keys: @[SymbolKey],
-    lowered_count: u64,
-    lowered_mask: u64,
-    out_hits: @mutable [SymbolKey]
-) -> ScanTargetsResult {
-    mutable target_keys: [SymbolKey; 64];
-    mutable found: [bool8; 64];
-    targets_referenced_outside_into(units, refs, targets, lowered_keys, lowered_count, lowered_mask, @mutable target_keys[..], @mutable found[..], out_hits)
-}

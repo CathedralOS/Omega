@@ -127,13 +127,17 @@ public machine test_targets_referenced_outside_scanner()
     targets[2u64] = t2;
 
     mutable out_hits: [|dref|::SymbolKey; 8];
-    let scan: |dref|::ScanTargetsResult = |dref|::targets_referenced_outside(
+    mutable target_keys: [|dref|::SymbolKey; 8];
+    mutable found: [bool8; 8];
+    let scan: |dref|::ScanTargetsResult = |dref|::targets_referenced_outside_into(
         @units[..],
         @refs[..],
         @targets[..],
         @lowered_keys[..],
         lb.key_count,
         lb.index_mask,
+        @mutable target_keys[..],
+        @mutable found[..],
         @mutable out_hits[..]
     );
     require_true(scan.units_scanned == 2u64);
@@ -912,17 +916,21 @@ public machine test_targets_referenced_outside_into_unbounded()
     let lowered_keys: [|dref|::SymbolKey; 0] = [];
     mutable out_hits: [|dref|::SymbolKey; 80];
 
-    // Legacy 64-target wrapper fails closed (returns 0 hits) when given 80 valid targets.
-    let legacy_res: |dref|::ScanTargetsResult = |dref|::targets_referenced_outside(
+    // Undersized 64-slot scratch fails closed (returns 0 hits) when given 80 valid targets.
+    mutable target_keys_64: [|dref|::SymbolKey; 64];
+    mutable found_64: [bool8; 64];
+    let short_res: |dref|::ScanTargetsResult = |dref|::targets_referenced_outside_into(
         @units[..],
         @targets[..],
         @targets[..],
         @lowered_keys[..],
         0u64,
         0u64,
+        @mutable target_keys_64[..],
+        @mutable found_64[..],
         @mutable out_hits[..]
     );
-    require_true(legacy_res.hit_count == 0u64 && legacy_res.units_scanned == 0u64);
+    require_true(short_res.hit_count == 0u64 && short_res.units_scanned == 0u64);
 
     // Caller-owned 80-slot target_keys and found slices find all 80 hits cleanly.
     mutable target_keys_ok: [|dref|::SymbolKey; 80];

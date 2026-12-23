@@ -33,15 +33,6 @@ public machine validate_target_geometry(
     |lay|::validate_target_geometry(inputs, members, is_sum)
 }
 
-public machine sort_and_dedup_target_facts(
-    rows: @mutable [|lay|::TargetFactsRow],
-    count: u64
-) -> u64
-    requires count <= rows.length
-    ensures result <= count {
-    |lay|::sort_and_dedup_target_facts(rows, count)
-}
-
 public machine sort_and_dedup_target_facts_with_scratch(
     rows: @mutable [|lay|::TargetFactsRow],
     count: u64,

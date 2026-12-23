@@ -354,7 +354,9 @@ public machine test_target_layout_sort_dedup_and_strict_order()
             little_endian: false
         }
     ];
-    let unique_count: u64 = |entry|::sort_and_dedup_target_facts(@mutable rows[..], 4u64);
+    mutable order_scratch: [u64; 4];
+    mutable rows_scratch: [|lay|::TargetFactsRow; 4];
+    let unique_count: u64 = |entry|::sort_and_dedup_target_facts_with_scratch(@mutable rows[..], 4u64, @mutable order_scratch[..], @mutable rows_scratch[..]);
     assert_eq_u64(unique_count, 3u64);
     assert_eq_u64(rows[0u64].target_id, 10u64);
     assert_eq_u64(rows[0u64].pointer_size, 4u64);

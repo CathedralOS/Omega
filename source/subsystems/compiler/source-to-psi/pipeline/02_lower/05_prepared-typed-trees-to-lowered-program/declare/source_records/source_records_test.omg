@@ -510,7 +510,14 @@ public machine test_opaque_carrier_sort_dedup_and_native_layout_remap()
         |op|::OpaqueCarrierEntry { opaque_type_id: 1u64, carrier_type_id: 2u64 },
         |op|::OpaqueCarrierEntry { opaque_type_id: 1u64, carrier_type_id: 99u64 }
     ];
-    let unique_count: u64 = |entry|::sort_and_dedup_opaque_carriers(@mutable carriers[..], 3u64);
+    mutable order_scratch: [u64; 3];
+    mutable carriers_scratch: [|op|::OpaqueCarrierEntry; 3];
+    let unique_count: u64 = |entry|::sort_and_dedup_opaque_carriers_with_scratch(
+        @mutable carriers[..],
+        3u64,
+        @mutable order_scratch[..],
+        @mutable carriers_scratch[..]
+    );
     assert_eq_u64(unique_count, 2u64);
     assert_eq_u64(carriers[0u64].opaque_type_id, 1u64);
     assert_eq_u64(carriers[0u64].carrier_type_id, 2u64);
