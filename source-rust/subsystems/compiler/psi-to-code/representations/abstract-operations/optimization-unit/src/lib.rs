@@ -121,6 +121,14 @@ pub struct OptimizationFunctions {
     digest: [u8; 32], // Root digest over `row_digests`; reused when recomputing unit identity.
 }
 
+impl OptimizationFunctions {
+    /// Unwraps the owned function rows so callers can consume or drop them in
+    /// parallel instead of auto-derefing `into_par_iter()` to a shared slice.
+    pub fn into_rows(self) -> Vec<PsiOptimizationFunction> {
+        self.rows
+    }
+}
+
 impl std::ops::Deref for OptimizationFunctions {
     type Target = [PsiOptimizationFunction];
 

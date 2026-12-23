@@ -152,7 +152,7 @@ pub(crate) mod optimized {
         };
         let parallel = worker_budget::current_workers() > 1 && unit.functions.len() >= 2;
         let lower = || {
-            let program =
+            let mut program =
                 super::coordination::lower_to_target_operations_with_settlements_and_installation(
                     optimized.plan(),
                     unit,
@@ -180,17 +180,31 @@ pub(crate) mod optimized {
                 },
             )?;
             // Keep projection errors pending until callable admission succeeds.
-            let rosters = crate::preparation::prepare_function_rosters(
-                &program,
-                evidence,
-                boundary_origins(&lowering_facts, installation.as_ref()),
-                lowering_facts.installed_interrupts(),
-                lowering_facts.interrupt_helpers(),
-                &types,
-                optimized
-                    .selections()
-                    .contains(optimization_core::Optimization::InvariantBlockParameterElimination),
-            );
+            let eliminate_invariants = optimized
+                .selections()
+                .contains(optimization_core::Optimization::InvariantBlockParameterElimination);
+            let origins = boundary_origins(&lowering_facts, installation.as_ref());
+            let rosters = if retain_original {
+                crate::preparation::prepare_function_rosters(
+                    &program,
+                    evidence,
+                    origins,
+                    lowering_facts.installed_interrupts(),
+                    lowering_facts.interrupt_helpers(),
+                    &types,
+                    eliminate_invariants,
+                )
+            } else {
+                crate::preparation::prepare_function_rosters_taking(
+                    &mut program,
+                    evidence,
+                    origins,
+                    lowering_facts.installed_interrupts(),
+                    lowering_facts.interrupt_helpers(),
+                    &types,
+                    eliminate_invariants,
+                )
+            };
             Ok::<_, LoweringError>((program, types, rosters))
         };
         let reach = || {
@@ -200,7 +214,7 @@ pub(crate) mod optimized {
             )
         };
         let emit = || crate::emission_facts::project(&optimized, &lowering_facts);
-        let ((program, types, rosters), invocations, mut facts) = if parallel {
+        let ((mut program, types, rosters), invocations, mut facts) = if parallel {
             let ((lowered, invocations), facts) =
                 worker_budget::join(|| worker_budget::join(lower, reach), emit);
             (lowered?, invocations, facts)
@@ -212,16 +226,29 @@ pub(crate) mod optimized {
                 crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
             )
         })?;
+        let rosters = rosters.map_err(preparation_error)?;
         let prepared = Arc::new(
-            crate::preparation::seal_execution_plan(
-                &program,
-                evidence,
-                rosters.map_err(preparation_error)?,
-                &invocations,
-                &types,
-                optimized.selections().identity(),
-                optimized.budget_per_pass(),
-            )
+            if retain_original {
+                crate::preparation::seal_execution_plan(
+                    &program,
+                    evidence,
+                    rosters,
+                    &invocations,
+                    &types,
+                    optimized.selections().identity(),
+                    optimized.budget_per_pass(),
+                )
+            } else {
+                crate::preparation::seal_execution_plan_taking(
+                    &mut program,
+                    evidence,
+                    rosters,
+                    &invocations,
+                    &types,
+                    optimized.selections().identity(),
+                    optimized.budget_per_pass(),
+                )
+            }
             .map_err(preparation_error)?,
         );
         verified_optimization_input::emission_admission::validate_receiver_abi(
@@ -269,19 +296,13 @@ pub(crate) mod optimized {
             if parallel {
                 use worker_budget::prelude::*;
                 let optimization_unit::OptimizedAbstractProgram { plan, unit, .. } = optimized;
-                worker_budget::join(
-                    || program.functions.into_par_iter().for_each(drop),
-                    || {
-                        worker_budget::join(
-                            || unit.functions.into_par_iter().for_each(drop),
-                            || {
-                                if let Ok(plan) = Arc::try_unwrap(plan) {
-                                    plan.functions.into_par_iter().for_each(drop);
-                                }
-                            },
-                        )
-                    },
-                );
+                // Run the three parallel drops sequentially to avoid nested
+                // rayon contention and mimalloc cross-thread free thrashing.
+                program.functions.into_par_iter().for_each(drop);
+                unit.functions.into_rows().into_par_iter().for_each(drop);
+                if let Ok(plan) = Arc::try_unwrap(plan) {
+                    plan.functions.into_par_iter().for_each(drop);
+                }
             }
             None
         };

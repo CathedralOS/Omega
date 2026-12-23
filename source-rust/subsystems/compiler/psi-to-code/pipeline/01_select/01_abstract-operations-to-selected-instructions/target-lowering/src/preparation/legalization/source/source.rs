@@ -25,6 +25,7 @@ use target_operations::TargetOperationPlan;
 
 pub(crate) mod custody;
 mod invariant_block_parameters;
+mod result_transfer;
 
 pub(crate) mod scalar_graph;
 
@@ -38,32 +39,24 @@ pub(crate) struct SourceFunctionRosters {
 
 pub(crate) use custody::validate_source_custody;
 
-/// Ordinary legalization consumes only target execution and immutable judgments.
-pub(crate) fn derive_target_function_rosters(
-    target: &TargetOperationPlan,
-    evidence: crate::preparation::PreparationEvidence<'_>,
-    types: &crate::preparation::native_geometry::ModuleTypes,
-    eliminate_invariant_block_parameters: bool,
-) -> Result<SourceFunctionRosters, LegalizationError> {
-    // Deduplicate borrowed catalog slice descriptors once on the calling thread
-    // so worker `map_init` builds per-thread `NativeGeometries` from the unique
-    // catalog set instead of rescanning every function on every thread.
+fn collect_unique_catalogs(
+    functions: &[target_operations::TargetFunction],
+) -> Vec<structural_storage::structural_type_catalog::StructuralTypeCatalog> {
     let mut unique_catalogs = Vec::new();
-    for function in &target.functions {
-        let entry = (
-            function.graph.structural_types.as_ref(),
-            function.graph.structural_types.storage_inputs(),
-        );
+    for function in functions {
+        let catalog = &function.graph.structural_types;
+        let types = catalog.as_ref();
+        let inputs = catalog.storage_inputs();
         let key = (
-            entry.0.as_ptr() as usize,
-            entry.0.len(),
-            entry.1.owned_sequences.as_ptr() as usize,
-            entry.1.owned_sequences.len(),
-            entry.1.package_witnesses.as_ptr() as usize,
-            entry.1.package_witnesses.len(),
-            entry.1.execution_owners.as_ptr() as usize,
-            entry.1.execution_owners.len(),
-            entry.1.disable_x86_64_internal_vector128,
+            types.as_ptr() as usize,
+            types.len(),
+            inputs.owned_sequences.as_ptr() as usize,
+            inputs.owned_sequences.len(),
+            inputs.package_witnesses.as_ptr() as usize,
+            inputs.package_witnesses.len(),
+            inputs.execution_owners.as_ptr() as usize,
+            inputs.execution_owners.len(),
+            inputs.disable_x86_64_internal_vector128,
         );
         if unique_catalogs
             .last()
@@ -71,138 +64,408 @@ pub(crate) fn derive_target_function_rosters(
         {
             continue;
         }
-        unique_catalogs.push((key, entry));
+        unique_catalogs.push((key, catalog.clone()));
     }
     if unique_catalogs.len() > 1 {
         unique_catalogs.sort_unstable_by_key(|&(key, _)| key);
         unique_catalogs.dedup_by_key(|(key, _)| *key);
     }
-    let build_geometries = || {
-        crate::preparation::native_geometry::NativeGeometries::new(
-            unique_catalogs.iter().map(|&(_, entry)| entry),
-            target.target,
+    unique_catalogs
+        .into_iter()
+        .map(|(_, catalog)| catalog)
+        .collect()
+}
+
+fn build_geometries_from<'a>(
+    catalogs: &'a [structural_storage::structural_type_catalog::StructuralTypeCatalog],
+    target: target::NativeTarget,
+) -> Result<crate::preparation::native_geometry::NativeGeometries<'a>, LegalizationError> {
+    crate::preparation::native_geometry::NativeGeometries::new(
+        catalogs
+            .iter()
+            .map(|catalog| (catalog.as_ref(), catalog.storage_inputs())),
+        target,
+    )
+    .map_err(LegalizationError::custody_with_cause)
+}
+
+fn function_work_weight(function: &target_operations::TargetFunction) -> usize {
+    let ops: usize = function
+        .graph
+        .blocks
+        .iter()
+        .map(|block| block.operations.len())
+        .sum();
+    function
+        .graph
+        .blocks
+        .len()
+        .saturating_mul(16)
+        .saturating_add(ops)
+}
+
+fn project_function_borrowed(
+    target: &TargetOperationPlan,
+    evidence: crate::preparation::PreparationEvidence<'_>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    geometries: &crate::preparation::native_geometry::NativeGeometries<'_>,
+    function: &target_operations::TargetFunction,
+    eliminate_invariant_block_parameters: bool,
+) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
+    let geometry = geometries
+        .get(
+            &function.graph.structural_types,
+            function.graph.structural_types.storage_inputs(),
         )
-        .map_err(|cause| LegalizationError::custody_with_cause(cause))
-    };
-    let project_function =
-        |geometries: &crate::preparation::native_geometry::NativeGeometries<'_>,
-         function: &target_operations::TargetFunction|
-         -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
-            let geometry = geometries
-                .get(
-                    &function.graph.structural_types,
-                    function.graph.structural_types.storage_inputs(),
-                )
-                .ok_or_else(LegalizationError::custody)?;
-            let obligation_facts =
-                crate::preparation::legalization::obligations::ObligationFacts::new(
-                    evidence.accepted_obligation_facts,
-                    target.inlined_origins_for(function.machine),
-                );
-            let mut blocks = Vec::with_capacity(function.graph.blocks.len());
-            for block in &function.graph.blocks {
-                let mut instructions = Vec::with_capacity(block.operations.len());
-                for row in &block.operations {
-                    if matches!(
-                        row.kind,
-                        target_operations::TargetUnitOperation::CleanupCall { .. }
-                    ) {
-                        continue;
-                    }
-                    instructions.push(
-                        scalar_graph::instruction::project(
-                            function.machine,
-                            obligation_facts,
-                            types,
-                            target,
-                            geometry,
-                            row,
-                        )
-                        .map_err(|error| {
-                            error.attributed(
-                                function.machine,
-                                row.source.as_ref().map(|source| source.operation),
-                            )
-                        })?,
-                    );
-                }
-                let parameters = block
-                    .parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(position, parameter)| {
-                        Ok(legalized_operations::LegalizedValueDefinition {
-                            value: parameter.value,
-                            scalar_type: types
-                                .scalar(parameter.scalar_type)
-                                .ok_or_else(LegalizationError::custody)?,
-                            definition_site:
-                                optimization_unit::ValueDefinitionSite::BlockParameter {
-                                    block: block.block,
-                                    position: u32::try_from(position).map_err(|cause| {
-                                        LegalizationError::custody_with_cause(cause)
-                                    })?,
-                                },
-                        })
-                    })
-                    .collect::<Result<_, LegalizationError>>()?;
-                blocks.push(legalized_operations::LegalizedScalarBlock {
-                    id: block.block,
-                    parameters,
-                    structural_parameters: block.structural_parameters.clone().into(),
-                    instructions,
-                    terminator: crate::preparation::legalization::control::project(
-                        function.machine,
-                        block,
-                        function
-                            .structural_contract
-                            .as_ref()
-                            .map(|contract| contract.parameters.as_slice())
-                            .unwrap_or(&[]),
-                        obligation_facts,
-                        types,
-                    )?,
-                });
+        .ok_or_else(LegalizationError::custody)?;
+    let obligation_facts = crate::preparation::legalization::obligations::ObligationFacts::new(
+        evidence.accepted_obligation_facts,
+        target.inlined_origins_for(function.machine),
+    );
+    let mut blocks = Vec::with_capacity(function.graph.blocks.len());
+    for block in &function.graph.blocks {
+        let mut instructions = Vec::with_capacity(block.operations.len());
+        for row in &block.operations {
+            if matches!(
+                row.kind,
+                target_operations::TargetUnitOperation::CleanupCall { .. }
+            ) {
+                continue;
             }
-            let mut legalized = legalized_operations::LegalizedScalarFunction {
-                machine: function.machine,
-                attachment: function.attachment,
-                provenance: function.provenance.clone(),
-                call_plan: function.graph.call_plan.clone(),
-                parameters: scalar_graph::parameters(function, types)?,
-                structural: crate::preparation::legalization::scalar_graph::structural_contract(
-                    function,
-                )?,
-                entry_block: function.graph.entry,
-                blocks,
-            };
-            let eliminated = if eliminate_invariant_block_parameters {
-                invariant_block_parameters::eliminate(&mut legalized)
-            } else {
-                Vec::new()
-            };
-            Ok((legalized, eliminated))
-        };
+            instructions.push(
+                scalar_graph::instruction::project(
+                    function.machine,
+                    obligation_facts,
+                    types,
+                    target,
+                    geometry,
+                    row,
+                )
+                .map_err(|error| {
+                    error.attributed(
+                        function.machine,
+                        row.source.as_ref().map(|source| source.operation),
+                    )
+                })?,
+            );
+        }
+        let parameters = block
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(position, parameter)| {
+                Ok(legalized_operations::LegalizedValueDefinition {
+                    value: parameter.value,
+                    scalar_type: types
+                        .scalar(parameter.scalar_type)
+                        .ok_or_else(LegalizationError::custody)?,
+                    definition_site: optimization_unit::ValueDefinitionSite::BlockParameter {
+                        block: block.block,
+                        position: u32::try_from(position)
+                            .map_err(LegalizationError::custody_with_cause)?,
+                    },
+                })
+            })
+            .collect::<Result<_, LegalizationError>>()?;
+        blocks.push(legalized_operations::LegalizedScalarBlock {
+            id: block.block,
+            parameters,
+            structural_parameters: block.structural_parameters.clone().into(),
+            instructions,
+            terminator: crate::preparation::legalization::control::project(
+                function.machine,
+                block,
+                function
+                    .structural_contract
+                    .as_ref()
+                    .map(|contract| contract.parameters.as_slice())
+                    .unwrap_or(&[]),
+                obligation_facts,
+                types,
+            )?,
+        });
+    }
+    let mut legalized = legalized_operations::LegalizedScalarFunction {
+        machine: function.machine,
+        attachment: function.attachment,
+        provenance: function.provenance.clone(),
+        call_plan: function.graph.call_plan.clone(),
+        parameters: scalar_graph::parameters(function, types)?,
+        structural: crate::preparation::legalization::scalar_graph::structural_contract(function)?,
+        entry_block: function.graph.entry,
+        blocks,
+    };
+    let eliminated = if eliminate_invariant_block_parameters {
+        invariant_block_parameters::eliminate(&mut legalized)
+    } else {
+        Vec::new()
+    };
+    Ok((legalized, eliminated))
+}
+
+fn project_function_taking(
+    target_meta: &TargetOperationPlan,
+    evidence: crate::preparation::PreparationEvidence<'_>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    geometries: &crate::preparation::native_geometry::NativeGeometries<'_>,
+    function: &mut target_operations::TargetFunction,
+    eliminate_invariant_block_parameters: bool,
+) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
+    let geometry = geometries
+        .get(
+            &function.graph.structural_types,
+            function.graph.structural_types.storage_inputs(),
+        )
+        .ok_or_else(LegalizationError::custody)?;
+    let obligation_facts = crate::preparation::legalization::obligations::ObligationFacts::new(
+        evidence.accepted_obligation_facts,
+        target_meta.inlined_origins_for(function.machine),
+    );
+    let mut blocks = Vec::with_capacity(function.graph.blocks.len());
+    for block in &mut function.graph.blocks {
+        let mut instructions = Vec::with_capacity(block.operations.len());
+        for row in &mut block.operations {
+            if matches!(
+                row.kind,
+                target_operations::TargetUnitOperation::CleanupCall { .. }
+            ) {
+                continue;
+            }
+            let stolen_result = result_transfer::steal_result_vectors(&mut row.kind);
+            let mut projected = scalar_graph::instruction::project(
+                function.machine,
+                obligation_facts,
+                types,
+                target_meta,
+                geometry,
+                row,
+            )
+            .map_err(|error| {
+                error.attributed(
+                    function.machine,
+                    row.source.as_ref().map(|source| source.operation),
+                )
+            })?;
+            if let Some(stolen) = stolen_result {
+                result_transfer::restore_result_vectors(&mut projected.kind, stolen);
+            }
+            instructions.push(projected);
+        }
+        let parameters = block
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(position, parameter)| {
+                Ok(legalized_operations::LegalizedValueDefinition {
+                    value: parameter.value,
+                    scalar_type: types
+                        .scalar(parameter.scalar_type)
+                        .ok_or_else(LegalizationError::custody)?,
+                    definition_site: optimization_unit::ValueDefinitionSite::BlockParameter {
+                        block: block.block,
+                        position: u32::try_from(position)
+                            .map_err(LegalizationError::custody_with_cause)?,
+                    },
+                })
+            })
+            .collect::<Result<_, LegalizationError>>()?;
+        let terminator = crate::preparation::legalization::control::project(
+            function.machine,
+            block,
+            function
+                .structural_contract
+                .as_ref()
+                .map(|contract| contract.parameters.as_slice())
+                .unwrap_or(&[]),
+            obligation_facts,
+            types,
+        )?;
+        let structural_parameters = std::mem::take(&mut block.structural_parameters).into();
+        blocks.push(legalized_operations::LegalizedScalarBlock {
+            id: block.block,
+            parameters,
+            structural_parameters,
+            instructions,
+            terminator,
+        });
+    }
+    let mut legalized = legalized_operations::LegalizedScalarFunction {
+        machine: function.machine,
+        attachment: function.attachment,
+        provenance: function.provenance.clone(),
+        call_plan: function.graph.call_plan.clone(),
+        parameters: scalar_graph::parameters(function, types)?,
+        structural: crate::preparation::legalization::scalar_graph::structural_contract(function)?,
+        entry_block: function.graph.entry,
+        blocks,
+    };
+    let eliminated = if eliminate_invariant_block_parameters {
+        invariant_block_parameters::eliminate(&mut legalized)
+    } else {
+        Vec::new()
+    };
+    Ok((legalized, eliminated))
+}
+
+/// Ordinary legalization consumes only target execution and immutable judgments.
+pub(crate) fn derive_target_function_rosters(
+    target: &TargetOperationPlan,
+    evidence: crate::preparation::PreparationEvidence<'_>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    eliminate_invariant_block_parameters: bool,
+) -> Result<SourceFunctionRosters, LegalizationError> {
+    let catalogs = collect_unique_catalogs(&target.functions);
+    let _ = build_geometries_from(&catalogs, target.target)?;
     let projected = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
-        // Validate once up front so any custody error surfaces deterministically.
-        let _ = build_geometries()?;
         use worker_budget::prelude::*;
-        target
+        let mut order: Vec<(usize, usize)> = target
             .functions
+            .iter()
+            .enumerate()
+            .map(|(index, function)| (function_work_weight(function), index))
+            .collect();
+        order.sort_unstable_by(|left, right| {
+            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+        });
+        let results = order
             .par_iter()
             .map_init(
-                || build_geometries().expect("native geometries already validated"),
-                |geometries, function| project_function(geometries, function),
+                || {
+                    build_geometries_from(&catalogs, target.target)
+                        .expect("native geometries already validated")
+                },
+                |geometries, &(_, index)| {
+                    let row = project_function_borrowed(
+                        target,
+                        evidence,
+                        types,
+                        geometries,
+                        &target.functions[index],
+                        eliminate_invariant_block_parameters,
+                    )?;
+                    Ok::<_, LegalizationError>((index, row))
+                },
             )
-            .collect::<Result<Vec<_>, LegalizationError>>()?
+            .collect::<Result<Vec<_>, LegalizationError>>()?;
+        let mut ordered: Vec<Option<ProjectedFunctionWithScalarSubstitutions>> =
+            (0..target.functions.len()).map(|_| None).collect();
+        for (index, row) in results {
+            ordered[index] = Some(row);
+        }
+        ordered
+            .into_iter()
+            .map(|row| row.expect("every function projected exactly once"))
+            .collect::<Vec<_>>()
     } else {
-        let geometries = build_geometries()?;
+        let geometries = build_geometries_from(&catalogs, target.target)?;
         target
             .functions
             .iter()
-            .map(|function| project_function(&geometries, function))
+            .map(|function| {
+                project_function_borrowed(
+                    target,
+                    evidence,
+                    types,
+                    &geometries,
+                    function,
+                    eliminate_invariant_block_parameters,
+                )
+            })
             .collect::<Result<Vec<_>, LegalizationError>>()?
     };
+    finalize_rosters(projected)
+}
+
+/// Same projection as [`derive_target_function_rosters`], but moves large
+/// `StructuralOperationResult` metadata vectors and block structural parameter
+/// lists out of `target.functions` when the caller will drop `target` without
+/// retaining an audit archive.
+pub(crate) fn derive_target_function_rosters_taking(
+    target: &mut TargetOperationPlan,
+    evidence: crate::preparation::PreparationEvidence<'_>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    eliminate_invariant_block_parameters: bool,
+) -> Result<SourceFunctionRosters, LegalizationError> {
+    let function_count = target.functions.len();
+    let mut owned_functions = std::mem::take(&mut target.functions);
+    let result = {
+        let catalogs = collect_unique_catalogs(&owned_functions);
+        let _ = build_geometries_from(&catalogs, target.target)?;
+        if worker_budget::current_workers() > 1 && function_count >= 2 {
+            let mut order: Vec<(usize, usize)> = owned_functions
+                .iter()
+                .enumerate()
+                .map(|(index, function)| (function_work_weight(function), index))
+                .collect();
+            order.sort_unstable_by(|left, right| {
+                right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+            });
+            let mut slots: Vec<Option<target_operations::TargetFunction>> =
+                owned_functions.into_iter().map(Some).collect();
+            let mut work_pairs: Vec<(usize, target_operations::TargetFunction)> =
+                Vec::with_capacity(function_count);
+            for &(_, index) in &order {
+                work_pairs.push((index, slots[index].take().expect("unique index")));
+            }
+            use worker_budget::prelude::*;
+            let projected_pairs = work_pairs
+                .into_par_iter()
+                .map_init(
+                    || {
+                        build_geometries_from(&catalogs, target.target)
+                            .expect("native geometries already validated")
+                    },
+                    |geometries, (index, mut function)| {
+                        let projected = project_function_taking(
+                            target,
+                            evidence,
+                            types,
+                            geometries,
+                            &mut function,
+                            eliminate_invariant_block_parameters,
+                        )?;
+                        Ok::<_, LegalizationError>((index, function, projected))
+                    },
+                )
+                .collect::<Result<Vec<_>, LegalizationError>>()?;
+            let mut ordered: Vec<Option<ProjectedFunctionWithScalarSubstitutions>> =
+                (0..function_count).map(|_| None).collect();
+            for (index, function, projected) in projected_pairs {
+                slots[index] = Some(function);
+                ordered[index] = Some(projected);
+            }
+            owned_functions = slots
+                .into_iter()
+                .map(|row| row.expect("every target function restored"))
+                .collect();
+            let projected = ordered
+                .into_iter()
+                .map(|row| row.expect("every function projected"))
+                .collect();
+            finalize_rosters(projected)
+        } else {
+            let geometries = build_geometries_from(&catalogs, target.target)?;
+            let mut projected = Vec::with_capacity(function_count);
+            for function in &mut owned_functions {
+                projected.push(project_function_taking(
+                    target,
+                    evidence,
+                    types,
+                    &geometries,
+                    function,
+                    eliminate_invariant_block_parameters,
+                )?);
+            }
+            finalize_rosters(projected)
+        }
+    };
+    target.functions = owned_functions;
+    result
+}
+
+fn finalize_rosters(
+    projected: Vec<ProjectedFunctionWithScalarSubstitutions>,
+) -> Result<SourceFunctionRosters, LegalizationError> {
     let mut invariant_scalar_parameters = Vec::new();
     let scalar_functions = projected
         .into_iter()

@@ -698,14 +698,40 @@ fn structural_result_home(
     if callee_result.structural_type != result.structural_type
         || callee_result.multiplicity != result.multiplicity
         || !result_qualifications_match(callee_result.qualifications, result)
-        || !callee_result
-            .projected_qualifications
-            .iter()
-            .all(|row| result.projected_qualifications.contains(row))
+        || !projected_qualifications_include(
+            &result.projected_qualifications,
+            callee_result.projected_qualifications,
+        )
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     Ok(result_home)
+}
+
+fn projected_qualifications_include(
+    actual: &[terminal_psi::StructuralPathQualification],
+    required: &[terminal_psi::StructuralPathQualification],
+) -> bool {
+    if required.is_empty() {
+        return true;
+    }
+    if required.len() > actual.len() {
+        return false;
+    }
+    if required == actual {
+        return true;
+    }
+    if actual.len() <= 16 {
+        return required.iter().all(|row| actual.contains(row));
+    }
+    if actual.is_sorted() {
+        return required.iter().all(|row| actual.binary_search(row).is_ok());
+    }
+    let mut sorted_refs: Vec<&terminal_psi::StructuralPathQualification> = actual.iter().collect();
+    sorted_refs.sort_unstable();
+    required
+        .iter()
+        .all(|row| sorted_refs.binary_search(&row).is_ok())
 }
 
 // Fast-path avoids heap allocation and sorting when the call mints no new
