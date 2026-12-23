@@ -33,6 +33,9 @@ use {provider_correspondence}/bodies.omg as prov_bodies;
 use {provider_correspondence}/boundary.omg as prov_boundary;
 use {provider_correspondence}/callbacks/callbacks.omg as prov_callbacks;
 use {provider_correspondence}/selection/external_providers.omg as prov_external;
+use {backend_calling_conventions}/vocabulary.omg as binding_cc;
+use {backend_calling_conventions}/plans/plan_identity.omg as binding_pi;
+use {native_binding_admission}/realization.omg as physical_binding;
 use {native_binding_admission}/bindings.omg as native_bindings;
 use {backend_target_providers}/target_providers.omg;
 use {backend_target_providers}/providers/synchronous_invocations.omg as sync_invocations;
@@ -980,7 +983,7 @@ public machine test_installation_provider_and_binding_admission(
     let bnd_demands: [|prov_boundary|::BoundaryApplicationDemand; 0] = [];
     mutable out_reals: [|prov_boundary|::BoundaryApplicationRealization; 0] = [];
 
-    let bindings: [|native_bindings|::RetainedNativeBinding; 1] = [|native_bindings|::RetainedNativeBinding { boundary_id: 10u64, receipt_digest: make_digest32(3u8), schema_digest: make_digest32(4u8), requirement_id: 100, abi_id: 200, contract: make_digest32(5), calling_start: 0, calling_count: 1, binding: |native_bindings|::EvaluatedNativeBinding::Import { locator: 1 } }];
+    let bindings: [|native_bindings|::RetainedNativeBinding; 1] = [|native_bindings|::RetainedNativeBinding { boundary_id: 10u64, receipt_digest: make_digest32(3u8), schema_digest: make_digest32(4u8), requirement_id: 100, abi_id: 200, contract: make_digest32(5), contract_check: |native_bindings|::BindingContractCheck { target_matches: true, schema_commitment_nonzero: true, schema_commitment_matches: true, is_specialized: false, has_capture: false, template_matches_entry: true, method_arg_count: 0u64, completion_matches: true, boundary_unconditional_termination: true, method_terminates_guarantee: true, method_termination_premises_empty: true, may_suspend_matches: true, may_block_matches: true, method_param_count: 2u64, declared_param_count: 2u64, method_has_result: true, result_is_unit: false, method_result_type_valid: true, signature_nonzero: true, signature_matches: true }, caller_stack_bytes: 0, calling_start: 0, calling_count: 1, binding: |native_bindings|::EvaluatedNativeBinding::Import { locator: 1 } }];
     let suppliers: [|native_bindings|::EntryTableSupplier; 1] = [|native_bindings|::EntryTableSupplier { kind: |native_bindings|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 2u64, boundary_id: 10u64 }];
     let binding_digest: |native_bindings|::BindingsDigestResult = |native_bindings|::identity_digest(@bindings[..], @suppliers[..]);
     require_true(binding_digest.ok);
@@ -989,7 +992,7 @@ public machine test_installation_provider_and_binding_admission(
     mutable opaque_seen: [bool8; 1];
     let binding_input: |admission_verifier|::NativeBindingAdmissionInput = |admission_verifier|::NativeBindingAdmissionInput {
         native_bindings_digest: binding_digest.digest,
-        target: |native_target|::target_linux_x64()
+        profile: |native_target|::PROFILE_LINUX_X64
     };
     let installed: |native_bindings|::RetainedCallingAppEntry = |native_bindings|::RetainedCallingAppEntry {
         requirement_id: 100,
@@ -998,56 +1001,40 @@ public machine test_installation_provider_and_binding_admission(
         commitment: make_digest32(40),
         promise: make_digest32(50)
     };
+    let retained_apps: [|native_bindings|::RetainedCallingAppEntry; 1] = [installed];
+    let binding_params: [|binding_cc|::ValueShape; 0] = [];
+    mutable binding_slots: [|binding_pi|::PlacementRef; 0];
+    mutable plan: |physical_binding|::InstalledCalling;
+    plan.application = |native_bindings|::CallingApplication {
+        target: |native_target|::target_linux_x64(),
+        entry: installed,
+        has_dispatch_only_formal: false,
+        dispatch_only_formal: 0,
+        telescope_matches: true,
+        expected_binder_count: 0u64,
+        callback_context_closed: true,
+        actual_binder_count: 0u64,
+        binders_match: true,
+        callback_materialization_count: 0u64
+    };
+    plan.call.policy = |binding_cc|::policy_native_for_target(plan.application.target);
+    plan.call.entry_control.kind = |binding_cc|::ENTRY_CTRL_CALL_RETURN;
+    let realized: |physical_binding|::NativeRealization = match |physical_binding|::realize(
+            bindings[0],
+            binding_input.profile,
+            plan,
+            @retained_apps[..],
+            @binding_params[..],
+            @mutable binding_slots[..]
+        ) {
+        |physical_binding|::Outcome::Admitted { value } -> value,
+        _ -> {
+            crash Trap;
+        }
+    };
     let proof: |admission_verifier|::NativeBindingEvidence = |admission_verifier|::NativeBindingEvidence {
-        contract_check: |native_bindings|::BindingContractCheck {
-            target_matches: true,
-            schema_commitment_nonzero: true,
-            schema_commitment_matches: true,
-            is_specialized: false,
-            has_capture: false,
-            template_matches_entry: true,
-            method_arg_count: 0u64,
-            completion_matches: true,
-            boundary_unconditional_termination: true,
-            method_terminates_guarantee: true,
-            method_termination_premises_empty: true,
-            may_suspend_matches: true,
-            may_block_matches: true,
-            method_param_count: 2u64,
-            declared_param_count: 2u64,
-            method_has_result: true,
-            result_is_unit: false,
-            method_result_type_valid: true,
-            signature_nonzero: true,
-            signature_matches: true
-        },
-        calling: |native_bindings|::CallingApplication {
-            target: binding_input.target,
-            entry: installed,
-            has_dispatch_only_formal: false,
-            dispatch_only_formal: 0,
-            telescope_matches: true,
-            expected_binder_count: 0u64,
-            callback_context_closed: true,
-            actual_binder_count: 0u64,
-            binders_match: true,
-            callback_materialization_count: 0u64
-        },
-        realization_check: |native_bindings|::BindingRealizationCheck {
-            entry_plan_matches: true,
-            entry_mechanism_valid: true,
-            binding_kind: |native_bindings|::MECH_IMPORT,
-            mechanism_kind: |native_bindings|::MECH_IMPORT,
-            stack_matches: true,
-            target_matches: true,
-            receipt_matches: true,
-            requirement_identity_matches: true,
-            locator_or_syscall_matches: true,
-            byte_offset_matches: true,
-            table_operand_matches: true,
-            dispatch_only_matches: true,
-            execution_matches: true
-        },
+        installed: plan,
+        realization: realized,
         actual_ref_class: |native_bindings|::VALUE_CLASS_REFERENCE,
         actual_ref_byte_size: 8u32,
         actual_ref_alignment: 8u16,
@@ -1064,7 +1051,6 @@ public machine test_installation_provider_and_binding_admission(
         proved_empty: false
     };
 
-    let retained_apps: [|native_bindings|::RetainedCallingAppEntry; 1] = [installed];
     let evidence: [|admission_verifier|::NativeBindingEvidence; 1] = [proof];
     let expected_opaque: [|native_bindings|::OpaqueCustodyRow; 1] = [|native_bindings|::OpaqueCustodyRow { shape_root: 1u16, report_fingerprint: 11u64, selected_commitment: make_digest32(22u8), conformance_commitment: make_digest32(33u8), schema_version: 1u16, checked_semantic_copy: true }];
 
@@ -1167,6 +1153,8 @@ public machine test_installation_provider_and_binding_admission(
         binding_input,
         @bindings[..],
         @evidence[..],
+        @binding_params[..],
+        @mutable binding_slots[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
         @mutable opaque_scratch[..],
@@ -1357,6 +1345,8 @@ public machine test_installation_provider_and_binding_admission(
         binding_input,
         @bindings[..],
         @evidence[..],
+        @binding_params[..],
+        @mutable binding_slots[..],
         @bad_suppliers[..],
         @mutable boundary_scratch[..],
         @mutable opaque_scratch[..],
@@ -1373,6 +1363,8 @@ public machine test_installation_provider_and_binding_admission(
         binding_input,
         @drift[..],
         @evidence[..],
+        @binding_params[..],
+        @mutable binding_slots[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
         @mutable opaque_scratch[..],
@@ -1391,6 +1383,8 @@ public machine test_installation_provider_and_binding_admission(
         duplicate,
         @repeated[..],
         @evidence[..],
+        @binding_params[..],
+        @mutable binding_slots[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
         @mutable opaque_scratch[..],
@@ -1411,6 +1405,8 @@ public machine test_installation_provider_and_binding_admission(
         duplicate,
         @distinct[..],
         @pair[..],
+        @binding_params[..],
+        @mutable binding_slots[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
         @mutable opaque_scratch[..],
@@ -1420,6 +1416,23 @@ public machine test_installation_provider_and_binding_admission(
         @expected_opaque[..]
     );
     require_true(!invalid_second.passed && invalid_second.status_code == |admission_verifier|::BINDING_ERR_CALLING_GATES && invalid_second.detail_code == |native_bindings|::CALL_ERR_INCOMPLETE_COMMITMENT as u32);
+    mutable tampered: [|admission_verifier|::NativeBindingEvidence; 1] = evidence;
+    tampered[0].realization.entry_plan[31] = 100;
+    let wrong_mechanism: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
+        binding_input,
+        @bindings[..],
+        @tampered[..],
+        @binding_params[..],
+        @mutable binding_slots[..],
+        @suppliers[..],
+        @mutable boundary_scratch[..],
+        @mutable opaque_scratch[..],
+        @mutable opaque_seen[..],
+        @retained_apps[..],
+        @expected_opaque[..],
+        @expected_opaque[..]
+    );
+    require_true(!wrong_mechanism.passed && wrong_mechanism.status_code == |admission_verifier|::BINDING_ERR_REALIZATION);
 
     // Negative twin 4a: plan without matching service schema fails closed with TP_ERR_SCHEMA_INVALID.
     let wrong_target_plan: [|sync_invocations|::ProviderPlanSpec; 1] = [|sync_invocations|::ProviderPlanSpec { name_id: 1u64, target_id: 999u64, provider_type_id: 203u64, has_provider_declaration: true, provider_declaration_id: 206u64, has_provider_type_package: false, provider_type_package_key: |sync_invocations|::digest_zero(), has_application_identity: false, application_identity: 0u64, has_origin_package: false, origin_package_key: |sync_invocations|::digest_zero(), plan_digest: |sync_invocations|::digest_from_u64(1u64), report_fingerprint: |sync_invocations|::digest_from_u64(2u64), plan_identity_preimage: |sync_invocations|::digest_from_u64(3u64), schema_trait_name_id: 3u64, has_schema_trait_package: false, schema_trait_package_key: |sync_invocations|::digest_zero(), schema_slot_digest: |sync_invocations|::digest_from_u64(4u64), schema_surface_digest: |sync_invocations|::digest_from_u64(5u64), receivers_start: 0u64, receivers_len: 0u64, methods_start: 0u64, methods_len: 0u64, rows_start: 0u64, rows_len: 0u64 }];

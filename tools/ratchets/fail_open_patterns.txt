@@ -446,7 +446,6 @@
 6 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg
 19 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
-6 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
 2 source/subsystems/compiler/psi-to-code/verification/provider-admission/same-stack/admit_same_stack_contribution.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/bindings.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/schemas.omg

@@ -32,6 +32,8 @@ public data RetainedNativeBinding [copy] {
     contract: [u8; 32];
     calling_start: u64;
     calling_count: u64;
+    contract_check: BindingContractCheck;
+    caller_stack_bytes: u64;
     binding: EvaluatedNativeBinding;
 }
 
@@ -421,14 +423,6 @@ public const CALL_ERR_TELESCOPE_MISMATCH: u8 = 3u8;
 public const CALL_ERR_CALLBACK_BINDERS: u8 = 4u8;
 public const CALL_ERR_INCOMPLETE_COMMITMENT: u8 = 5u8;
 
-public const MECH_IMPORT: u8 = 0u8;
-public const MECH_FUNCTION_FIELD: u8 = 1u8;
-public const MECH_SYSCALL: u8 = 2u8;
-
-public const REALIZE_OK: u8 = 0u8;
-public const REALIZE_ERR_PLAN_INVALID: u8 = 1u8;
-public const REALIZE_ERR_MECHANISM_MISMATCH: u8 = 2u8;
-
 public const OPAQUE_OK: u8 = 0u8;
 public const OPAQUE_ERR_LEN_MISMATCH: u8 = 1u8;
 public const OPAQUE_ERR_MISSING_CUSTODY: u8 = 2u8;
@@ -463,22 +457,6 @@ public data CallingApplication [copy] {
 public data CallingResult [copy] {
     status: u8;
     execution: |boundary|::NativeBindingExecution;
-}
-
-public data BindingRealizationCheck [copy] {
-    entry_plan_matches: bool8;
-    entry_mechanism_valid: bool8;
-    binding_kind: u8;
-    mechanism_kind: u8;
-    stack_matches: bool8;
-    target_matches: bool8;
-    receipt_matches: bool8;
-    requirement_identity_matches: bool8;
-    locator_or_syscall_matches: bool8;
-    byte_offset_matches: bool8;
-    table_operand_matches: bool8;
-    dispatch_only_matches: bool8;
-    execution_matches: bool8;
 }
 
 public data OpaqueCustodyRow [copy] {
@@ -549,33 +527,6 @@ public machine validate_native_calling(
                     false -> false,
                     true -> check_retained_apps(entry, apps, i + 1)
                 }
-            }
-        }
-    }
-}
-
-// Mirrors `bindings.rs::validate_native_binding_realization`.
-public machine validate_native_binding_realization(
-    r: BindingRealizationCheck
-) -> u8 {
-    match !r.entry_plan_matches || !r.entry_mechanism_valid {
-        true -> REALIZE_ERR_PLAN_INVALID,
-        false -> {
-            let mech_ok: bool8 = match r.binding_kind == r.mechanism_kind {
-                false -> false,
-                true ->
-                    match r.binding_kind {
-                        0u8 -> r.stack_matches && r.locator_or_syscall_matches && r.receipt_matches && r.requirement_identity_matches,
-                        1u8 ->
-                            r.stack_matches && r.target_matches && r.receipt_matches && r.requirement_identity_matches && r.byte_offset_matches
-                                && r.table_operand_matches && r.dispatch_only_matches,
-                        2u8 -> r.target_matches && r.locator_or_syscall_matches && r.requirement_identity_matches,
-                        _ -> false
-                    }
-            };
-            match mech_ok && r.execution_matches {
-                true -> REALIZE_OK,
-                false -> REALIZE_ERR_MECHANISM_MISMATCH
             }
         }
     }

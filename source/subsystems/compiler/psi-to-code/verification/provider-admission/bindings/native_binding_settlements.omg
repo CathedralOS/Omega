@@ -1,0 +1,209 @@
+// Settle retained Build bindings for the reached boundary machines. An
+// excluded root still participates in contract and competing-supply checks.
+use {native_binding_admission}/bindings.omg as bd;
+use {native_binding_admission}/realization.omg as physical;
+use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+use {provider_admission_callback_entries}/index.omg;
+
+public data Settlement [copy] {
+    boundary_id: u64;
+    realization: |physical|::NativeRealization;
+}
+
+public data Result [copy] {
+    case Settled(count: u64);
+    case InsufficientStorage;
+    case DuplicateBoundary;
+    case InvalidContract;
+    case InvalidScope;
+    case CompetingExecution;
+    case MissingOrAmbiguousCalling;
+    case RefusedCalling(reason: u8);
+    case InvalidPlan;
+    case InvalidStack;
+    case InvalidDispatch;
+    case UnsupportedTarget;
+}
+
+// These rosters come from the sorted execution reach, provider requirements
+// and compiler builtin boundaries. Reject a malformed order before searching.
+machine strictly_increasing(
+    ids: @[u64],
+    i: u64
+) -> bool8
+    requires i <= ids.length
+    terminates by ids.length - i {
+    transition {
+        i >= ids.length -> true,
+        i > 0 && ids[i - 1] >= ids[i] -> false,
+        _ -> strictly_increasing(ids, i + 1)
+    }
+}
+
+machine contains(
+    ids: @[u64],
+    value: u64,
+    low: u64,
+    high: u64
+) -> bool8
+    requires low <= high && high <= ids.length
+    terminates by high - low {
+    transition low < high {
+        false -> false,
+        true -> {
+            let mid: u64 = low + (high - low) / 2;
+            transition {
+                ids[mid] == value -> true,
+                ids[mid] < value -> contains (ids, value, mid + 1, high),
+                _ -> contains (ids, value, low, mid)
+            }
+        }
+    }
+}
+
+// Resolve only requested ABIs. Duplicate applications for an unrelated
+// boundary cannot make an otherwise unique application ambiguous.
+machine find_unique(
+    lookup: @[|index|::Row],
+    all_unique: bool8,
+    abi: u64,
+    missing: u64
+) -> u64 {
+    let slot: u64 = |index|::find(lookup, |index|::plain(abi, 0));
+    transition {
+        slot >= lookup.length -> missing,
+        !all_unique && slot > 0 && lookup[slot - 1].key == abi -> missing,
+        !all_unique && slot + 1 < lookup.length && lookup[slot + 1].key == abi -> missing,
+        _ -> lookup[slot].ordinal
+    }
+}
+
+machine index_calling(
+    apps: @[|physical|::InstalledCalling],
+    lookup: @mutable [|index|::Row],
+    i: u64
+) -> bool8
+    requires i <= apps.length && apps.length == lookup.length
+    terminates by apps.length - i {
+    transition i < apps.length {
+        true -> {
+            lookup[i] = |index|::plain(apps[i].application.entry.abi_id, i);
+            index_calling(apps, lookup, i + 1)
+        },
+        false -> |index|::prepare(lookup)
+    }
+}
+
+public machine settle(
+    profile: u8,
+    rows: @[|bd|::RetainedNativeBinding],
+    reached: @[u64],
+    selected_requirements: @[u64],
+    builtins: @[u64],
+    applications: @[|physical|::InstalledCalling],
+    retained: @[|bd|::RetainedCallingAppEntry],
+    parameters: @[|cc|::ValueShape],
+    boundary_scratch: @mutable [u64],
+    calling_scratch: @mutable [|index|::Row],
+    placements: @mutable [|pi|::PlacementRef],
+    out: @mutable [Settlement]
+) -> Result {
+    let unique: u8 = |bd|::check_unique_boundaries(rows, boundary_scratch);
+    transition {
+        rows.length == 0 -> Result::Settled { count: 0 },
+        unique == |bd|::BOUNDARY_UNIQUE_DUPLICATE -> Result::DuplicateBoundary,
+        unique != |bd|::BOUNDARY_UNIQUE_OK || applications.length > calling_scratch.length -> Result::InsufficientStorage,
+        !strictly_increasing(reached, 0) || !strictly_increasing(selected_requirements, 0) || !strictly_increasing(builtins, 0) -> Result::InvalidScope,
+        _ -> {
+            let distinct: bool8 = index_calling(applications, @mutable calling_scratch[..applications.length], 0);
+            walk(
+                profile,
+                rows,
+                reached,
+                selected_requirements,
+                builtins,
+                applications,
+                retained,
+                parameters,
+                @calling_scratch[..applications.length],
+                distinct,
+                placements,
+                out,
+                0,
+                0
+            )
+        }
+    }
+}
+
+machine walk(
+    profile: u8,
+    rows: @[|bd|::RetainedNativeBinding],
+    reached: @[u64],
+    selected: @[u64],
+    builtins: @[u64],
+    applications: @[|physical|::InstalledCalling],
+    retained: @[|bd|::RetainedCallingAppEntry],
+    parameters: @[|cc|::ValueShape],
+    lookup: @[|index|::Row],
+    distinct: bool8,
+    placements: @mutable [|pi|::PlacementRef],
+    out: @mutable [Settlement],
+    cursor: u64,
+    count: u64
+) -> Result
+    requires cursor <= rows.length && count <= out.length
+    terminates by rows.length - cursor {
+    transition cursor < rows.length {
+        false -> Result::Settled { count: count },
+        true -> {
+            let row: |bd|::RetainedNativeBinding = rows[cursor];
+            transition {
+                row.boundary_id == 0 || row.requirement_id == 0 || |bd|::validate_binding_contract(row.contract_check) != |bd|::ADMIT_OK ->
+                    Result::InvalidContract,
+                contains (selected, row.requirement_id, 0, selected.length) || contains (builtins, row.boundary_id, 0, builtins.length) ->
+                    Result::CompetingExecution,
+                !contains (reached, row.boundary_id, 0, reached.length) ->
+                    walk(profile, rows, reached, selected, builtins, applications, retained, parameters, lookup, distinct, placements, out, cursor + 1, count),
+                count >= out.length -> Result::InsufficientStorage,
+                _ -> {
+                    let slot: u64 = find_unique(lookup, distinct, row.abi_id, applications.length);
+                    transition slot < applications.length {
+                        false -> Result::MissingOrAmbiguousCalling,
+                        true -> {
+                            let result: |physical|::Outcome = |physical|::realize(row, profile, applications[slot], retained, parameters, placements);
+                            transition result {
+                                |physical|::Outcome::Admitted { value } -> {
+                                    out[count] = Settlement { boundary_id: row.boundary_id, realization: value };
+                                    walk(
+                                        profile,
+                                        rows,
+                                        reached,
+                                        selected,
+                                        builtins,
+                                        applications,
+                                        retained,
+                                        parameters,
+                                        lookup,
+                                        distinct,
+                                        placements,
+                                        out,
+                                        cursor + 1,
+                                        count + 1
+                                    )
+                                },
+                                |physical|::Outcome::InsufficientStorage -> Result::InsufficientStorage,
+                                |physical|::Outcome::RefusedCalling { reason } -> Result::RefusedCalling { reason: reason },
+                                |physical|::Outcome::InvalidStack -> Result::InvalidStack,
+                                |physical|::Outcome::InvalidPlan -> Result::InvalidPlan,
+                                |physical|::Outcome::UnsupportedTarget -> Result::UnsupportedTarget,
+                                |physical|::Outcome::InvalidDispatch -> Result::InvalidDispatch
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

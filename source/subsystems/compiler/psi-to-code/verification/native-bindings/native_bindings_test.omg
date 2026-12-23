@@ -4,6 +4,12 @@
 
 use {backend_target}/target_profile.omg as native_target;
 use bindings.omg as bd;
+use realization.omg as physical;
+use {backend_calling_conventions}/plans.omg;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as plan_eval;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
+use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
 use function_field.omg as ff;
 use function_field_provenance.omg as ffp;
 use provenance.omg as prov;
@@ -323,26 +329,65 @@ public machine test_native_calling_realization_and_opaque_roster()
     open_cb.callback_context_closed = false;
     require_true(|bd|::validate_native_calling(row, target, open_cb, @retained_apps[..]).status == |bd|::CALL_ERR_CALLBACK_BINDERS);
 
-    // 2. Realization checks across Import, FunctionField, and Syscall mechanisms.
-    let good_ff: |bd|::BindingRealizationCheck = |bd|::BindingRealizationCheck {
-        entry_plan_matches: true,
-        entry_mechanism_valid: true,
-        binding_kind: |bd|::MECH_FUNCTION_FIELD,
-        mechanism_kind: |bd|::MECH_FUNCTION_FIELD,
-        stack_matches: true,
-        target_matches: true,
-        receipt_matches: true,
-        requirement_identity_matches: true,
-        locator_or_syscall_matches: true,
-        byte_offset_matches: true,
-        table_operand_matches: true,
-        dispatch_only_matches: true,
-        execution_matches: true
+    let profile: u8 = |native_target|::PROFILE_LINUX_X64;
+    mutable installed: |physical|::InstalledCalling;
+    installed.application = good_call;
+    installed.call.policy = |cc|::policy_native_for_target(target);
+    installed.call.entry_control.kind = |cc|::ENTRY_CTRL_CALL_RETURN;
+    installed.call.param_count = 1;
+    mutable placements: [|pi|::PlacementRef; 1];
+    mutable shapes: [|cc|::ValueShape; 1];
+    match |physical|::realize(row, profile, installed, @retained_apps[..], @shapes[..], @mutable placements[..]) {
+        |physical|::Outcome::Admitted { value } -> {
+            require_true(|physical|::same_realization(value, value));
+            mutable changed: |physical|::NativeRealization = value;
+            changed.execution.contract[31] = 1;
+            require_true(!|physical|::same_realization(value, changed));
+            changed = value;
+            changed.entry_plan[31] = 1;
+            require_true(!|physical|::same_realization(value, changed));
+            match value.mechanism {
+                |physical|::Mechanism::Table { byte_offset, table_operand, dispatch_only, stack } -> {
+                    require_true(byte_offset == 8 && table_operand == 1 && dispatch_only && stack.valid);
+                    changed = value;
+                    changed.mechanism = |physical|::Mechanism::Table {
+                        byte_offset: 9,
+                        table_operand: 1,
+                        dispatch_only: true,
+                        stack: stack
+                    };
+                    require_true(!|physical|::same_realization(value, changed))
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
     };
-    require_true(|bd|::validate_native_binding_realization(good_ff) == |bd|::REALIZE_OK);
-    mutable bad_off: |bd|::BindingRealizationCheck = good_ff;
-    bad_off.byte_offset_matches = false;
-    require_true(|bd|::validate_native_binding_realization(bad_off) == |bd|::REALIZE_ERR_MECHANISM_MISMATCH);
+    installed.application.dispatch_only_formal = 1;
+    match |physical|::realize(row, profile, installed, @retained_apps[..], @shapes[..], @mutable placements[..]) {
+        |physical|::Outcome::InvalidDispatch -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    installed.application.has_dispatch_only_formal = false;
+    match |physical|::realize(row, profile, installed, @retained_apps[..], @shapes[..], @mutable placements[..]) {
+        |physical|::Outcome::InvalidDispatch -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    installed.call.policy = |cc|::policy_native_for_target(|native_target|::target_windows_x64());
+    match |physical|::realize(bad_disp, profile, installed, @retained_apps[..], @shapes[..], @mutable placements[..]) {
+        |physical|::Outcome::InvalidPlan -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
 
     // 3. Foreign reference shape: scalar referent uses 8-byte address; non-scalar keeps 16-byte descriptor.
     require_true(|bd|::validate_foreign_reference_shape(|bd|::VALUE_CLASS_REFERENCE, 8u32, 8u16, true, 8u32, 8u16, 16u32, 8u16));
@@ -1713,6 +1758,181 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
                 fill_opaque_48(out, reversed, i + 1u64)
             },
             _ -> {}
+        }
+    }
+}
+
+public machine test_syscall_requires_the_kernel_plan_for_the_installed_signature()
+    satisfies NativeBindingsTests::run
+    crashes? Trap {
+    let profile: u8 = |native_target|::PROFILE_LINUX_X64;
+    let cpu: |native_target|::NativeTarget = |native_target|::target_linux_x64();
+    let policy: u8 = |cc|::policy_native_syscall_for_target(cpu);
+    let word: |cc|::ValueShape = |cc|::ValueShape {
+        class_kind: |cc|::VAL_CLASS_INTEGER,
+        byte_size: 8,
+        alignment: 8,
+        ..
+    };
+    mutable params: [|cc|::ValueShape; 2] = [word, word];
+    mutable placements: [|pi|::PlacementRef; 2];
+    mutable locations: [|cc|::ValueLocation; 3];
+    mutable clobbers: [|na|::MachineRegister; 42];
+    mutable ranges: [|plan_eval|::ByteInterval; 3];
+    mutable stack: [|plan_eval|::ByteInterval; 0];
+    let entry: |plans|::BoundaryEntryResult = |plans|::evaluate_ordinary_boundary_entry_plan(
+        policy,
+        @params[..],
+        true,
+        word,
+        @mutable placements[..],
+        @mutable locations[..],
+        @mutable clobbers[..],
+        @mutable ranges[..],
+        @mutable stack[..]
+    );
+    let call: |plan_eval|::CallPlanSummary = entry.call;
+    require_true(entry.error == 0 && call.param_count == 2 && call.loc_count == 3);
+    mutable hasher: |pi|::PlanHasher;
+    let callbacks: [|pi|::CallbackMatRef; 0] = [];
+    let slots: [u64; 0] = [];
+    mutable installed: |physical|::InstalledCalling;
+    installed.call = call;
+    installed.application.target = cpu;
+    installed.application.entry.requirement_id = 35;
+    installed.application.entry.abi_id = 19;
+    installed.application.entry.commitment = d32(77);
+    installed.application.telescope_matches = true;
+    installed.application.entry.promise = match call.clobber_count <= clobbers.length {
+        true ->
+            |plans|::boundary_contract_commitment_digest(
+                @mutable hasher,
+                call,
+                entry.state,
+                @placements[..],
+                @locations[..],
+                @clobbers[..call.clobber_count],
+                @callbacks[..],
+                @slots[..]
+            ),
+        false -> {
+            crash Trap;
+        }
+    };
+    let retained: [|bd|::RetainedCallingAppEntry; 0] = [];
+    let row: |bd|::RetainedNativeBinding = |bd|::RetainedNativeBinding {
+        boundary_id: 1,
+        requirement_id: 35,
+        abi_id: 19,
+        receipt_digest: d32(5),
+        contract: d32(6),
+        binding: |bd|::EvaluatedNativeBinding::Syscall { number: 1 },
+        ..
+    };
+    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+        |physical|::Outcome::Admitted { value } ->
+            match value.mechanism {
+                |physical|::Mechanism::SystemCall { number } -> require_true(number == 1),
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..1]) {
+        |physical|::Outcome::InsufficientStorage -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    params[1].byte_size = 4;
+    params[1].alignment = 4;
+    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+        |physical|::Outcome::InvalidPlan -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    params[1] = word;
+    installed.call.entry_control.number_register = |na|::reg_x86_gpr(7);
+    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+        |physical|::Outcome::InvalidPlan -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    installed.call = call;
+    installed.application.entry.promise[31] = installed.application.entry.promise[31] ^ 1u8;
+    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+        |physical|::Outcome::InvalidPlan -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    installed.application.target = |native_target|::target_windows_x64();
+    match |physical|::realize(row, |native_target|::PROFILE_WINDOWS_X64, installed, @retained[..], @params[..], @mutable placements[..]) {
+        |physical|::Outcome::UnsupportedTarget -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_import_stack_is_bound_to_the_receipt_and_profile()
+    satisfies NativeBindingsTests::run
+    crashes? Trap {
+    let profile: u8 = |native_target|::PROFILE_UEFI_X64;
+    let params: [|cc|::ValueShape; 0] = [];
+    mutable placements: [|pi|::PlacementRef; 0];
+    let retained: [|bd|::RetainedCallingAppEntry; 0] = [];
+    mutable installed: |physical|::InstalledCalling;
+    installed.application.target = |native_target|::target_uefi_x64();
+    installed.application.entry = |bd|::RetainedCallingAppEntry {
+        requirement_id: 9,
+        abi_id: 4,
+        commitment: d32(3),
+        promise: d32(4),
+        ..
+    };
+    installed.application.telescope_matches = true;
+    installed.call.policy = |cc|::policy_native_for_target(installed.application.target);
+    installed.call.entry_control.kind = |cc|::ENTRY_CTRL_CALL_RETURN;
+    mutable row: |bd|::RetainedNativeBinding = |bd|::RetainedNativeBinding {
+        boundary_id: 1,
+        requirement_id: 9,
+        abi_id: 4,
+        receipt_digest: d32(1),
+        contract: d32(2),
+        binding: |bd|::EvaluatedNativeBinding::Import { locator: 7 },
+        ..
+    };
+    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+        |physical|::Outcome::InvalidStack -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    row.caller_stack_bytes = 4096;
+    match |physical|::realize(row, profile, installed, @retained[..], @params[..], @mutable placements[..]) {
+        |physical|::Outcome::Admitted { value } ->
+            match value.mechanism {
+                |physical|::Mechanism::BuildImport { locator, stack } -> {
+                    require_true(stack.bytes == 4096 && locator == 7);
+                    mutable other: |physical|::NativeRealization = value;
+                    other.mechanism = |physical|::Mechanism::BuildImport { locator: 8, stack: stack };
+                    require_true(!|physical|::same_realization(value, other));
+                    mutable altered: |physical|::NativeRealization = value;
+                    altered.execution.receipt[31] = 7;
+                    require_true(!|physical|::same_realization(value, altered))
+                },
+                _ -> {
+                    crash Trap;
+                }
+            },
+        _ -> {
+            crash Trap;
         }
     }
 }
