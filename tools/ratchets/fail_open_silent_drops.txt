@@ -504,9 +504,9 @@
 38 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_imports/source_imports.omg
 19 source/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/checks/helpers.omg
 3 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/fixed_activations/fixed_activations.omg
-3 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg
+1 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg
 60 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/static_interrupts/static_interrupts.omg
-19 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
+8 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 18 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg
 41 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/callbacks/callback_roots.omg
