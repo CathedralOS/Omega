@@ -223,6 +223,7 @@ fn compute_function(
             start,
             end,
             block,
+            ranges,
             range,
         )?;
         for resident in &active {
@@ -240,6 +241,7 @@ fn compute_function(
                 resident.start,
                 resident.end,
                 block,
+                ranges,
                 resident_range,
             )?;
         }
@@ -329,15 +331,17 @@ fn validate_local_shape(
     start: LiveRangePoint,
     end: LiveRangePoint,
     block: selected_instructions::SelectedBlockId,
+    ranges: &selected_instructions::FunctionLiveRanges,
     range: &selected_instructions::VirtualLiveRange,
 ) -> Result<(), SpillChoiceError> {
-    if !range.edge_connectors.is_empty() || range.fragments.len() != 1 {
+    let fragments = ranges.fragments(range);
+    if !range.edge_connectors.is_empty() || fragments.len() != 1 {
         return Err(SpillChoiceError::UnsupportedPressureShape {
             function,
             register: register.0,
         });
     }
-    let fragment = range.fragments[0];
+    let fragment = fragments[0];
     if fragment.block != block || fragment.start != start || fragment.end != end {
         return Err(SpillChoiceError::UnsupportedPressureShape {
             function,

@@ -11,11 +11,17 @@ use selected_instructions::{ArchitecturalUnitLiveRange, FunctionLiveRanges, Live
 // Finds the earliest live-range point where two snapshots of the same
 // architectural unit diverge in either fragments or point actions.
 fn first_unit_diff_point(
+    prev_ranges: &FunctionLiveRanges,
     left: &ArchitecturalUnitLiveRange,
+    curr_ranges: &FunctionLiveRanges,
     right: &ArchitecturalUnitLiveRange,
 ) -> LiveRangePoint {
     let mut limit = LiveRangePoint(u32::MAX);
-    for (a, b) in left.fragments.iter().zip(&right.fragments) {
+    for (a, b) in prev_ranges
+        .arch_fragments(left)
+        .iter()
+        .zip(curr_ranges.arch_fragments(right))
+    {
         if a != b {
             let pt = if a.block == b.block && a.start == b.start {
                 a.end.min(b.end)
@@ -26,29 +32,25 @@ fn first_unit_diff_point(
             break;
         }
     }
-    if left.fragments.len() != right.fragments.len() {
-        let min_len = left.fragments.len().min(right.fragments.len());
-        if let Some(extra) = left
-            .fragments
-            .get(min_len)
-            .or_else(|| right.fragments.get(min_len))
-        {
+    let left_frags = prev_ranges.arch_fragments(left);
+    let right_frags = curr_ranges.arch_fragments(right);
+    if left_frags.len() != right_frags.len() {
+        let min_len = left_frags.len().min(right_frags.len());
+        if let Some(extra) = left_frags.get(min_len).or_else(|| right_frags.get(min_len)) {
             limit = limit.min(extra.start);
         }
     }
-    for (a, b) in left.actions.iter().zip(&right.actions) {
+    let left_acts = prev_ranges.arch_actions(left);
+    let right_acts = curr_ranges.arch_actions(right);
+    for (a, b) in left_acts.iter().zip(right_acts) {
         if a != b {
             limit = limit.min(a.point.min(b.point));
             break;
         }
     }
-    if left.actions.len() != right.actions.len() {
-        let min_len = left.actions.len().min(right.actions.len());
-        if let Some(extra) = left
-            .actions
-            .get(min_len)
-            .or_else(|| right.actions.get(min_len))
-        {
+    if left_acts.len() != right_acts.len() {
+        let min_len = left_acts.len().min(right_acts.len());
+        if let Some(extra) = left_acts.get(min_len).or_else(|| right_acts.get(min_len)) {
             limit = limit.min(extra.point);
         }
     }
@@ -92,26 +94,29 @@ fn unchanged_point_limit(
         let right = &current.architectural_units[j];
         match left.unit.cmp(&right.unit) {
             std::cmp::Ordering::Equal => {
-                if left != right {
-                    limit = limit.min(first_unit_diff_point(left, right));
+                if previous.arch_fragments(left) != current.arch_fragments(right)
+                    || previous.arch_actions(left) != current.arch_actions(right)
+                    || previous.arch_edge_connectors(left) != current.arch_edge_connectors(right)
+                {
+                    limit = limit.min(first_unit_diff_point(previous, left, current, right));
                 }
                 i += 1;
                 j += 1;
             }
             std::cmp::Ordering::Less => {
-                if let Some(f) = left.fragments.first() {
+                if let Some(f) = previous.arch_fragments(left).first() {
                     limit = limit.min(f.start);
                 }
-                if let Some(a) = left.actions.first() {
+                if let Some(a) = previous.arch_actions(left).first() {
                     limit = limit.min(a.point);
                 }
                 i += 1;
             }
             std::cmp::Ordering::Greater => {
-                if let Some(f) = right.fragments.first() {
+                if let Some(f) = current.arch_fragments(right).first() {
                     limit = limit.min(f.start);
                 }
-                if let Some(a) = right.actions.first() {
+                if let Some(a) = current.arch_actions(right).first() {
                     limit = limit.min(a.point);
                 }
                 j += 1;
@@ -119,18 +124,18 @@ fn unchanged_point_limit(
         }
     }
     for left in &previous.architectural_units[i..] {
-        if let Some(f) = left.fragments.first() {
+        if let Some(f) = previous.arch_fragments(left).first() {
             limit = limit.min(f.start);
         }
-        if let Some(a) = left.actions.first() {
+        if let Some(a) = previous.arch_actions(left).first() {
             limit = limit.min(a.point);
         }
     }
     for right in &current.architectural_units[j..] {
-        if let Some(f) = right.fragments.first() {
+        if let Some(f) = current.arch_fragments(right).first() {
             limit = limit.min(f.start);
         }
-        if let Some(a) = right.actions.first() {
+        if let Some(a) = current.arch_actions(right).first() {
             limit = limit.min(a.point);
         }
     }
@@ -244,10 +249,13 @@ pub(crate) fn compute_reusing(
                     .get(register.virtual_register.0 as usize)
                     .copied()
                     .unwrap_or(false);
+            let occurrences = function.occurrences(register);
+            let fixed_constraints = function.fixed_constraints(register);
+            let fragments = function.fragments(register);
             // Changes to an opcode or its guard need not move an occurrence.
             if let Some((prev_ranges, prev_legality, limit)) = reuse_state
                 && !prepared.requires_vl_check()
-                && register.fragments.last().is_none_or(|f| f.end <= limit)
+                && fragments.last().is_none_or(|f| f.end <= limit)
                 && let Some(prev_reg) = prev_ranges.virtual_registers.get(reg_index)
                 && let Some(prev_leg) = prev_legality.virtual_registers.get(reg_index)
                 && prev_reg.virtual_register == register.virtual_register
@@ -258,9 +266,9 @@ pub(crate) fn compute_reusing(
                     .spans
                     .iter()
                     .all(|span| !span.candidates.is_empty())
-                && prev_reg.fragments == register.fragments
-                && prev_reg.fixed_constraints == register.fixed_constraints
-                && prev_reg.occurrences == register.occurrences
+                && prev_ranges.fragments(prev_reg) == fragments
+                && prev_ranges.fixed_constraints(prev_reg) == fixed_constraints
+                && prev_ranges.occurrences(prev_reg) == occurrences
             {
                 return Ok(prev_leg.clone());
             }
@@ -271,8 +279,7 @@ pub(crate) fn compute_reusing(
                     class: register.class.0,
                 },
             )?;
-            let entry_point = register
-                .fragments
+            let entry_point = fragments
                 .first()
                 .map(|fragment| (fragment.block, fragment.start));
             if banks.is_empty() {
@@ -289,6 +296,9 @@ pub(crate) fn compute_reusing(
             let spans = live_points::compute_with_scratch(
                 function_index,
                 register,
+                occurrences,
+                fixed_constraints,
+                fragments,
                 available,
                 entry_point,
                 candidates,
@@ -302,9 +312,14 @@ pub(crate) fn compute_reusing(
             } else {
                 &[][..]
             };
-            let early_clobber_points =
-                early_clobbers::compute(function_index, early_slice, register, candidates)?;
-            let entry_transitions = fixed_views::entry_transitions(register);
+            let early_clobber_points = early_clobbers::compute(
+                function_index,
+                early_slice,
+                register,
+                fixed_constraints,
+                candidates,
+            )?;
+            let entry_transitions = fixed_views::entry_transitions(fixed_constraints);
             Ok(VirtualRegisterAllocationLegality {
                 virtual_register: register.virtual_register,
                 class: register.class,
@@ -398,31 +413,38 @@ mod tests {
             virtual_registers: vec![VirtualLiveRange {
                 virtual_register: VirtualRegisterId(0),
                 class: class_id,
-                fragments: vec![LiveRangeFragment {
-                    block: SelectedBlockId(0),
-                    start: LiveRangePoint(0),
-                    end: LiveRangePoint(5),
-                }],
-                edge_connectors: Vec::new(),
-                occurrences: vec![VirtualOccurrence {
-                    position: LivenessPosition(1),
-                    instruction: SelectedInstructionId(1),
-                    operand: 0,
-                    point: LiveRangePoint(2),
-                    access,
-                }],
-                fixed_constraints: Vec::new(),
+                fragments: selected_instructions::LiveRangeSlice::from_parts(0, 1),
+                edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
+                occurrences: selected_instructions::LiveRangeSlice::from_parts(0, 1),
+                fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
             }],
+            virtual_fragments: Box::new([LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(0),
+                end: LiveRangePoint(5),
+            }]),
+            virtual_edge_connectors: Box::new([]),
+            virtual_occurrences: Box::new([VirtualOccurrence {
+                position: LivenessPosition(1),
+                instruction: SelectedInstructionId(1),
+                operand: 0,
+                point: LiveRangePoint(2),
+                access,
+            }]),
+            virtual_fixed_constraints: Box::new([]),
             architectural_units: vec![ArchitecturalUnitLiveRange {
                 unit: extra_write_unit,
-                fragments: vec![LiveRangeFragment {
-                    block: SelectedBlockId(0),
-                    start: LiveRangePoint(2),
-                    end: LiveRangePoint(3),
-                }],
-                edge_connectors: Vec::new(),
-                actions: Vec::new(),
+                fragments: selected_instructions::LiveRangeSlice::from_parts(0, 1),
+                edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
+                actions: selected_instructions::LiveRangeSlice::EMPTY,
             }],
+            arch_fragments: Box::new([LiveRangeFragment {
+                block: SelectedBlockId(0),
+                start: LiveRangePoint(2),
+                end: LiveRangePoint(3),
+            }]),
+            arch_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
             copy_affinities: Vec::new(),

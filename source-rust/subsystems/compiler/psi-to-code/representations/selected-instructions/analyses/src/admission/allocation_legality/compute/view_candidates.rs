@@ -57,10 +57,10 @@ impl<'a> CandidateViews<'a> {
                 continue;
             }
             arch_units.push(unit);
-            for fragment in &unit.fragments {
+            for fragment in function.arch_fragments(unit) {
                 boundaries.extend([fragment.start, fragment.end]);
             }
-            for action in &unit.actions {
+            for action in function.arch_actions(unit) {
                 boundaries.push(action.point);
                 if let Some(end) = action.point.0.checked_add(1) {
                     boundaries.push(LiveRangePoint(end));
@@ -124,6 +124,27 @@ impl<'a> CandidateViews<'a> {
 
     pub(super) fn read_runs(&self) -> Option<(&[LiveRangePoint], &[Arc<[RegisterViewId]>])> {
         (!self.read_views.is_empty()).then_some((&self.read_boundaries, &self.read_views))
+    }
+
+    /// Borrow-split helper for `live_points`: returns the pre-merged read run at
+    /// `run_index` when `!is_write`, or computes write candidates via `cell_masks`
+    /// without holding an immutable borrow over `self`.
+    pub(super) fn read_run_or_write_at(
+        &mut self,
+        function_index: usize,
+        register: &VirtualLiveRange,
+        block: SelectedBlockId,
+        point: LiveRangePoint,
+        run_index: usize,
+        is_write: bool,
+    ) -> Result<&Arc<[RegisterViewId]>, AllocationLegalityError> {
+        if !is_write {
+            return Ok(&self.read_views[run_index]);
+        }
+        let cell = self
+            .boundaries
+            .partition_point(|boundary| *boundary <= point);
+        self.candidates_at_cell(function_index, register, block, point, cell, None, true)
     }
 
     pub(super) fn candidates_at(
@@ -203,7 +224,7 @@ impl<'a> CandidateViews<'a> {
             let any_active_at_point = self
                 .arch_units
                 .iter()
-                .any(|unit| unit_active_at_point(unit, point));
+                .any(|unit| unit_active_at_point(self.function, unit, point));
             let next_state = if !any_active_at_point {
                 CellCandidates::AllBaseViews
             } else {
@@ -316,7 +337,7 @@ impl<'a> CandidateViews<'a> {
         if self.base.masks.is_some() {
             let mut active_mask = RegisterMask::EMPTY;
             for unit in &self.arch_units {
-                if unit_active_in_block_at_point(unit, block, point) {
+                if unit_active_in_block_at_point(self.function, unit, block, point) {
                     active_mask.set(usize::from(unit.unit.0));
                 }
             }
@@ -455,7 +476,7 @@ fn build_disjoint_cell_masks(
         mask.set(unit_bit);
         let mut dom_cursor = 0usize;
         let mut bound_cursor = 0usize;
-        for fragment in &unit.fragments {
+        for fragment in function.arch_fragments(unit) {
             if fragment.start >= fragment.end {
                 continue;
             }
@@ -491,7 +512,7 @@ fn build_disjoint_cell_masks(
         }
         let mut act_dom_cursor = 0usize;
         let mut act_bound_cursor = 0usize;
-        for action in &unit.actions {
+        for action in function.arch_actions(unit) {
             let Some(end_point) = action.point.0.checked_add(1).map(LiveRangePoint) else {
                 return Vec::new();
             };
@@ -519,34 +540,39 @@ fn build_disjoint_cell_masks(
     cell_masks
 }
 
-fn unit_active_at_point(row: &ArchitecturalUnitLiveRange, point: LiveRangePoint) -> bool {
-    let frag_pos = row
-        .fragments
-        .partition_point(|fragment| fragment.start <= point);
-    if frag_pos > 0 && point < row.fragments[frag_pos - 1].end {
+fn unit_active_at_point(
+    function: &FunctionLiveRanges,
+    row: &ArchitecturalUnitLiveRange,
+    point: LiveRangePoint,
+) -> bool {
+    let fragments = function.arch_fragments(row);
+    let frag_pos = fragments.partition_point(|fragment| fragment.start <= point);
+    if frag_pos > 0 && point < fragments[frag_pos - 1].end {
         return true;
     }
-    row.actions
+    function
+        .arch_actions(row)
         .binary_search_by_key(&point, |action| action.point)
         .is_ok()
 }
 
 fn unit_active_in_block_at_point(
+    function: &FunctionLiveRanges,
     row: &ArchitecturalUnitLiveRange,
     block: SelectedBlockId,
     point: LiveRangePoint,
 ) -> bool {
-    let frag_pos = row
-        .fragments
-        .partition_point(|fragment| fragment.start <= point);
+    let fragments = function.arch_fragments(row);
+    let frag_pos = fragments.partition_point(|fragment| fragment.start <= point);
     if frag_pos > 0 {
-        let fragment = &row.fragments[frag_pos - 1];
+        let fragment = &fragments[frag_pos - 1];
         if fragment.block == block && point < fragment.end {
             return true;
         }
     }
-    let act_pos = row.actions.partition_point(|action| action.point < point);
-    row.actions[act_pos..]
+    let actions = function.arch_actions(row);
+    let act_pos = actions.partition_point(|action| action.point < point);
+    actions[act_pos..]
         .iter()
         .take_while(|action| action.point == point)
         .any(|action| action.block == block)
@@ -650,7 +676,12 @@ fn conflicts(
         else {
             return false;
         };
-        unit_active_in_block_at_point(&function.architectural_units[unit_idx], block, point)
+        unit_active_in_block_at_point(
+            function,
+            &function.architectural_units[unit_idx],
+            block,
+            point,
+        )
     };
     view.units.iter().any(unit_conflicts)
         || (check_write_units && view.write_units.iter().any(unit_conflicts))
@@ -692,17 +723,29 @@ mod tests {
                 architectural_units: model
                     .units
                     .iter()
-                    .map(|unit| ArchitecturalUnitLiveRange {
+                    .enumerate()
+                    .map(|(idx, unit)| ArchitecturalUnitLiveRange {
                         unit: unit.id,
-                        fragments: vec![LiveRangeFragment {
-                            block,
-                            start: LiveRangePoint(0),
-                            end: LiveRangePoint(1 + u32::from(unit.id.0)),
-                        }],
-                        edge_connectors: Vec::new(),
-                        actions: Vec::new(),
+                        actions: selected_instructions::LiveRangeSlice::EMPTY,
+                        fragments: selected_instructions::LiveRangeSlice::from_parts(idx, 1),
+                        edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
                     })
                     .collect(),
+                arch_actions: Box::new([]),
+                arch_fragments: model
+                    .units
+                    .iter()
+                    .map(|unit| LiveRangeFragment {
+                        block,
+                        start: LiveRangePoint(0),
+                        end: LiveRangePoint(1 + u32::from(unit.id.0)),
+                    })
+                    .collect(),
+                arch_edge_connectors: Box::new([]),
+                virtual_occurrences: Box::new([]),
+                virtual_fixed_constraints: Box::new([]),
+                virtual_fragments: Box::new([]),
+                virtual_edge_connectors: Box::new([]),
                 tied_pairs: Vec::new(),
                 edge_transfers: Vec::new(),
                 copy_affinities: Vec::new(),

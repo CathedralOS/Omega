@@ -130,6 +130,7 @@ impl BlockClosingTable {
 
 pub(super) fn register(
     function: usize,
+    ranges: &selected_instructions::FunctionLiveRanges,
     range: &VirtualLiveRange,
     legality: &VirtualRegisterAllocationLegality,
     fixed: &[FixedPrecoloredInterval],
@@ -152,7 +153,7 @@ pub(super) fn register(
         );
     }
 
-    let inputs = topology::tree(function, range, legality)?;
+    let inputs = topology::tree(function, ranges, range, legality)?;
     let cuts = CutIndex::new(fixed, &legality.entry_transitions);
     let mut next_segment_id = 0u32;
     let mut fragments = Vec::with_capacity(inputs.len());

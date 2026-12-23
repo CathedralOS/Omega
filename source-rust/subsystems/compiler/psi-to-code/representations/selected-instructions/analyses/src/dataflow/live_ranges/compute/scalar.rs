@@ -90,6 +90,7 @@ pub fn compute_scalar_ranges(
     let mut reads = reads.into_iter().peekable();
     let mut values = Vec::with_capacity(definitions.len());
     let mut virtual_registers = Vec::with_capacity(definitions.len());
+    let mut virtual_fragments = Vec::new();
     let mut crosses_call = Vec::with_capacity(definitions.len());
     let mut ends = vec![0u32; blocks.len()];
     let mut touched: Vec<u32> = Vec::new();
@@ -124,42 +125,50 @@ pub fn compute_scalar_ranges(
             pending += 1;
         }
         touched.sort_unstable();
-        let fragments: Vec<_> = touched
-            .drain(..)
-            .map(|block| {
-                let idx = block as usize;
-                LiveRangeFragment {
-                    block: block_domains[idx].block,
-                    start: LiveRangePoint(if block == definition { start } else { 0 }),
-                    end: LiveRangePoint(std::mem::take(&mut ends[idx])),
-                }
-            })
-            .collect();
+        let frag_start = virtual_fragments.len();
+        for block in touched.drain(..) {
+            let idx = block as usize;
+            virtual_fragments.push(LiveRangeFragment {
+                block: block_domains[idx].block,
+                start: LiveRangePoint(if block == definition { start } else { 0 }),
+                end: LiveRangePoint(std::mem::take(&mut ends[idx])),
+            });
+        }
+        let fragments_slice = selected_instructions::LiveRangeSlice::from_parts(
+            frag_start,
+            virtual_fragments.len() - frag_start,
+        );
         // The call boundary separates operand reads from result writes.
         // A dying argument and a newly defined result can use volatile homes.
-        crosses_call.push(fragments.iter().any(|fragment| {
-            let b = fragment.block.0 as usize;
-            let block_calls = &call_points[call_offsets[b] as usize..call_offsets[b + 1] as usize];
-            let next = block_calls.partition_point(|point| *point <= fragment.start);
-            block_calls
-                .get(next)
-                .is_some_and(|point| *point < fragment.end)
-        }));
+        crosses_call.push(
+            virtual_fragments[fragments_slice.as_range()]
+                .iter()
+                .any(|fragment| {
+                    let b = fragment.block.0 as usize;
+                    let block_calls =
+                        &call_points[call_offsets[b] as usize..call_offsets[b + 1] as usize];
+                    let next = block_calls.partition_point(|point| *point <= fragment.start);
+                    block_calls
+                        .get(next)
+                        .is_some_and(|point| *point < fragment.end)
+                }),
+        );
         let register = u32::try_from(values.len()).map_err(|_| "too many scalar values")?;
         values.push(value);
         virtual_registers.push(VirtualLiveRange {
             virtual_register: VirtualRegisterId(register),
             class,
-            occurrences: Vec::new(),
-            fixed_constraints: Vec::new(),
-            fragments,
-            edge_connectors: Vec::new(),
+            occurrences: selected_instructions::LiveRangeSlice::EMPTY,
+            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+            fragments: fragments_slice,
+            edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
         });
     }
     if let Some((value, _, _)) = reads.next() {
         return Err(format!("undefined scalar {value:?}"));
     }
-    let interference = super::interference_with_domains(&virtual_registers, &block_domains);
+    let interference =
+        super::interference_with_domains(&virtual_registers, &virtual_fragments, &block_domains);
     Ok(ScalarRanges {
         values,
         crosses_call,
@@ -167,12 +176,19 @@ pub fn compute_scalar_ranges(
             machine,
             block_domains,
             virtual_registers,
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: virtual_fragments.into_boxed_slice(),
+            virtual_edge_connectors: Box::new([]),
             tied_pairs: Vec::new(),
             edge_transfers: Vec::new(),
             copy_affinities: Vec::new(),
             consecutive_tuples: Vec::new(),
             early_clobbers: Vec::new(),
             architectural_units: Vec::new(),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             interference,
         },
     })
@@ -258,16 +274,17 @@ mod tests {
         // v3 is defined by the call (live 4..5, call at 4 -> NOT crossing).
         assert_eq!(out.crosses_call, vec![true, false, false]);
         // v1 is live across blocks 0, 1, 2 (via backedge 3->1 and join 2->3->1), and 3.
-        let v1_blocks: Vec<u32> = out.ranges.virtual_registers[0]
-            .fragments
+        let v1_blocks: Vec<u32> = out
+            .ranges
+            .fragments(&out.ranges.virtual_registers[0])
             .iter()
             .map(|f| f.block.0)
             .collect();
         assert_eq!(v1_blocks, vec![0, 1, 2, 3]);
         // v2 is only in block 0 [2, 4).
         assert_eq!(
-            out.ranges.virtual_registers[1].fragments,
-            vec![LiveRangeFragment {
+            out.ranges.fragments(&out.ranges.virtual_registers[1]),
+            &[LiveRangeFragment {
                 block: SelectedBlockId(0),
                 start: LiveRangePoint(2),
                 end: LiveRangePoint(4),
@@ -275,8 +292,8 @@ mod tests {
         );
         // v3 is in blocks 0 [4, 5) and 2 [0, 2).
         assert_eq!(
-            out.ranges.virtual_registers[2].fragments,
-            vec![
+            out.ranges.fragments(&out.ranges.virtual_registers[2]),
+            &[
                 LiveRangeFragment {
                     block: SelectedBlockId(0),
                     start: LiveRangePoint(4),

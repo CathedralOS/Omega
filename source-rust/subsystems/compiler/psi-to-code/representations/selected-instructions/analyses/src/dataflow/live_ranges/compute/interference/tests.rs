@@ -1,26 +1,35 @@
 // Randomized differential tests verifying both the interval-tree and full-block-bitset interference paths against a pairwise reference.
 
 use super::*;
-use selected_instructions::{LiveRangePoint, VirtualRegisterId};
+use selected_instructions::{LiveRangePoint, LiveRangeSlice, VirtualRegisterId};
 
-fn range(id: u32, fragments: Vec<LiveRangeFragment>) -> VirtualLiveRange {
-    VirtualLiveRange {
-        virtual_register: VirtualRegisterId(id),
-        class: register_model::RegisterClassId(0),
-        occurrences: Vec::new(),
-        fixed_constraints: Vec::new(),
-        fragments,
-        edge_connectors: Vec::new(),
+fn pack(
+    items: Vec<(u32, Vec<LiveRangeFragment>)>,
+) -> (Vec<VirtualLiveRange>, Vec<LiveRangeFragment>) {
+    let mut rows = Vec::with_capacity(items.len());
+    let mut slab = Vec::new();
+    for (id, frags) in items {
+        let start = slab.len();
+        slab.extend(frags);
+        rows.push(VirtualLiveRange {
+            virtual_register: VirtualRegisterId(id),
+            class: register_model::RegisterClassId(0),
+            occurrences: LiveRangeSlice::EMPTY,
+            fixed_constraints: LiveRangeSlice::EMPTY,
+            fragments: LiveRangeSlice::from_parts(start, slab.len() - start),
+            edge_connectors: LiveRangeSlice::EMPTY,
+        });
     }
+    (rows, slab)
 }
 
-fn expected(rows: &[VirtualLiveRange]) -> Vec<VirtualInterference> {
+fn expected(rows: &[VirtualLiveRange], slab: &[LiveRangeFragment]) -> Vec<VirtualInterference> {
     let mut pairs = Vec::new();
     for (lower, left) in rows.iter().enumerate() {
         for right in rows.iter().skip(lower + 1) {
-            if left.fragments.iter().any(|left| {
+            if slab[left.fragments.as_range()].iter().any(|left| {
                 left.start < left.end
-                    && right.fragments.iter().any(|right| {
+                    && slab[right.fragments.as_range()].iter().any(|right| {
                         right.start < right.end
                             && left.block == right.block
                             && left.start < right.end
@@ -49,7 +58,7 @@ fn sweep_matches_every_row_pair() {
         (seed % u64::from(bound)) as u32
     };
     for _ in 0..200 {
-        let rows = (0..next(24) + 1)
+        let items = (0..next(24) + 1)
             .map(|row| {
                 let fragments = (0..next(5))
                     .map(|_| {
@@ -61,27 +70,26 @@ fn sweep_matches_every_row_pair() {
                         }
                     })
                     .collect::<Vec<_>>();
-                range(row * 100_003, fragments)
+                (row * 100_003, fragments)
             })
             .collect::<Vec<_>>();
+        let (rows, slab) = pack(items);
         assert_eq!(
-            interference(&rows).iter().collect::<Vec<_>>(),
-            expected(&rows)
+            interference(&rows, &slab).iter().collect::<Vec<_>>(),
+            expected(&rows, &slab)
         );
-        let mut dense_blocks = rows.clone();
-        for row in &mut dense_blocks {
-            for fragment in &mut row.fragments {
-                fragment.block.0 %= 3;
-            }
+        let mut dense_slab = slab.clone();
+        for fragment in &mut dense_slab {
+            fragment.block.0 %= 3;
         }
         assert_eq!(
-            interference(&dense_blocks).iter().collect::<Vec<_>>(),
-            expected(&dense_blocks)
+            interference(&rows, &dense_slab).iter().collect::<Vec<_>>(),
+            expected(&rows, &dense_slab)
         );
         let reversed = rows.into_iter().rev().collect::<Vec<_>>();
         assert_eq!(
-            interference(&reversed).iter().collect::<Vec<_>>(),
-            expected(&reversed)
+            interference(&reversed, &slab).iter().collect::<Vec<_>>(),
+            expected(&reversed, &slab)
         );
     }
     let fragments = vec![
@@ -92,17 +100,17 @@ fn sweep_matches_every_row_pair() {
         };
         128
     ];
-    let rows = vec![
-        range(u32::MAX, fragments.clone()),
-        range(0, fragments.clone()),
-        range(u32::MAX, fragments),
-        range(9, Vec::new()),
-    ];
+    let (rows, slab) = pack(vec![
+        (u32::MAX, fragments.clone()),
+        (0, fragments.clone()),
+        (u32::MAX, fragments),
+        (9, Vec::new()),
+    ]);
     assert_eq!(
-        interference(&rows).iter().collect::<Vec<_>>(),
-        expected(&rows)
+        interference(&rows, &slab).iter().collect::<Vec<_>>(),
+        expected(&rows, &slab)
     );
-    assert!(interference(&[]).is_empty());
+    assert!(interference(&[], &[]).is_empty());
 }
 
 #[test]
@@ -124,7 +132,7 @@ fn bitset_domains_match_every_row_pair() {
         .collect::<Vec<_>>();
     for _ in 0..40 {
         let num_rows = 70 + next(30);
-        let rows = (0..num_rows)
+        let items = (0..num_rows)
             .map(|row| {
                 let mut fragments = Vec::new();
                 for d in &domains {
@@ -145,21 +153,22 @@ fn bitset_domains_match_every_row_pair() {
                         });
                     }
                 }
-                range(row * 3 + 1, fragments)
+                (row * 3 + 1, fragments)
             })
             .collect::<Vec<_>>();
+        let (rows, slab) = pack(items);
         assert_eq!(
-            interference_with_domains(&rows, &domains)
+            interference_with_domains(&rows, &slab, &domains)
                 .iter()
                 .collect::<Vec<_>>(),
-            expected(&rows)
+            expected(&rows, &slab)
         );
         let reversed = rows.into_iter().rev().collect::<Vec<_>>();
         assert_eq!(
-            interference_with_domains(&reversed, &domains)
+            interference_with_domains(&reversed, &slab, &domains)
                 .iter()
                 .collect::<Vec<_>>(),
-            expected(&reversed)
+            expected(&reversed, &slab)
         );
     }
 }

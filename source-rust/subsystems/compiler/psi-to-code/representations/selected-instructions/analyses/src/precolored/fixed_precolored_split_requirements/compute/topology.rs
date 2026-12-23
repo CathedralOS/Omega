@@ -120,17 +120,19 @@ pub(super) struct FragmentInput<'a> {
 
 pub(super) fn tree<'a>(
     function: usize,
+    ranges: &'a selected_instructions::FunctionLiveRanges,
     range: &'a VirtualLiveRange,
     legality: &'a VirtualRegisterAllocationLegality,
 ) -> Result<Vec<FragmentInput<'a>>, FixedPrecoloredSplitRequirementError> {
     let register = range.virtual_register.0;
-    if range.fragments.is_empty() {
+    let fragments = ranges.fragments(range);
+    if fragments.is_empty() {
         return Err(
             FixedPrecoloredSplitRequirementError::MissingSourceFragment { function, register },
         );
     }
-    let mut connectors: Vec<_> = range
-        .edge_connectors
+    let mut connectors: Vec<_> = ranges
+        .edge_connectors(range)
         .iter()
         .map(|connector| (connector.target, Some(*connector)))
         .collect();
@@ -150,8 +152,8 @@ pub(super) fn tree<'a>(
 
     let mut span_offset = 0usize;
     let mut admitted = AdmittedBlockSet::default();
-    let mut inputs = Vec::with_capacity(range.fragments.len());
-    for fragment in &range.fragments {
+    let mut inputs = Vec::with_capacity(fragments.len());
+    for fragment in fragments {
         if fragment.start > fragment.end {
             return Err(FixedPrecoloredSplitRequirementError::IntervalOverflow {
                 function,

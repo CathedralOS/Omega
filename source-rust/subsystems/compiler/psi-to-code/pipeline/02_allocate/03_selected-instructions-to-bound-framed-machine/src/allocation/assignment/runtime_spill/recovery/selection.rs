@@ -557,8 +557,8 @@ impl<'ranges> FailedDomain<'ranges> {
                 .iter()
                 .find(|range| range.virtual_register == register)
                 .map_or(0, |range| {
-                    range
-                        .fragments
+                    self.ranges
+                        .fragments(range)
                         .iter()
                         .map(|fragment| u64::from(fragment.end.0 - fragment.start.0))
                         .sum()
@@ -607,8 +607,9 @@ impl<'ranges> FailedDomain<'ranges> {
                 .iter()
                 .find(|range| range.virtual_register == register)
                 .is_some_and(|range| {
-                    let points: u64 = range
-                        .fragments
+                    let points: u64 = self
+                        .ranges
+                        .fragments(range)
                         .iter()
                         .map(|fragment| u64::from(fragment.end.0 - fragment.start.0))
                         .sum();

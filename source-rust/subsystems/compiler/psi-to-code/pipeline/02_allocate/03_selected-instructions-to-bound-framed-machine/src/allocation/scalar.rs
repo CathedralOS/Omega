@@ -104,8 +104,8 @@ pub fn assign_scalar_homes_for_class(
                 VirtualRegisterAllocationLegality {
                     virtual_register: range.virtual_register,
                     class,
-                    spans: range
-                        .fragments
+                    spans: ranges
+                        .fragments(range)
                         .iter()
                         .map(|fragment| VirtualLegalitySpan {
                             block: fragment.block,

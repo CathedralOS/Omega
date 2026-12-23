@@ -249,7 +249,7 @@ impl LoopUseIndex {
                     (self.loop_domains.first(), self.loop_domains.last())
                 {
                     let mut cursor = 0usize;
-                    for occ in &range.occurrences {
+                    for occ in ranges.occurrences(range) {
                         let point = occ.point;
                         let weight = if point >= min_loop && point < max_loop {
                             let cur = self.loop_domains[cursor];
@@ -279,8 +279,8 @@ impl LoopUseIndex {
                                 }
                             }
                         } else if point < self.domain_min || point >= self.domain_max {
-                            range
-                                .fragments
+                            ranges
+                                .fragments(range)
                                 .iter()
                                 .find(|f| f.start <= point && point < f.end)
                                 .and_then(|f| self.topology.depths.get(f.block.0 as usize).copied())
@@ -300,14 +300,14 @@ impl LoopUseIndex {
                 }
             } else {
                 let block_domains = &ranges.block_domains;
-                for occ in &range.occurrences {
+                for occ in ranges.occurrences(range) {
                     let block = block_domains
                         .iter()
                         .find(|d| d.start <= occ.point && occ.point < d.end)
                         .map(|d| d.block)
                         .or_else(|| {
-                            range
-                                .fragments
+                            ranges
+                                .fragments(range)
                                 .iter()
                                 .find(|f| f.start <= occ.point && occ.point < f.end)
                                 .map(|f| f.block)
@@ -594,12 +594,12 @@ pub(crate) fn compute_loop_topology(
         observe_back_edge(transfer.source, transfer.target);
     }
     for range in &ranges.virtual_registers {
-        for connector in &range.edge_connectors {
+        for connector in ranges.edge_connectors(range) {
             observe_back_edge(connector.source, connector.target);
         }
     }
     for unit in &ranges.architectural_units {
-        for connector in &unit.edge_connectors {
+        for connector in ranges.arch_edge_connectors(unit) {
             observe_back_edge(connector.source, connector.target);
         }
     }
@@ -619,12 +619,12 @@ pub(crate) fn compute_loop_topology(
         record(transfer.source, transfer.target);
     }
     for range in &ranges.virtual_registers {
-        for connector in &range.edge_connectors {
+        for connector in ranges.edge_connectors(range) {
             record(connector.source, connector.target);
         }
     }
     for unit in &ranges.architectural_units {
-        for connector in &unit.edge_connectors {
+        for connector in ranges.arch_edge_connectors(unit) {
             record(connector.source, connector.target);
         }
     }
@@ -1047,7 +1047,7 @@ pub(super) fn compute_loop_uses(
                 }
                 let mut total = 0u64;
                 let mut cursor = 0usize;
-                for occ in &range.occurrences {
+                for occ in ranges.occurrences(range) {
                     let point = occ.point;
                     let weight = if point >= min_loop && point < max_loop {
                         let cur = loop_domains[cursor];
@@ -1076,8 +1076,8 @@ pub(super) fn compute_loop_uses(
                             }
                         }
                     } else if point < domain_min || point >= domain_max {
-                        range
-                            .fragments
+                        ranges
+                            .fragments(range)
                             .iter()
                             .find(|f| f.start <= point && point < f.end)
                             .and_then(|f| depths.get(f.block.0 as usize).copied())
@@ -1117,8 +1117,8 @@ pub(super) fn compute_loop_uses(
                 continue;
             }
             let mut total = 0u64;
-            for occ in &range.occurrences {
-                if let Some(block) = block_for_point(occ.point, &range.fragments) {
+            for occ in ranges.occurrences(range) {
+                if let Some(block) = block_for_point(occ.point, ranges.fragments(range)) {
                     let depth = depths.get(block.0 as usize).copied().unwrap_or(0);
                     if depth > 0 {
                         let access_cost = match occ.access {
@@ -1378,8 +1378,8 @@ impl BatchFunctionIndex {
         }
         for (range_idx, range) in ranges.virtual_registers.iter().enumerate() {
             let reg_idx = range.virtual_register.0 as usize;
-            let points: u64 = range
-                .fragments
+            let points: u64 = ranges
+                .fragments(range)
                 .iter()
                 .map(|fragment| u64::from(fragment.end.0 - fragment.start.0))
                 .sum();

@@ -993,19 +993,20 @@ mod tests {
                 higher: VirtualRegisterId(1),
             });
         }
-        let make_vr = |id: VirtualRegisterId, inst: SelectedInstructionId| VirtualLiveRange {
+        let make_vr = |id: VirtualRegisterId, occ_idx: usize| VirtualLiveRange {
             virtual_register: id,
             class,
-            occurrences: vec![VirtualOccurrence {
-                position: selected_instructions::LivenessPosition(inst.0),
-                point: selected_instructions::LiveRangePoint(inst.0 * 2),
-                instruction: inst,
-                operand: 0,
-                access: RegisterOperandAccess::Def,
-            }],
-            fixed_constraints: Vec::new(),
-            fragments: Vec::new(),
-            edge_connectors: Vec::new(),
+            occurrences: selected_instructions::LiveRangeSlice::from_parts(occ_idx, 1),
+            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+            fragments: selected_instructions::LiveRangeSlice::EMPTY,
+            edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
+        };
+        let make_occ = |inst: SelectedInstructionId| VirtualOccurrence {
+            position: selected_instructions::LivenessPosition(inst.0),
+            point: selected_instructions::LiveRangePoint(inst.0 * 2),
+            instruction: inst,
+            operand: 0,
+            access: RegisterOperandAccess::Def,
         };
         let ranges = LiveRangePlan {
             selected: Arc::clone(&selected),
@@ -1015,9 +1016,19 @@ mod tests {
             functions: vec![Arc::new(FunctionLiveRanges {
                 machine,
                 block_domains: Vec::new(),
+                virtual_occurrences: Box::new([
+                    make_occ(SelectedInstructionId(0)),
+                    make_occ(SelectedInstructionId(1)),
+                ]),
+                virtual_fixed_constraints: Box::new([]),
+                virtual_fragments: Box::new([]),
+                virtual_edge_connectors: Box::new([]),
+                arch_actions: Box::new([]),
+                arch_fragments: Box::new([]),
+                arch_edge_connectors: Box::new([]),
                 virtual_registers: vec![
-                    make_vr(VirtualRegisterId(0), SelectedInstructionId(0)),
-                    make_vr(VirtualRegisterId(1), SelectedInstructionId(1)),
+                    make_vr(VirtualRegisterId(0), 0),
+                    make_vr(VirtualRegisterId(1), 1),
                 ],
                 tied_pairs: Vec::new(),
                 edge_transfers: Vec::new(),

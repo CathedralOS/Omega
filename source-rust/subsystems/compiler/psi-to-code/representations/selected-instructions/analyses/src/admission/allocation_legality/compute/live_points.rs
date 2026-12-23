@@ -10,12 +10,18 @@ use selected_instructions::SelectedBlockId;
 use super::{fixed_views, view_candidates::CandidateViews};
 use crate::AllocationLegalityError;
 use register_homes::VirtualLegalitySpan;
-use selected_instructions::{LiveRangePoint, VirtualFixedConstraintSite, VirtualLiveRange};
+use selected_instructions::{
+    LiveRangeFragment, LiveRangePoint, VirtualFixedConstraint, VirtualFixedConstraintSite,
+    VirtualLiveRange, VirtualOccurrence,
+};
 
 #[allow(clippy::too_many_arguments)]
 pub fn compute_with_scratch(
     function_index: usize,
     register: &VirtualLiveRange,
+    occurrences: &[VirtualOccurrence],
+    fixed_constraints: &[VirtualFixedConstraint],
+    fragments: &[LiveRangeFragment],
     available: &[RegisterViewId],
     entry_point: Option<(SelectedBlockId, LiveRangePoint)>,
     views: &mut CandidateViews<'_>,
@@ -24,12 +30,13 @@ pub fn compute_with_scratch(
     boundaries: &mut Vec<LiveRangePoint>,
 ) -> Result<Vec<VirtualLegalitySpan>, AllocationLegalityError> {
     let physical = views.physical();
-    let pinned_owner = fixed_views::pinned_execution_owner(register, available, views.physical());
+    let pinned_owner =
+        fixed_views::pinned_execution_owner(fixed_constraints, available, views.physical());
     let has_extra_write_units = views.has_extra_write_units();
     write_points.clear();
     boundaries.clear();
-    if pinned_owner.is_none() && !register.fixed_constraints.is_empty() {
-        for constraint in &register.fixed_constraints {
+    if pinned_owner.is_none() && !fixed_constraints.is_empty() {
+        for constraint in fixed_constraints {
             let point = match constraint.site {
                 VirtualFixedConstraintSite::Entry => entry_point.map(|(_, point)| point),
                 VirtualFixedConstraintSite::Operand { point, .. } => Some(point),
@@ -43,7 +50,7 @@ pub fn compute_with_scratch(
         }
     }
     if has_extra_write_units {
-        for occurrence in &register.occurrences {
+        for occurrence in occurrences {
             if occurrence.access != RegisterOperandAccess::Use {
                 write_points.push(occurrence.point);
                 boundaries.push(occurrence.point);
@@ -61,46 +68,96 @@ pub fn compute_with_scratch(
         boundaries.sort_unstable();
         boundaries.dedup();
     }
-    let mut spans: Vec<VirtualLegalitySpan> = Vec::with_capacity(register.fragments.len());
-    let has_fixed_constraints = pinned_owner.is_none() && !register.fixed_constraints.is_empty();
-    // Fast path for unconstrained, non-extra-write registers: walk pre-merged
-    // read-candidate runs directly, skipping all boundaries where the legal
-    // view set does not change.
+    let mut spans: Vec<VirtualLegalitySpan> = Vec::with_capacity(fragments.len());
+    let has_fixed_constraints = pinned_owner.is_none() && !fixed_constraints.is_empty();
+    // Fast path for registers with no fixed constraints and no pinned owner when
+    // pre-merged read runs are available: step only along `read_boundaries` and
+    // `write_points`, querying `candidates_at` only at the rare write points.
     if pinned_owner.is_none()
         && !has_fixed_constraints
-        && write_points.is_empty()
-        && let Some((read_boundaries, read_views)) = views.read_runs()
+        && let Some((read_boundaries, _)) = views.read_runs()
     {
+        let read_boundaries_owned_len = read_boundaries.len();
         let mut run_cursor = 0usize;
-        let read_len = read_boundaries.len();
-        for fragment in &register.fragments {
+        let mut write_cursor = 0usize;
+        let mut fixed_cursor = 0usize;
+        for fragment in fragments {
             if fragment.start >= fragment.end {
                 continue;
             }
+            let fragment_offset = spans.len();
             let mut point = fragment.start;
-            let mut run_index = if run_cursor > 0 && read_boundaries[run_cursor - 1] > point {
-                read_boundaries.partition_point(|boundary| *boundary <= point)
-            } else {
-                let mut idx = run_cursor;
-                let mut steps = 0usize;
-                while idx < read_len && read_boundaries[idx] <= point {
-                    idx += 1;
-                    steps += 1;
-                    if steps == 4 {
-                        idx +=
-                            read_boundaries[idx..].partition_point(|boundary| *boundary <= point);
-                        break;
+            let mut run_index = {
+                let read_boundaries = views.read_runs().expect("read runs present").0;
+                if run_cursor > 0 && read_boundaries[run_cursor - 1] > point {
+                    read_boundaries.partition_point(|boundary| *boundary <= point)
+                } else {
+                    let mut idx = run_cursor;
+                    let mut steps = 0usize;
+                    while idx < read_boundaries_owned_len && read_boundaries[idx] <= point {
+                        idx += 1;
+                        steps += 1;
+                        if steps == 4 {
+                            idx += read_boundaries[idx..]
+                                .partition_point(|boundary| *boundary <= point);
+                            break;
+                        }
                     }
+                    idx
+                }
+            };
+            let mut fixed_index = if boundaries.is_empty() {
+                0
+            } else if fixed_cursor > 0 && boundaries[fixed_cursor - 1] > point {
+                boundaries.partition_point(|boundary| *boundary <= point)
+            } else {
+                let mut idx = fixed_cursor;
+                while idx < boundaries.len() && boundaries[idx] <= point {
+                    idx += 1;
                 }
                 idx
             };
             while point < fragment.end {
-                let next_bound = read_boundaries.get(run_index).copied();
-                let end = next_bound.unwrap_or(fragment.end).min(fragment.end);
-                let candidates = &read_views[run_index];
-                if next_bound == Some(end) {
+                let next_read = views
+                    .read_runs()
+                    .expect("read runs present")
+                    .0
+                    .get(run_index)
+                    .copied();
+                let next_fixed = boundaries.get(fixed_index).copied();
+                let end = next_read
+                    .into_iter()
+                    .chain(next_fixed)
+                    .min()
+                    .unwrap_or(fragment.end)
+                    .min(fragment.end);
+                let cur_run = run_index;
+                if next_read == Some(end) {
                     run_index += 1;
                 }
+                if next_fixed == Some(end) {
+                    fixed_index += 1;
+                }
+                let is_write = if write_points.is_empty() {
+                    false
+                } else {
+                    if write_cursor > 0 && write_points[write_cursor - 1] >= point {
+                        write_cursor =
+                            write_points.partition_point(|&write_point| write_point < point);
+                    }
+                    while write_cursor < write_points.len() && write_points[write_cursor] < point {
+                        write_cursor += 1;
+                    }
+                    write_cursor < write_points.len() && write_points[write_cursor] == point
+                };
+                let candidates = views.read_run_or_write_at(
+                    function_index,
+                    register,
+                    fragment.block,
+                    point,
+                    cur_run,
+                    is_write,
+                )?;
                 if candidates.is_empty()
                     && (!available.first().is_some_and(|&view| {
                         use target_x86_64::X86VectorBank::{Ymm, Zmm};
@@ -116,22 +173,33 @@ pub fn compute_with_scratch(
                         point: point.0,
                     });
                 }
-                spans.push(VirtualLegalitySpan {
-                    block: fragment.block,
-                    start: point,
-                    end,
-                    candidates: Arc::clone(candidates),
-                });
+                if !candidates.is_empty()
+                    && spans.len() > fragment_offset
+                    && spans.last().is_some_and(|span| {
+                        Arc::ptr_eq(&span.candidates, candidates)
+                            || span.candidates.as_ref() == candidates.as_ref()
+                    })
+                {
+                    spans.last_mut().expect("current fragment has a span").end = end;
+                } else {
+                    spans.push(VirtualLegalitySpan {
+                        block: fragment.block,
+                        start: point,
+                        end,
+                        candidates: Arc::clone(candidates),
+                    });
+                }
                 point = end;
             }
             run_cursor = run_index;
+            fixed_cursor = fixed_index;
         }
         return Ok(spans);
     }
     let mut write_cursor = 0usize;
     let mut arch_cursor = 0usize;
     let mut fixed_cursor = 0usize;
-    for fragment in &register.fragments {
+    for fragment in fragments {
         if fragment.start >= fragment.end {
             continue;
         }
@@ -194,6 +262,7 @@ pub fn compute_with_scratch(
                 fixed_views::at_live_point(
                     function_index,
                     register,
+                    fixed_constraints,
                     fragment.block,
                     point,
                     entry_point,

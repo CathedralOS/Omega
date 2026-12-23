@@ -1,12 +1,11 @@
 // Computes `FunctionLiveRanges` directly from compact `FunctionFlow` bitsets and `SelectedFunction`, bypassing full `FunctionLiveness` materialization.
 
-use super::architectural_units::ensure_unit;
 use super::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
     BlockPointDomain, DistinctUseDefTie, EarlyClobberConstraint, EarlyClobberUse,
     FunctionLiveRanges, LiveRangeEdgeConnector, LiveRangeError, LiveRangeFragment, LiveRangePoint,
-    LivenessPosition, RegisterOperandAccess, VirtualFixedConstraint, VirtualFixedConstraintSite,
-    VirtualLiveRange, VirtualOccurrence, after_point, before_point,
+    LiveRangeSlice, LivenessPosition, RegisterOperandAccess, VirtualFixedConstraint,
+    VirtualFixedConstraintSite, VirtualLiveRange, VirtualOccurrence, after_point, before_point,
 };
 use crate::liveness::compute::FunctionFlow;
 use register_model::{RegisterMask, RegisterUnitId};
@@ -22,22 +21,63 @@ pub struct FromFlowScratch {
     observed_values: Vec<semantic_vocabulary::ValueId>,
     register_index: Vec<u32>,
     operand_counts: Vec<u32>,
-    frag_counts: Vec<u32>,
-    edge_counts: Vec<u32>,
-    plain_in_degree: Vec<u32>,
+    csr_counts: Vec<u32>,
+    csr_cursors: Vec<u32>,
     fixed_head: Vec<u32>,
     fixed_tail: Vec<u32>,
     fixed_nodes: Vec<(VirtualFixedConstraint, u32)>,
     scratch_live: Vec<VirtualRegisterId>,
     frag_open_end: Vec<u32>,
-    frag_touched: Vec<(u32, u32)>,
+    frag_events: Vec<(u32, LiveRangeFragment)>,
+    edge_events: Vec<(u32, LiveRangeEdgeConnector)>,
     frag_exit: Vec<u64>,
     frag_param: Vec<u64>,
     arch_open_unit_end: Vec<u32>,
-    arch_touched_units: Vec<(usize, usize)>,
     arch_effect_indices: Vec<usize>,
     arch_high_unit_indices: Vec<u32>,
+    arch_frag_events: Vec<(u32, LiveRangeFragment)>,
+    arch_action_events: Vec<(u32, ArchitecturalUnitAction)>,
+    arch_edge_events: Vec<(u32, LiveRangeEdgeConnector)>,
+    arch_counts: Vec<u32>,
+    arch_cursors: Vec<u32>,
+    arch_sort_order: Vec<usize>,
+    arch_slot_remap: Vec<u32>,
     interference: super::interference::InterferenceScratch,
+}
+
+fn scatter_csr<T: Copy>(
+    row_count: usize,
+    events: &[(u32, T)],
+    counts: &mut Vec<u32>,
+    cursors: &mut Vec<u32>,
+    mut assign: impl FnMut(usize, LiveRangeSlice),
+) -> Box<[T]> {
+    if events.is_empty() {
+        return Box::new([]);
+    }
+    counts.clear();
+    counts.resize(row_count, 0u32);
+    for &(row, _) in events {
+        counts[row as usize] += 1;
+    }
+    cursors.clear();
+    cursors.reserve(row_count);
+    let mut offset = 0usize;
+    for (row, &count) in counts.iter().enumerate() {
+        let len = count as usize;
+        cursors.push(offset as u32);
+        if len != 0 {
+            assign(row, LiveRangeSlice::from_parts(offset, len));
+        }
+        offset += len;
+    }
+    let mut out = vec![events[0].1; events.len()];
+    for &(row, item) in events {
+        let slot = cursors[row as usize] as usize;
+        out[slot] = item;
+        cursors[row as usize] = (slot + 1) as u32;
+    }
+    out.into_boxed_slice()
 }
 
 pub(crate) fn compute_function_from_flow(
@@ -178,62 +218,36 @@ pub(crate) fn compute_function_from_flow_with_scratch(
     scratch.operand_counts.clear();
     scratch.operand_counts.resize(register_count, 0u32);
     let operand_counts = &mut scratch.operand_counts;
-    scratch.frag_counts.clear();
-    scratch.frag_counts.resize(register_count, 0u32);
-    let frag_counts = &mut scratch.frag_counts;
-    for block in &selected.blocks {
-        for instruction in block_instructions(block) {
-            for operand in &instruction.operands {
-                if let Some(idx) = lookup_reg(operand.virtual_register) {
-                    operand_counts[idx] += 1;
-                    if matches!(
-                        operand.access,
-                        RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) {
-                        frag_counts[idx] += 1;
+    let mut total_occurrences = 0usize;
+    if regs_identity {
+        for block in &selected.blocks {
+            for instruction in block_instructions(block) {
+                for operand in &instruction.operands {
+                    let idx = operand.virtual_register.0 as usize;
+                    if idx < register_count {
+                        operand_counts[idx] += 1;
+                        total_occurrences += 1;
+                    }
+                }
+            }
+        }
+    } else {
+        for block in &selected.blocks {
+            for instruction in block_instructions(block) {
+                for operand in &instruction.operands {
+                    if let Some(idx) = lookup_reg(operand.virtual_register) {
+                        operand_counts[idx] += 1;
+                        total_occurrences += 1;
                     }
                 }
             }
         }
     }
 
-    scratch.edge_counts.clear();
-    if has_edges {
-        scratch.edge_counts.resize(register_count, 0u32);
-    }
-    let edge_counts = &mut scratch.edge_counts;
-    if has_edges {
-        scratch.plain_in_degree.clear();
-        scratch.plain_in_degree.resize(selected.blocks.len(), 0u32);
-        let plain_in_degree = &mut scratch.plain_in_degree;
-        for (block_index, block) in selected.blocks.iter().enumerate() {
-            let succ_count = terminator_successors(&block.terminator).len();
-            for ordinal in 0..succ_count {
-                let (target, substitutions) = flow.edge_target_and_subs(block_index, ordinal);
-                if substitutions.is_empty() {
-                    plain_in_degree[target] += 1;
-                }
-            }
-        }
-        for (block_index, &deg) in plain_in_degree.iter().enumerate() {
-            flow.for_each_virtual_entry(block_index, |register| {
-                if let Some(idx) = lookup_reg(register) {
-                    frag_counts[idx] += 1;
-                    edge_counts[idx] += deg;
-                }
-            });
-        }
-    } else {
-        for block_index in 0..selected.blocks.len() {
-            flow.for_each_virtual_entry(block_index, |register| {
-                if let Some(idx) = lookup_reg(register) {
-                    frag_counts[idx] += 1;
-                }
-            });
-        }
-    }
-
     let mut virtual_rows = Vec::with_capacity(register_count);
+    scratch.csr_cursors.clear();
+    scratch.csr_cursors.reserve(register_count);
+    let mut occ_offset = 0usize;
     for (pos, register) in selected.virtual_registers.iter().enumerate() {
         let canonical_idx = if regs_identity {
             pos
@@ -241,25 +255,25 @@ pub(crate) fn compute_function_from_flow_with_scratch(
             register_index[register.id.0 as usize] as usize
         };
         let is_canonical = pos == canonical_idx;
+        let occ_len = if is_canonical {
+            operand_counts[canonical_idx] as usize
+        } else {
+            0
+        };
+        scratch.csr_cursors.push(occ_offset as u32);
+        let occ_slice = if occ_len == 0 {
+            LiveRangeSlice::EMPTY
+        } else {
+            LiveRangeSlice::from_parts(occ_offset, occ_len)
+        };
+        occ_offset += occ_len;
         virtual_rows.push(VirtualLiveRange {
             virtual_register: register.id,
             class: register.class,
-            occurrences: if is_canonical {
-                Vec::with_capacity(operand_counts[canonical_idx] as usize)
-            } else {
-                Vec::new()
-            },
-            fixed_constraints: Vec::new(),
-            fragments: if is_canonical {
-                Vec::with_capacity(frag_counts[canonical_idx] as usize)
-            } else {
-                Vec::new()
-            },
-            edge_connectors: if is_canonical && has_edges {
-                Vec::with_capacity(edge_counts[canonical_idx] as usize)
-            } else {
-                Vec::new()
-            },
+            occurrences: occ_slice,
+            fixed_constraints: LiveRangeSlice::EMPTY,
+            fragments: LiveRangeSlice::EMPTY,
+            edge_connectors: LiveRangeSlice::EMPTY,
         });
     }
 
@@ -271,11 +285,19 @@ pub(crate) fn compute_function_from_flow_with_scratch(
         register_count,
         regs_identity,
         register_index,
-        &mut virtual_rows,
+        &mut scratch.frag_events,
         &mut scratch.frag_open_end,
-        &mut scratch.frag_touched,
         &mut scratch.frag_exit,
         &mut scratch.frag_param,
+    );
+    let virtual_fragments = scatter_csr(
+        register_count,
+        &scratch.frag_events,
+        &mut scratch.csr_counts,
+        &mut scratch.csr_cursors,
+        |idx, slice| {
+            virtual_rows[idx].fragments = slice;
+        },
     );
 
     let entry_block_idx = selected
@@ -367,6 +389,25 @@ pub(crate) fn compute_function_from_flow_with_scratch(
         }
     }
 
+    let mut virtual_occurrences = if total_occurrences == 0 {
+        Vec::new()
+    } else {
+        vec![
+            VirtualOccurrence {
+                position: LivenessPosition(0),
+                point: LiveRangePoint(0),
+                instruction: selected_instructions::SelectedInstructionId(0),
+                operand: 0,
+                access: RegisterOperandAccess::Use,
+            };
+            total_occurrences
+        ]
+    };
+    scratch.csr_cursors.clear();
+    scratch
+        .csr_cursors
+        .extend(virtual_rows.iter().map(|row| row.occurrences.start));
+    let occ_cursors = &mut scratch.csr_cursors;
     let has_assembly_view = assembly_view.is_some();
     for (block_index, block) in selected.blocks.iter().enumerate() {
         let first_pos = block_first_pos[block_index];
@@ -390,13 +431,15 @@ pub(crate) fn compute_function_from_flow_with_scratch(
                         });
                     }
                 });
-                virtual_rows[idx].occurrences.push(VirtualOccurrence {
+                let occ_slot = occ_cursors[idx] as usize;
+                virtual_occurrences[occ_slot] = VirtualOccurrence {
                     position,
                     point,
                     instruction: instruction.id,
                     operand: operand.operand,
                     access: operand.access,
-                });
+                };
+                occ_cursors[idx] = (occ_slot + 1) as u32;
                 let authored = if has_assembly_view
                     && operand.access == RegisterOperandAccess::Def
                     && observed_definitions[idx] == Some(instruction.id)
@@ -439,8 +482,11 @@ pub(crate) fn compute_function_from_flow_with_scratch(
         }
     }
     observed_definitions.clear();
+    let virtual_occurrences = virtual_occurrences.into_boxed_slice();
 
+    scratch.edge_events.clear();
     if has_edges {
+        let edge_events = &mut scratch.edge_events;
         scratch.scratch_live.clear();
         let scratch_live = &mut scratch.scratch_live;
         for (block_index, block) in selected.blocks.iter().enumerate() {
@@ -460,7 +506,7 @@ pub(crate) fn compute_function_from_flow_with_scratch(
                         flow.for_each_virtual_entry(target, |register| {
                             let idx = register.0 as usize;
                             if idx < register_count {
-                                virtual_rows[idx].edge_connectors.push(conn);
+                                edge_events.push((idx as u32, conn));
                             }
                         });
                     } else {
@@ -468,7 +514,7 @@ pub(crate) fn compute_function_from_flow_with_scratch(
                             if let Some(&idx) = register_index.get(register.0 as usize)
                                 && idx != u32::MAX
                             {
-                                virtual_rows[idx as usize].edge_connectors.push(conn);
+                                edge_events.push((idx, conn));
                             }
                         });
                     }
@@ -491,34 +537,24 @@ pub(crate) fn compute_function_from_flow_with_scratch(
                     scratch_live.dedup();
                     for &register in scratch_live.iter() {
                         if let Some(idx) = lookup_reg(register) {
-                            virtual_rows[idx].edge_connectors.push(conn);
+                            edge_events.push((idx as u32, conn));
                         }
                     }
                 }
             }
         }
     }
+    let virtual_edge_connectors = scatter_csr(
+        register_count,
+        &scratch.edge_events,
+        &mut scratch.csr_counts,
+        &mut scratch.csr_cursors,
+        |idx, slice| {
+            virtual_rows[idx].edge_connectors = slice;
+        },
+    );
 
-    let materialize_fixed =
-        |canonical_idx: usize, skip_entry: bool| -> Vec<VirtualFixedConstraint> {
-            if fixed_head.is_empty() {
-                return Vec::new();
-            }
-            let mut cursor = fixed_head[canonical_idx];
-            if cursor == EMPTY_FIXED_NODE {
-                return Vec::new();
-            }
-            let mut out = Vec::new();
-            while cursor != EMPTY_FIXED_NODE {
-                let (item, next) = fixed_nodes[cursor as usize];
-                if !skip_entry || !matches!(item.site, VirtualFixedConstraintSite::Entry) {
-                    out.push(item);
-                }
-                cursor = next;
-            }
-            out
-        };
-
+    let mut fixed_slab = Vec::with_capacity(fixed_nodes.len());
     if !fixed_head.is_empty() || has_duplicate_register_ids {
         for (pos, register) in selected.virtual_registers.iter().enumerate() {
             let canonical_idx = if regs_identity {
@@ -527,49 +563,78 @@ pub(crate) fn compute_function_from_flow_with_scratch(
                 register_index[register.id.0 as usize] as usize
             };
             if pos == canonical_idx {
-                let fix = materialize_fixed(canonical_idx, false);
-                if !fix.is_empty() {
-                    virtual_rows[pos].fixed_constraints = fix;
+                if !fixed_head.is_empty() {
+                    let start = fixed_slab.len();
+                    let mut cursor = fixed_head[canonical_idx];
+                    while cursor != EMPTY_FIXED_NODE {
+                        let (item, next) = fixed_nodes[cursor as usize];
+                        fixed_slab.push(item);
+                        cursor = next;
+                    }
+                    let len = fixed_slab.len() - start;
+                    if len != 0 {
+                        virtual_rows[pos].fixed_constraints =
+                            LiveRangeSlice::from_parts(start, len);
+                    }
                 }
             } else {
-                let occ = virtual_rows[canonical_idx].occurrences.clone();
-                let mut fix = Vec::new();
+                let start = fixed_slab.len();
                 if let Some(view) = register.entry_fixed_view
                     && flow.virtual_entry_contains(entry_block_idx, register.id)
                 {
-                    fix.push(VirtualFixedConstraint {
+                    fixed_slab.push(VirtualFixedConstraint {
                         site: VirtualFixedConstraintSite::Entry,
                         view,
                     });
                 }
-                fix.extend(materialize_fixed(canonical_idx, true));
-                let edges = if has_edges {
-                    virtual_rows[canonical_idx].edge_connectors.clone()
-                } else {
-                    Vec::new()
-                };
+                if !fixed_head.is_empty() {
+                    let mut cursor = fixed_head[canonical_idx];
+                    while cursor != EMPTY_FIXED_NODE {
+                        let (item, next) = fixed_nodes[cursor as usize];
+                        if !matches!(item.site, VirtualFixedConstraintSite::Entry) {
+                            fixed_slab.push(item);
+                        }
+                        cursor = next;
+                    }
+                }
+                let len = fixed_slab.len() - start;
+                let occ_slice = virtual_rows[canonical_idx].occurrences;
+                let edge_slice = virtual_rows[canonical_idx].edge_connectors;
                 let row = &mut virtual_rows[pos];
-                row.occurrences = occ;
-                row.fixed_constraints = fix;
-                row.edge_connectors = edges;
+                row.occurrences = occ_slice;
+                row.edge_connectors = edge_slice;
+                row.fixed_constraints = if len == 0 {
+                    LiveRangeSlice::EMPTY
+                } else {
+                    LiveRangeSlice::from_parts(start, len)
+                };
             }
         }
     }
+    let virtual_fixed_constraints = fixed_slab.into_boxed_slice();
 
-    let architectural_units = architectural_units_from_flow(
-        function_index,
-        selected,
-        flow,
-        block_first_pos,
-        &block_domains,
-        &mut scratch.arch_open_unit_end,
-        &mut scratch.arch_touched_units,
-        &mut scratch.arch_effect_indices,
-        &mut scratch.arch_high_unit_indices,
-    )?;
+    let (architectural_units, arch_actions, arch_fragments, arch_edge_connectors) =
+        architectural_units_from_flow(
+            function_index,
+            selected,
+            flow,
+            block_first_pos,
+            &block_domains,
+            &mut scratch.arch_open_unit_end,
+            &mut scratch.arch_effect_indices,
+            &mut scratch.arch_high_unit_indices,
+            &mut scratch.arch_frag_events,
+            &mut scratch.arch_action_events,
+            &mut scratch.arch_edge_events,
+            &mut scratch.arch_counts,
+            &mut scratch.arch_cursors,
+            &mut scratch.arch_sort_order,
+            &mut scratch.arch_slot_remap,
+        )?;
 
     let raw_interference = super::interference::interference_with_domains_scratch(
         &virtual_rows,
+        &virtual_fragments,
         &block_domains,
         &mut scratch.interference,
     );
@@ -577,6 +642,9 @@ pub(crate) fn compute_function_from_flow_with_scratch(
         raw_interference,
         selected,
         &virtual_rows,
+        &virtual_occurrences,
+        &virtual_fixed_constraints,
+        &virtual_fragments,
         &block_domains,
         &edge_transfers,
         &mut scratch.interference,
@@ -585,12 +653,19 @@ pub(crate) fn compute_function_from_flow_with_scratch(
         machine: selected.machine,
         block_domains,
         virtual_registers: virtual_rows,
+        virtual_occurrences,
+        virtual_fixed_constraints,
+        virtual_fragments,
+        virtual_edge_connectors,
         tied_pairs,
         edge_transfers,
         copy_affinities,
         consecutive_tuples,
         early_clobbers,
         architectural_units,
+        arch_actions,
+        arch_fragments,
+        arch_edge_connectors,
         interference,
     })
 }
@@ -866,9 +941,8 @@ fn register_fragments_from_flow(
     register_count: usize,
     regs_identity: bool,
     register_index: &[u32],
-    virtual_rows: &mut [VirtualLiveRange],
+    frag_events: &mut Vec<(u32, LiveRangeFragment)>,
     open_end: &mut Vec<u32>,
-    touched_in_block: &mut Vec<(u32, u32)>,
     scratch_exit: &mut Vec<u64>,
     scratch_param: &mut Vec<u64>,
 ) {
@@ -884,9 +958,9 @@ fn register_fragments_from_flow(
                 .map(|idx| idx as usize)
         }
     };
+    frag_events.clear();
     open_end.clear();
     open_end.resize(register_count, u32::MAX);
-    touched_in_block.clear();
     let word_count = flow.word_count();
     scratch_exit.clear();
     scratch_exit.resize(word_count, 0u64);
@@ -896,6 +970,7 @@ fn register_fragments_from_flow(
         let block_start = block_domains[block_index].start.0;
         let block_end = block_domains[block_index].end.0;
         let first_pos = block_first_pos[block_index];
+        let block_frag_start = frag_events.len();
         flow.for_each_virtual_exit(block_index, scratch_exit, scratch_param, |register| {
             if let Some(idx) = lookup_reg(register) {
                 open_end[idx] = block_end;
@@ -938,15 +1013,14 @@ fn register_fragments_from_flow(
                                 )
                         });
                     if !also_used {
-                        let slot = &mut virtual_rows[idx].fragments;
-                        if slot.last().map(|f| f.block) != Some(block.id) {
-                            touched_in_block.push((idx as u32, slot.len() as u32));
-                        }
-                        slot.push(LiveRangeFragment {
-                            block: block.id,
-                            start: LiveRangePoint(after),
-                            end: LiveRangePoint(open_end[idx]),
-                        });
+                        frag_events.push((
+                            idx as u32,
+                            LiveRangeFragment {
+                                block: block.id,
+                                start: LiveRangePoint(after),
+                                end: LiveRangePoint(open_end[idx]),
+                            },
+                        ));
                         open_end[idx] = u32::MAX;
                     }
                 }
@@ -970,25 +1044,24 @@ fn register_fragments_from_flow(
             if let Some(idx) = lookup_reg(register)
                 && open_end[idx] != u32::MAX
             {
-                let slot = &mut virtual_rows[idx].fragments;
-                if slot.last().map(|f| f.block) != Some(block.id) {
-                    touched_in_block.push((idx as u32, slot.len() as u32));
-                }
-                slot.push(LiveRangeFragment {
-                    block: block.id,
-                    start: LiveRangePoint(block_start),
-                    end: LiveRangePoint(open_end[idx]),
-                });
+                frag_events.push((
+                    idx as u32,
+                    LiveRangeFragment {
+                        block: block.id,
+                        start: LiveRangePoint(block_start),
+                        end: LiveRangePoint(open_end[idx]),
+                    },
+                ));
                 open_end[idx] = u32::MAX;
             }
         });
-        for (idx, first_frag) in touched_in_block.drain(..) {
-            virtual_rows[idx as usize].fragments[first_frag as usize..].reverse();
-        }
+        // Reversing this block's reverse-order events restores ascending `(start, end)`
+        // order for every register touched in this block.
+        frag_events[block_frag_start..].reverse();
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn architectural_units_from_flow(
     _function_index: usize,
     selected: &SelectedFunction,
@@ -996,112 +1069,37 @@ fn architectural_units_from_flow(
     block_first_pos: &[u32],
     block_domains: &[BlockPointDomain],
     open_unit_end: &mut Vec<u32>,
-    touched_units: &mut Vec<(usize, usize)>,
     unit_effect_indices: &mut Vec<usize>,
     high_unit_indices: &mut Vec<u32>,
-) -> Result<Vec<ArchitecturalUnitLiveRange>, LiveRangeError> {
+    frag_events: &mut Vec<(u32, LiveRangeFragment)>,
+    action_events: &mut Vec<(u32, ArchitecturalUnitAction)>,
+    edge_events: &mut Vec<(u32, LiveRangeEdgeConnector)>,
+    counts: &mut Vec<u32>,
+    cursors: &mut Vec<u32>,
+    sort_order: &mut Vec<usize>,
+    slot_remap: &mut Vec<u32>,
+) -> Result<
+    (
+        Vec<ArchitecturalUnitLiveRange>,
+        Box<[ArchitecturalUnitAction]>,
+        Box<[LiveRangeFragment]>,
+        Box<[LiveRangeEdgeConnector]>,
+    ),
+    LiveRangeError,
+> {
     let mut fast_unit_indices = [u32::MAX; RegisterMask::CAPACITY];
     high_unit_indices.clear();
     let mut rows = Vec::<ArchitecturalUnitLiveRange>::new();
     open_unit_end.clear();
-    touched_units.clear();
+    frag_events.clear();
+    action_events.clear();
+    edge_events.clear();
 
-    // Calls clobber most units, so a few units collect one action per call.
-    // Count each unit's actions and connectors first and allocate them once.
-    // Every counted unit receives a row below, and rows are sorted at the end.
-    let mut action_counts = [0usize; RegisterMask::CAPACITY];
-    let mut connector_counts = [0usize; RegisterMask::CAPACITY];
-    let mut any_unit_effect = false;
-    for (block_index, block) in selected.blocks.iter().enumerate() {
-        for instruction in block
-            .instructions
-            .iter()
-            .chain(std::iter::once(terminator_instruction(&block.terminator)))
-        {
-            if instruction.implicit_uses.is_empty()
-                && instruction.implicit_defs.is_empty()
-                && instruction.clobbers.is_empty()
-            {
-                continue;
-            }
-            any_unit_effect = true;
-            for &unit in &instruction.implicit_uses {
-                if let Some(count) = action_counts.get_mut(usize::from(unit.0)) {
-                    *count += 1;
-                }
-            }
-            for &unit in &instruction.implicit_defs {
-                if let Some(count) = action_counts.get_mut(usize::from(unit.0)) {
-                    *count += 1;
-                }
-            }
-            for &unit in &instruction.clobbers {
-                if let Some(count) = action_counts.get_mut(usize::from(unit.0)) {
-                    *count += 1;
-                }
-            }
-        }
-        let succ_count = terminator_successors(&block.terminator).len();
-        for ordinal in 0..succ_count {
-            let (target, _) = flow.edge_target_and_subs(block_index, ordinal);
-            if flow.can_use_unit_masks {
-                let entry_mask = flow.blocks[target].unit_entry_mask;
-                if entry_mask == RegisterMask::EMPTY {
-                    continue;
-                }
-                any_unit_effect = true;
-                for unit_index in entry_mask.iter_ones() {
-                    connector_counts[usize::from(unit_index)] += 1;
-                }
-            } else {
-                let unit_entry = &flow.blocks[target].unit_entry;
-                if unit_entry.is_empty() {
-                    continue;
-                }
-                any_unit_effect = true;
-                for &unit in unit_entry {
-                    if let Some(count) = connector_counts.get_mut(usize::from(unit.0)) {
-                        *count += 1;
-                    }
-                }
-            }
-        }
-    }
-    if !any_unit_effect {
-        return Ok(rows);
-    }
-    let mut counted_mask = RegisterMask::EMPTY;
-    let mut counted_units = 0usize;
-    for index in 0..RegisterMask::CAPACITY {
-        if action_counts[index] != 0 || connector_counts[index] != 0 {
-            counted_mask.set(index);
-            counted_units += 1;
-        }
-    }
-    rows.reserve_exact(counted_units);
-    open_unit_end.reserve(counted_units);
-    for index in counted_mask.iter_ones() {
-        let index = usize::from(index);
-        let unit = RegisterUnitId(index as u16);
-        let slot = rows.len();
-        fast_unit_indices[index] = slot as u32;
-        rows.push(ArchitecturalUnitLiveRange {
-            unit,
-            actions: Vec::with_capacity(action_counts[index]),
-            fragments: Vec::new(),
-            edge_connectors: Vec::with_capacity(connector_counts[index]),
-        });
-        open_unit_end.push(u32::MAX);
-    }
-
-    // Exact bitmask mirror of `open_unit_end[fast_unit_indices[u]] != u32::MAX` for units < 256.
-    // On call instructions (30-60 clobbers), almost no units are live across the call, so checking
-    // this 32-byte mask skips `unit_in_set`, `fast_unit_indices`, and `open_unit_end` loads.
     let mut live_low_words = [0u64; 4];
     let mut live_high_count = 0usize;
 
     #[inline]
-    fn slot_of(
+    fn ensure_row(
         unit: RegisterUnitId,
         fast_unit_indices: &mut [u32; RegisterMask::CAPACITY],
         high_unit_indices: &mut Vec<u32>,
@@ -1110,18 +1108,39 @@ fn architectural_units_from_flow(
     ) -> usize {
         let index = usize::from(unit.0);
         if index < RegisterMask::CAPACITY {
-            let existing_slot = fast_unit_indices[index];
-            if existing_slot != u32::MAX {
-                return existing_slot as usize;
+            let existing = fast_unit_indices[index];
+            if existing != u32::MAX {
+                return existing as usize;
             }
+            let slot = rows.len();
+            fast_unit_indices[index] = slot as u32;
+            rows.push(ArchitecturalUnitLiveRange {
+                unit,
+                actions: LiveRangeSlice::EMPTY,
+                fragments: LiveRangeSlice::EMPTY,
+                edge_connectors: LiveRangeSlice::EMPTY,
+            });
+            open_unit_end.push(u32::MAX);
+            return slot;
         }
-        ensure_unit(
+        let high_idx = index - RegisterMask::CAPACITY;
+        if high_idx >= high_unit_indices.len() {
+            high_unit_indices.resize(high_idx + 1, u32::MAX);
+        }
+        let existing = high_unit_indices[high_idx];
+        if existing != u32::MAX {
+            return existing as usize;
+        }
+        let slot = rows.len();
+        high_unit_indices[high_idx] = slot as u32;
+        rows.push(ArchitecturalUnitLiveRange {
             unit,
-            fast_unit_indices,
-            high_unit_indices,
-            rows,
-            open_unit_end,
-        )
+            actions: LiveRangeSlice::EMPTY,
+            fragments: LiveRangeSlice::EMPTY,
+            edge_connectors: LiveRangeSlice::EMPTY,
+        });
+        open_unit_end.push(u32::MAX);
+        slot
     }
 
     for (block_index, block) in selected.blocks.iter().enumerate() {
@@ -1129,47 +1148,36 @@ fn architectural_units_from_flow(
         let block_start = block_domains[block_index].start.0;
         let block_end = block_domains[block_index].end.0;
         let first_pos = block_first_pos[block_index];
+        let block_frag_start = frag_events.len();
         if flow.can_use_unit_masks {
-            let missing_entry = state.unit_entry_mask & !counted_mask;
-            if missing_entry != RegisterMask::EMPTY {
-                for unit_index in missing_entry.iter_ones() {
-                    let unit = RegisterUnitId(unit_index);
-                    ensure_unit(
-                        unit,
+            if state.unit_entry_mask != RegisterMask::EMPTY {
+                for unit_index in state.unit_entry_mask.iter_ones() {
+                    ensure_row(
+                        RegisterUnitId(unit_index),
                         &mut fast_unit_indices,
                         high_unit_indices,
                         &mut rows,
                         open_unit_end,
                     );
-                    counted_mask.set(usize::from(unit_index));
                 }
             }
             if state.unit_exit_mask != RegisterMask::EMPTY {
                 for unit_index in state.unit_exit_mask.iter_ones() {
                     let index = usize::from(unit_index);
-                    let slot = if fast_unit_indices[index] != u32::MAX {
-                        fast_unit_indices[index] as usize
-                    } else {
-                        counted_mask.set(index);
-                        ensure_unit(
-                            RegisterUnitId(unit_index),
-                            &mut fast_unit_indices,
-                            high_unit_indices,
-                            &mut rows,
-                            open_unit_end,
-                        )
-                    };
+                    let slot = ensure_row(
+                        RegisterUnitId(unit_index),
+                        &mut fast_unit_indices,
+                        high_unit_indices,
+                        &mut rows,
+                        open_unit_end,
+                    );
                     open_unit_end[slot] = block_end;
                     live_low_words[index >> 6] |= 1u64 << (index & 63);
                 }
             }
         } else {
             for &unit in &state.unit_entry {
-                let index = usize::from(unit.0);
-                if index < RegisterMask::CAPACITY && fast_unit_indices[index] != u32::MAX {
-                    continue;
-                }
-                ensure_unit(
+                ensure_row(
                     unit,
                     &mut fast_unit_indices,
                     high_unit_indices,
@@ -1178,7 +1186,7 @@ fn architectural_units_from_flow(
                 );
             }
             for &unit in &state.unit_exit {
-                let slot = slot_of(
+                let slot = ensure_row(
                     unit,
                     &mut fast_unit_indices,
                     high_unit_indices,
@@ -1237,20 +1245,19 @@ fn architectural_units_from_flow(
                         }
                         live_low_words[word] &= !bit;
                         let slot = fast_unit_indices[index] as usize;
-                        let frags = &mut rows[slot].fragments;
-                        if frags.last().map(|f| f.block) != Some(block.id) {
-                            touched_units.push((slot, frags.len()));
-                        }
-                        frags.push(LiveRangeFragment {
-                            block: block.id,
-                            start: LiveRangePoint(after),
-                            end: LiveRangePoint(open_unit_end[slot]),
-                        });
+                        frag_events.push((
+                            slot as u32,
+                            LiveRangeFragment {
+                                block: block.id,
+                                start: LiveRangePoint(after),
+                                end: LiveRangePoint(open_unit_end[slot]),
+                            },
+                        ));
                         open_unit_end[slot] = u32::MAX;
                     } else if live_high_count != 0
                         && (!use_has_high || !unit_uses.contains(&killed))
                     {
-                        let slot = ensure_unit(
+                        let slot = ensure_row(
                             killed,
                             &mut fast_unit_indices,
                             high_unit_indices,
@@ -1258,15 +1265,14 @@ fn architectural_units_from_flow(
                             open_unit_end,
                         );
                         if open_unit_end[slot] != u32::MAX {
-                            let frags = &mut rows[slot].fragments;
-                            if frags.last().map(|f| f.block) != Some(block.id) {
-                                touched_units.push((slot, frags.len()));
-                            }
-                            frags.push(LiveRangeFragment {
-                                block: block.id,
-                                start: LiveRangePoint(after),
-                                end: LiveRangePoint(open_unit_end[slot]),
-                            });
+                            frag_events.push((
+                                slot as u32,
+                                LiveRangeFragment {
+                                    block: block.id,
+                                    start: LiveRangePoint(after),
+                                    end: LiveRangePoint(open_unit_end[slot]),
+                                },
+                            ));
                             open_unit_end[slot] = u32::MAX;
                             live_high_count -= 1;
                         }
@@ -1280,11 +1286,17 @@ fn architectural_units_from_flow(
                     let bit = 1u64 << (index & 63);
                     if (live_low_words[word] & bit) == 0 {
                         live_low_words[word] |= bit;
-                        let slot = fast_unit_indices[index] as usize;
+                        let slot = ensure_row(
+                            used,
+                            &mut fast_unit_indices,
+                            high_unit_indices,
+                            &mut rows,
+                            open_unit_end,
+                        );
                         open_unit_end[slot] = after;
                     }
                 } else {
-                    let slot = ensure_unit(
+                    let slot = ensure_row(
                         used,
                         &mut fast_unit_indices,
                         high_unit_indices,
@@ -1313,15 +1325,14 @@ fn architectural_units_from_flow(
                     }
                     live_low_words[word] &= !bit;
                     let slot = fast_unit_indices[index] as usize;
-                    let frags = &mut rows[slot].fragments;
-                    if frags.last().map(|f| f.block) != Some(block.id) {
-                        touched_units.push((slot, frags.len()));
-                    }
-                    frags.push(LiveRangeFragment {
-                        block: block.id,
-                        start: LiveRangePoint(block_start),
-                        end: LiveRangePoint(open_unit_end[slot]),
-                    });
+                    frag_events.push((
+                        slot as u32,
+                        LiveRangeFragment {
+                            block: block.id,
+                            start: LiveRangePoint(block_start),
+                            end: LiveRangePoint(open_unit_end[slot]),
+                        },
+                    ));
                     open_unit_end[slot] = u32::MAX;
                 }
             }
@@ -1336,18 +1347,17 @@ fn architectural_units_from_flow(
                     }
                     live_low_words[word] &= !bit;
                     let slot = fast_unit_indices[index] as usize;
-                    let frags = &mut rows[slot].fragments;
-                    if frags.last().map(|f| f.block) != Some(block.id) {
-                        touched_units.push((slot, frags.len()));
-                    }
-                    frags.push(LiveRangeFragment {
-                        block: block.id,
-                        start: LiveRangePoint(block_start),
-                        end: LiveRangePoint(open_unit_end[slot]),
-                    });
+                    frag_events.push((
+                        slot as u32,
+                        LiveRangeFragment {
+                            block: block.id,
+                            start: LiveRangePoint(block_start),
+                            end: LiveRangePoint(open_unit_end[slot]),
+                        },
+                    ));
                     open_unit_end[slot] = u32::MAX;
                 } else {
-                    let slot = ensure_unit(
+                    let slot = ensure_row(
                         unit,
                         &mut fast_unit_indices,
                         high_unit_indices,
@@ -1355,24 +1365,21 @@ fn architectural_units_from_flow(
                         open_unit_end,
                     );
                     if open_unit_end[slot] != u32::MAX {
-                        let frags = &mut rows[slot].fragments;
-                        if frags.last().map(|f| f.block) != Some(block.id) {
-                            touched_units.push((slot, frags.len()));
-                        }
-                        frags.push(LiveRangeFragment {
-                            block: block.id,
-                            start: LiveRangePoint(block_start),
-                            end: LiveRangePoint(open_unit_end[slot]),
-                        });
+                        frag_events.push((
+                            slot as u32,
+                            LiveRangeFragment {
+                                block: block.id,
+                                start: LiveRangePoint(block_start),
+                                end: LiveRangePoint(open_unit_end[slot]),
+                            },
+                        ));
                         open_unit_end[slot] = u32::MAX;
                         live_high_count -= 1;
                     }
                 }
             }
         }
-        for (slot, first_frag) in touched_units.drain(..) {
-            rows[slot].fragments[first_frag..].reverse();
-        }
+        frag_events[block_frag_start..].reverse();
         for &inst_idx in unit_effect_indices.iter().rev() {
             let sel_inst = if inst_idx < term_idx {
                 &block.instructions[inst_idx]
@@ -1412,12 +1419,18 @@ fn architectural_units_from_flow(
                             continue;
                         }
                         seen_low_words[word] |= bit;
-                        fast_unit_indices[unit_idx] as usize
+                        ensure_row(
+                            unit,
+                            &mut fast_unit_indices,
+                            high_unit_indices,
+                            &mut rows,
+                            open_unit_end,
+                        )
                     } else {
                         if values[..idx].contains(&unit) {
                             continue;
                         }
-                        ensure_unit(
+                        ensure_row(
                             unit,
                             &mut fast_unit_indices,
                             high_unit_indices,
@@ -1425,13 +1438,16 @@ fn architectural_units_from_flow(
                             open_unit_end,
                         )
                     };
-                    rows[slot].actions.push(ArchitecturalUnitAction {
-                        block: block.id,
-                        position: pos,
-                        point,
-                        instruction: sel_inst.id,
-                        kind,
-                    });
+                    action_events.push((
+                        slot as u32,
+                        ArchitecturalUnitAction {
+                            block: block.id,
+                            position: pos,
+                            point,
+                            instruction: sel_inst.id,
+                            kind,
+                        },
+                    ));
                 }
             }
         }
@@ -1450,8 +1466,14 @@ fn architectural_units_from_flow(
                     target: successor.block,
                 };
                 for unit_index in entry_mask.iter_ones() {
-                    let slot = fast_unit_indices[usize::from(unit_index)] as usize;
-                    rows[slot].edge_connectors.push(conn);
+                    let slot = ensure_row(
+                        RegisterUnitId(unit_index),
+                        &mut fast_unit_indices,
+                        high_unit_indices,
+                        &mut rows,
+                        open_unit_end,
+                    );
+                    edge_events.push((slot as u32, conn));
                 }
             } else {
                 let unit_live = &flow.blocks[target].unit_entry;
@@ -1466,18 +1488,55 @@ fn architectural_units_from_flow(
                     target: successor.block,
                 };
                 for &unit in unit_live {
-                    let slot = slot_of(
+                    let slot = ensure_row(
                         unit,
                         &mut fast_unit_indices,
                         high_unit_indices,
                         &mut rows,
                         open_unit_end,
                     );
-                    rows[slot].edge_connectors.push(conn);
+                    edge_events.push((slot as u32, conn));
                 }
             }
         }
     }
-    rows.sort_by_key(|row| row.unit);
-    Ok(rows)
+    let unit_count = rows.len();
+    if unit_count == 0 {
+        return Ok((rows, Box::new([]), Box::new([]), Box::new([])));
+    }
+    sort_order.clear();
+    sort_order.extend(0..unit_count);
+    sort_order.sort_unstable_by_key(|&slot| rows[slot].unit);
+    slot_remap.clear();
+    slot_remap.resize(unit_count, 0u32);
+    let mut sorted_rows = Vec::with_capacity(unit_count);
+    for (sorted_pos, &orig_slot) in sort_order.iter().enumerate() {
+        slot_remap[orig_slot] = sorted_pos as u32;
+        sorted_rows.push(rows[orig_slot]);
+    }
+    for (slot, _) in action_events.iter_mut() {
+        *slot = slot_remap[*slot as usize];
+    }
+    for (slot, _) in frag_events.iter_mut() {
+        *slot = slot_remap[*slot as usize];
+    }
+    for (slot, _) in edge_events.iter_mut() {
+        *slot = slot_remap[*slot as usize];
+    }
+    let arch_actions = scatter_csr(unit_count, action_events, counts, cursors, |idx, slice| {
+        sorted_rows[idx].actions = slice;
+    });
+    let arch_fragments = scatter_csr(unit_count, frag_events, counts, cursors, |idx, slice| {
+        sorted_rows[idx].fragments = slice;
+    });
+    let arch_edge_connectors =
+        scatter_csr(unit_count, edge_events, counts, cursors, |idx, slice| {
+            sorted_rows[idx].edge_connectors = slice;
+        });
+    Ok((
+        sorted_rows,
+        arch_actions,
+        arch_fragments,
+        arch_edge_connectors,
+    ))
 }

@@ -8,7 +8,8 @@ use selected_instructions::SelectedBlockId;
 use crate::AllocationLegalityError;
 use register_homes::EntryFixedViewTransition;
 use selected_instructions::{
-    EarlyClobberConstraint, LiveRangePoint, VirtualFixedConstraintSite, VirtualLiveRange,
+    EarlyClobberConstraint, LiveRangePoint, VirtualFixedConstraint, VirtualFixedConstraintSite,
+    VirtualLiveRange,
 };
 
 // Collects fixed views matching a single site; if two distinct views collide,
@@ -55,19 +56,18 @@ impl FixedViewAccumulator {
 /// enters in that register and passes it to suspension crossings without copies.
 /// Keep it pinned to that exact view across its entire live range.
 pub(super) fn pinned_execution_owner(
-    register: &VirtualLiveRange,
+    fixed_constraints: &[VirtualFixedConstraint],
     available: &[RegisterViewId],
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Option<RegisterViewId> {
     let owner = selected_instructions::calls::private_inputs::execution_owner(physical)?.id;
-    if available.binary_search(&owner).is_ok() || register.fixed_constraints.is_empty() {
+    if available.binary_search(&owner).is_ok() || fixed_constraints.is_empty() {
         return None;
     }
-    let has_entry = register.fixed_constraints.iter().any(|constraint| {
+    let has_entry = fixed_constraints.iter().any(|constraint| {
         constraint.site == VirtualFixedConstraintSite::Entry && constraint.view == owner
     });
-    let all_owner = register
-        .fixed_constraints
+    let all_owner = fixed_constraints
         .iter()
         .all(|constraint| constraint.view == owner);
     (has_entry && all_owner).then_some(owner)
@@ -76,10 +76,11 @@ pub(super) fn pinned_execution_owner(
 pub(super) fn for_early_clobber(
     function_index: usize,
     register: &VirtualLiveRange,
+    fixed_constraints: &[VirtualFixedConstraint],
     early: &EarlyClobberConstraint,
 ) -> Result<Option<RegisterViewId>, AllocationLegalityError> {
     let mut fixed = FixedViewAccumulator::default();
-    for constraint in &register.fixed_constraints {
+    for constraint in fixed_constraints {
         if matches!(
             constraint.site,
             VirtualFixedConstraintSite::Operand {
@@ -101,15 +102,16 @@ pub(super) fn for_early_clobber(
 pub(super) fn at_live_point(
     function_index: usize,
     register: &VirtualLiveRange,
+    fixed_constraints: &[VirtualFixedConstraint],
     block: SelectedBlockId,
     point: LiveRangePoint,
     entry_point: Option<(SelectedBlockId, LiveRangePoint)>,
 ) -> Result<Option<RegisterViewId>, AllocationLegalityError> {
-    if register.fixed_constraints.is_empty() {
+    if fixed_constraints.is_empty() {
         return Ok(None);
     }
     let mut fixed = FixedViewAccumulator::default();
-    for constraint in &register.fixed_constraints {
+    for constraint in fixed_constraints {
         let applies = match constraint.site {
             VirtualFixedConstraintSite::Entry => entry_point == Some((block, point)),
             VirtualFixedConstraintSite::Operand {
@@ -127,25 +129,27 @@ pub(super) fn at_live_point(
 // When a virtual register is pinned to more than one distinct view across its
 // live range, emit every `(from_view, to_site, to_view)` transition into a fixed
 // `Use` site so the allocator knows which cross-view copies may be required.
-pub(super) fn entry_transitions(register: &VirtualLiveRange) -> Vec<EntryFixedViewTransition> {
-    if register.fixed_constraints.len() < 2 {
+pub(super) fn entry_transitions(
+    fixed_constraints: &[VirtualFixedConstraint],
+) -> Vec<EntryFixedViewTransition> {
+    if fixed_constraints.len() < 2 {
         return Vec::new();
     }
-    let first_view = register.fixed_constraints[0].view;
-    if register.fixed_constraints[1..]
+    let first_view = fixed_constraints[0].view;
+    if fixed_constraints[1..]
         .iter()
         .all(|constraint| constraint.view == first_view)
     {
         return Vec::new();
     }
-    let mut pinned = Vec::with_capacity(register.fixed_constraints.len());
-    for constraint in &register.fixed_constraints {
+    let mut pinned = Vec::with_capacity(fixed_constraints.len());
+    for constraint in fixed_constraints {
         pinned.push(constraint.view);
     }
     pinned.sort_unstable();
     pinned.dedup();
     let mut transitions = Vec::new();
-    for constraint in &register.fixed_constraints {
+    for constraint in fixed_constraints {
         let site @ VirtualFixedConstraintSite::Operand {
             access: register_model::RegisterOperandAccess::Use,
             ..

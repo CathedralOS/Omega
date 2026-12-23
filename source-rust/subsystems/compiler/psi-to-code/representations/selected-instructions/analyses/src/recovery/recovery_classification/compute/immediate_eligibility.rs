@@ -42,14 +42,15 @@ pub(super) fn classify(
             source_value,
         } => (instruction, source_value),
     };
+    let fragments = ranges.fragments(range);
     if crate::liveness::edge_values::has_edge_use(selected, victim.id)
-        || range.fragments.len() != 1
-        || range.fragments[0].block != choice.block
+        || fragments.len() != 1
+        || fragments[0].block != choice.block
         || !range.edge_connectors.is_empty()
     {
         return no_recovery(NoAdmittedRecoveryReason::UnsupportedRangeShape);
     }
-    if range.fixed_constraints.iter().any(|fixed| {
+    if ranges.fixed_constraints(range).iter().any(|fixed| {
         matches!(
             fixed.site,
             VirtualFixedConstraintSite::Operand { point, .. } if point >= choice.point
@@ -167,7 +168,7 @@ fn future_uses(
         .iter()
         .find(|candidate| candidate.id == choice.block);
     let mut uses = Vec::new();
-    for occurrence in &range.occurrences {
+    for occurrence in ranges.occurrences(range) {
         if occurrence.point < choice.point || occurrence.access != RegisterOperandAccess::Use {
             continue;
         }

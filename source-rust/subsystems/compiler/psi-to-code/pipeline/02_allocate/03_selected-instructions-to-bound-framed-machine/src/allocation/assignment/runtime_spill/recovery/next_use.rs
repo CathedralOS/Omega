@@ -196,8 +196,8 @@ impl<'a> PressureSite<'a> {
         // A home failure identifies a range, not a dynamic instruction. Use
         // its deepest loop definition as the eviction site. Keep the ordinary
         // whole-range policy for failures outside loops.
-        let (block, point) = failed
-            .occurrences
+        let (block, point) = ranges
+            .occurrences(failed)
             .iter()
             .filter(|occ| occ.access.writes())
             .filter_map(|occ| {
@@ -222,8 +222,9 @@ impl<'a> PressureSite<'a> {
     // Lexicographic distance ensures crossing an exit always costs more
     // than any number of live-range points within the loop.
     pub(super) fn distance(&self, range: &VirtualLiveRange) -> Option<(u32, u64)> {
-        if !range
-            .fragments
+        if !self
+            .ranges
+            .fragments(range)
             .iter()
             .any(|f| f.block == self.block.block && f.start <= self.point && self.point < f.end)
         {
@@ -235,10 +236,11 @@ impl<'a> PressureSite<'a> {
         };
         // Fast path: check the starting partial block before touching or
         // allocating any Dijkstra scratch state.
-        let occurrences_sorted = range.occurrences.len() > BINARY_SEARCH_THRESHOLD
-            && range.occurrences.is_sorted_by_key(|o| o.point);
+        let occurrences = self.ranges.occurrences(range);
+        let occurrences_sorted = occurrences.len() > BINARY_SEARCH_THRESHOLD
+            && occurrences.is_sorted_by_key(|o| o.point);
         if let Some(occ) = first_occurrence_in_span(
-            &range.occurrences,
+            occurrences,
             occurrences_sorted,
             self.point,
             start_domain.end,
@@ -261,15 +263,16 @@ impl<'a> PressureSite<'a> {
                 ));
             }
         }
-        let connectors = if range.edge_connectors.len() <= BINARY_SEARCH_THRESHOLD {
-            ConnectorLookup::Linear(&range.edge_connectors)
-        } else if range.edge_connectors.is_sorted_by_key(|e| e.source) {
-            ConnectorLookup::SortedSlice(&range.edge_connectors)
+        let edge_connectors = self.ranges.edge_connectors(range);
+        let connectors = if edge_connectors.len() <= BINARY_SEARCH_THRESHOLD {
+            ConnectorLookup::Linear(edge_connectors)
+        } else if edge_connectors.is_sorted_by_key(|e| e.source) {
+            ConnectorLookup::SortedSlice(edge_connectors)
         } else {
             scratch.sorted_connectors.clear();
             scratch
                 .sorted_connectors
-                .extend(range.edge_connectors.iter().map(|e| (e.source, e.target)));
+                .extend(edge_connectors.iter().map(|e| (e.source, e.target)));
             scratch.sorted_connectors.sort_unstable_by_key(|&(s, _)| s);
             ConnectorLookup::SortedScratch
         };
@@ -318,7 +321,7 @@ impl<'a> PressureSite<'a> {
             let domain = &self.ranges.block_domains[block_idx];
             let at_site_start = block == self.block.block && steps == 0;
             if let Some(occ) = first_occurrence_in_span(
-                &range.occurrences,
+                occurrences,
                 occurrences_sorted,
                 start,
                 domain.end,
@@ -399,6 +402,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: vec![domain],
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: vec![],
             tied_pairs: vec![],
             edge_transfers: vec![],
@@ -423,31 +433,69 @@ mod tests {
             operand: 0,
             access,
         };
-        let mut range = VirtualLiveRange {
-            virtual_register: VirtualRegisterId(1),
-            class: RegisterClassId(0),
-            occurrences: vec![occurrence(3, RegisterOperandAccess::Use)],
-            fixed_constraints: vec![],
-            fragments: vec![LiveRangeFragment {
+        let make_ranges_with_occs = |occs: Vec<VirtualOccurrence>| {
+            let mut r = ranges.clone();
+            r.virtual_occurrences = occs.into_boxed_slice();
+            r.virtual_fragments = vec![LiveRangeFragment {
                 block,
                 start: domain.start,
                 end: domain.end,
-            }],
-            edge_connectors: vec![LiveRangeEdgeConnector {
+            }]
+            .into_boxed_slice();
+            r.virtual_edge_connectors = vec![LiveRangeEdgeConnector {
                 source: block,
                 target: block,
                 terminator: SelectedInstructionId(19),
                 polarity_ordinal: 0,
                 psi_edge: None,
-            }],
+            }]
+            .into_boxed_slice();
+            r
         };
-        assert_eq!(site.distance(&range), Some((0, 11)));
-        range
-            .occurrences
-            .push(occurrence(16, RegisterOperandAccess::UseDef));
-        assert_eq!(site.distance(&range), Some((0, 4)));
-        range.occurrences[1].access = RegisterOperandAccess::Def;
-        assert_eq!(site.distance(&range), Some((u32::MAX, u64::MAX)));
+        let make_range = |occ_len: usize| VirtualLiveRange {
+            virtual_register: VirtualRegisterId(1),
+            class: RegisterClassId(0),
+            occurrences: selected_instructions::LiveRangeSlice::from_parts(0, occ_len),
+            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+            fragments: selected_instructions::LiveRangeSlice::from_parts(0, 1),
+            edge_connectors: selected_instructions::LiveRangeSlice::from_parts(0, 1),
+        };
+        let mut occs = vec![occurrence(3, RegisterOperandAccess::Use)];
+        let ranges1 = make_ranges_with_occs(occs.clone());
+        let site1 = PressureSite {
+            ranges: &ranges1,
+            topology: &topology,
+            block: domain,
+            point: LiveRangePoint(12),
+            scratch: RefCell::new(DistanceScratch::default()),
+        };
+        assert_eq!(site1.distance(&make_range(occs.len())), Some((0, 11)));
+
+        occs.push(occurrence(16, RegisterOperandAccess::UseDef));
+        let ranges2 = make_ranges_with_occs(occs.clone());
+        let site2 = PressureSite {
+            ranges: &ranges2,
+            topology: &topology,
+            block: domain,
+            point: LiveRangePoint(12),
+            scratch: RefCell::new(DistanceScratch::default()),
+        };
+        assert_eq!(site2.distance(&make_range(occs.len())), Some((0, 4)));
+
+        occs[1].access = RegisterOperandAccess::Def;
+        let ranges3 = make_ranges_with_occs(occs.clone());
+        let site3 = PressureSite {
+            ranges: &ranges3,
+            topology: &topology,
+            block: domain,
+            point: LiveRangePoint(12),
+            scratch: RefCell::new(DistanceScratch::default()),
+        };
+        assert_eq!(
+            site3.distance(&make_range(occs.len())),
+            Some((u32::MAX, u64::MAX))
+        );
+        let _ = site;
     }
 
     #[test]
@@ -478,6 +526,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: domains.clone(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: vec![],
             tied_pairs: vec![],
             edge_transfers: vec![selected_instructions::EdgeRegisterTransfer {
@@ -495,13 +550,6 @@ mod tests {
             interference: vec![].into(),
         };
         let topology = super::super::candidates::LoopTopology::default();
-        let site = PressureSite {
-            ranges: &ranges,
-            topology: &topology,
-            block: domains[1],
-            point: LiveRangePoint(14),
-            scratch: RefCell::new(DistanceScratch::default()),
-        };
         let occurrence = |point, access| VirtualOccurrence {
             point: LiveRangePoint(point),
             position: LivenessPosition(point),
@@ -509,21 +557,44 @@ mod tests {
             operand: 0,
             access,
         };
-        // First query populates Dijkstra scratch across b1 -> b0 (steps=6+1=7) vs b1 -> b2 (steps=6+9=15).
-        let range_a = VirtualLiveRange {
-            virtual_register: VirtualRegisterId(1),
-            class: RegisterClassId(0),
-            occurrences: vec![
+        let mut ranges = ranges;
+        let mut occ_slab = Vec::new();
+        let mut frag_slab = Vec::new();
+        let mut edge_slab = Vec::new();
+        let mut push_range = |vreg: u32,
+                              occs: Vec<VirtualOccurrence>,
+                              frags: Vec<LiveRangeFragment>,
+                              edges: Vec<LiveRangeEdgeConnector>| {
+            let occ_slice =
+                selected_instructions::LiveRangeSlice::from_parts(occ_slab.len(), occs.len());
+            occ_slab.extend(occs);
+            let frag_slice =
+                selected_instructions::LiveRangeSlice::from_parts(frag_slab.len(), frags.len());
+            frag_slab.extend(frags);
+            let edge_slice =
+                selected_instructions::LiveRangeSlice::from_parts(edge_slab.len(), edges.len());
+            edge_slab.extend(edges);
+            VirtualLiveRange {
+                virtual_register: VirtualRegisterId(vreg),
+                class: RegisterClassId(0),
+                occurrences: occ_slice,
+                fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+                fragments: frag_slice,
+                edge_connectors: edge_slice,
+            }
+        };
+        let range_a = push_range(
+            1,
+            vec![
                 occurrence(1, RegisterOperandAccess::Use),
                 occurrence(29, RegisterOperandAccess::Use),
             ],
-            fixed_constraints: vec![],
-            fragments: vec![LiveRangeFragment {
+            vec![LiveRangeFragment {
                 block: b1,
                 start: LiveRangePoint(10),
                 end: LiveRangePoint(20),
             }],
-            edge_connectors: vec![
+            vec![
                 LiveRangeEdgeConnector {
                     source: b1,
                     target: b0,
@@ -539,49 +610,54 @@ mod tests {
                     psi_edge: None,
                 },
             ],
+        );
+        let range_b = push_range(
+            2,
+            vec![occurrence(29, RegisterOperandAccess::Use)],
+            vec![LiveRangeFragment {
+                block: b1,
+                start: LiveRangePoint(10),
+                end: LiveRangePoint(20),
+            }],
+            vec![LiveRangeEdgeConnector {
+                source: b1,
+                target: b2,
+                terminator: SelectedInstructionId(19),
+                polarity_ordinal: 0,
+                psi_edge: None,
+            }],
+        );
+        let range_c = push_range(
+            4,
+            vec![occurrence(29, RegisterOperandAccess::Use)],
+            vec![LiveRangeFragment {
+                block: b1,
+                start: LiveRangePoint(10),
+                end: LiveRangePoint(20),
+            }],
+            vec![LiveRangeEdgeConnector {
+                source: b1,
+                target: b2,
+                terminator: SelectedInstructionId(19),
+                polarity_ordinal: 0,
+                psi_edge: None,
+            }],
+        );
+        ranges.virtual_occurrences = occ_slab.into_boxed_slice();
+        ranges.virtual_fragments = frag_slab.into_boxed_slice();
+        ranges.virtual_edge_connectors = edge_slab.into_boxed_slice();
+        let site = PressureSite {
+            ranges: &ranges,
+            topology: &topology,
+            block: domains[1],
+            point: LiveRangePoint(14),
+            scratch: RefCell::new(DistanceScratch::default()),
         };
+        // First query populates Dijkstra scratch across b1 -> b0 (steps=6+1=7) vs b1 -> b2 (steps=6+9=15).
         assert_eq!(site.distance(&range_a), Some((0, 7)));
-
         // Second query reuses generation-stamped scratch on the same PressureSite and hits edge transfer at end of b1 (steps=6).
-        let range_b = VirtualLiveRange {
-            virtual_register: VirtualRegisterId(2),
-            class: RegisterClassId(0),
-            occurrences: vec![occurrence(29, RegisterOperandAccess::Use)],
-            fixed_constraints: vec![],
-            fragments: vec![LiveRangeFragment {
-                block: b1,
-                start: LiveRangePoint(10),
-                end: LiveRangePoint(20),
-            }],
-            edge_connectors: vec![LiveRangeEdgeConnector {
-                source: b1,
-                target: b2,
-                terminator: SelectedInstructionId(19),
-                polarity_ordinal: 0,
-                psi_edge: None,
-            }],
-        };
         assert_eq!(site.distance(&range_b), Some((0, 6)));
-
         // Third query only reaches b2 (steps=15), verifying b0 from query 1 did not leak.
-        let range_c = VirtualLiveRange {
-            virtual_register: VirtualRegisterId(4),
-            class: RegisterClassId(0),
-            occurrences: vec![occurrence(29, RegisterOperandAccess::Use)],
-            fixed_constraints: vec![],
-            fragments: vec![LiveRangeFragment {
-                block: b1,
-                start: LiveRangePoint(10),
-                end: LiveRangePoint(20),
-            }],
-            edge_connectors: vec![LiveRangeEdgeConnector {
-                source: b1,
-                target: b2,
-                terminator: SelectedInstructionId(19),
-                polarity_ordinal: 0,
-                psi_edge: None,
-            }],
-        };
         assert_eq!(site.distance(&range_c), Some((0, 15)));
     }
 
@@ -599,6 +675,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine: MachineId::new(1).unwrap(),
             block_domains: domains.clone(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: vec![],
             tied_pairs: vec![],
             edge_transfers: (0..20u32)
@@ -619,13 +702,6 @@ mod tests {
             interference: vec![].into(),
         };
         let topology = super::super::candidates::LoopTopology::default();
-        let site = PressureSite {
-            ranges: &ranges,
-            topology: &topology,
-            block: domains[0],
-            point: LiveRangePoint(4),
-            scratch: RefCell::new(DistanceScratch::default()),
-        };
         let occurrence = |point, access| VirtualOccurrence {
             point: LiveRangePoint(point),
             position: LivenessPosition(point),
@@ -650,34 +726,46 @@ mod tests {
             .collect();
         occs.insert(0, occurrence(183, RegisterOperandAccess::Def));
         occs.insert(1, occurrence(183, RegisterOperandAccess::Use));
+        let mut ranges = ranges;
+        let occ_len = occs.len();
+        let conn_len = connectors.len();
+        ranges.virtual_occurrences = occs.into_boxed_slice();
+        ranges.virtual_fragments = vec![LiveRangeFragment {
+            block: SelectedBlockId(0),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(10),
+        }]
+        .into_boxed_slice();
+        let mut edge_slab = connectors.clone();
+        connectors.sort_by_key(|e| e.source);
+        edge_slab.extend(connectors);
+        ranges.virtual_edge_connectors = edge_slab.into_boxed_slice();
+        let site = PressureSite {
+            ranges: &ranges,
+            topology: &topology,
+            block: domains[0],
+            point: LiveRangePoint(4),
+            scratch: RefCell::new(DistanceScratch::default()),
+        };
         let range = VirtualLiveRange {
             virtual_register: VirtualRegisterId(7),
             class: RegisterClassId(0),
-            occurrences: occs,
-            fixed_constraints: vec![],
-            fragments: vec![LiveRangeFragment {
-                block: SelectedBlockId(0),
-                start: LiveRangePoint(0),
-                end: LiveRangePoint(10),
-            }],
-            edge_connectors: connectors.clone(),
+            occurrences: selected_instructions::LiveRangeSlice::from_parts(0, occ_len),
+            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+            fragments: selected_instructions::LiveRangeSlice::from_parts(0, 1),
+            edge_connectors: selected_instructions::LiveRangeSlice::from_parts(0, conn_len),
         };
         // From point 4 in b0: 6 steps to b1, 17*10=170 steps through b1..b17, +3 steps into b18 = 179.
         assert_eq!(site.distance(&range), Some((0, 179)));
 
         // Sorted >16 connectors hitting edge transfer at end of b20 (steps = 6 + 20*10 = 206).
-        connectors.sort_by_key(|e| e.source);
         let range_transfer = VirtualLiveRange {
             virtual_register: VirtualRegisterId(7),
             class: RegisterClassId(0),
-            occurrences: vec![],
-            fixed_constraints: vec![],
-            fragments: vec![LiveRangeFragment {
-                block: SelectedBlockId(0),
-                start: LiveRangePoint(0),
-                end: LiveRangePoint(10),
-            }],
-            edge_connectors: connectors,
+            occurrences: selected_instructions::LiveRangeSlice::EMPTY,
+            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+            fragments: selected_instructions::LiveRangeSlice::from_parts(0, 1),
+            edge_connectors: selected_instructions::LiveRangeSlice::from_parts(conn_len, conn_len),
         };
         assert_eq!(site.distance(&range_transfer), Some((0, 206)));
     }

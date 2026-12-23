@@ -813,22 +813,36 @@ mod tests {
                 },
             ],
         });
-        let range_of = |id: u32| VirtualLiveRange {
+        let range_of = |id: u32, frag_idx: usize| VirtualLiveRange {
             virtual_register: VirtualRegisterId(id),
             class: gpr_class,
-            occurrences: Vec::new(),
-            fixed_constraints: Vec::new(),
-            fragments: vec![LiveRangeFragment {
-                block: SelectedBlockId(0),
-                start: LiveRangePoint(0),
-                end: LiveRangePoint(10),
-            }],
-            edge_connectors: Vec::new(),
+            occurrences: selected_instructions::LiveRangeSlice::EMPTY,
+            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+            fragments: selected_instructions::LiveRangeSlice::from_parts(frag_idx, 1),
+            edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
         };
         let ranges = Arc::new(FunctionLiveRanges {
             machine,
             block_domains: Vec::new(),
-            virtual_registers: vec![range_of(0), range_of(1)],
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([
+                LiveRangeFragment {
+                    block: SelectedBlockId(0),
+                    start: LiveRangePoint(0),
+                    end: LiveRangePoint(10),
+                },
+                LiveRangeFragment {
+                    block: SelectedBlockId(0),
+                    start: LiveRangePoint(0),
+                    end: LiveRangePoint(10),
+                },
+            ]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
+            virtual_registers: vec![range_of(0, 0), range_of(1, 1)],
             architectural_units: Vec::new(),
             interference: vec![VirtualInterference {
                 lower: VirtualRegisterId(0),
@@ -945,22 +959,36 @@ mod tests {
                 ],
             })
         };
-        let range_of = |id: u32| VirtualLiveRange {
+        let range_of = |id: u32, frag_idx: usize| VirtualLiveRange {
             virtual_register: VirtualRegisterId(id),
             class: gpr_class,
-            occurrences: Vec::new(),
-            fixed_constraints: Vec::new(),
-            fragments: vec![LiveRangeFragment {
-                block: SelectedBlockId(0),
-                start: LiveRangePoint(0),
-                end: LiveRangePoint(10),
-            }],
-            edge_connectors: Vec::new(),
+            occurrences: selected_instructions::LiveRangeSlice::EMPTY,
+            fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+            fragments: selected_instructions::LiveRangeSlice::from_parts(frag_idx, 1),
+            edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
         };
         let ranges = Arc::new(FunctionLiveRanges {
             machine,
             block_domains: Vec::new(),
-            virtual_registers: vec![range_of(0), range_of(1)],
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([
+                LiveRangeFragment {
+                    block: SelectedBlockId(0),
+                    start: LiveRangePoint(0),
+                    end: LiveRangePoint(10),
+                },
+                LiveRangeFragment {
+                    block: SelectedBlockId(0),
+                    start: LiveRangePoint(0),
+                    end: LiveRangePoint(10),
+                },
+            ]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
+            virtual_registers: vec![range_of(0, 0), range_of(1, 1)],
             architectural_units: Vec::new(),
             interference: vec![VirtualInterference {
                 lower: VirtualRegisterId(0),

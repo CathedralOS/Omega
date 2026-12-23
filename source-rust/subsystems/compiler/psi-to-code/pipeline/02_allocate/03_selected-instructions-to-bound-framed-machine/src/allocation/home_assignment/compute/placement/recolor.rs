@@ -328,6 +328,13 @@ mod tests {
         let mut ranges = FunctionLiveRanges {
             machine,
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: [(0, 1), (0, 2), (1, 2)]
@@ -343,6 +350,7 @@ mod tests {
             consecutive_tuples: Vec::new(),
             early_clobbers: Vec::new(),
         };
+        let mut virtual_fragments = Vec::new();
         for (index, candidates) in [
             [first, spare],
             [alias, other],
@@ -373,15 +381,18 @@ mod tests {
                     early_clobber_points: Vec::new(),
                     entry_transitions: Vec::new(),
                 });
+            let frag_start = virtual_fragments.len();
+            virtual_fragments.push(LiveRangeFragment { block, start, end });
             ranges.virtual_registers.push(VirtualLiveRange {
                 virtual_register,
                 class,
-                occurrences: Vec::new(),
-                fixed_constraints: Vec::new(),
-                fragments: vec![LiveRangeFragment { block, start, end }],
-                edge_connectors: Vec::new(),
+                occurrences: selected_instructions::LiveRangeSlice::EMPTY,
+                fixed_constraints: selected_instructions::LiveRangeSlice::EMPTY,
+                fragments: selected_instructions::LiveRangeSlice::from_parts(frag_start, 1),
+                edge_connectors: selected_instructions::LiveRangeSlice::EMPTY,
             });
         }
+        ranges.virtual_fragments = virtual_fragments.into_boxed_slice();
         ranges.tied_pairs.push(DistinctUseDefTie {
             block,
             position: LivenessPosition(3),
@@ -499,6 +510,13 @@ mod tests {
         let ranges = FunctionLiveRanges {
             machine,
             block_domains: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
             virtual_registers: Vec::new(),
             architectural_units: Vec::new(),
             interference: vec![VirtualInterference {

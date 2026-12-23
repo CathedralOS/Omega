@@ -552,7 +552,7 @@ fn compute_pressure_span_closes(
         {
             continue;
         }
-        for fragment in &range.fragments {
+        for fragment in ranges.fragments(range) {
             let Some(block_index) = function.block_index(fragment.block) else {
                 continue;
             };

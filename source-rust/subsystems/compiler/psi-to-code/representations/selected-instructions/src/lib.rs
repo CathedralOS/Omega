@@ -110,7 +110,7 @@ pub use live_ranges::{
     ArchitecturalUnitAction, ArchitecturalUnitActionKind, ArchitecturalUnitLiveRange,
     BlockPointDomain, ConsecutiveRegisterTuple, CopyAffinity, DistinctUseDefTie,
     EarlyClobberConstraint, EarlyClobberUse, EdgeRegisterTransfer, FunctionLiveRanges,
-    LiveRangeEdgeConnector, LiveRangeFragment, LiveRangePlan, LiveRangePoint,
+    LiveRangeEdgeConnector, LiveRangeFragment, LiveRangePlan, LiveRangePoint, LiveRangeSlice,
     VirtualFixedConstraint, VirtualFixedConstraintSite, VirtualInterference, VirtualInterferences,
     VirtualLiveRange, VirtualOccurrence,
 };
