@@ -110,26 +110,6 @@ machine slice_contains_u64_loop(
     }
 }
 
-machine services_covered_loop(
-    worker_ceiling: @[u64],
-    boundary_fixed: @[u64],
-    boundary_ceiling: @[u64],
-    idx: u64
-) -> bool8
-    requires idx <= worker_ceiling.length
-    terminates by worker_ceiling.length - idx {
-    match idx < worker_ceiling.length {
-        false -> true,
-        true -> {
-            let id: u64 = worker_ceiling[idx];
-            match slice_contains_u64_loop(boundary_fixed, id, 0u64) && slice_contains_u64_loop(boundary_ceiling, id, 0u64) {
-                false -> false,
-                true -> services_covered_loop(worker_ceiling, boundary_fixed, boundary_ceiling, idx + 1u64)
-            }
-        }
-    }
-}
-
 machine sync_entries_covered_loop(
     worker_entries: @[u64],
     boundary_entries: @[u64],
@@ -183,6 +163,352 @@ machine crash_routes_covered_loop(
     }
 }
 
+const ASR_PROBE_LINEAR: u64 = 12u64;
+const ASR_PROBE_SMALL_CAP: u64 = 256u64;
+const ASR_PROBE_SMALL_MASK: u64 = 511u64;
+const ASR_PROBE_WIDE_CAP: u64 = 2048u64;
+const ASR_PROBE_WIDE_MASK: u64 = 4095u64;
+
+machine hash_asr_u64_slot(
+    value: u64,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let l0: u64 = value & 65535u64;
+    let l1: u64 = (value >> 16u64) & 65535u64;
+    let l2: u64 = (value >> 32u64) & 65535u64;
+    let l3: u64 = (value >> 48u64) & 65535u64;
+    let folded: u64 = (l0 + (l1 * 37u64) + (l2 * 131u64) + (l3 * 257u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine asr_u64_probe_insert(
+    items: @[u64],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx < items.length && idx < ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let val: u64 = items[idx];
+    let start: u64 = hash_asr_u64_slot(val, mask);
+    step(items, idx, val, slots, mask, start, 0u64);
+
+    machine step(
+        items: @[u64],
+        idx: u64,
+        val: u64,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires idx < items.length
+            && idx < ASR_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                    },
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < idx && items[stored] == val {
+                            true -> {},
+                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine asr_u64_probe_build(
+    items: @[u64],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx <= items.length && items.length <= ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by items.length - idx {
+    transition idx < items.length {
+        true -> {
+            asr_u64_probe_insert(items, idx, slots, mask);
+            asr_u64_probe_build(items, idx + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine asr_u64_probe_contains(
+    items: @[u64],
+    slots: @[u16],
+    mask: u64,
+    target: u64
+) -> bool8
+    requires slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_asr_u64_slot(target, mask);
+    step(items, slots, mask, target, start, 0u64)
+
+    machine step(
+        items: @[u64],
+        slots: @[u16],
+        mask: u64,
+        target: u64,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < items.length && items[stored] == target {
+                            true -> true,
+                            false -> step(items, slots, mask, target, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> slice_contains_u64_loop(items, target, 0u64)
+        }
+    }
+}
+
+machine all_u64_covered_with_slots(
+    needles: @[u64],
+    haystack: @[u64],
+    slots: @mutable [u16],
+    mask: u64
+) -> bool8
+    requires haystack.length <= ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    asr_u64_probe_build(haystack, 0u64, slots, mask);
+    check_loop(needles, haystack, @slots[..], mask, 0u64)
+
+    machine check_loop(
+        needles: @[u64],
+        haystack: @[u64],
+        slots: @[u16],
+        mask: u64,
+        idx: u64
+    ) -> bool8
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && idx <= needles.length
+        terminates by needles.length - idx {
+        transition idx < needles.length {
+            true ->
+                match asr_u64_probe_contains(haystack, slots, mask, needles[idx]) {
+                    false -> false,
+                    true -> check_loop(needles, haystack, slots, mask, idx + 1u64)
+                },
+            false -> true
+        }
+    }
+}
+
+machine all_u64_covered_wide(
+    needles: @[u64],
+    haystack: @[u64]
+) -> bool8
+    requires haystack.length <= ASR_PROBE_WIDE_CAP {
+    mutable slots: [u16; 4096];
+    all_u64_covered_with_slots(needles, haystack, @mutable slots[..], ASR_PROBE_WIDE_MASK)
+}
+
+machine all_u64_covered_fast(
+    needles: @[u64],
+    haystack: @[u64]
+) -> bool8 {
+    match needles.length > ASR_PROBE_LINEAR && haystack.length > ASR_PROBE_LINEAR && haystack.length <= ASR_PROBE_SMALL_CAP {
+        true -> {
+            mutable slots: [u16; 512];
+            all_u64_covered_with_slots(needles, haystack, @mutable slots[..], ASR_PROBE_SMALL_MASK)
+        },
+        false ->
+            match needles.length > ASR_PROBE_LINEAR && haystack.length > ASR_PROBE_SMALL_CAP && haystack.length <= ASR_PROBE_WIDE_CAP {
+                true -> all_u64_covered_wide(needles, haystack),
+                false -> sync_entries_covered_loop(needles, haystack, 0u64)
+            }
+    }
+}
+
+machine asr_route_probe_insert(
+    routes: @[CrashRouteRow],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx < routes.length && idx < ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let cause: u64 = routes[idx].cause;
+    let start: u64 = hash_asr_u64_slot(cause, mask);
+    step(routes, idx, cause, slots, mask, start, 0u64);
+
+    machine step(
+        routes: @[CrashRouteRow],
+        idx: u64,
+        cause: u64,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires idx < routes.length
+            && idx < ASR_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                    },
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < idx && routes[stored].cause == cause {
+                            true -> {},
+                            false -> step(routes, idx, cause, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine asr_route_probe_build(
+    routes: @[CrashRouteRow],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx <= routes.length && routes.length <= ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by routes.length - idx {
+    transition idx < routes.length {
+        true -> {
+            match routes[idx].has_truth_guard {
+                true -> {
+                    asr_route_probe_insert(routes, idx, slots, mask);
+                },
+                false -> {}
+            };
+            asr_route_probe_build(routes, idx + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine asr_route_probe_contains(
+    routes: @[CrashRouteRow],
+    slots: @[u16],
+    mask: u64,
+    cause: u64
+) -> bool8
+    requires slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_asr_u64_slot(cause, mask);
+    step(routes, slots, mask, cause, start, 0u64)
+
+    machine step(
+        routes: @[CrashRouteRow],
+        slots: @[u16],
+        mask: u64,
+        cause: u64,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < routes.length && routes[stored].cause == cause && routes[stored].has_truth_guard {
+                            true -> true,
+                            false -> step(routes, slots, mask, cause, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> boundary_covers_cause_loop(routes, cause, 0u64)
+        }
+    }
+}
+
+machine crash_routes_covered_with_slots(
+    worker_routes: @[CrashRouteRow],
+    boundary_routes: @[CrashRouteRow],
+    slots: @mutable [u16],
+    mask: u64
+) -> bool8
+    requires boundary_routes.length <= ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    asr_route_probe_build(boundary_routes, 0u64, slots, mask);
+    check_loop(worker_routes, boundary_routes, @slots[..], mask, 0u64)
+
+    machine check_loop(
+        worker_routes: @[CrashRouteRow],
+        boundary_routes: @[CrashRouteRow],
+        slots: @[u16],
+        mask: u64,
+        idx: u64
+    ) -> bool8
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && idx <= worker_routes.length
+        terminates by worker_routes.length - idx {
+        transition idx < worker_routes.length {
+            true ->
+                match asr_route_probe_contains(boundary_routes, slots, mask, worker_routes[idx].cause) {
+                    false -> false,
+                    true -> check_loop(worker_routes, boundary_routes, slots, mask, idx + 1u64)
+                },
+            false -> true
+        }
+    }
+}
+
+machine crash_routes_covered_wide(
+    worker_routes: @[CrashRouteRow],
+    boundary_routes: @[CrashRouteRow]
+) -> bool8
+    requires boundary_routes.length <= ASR_PROBE_WIDE_CAP {
+    mutable slots: [u16; 4096];
+    crash_routes_covered_with_slots(worker_routes, boundary_routes, @mutable slots[..], ASR_PROBE_WIDE_MASK)
+}
+
+machine crash_routes_covered_fast(
+    worker_routes: @[CrashRouteRow],
+    boundary_routes: @[CrashRouteRow]
+) -> bool8 {
+    match worker_routes.length > ASR_PROBE_LINEAR && boundary_routes.length > ASR_PROBE_LINEAR && boundary_routes.length <= ASR_PROBE_SMALL_CAP {
+        true -> {
+            mutable slots: [u16; 512];
+            crash_routes_covered_with_slots(worker_routes, boundary_routes, @mutable slots[..], ASR_PROBE_SMALL_MASK)
+        },
+        false ->
+            match worker_routes.length > ASR_PROBE_LINEAR && boundary_routes.length > ASR_PROBE_SMALL_CAP && boundary_routes.length <= ASR_PROBE_WIDE_CAP {
+                true -> crash_routes_covered_wide(worker_routes, boundary_routes),
+                false -> crash_routes_covered_loop(worker_routes, boundary_routes, 0u64)
+            }
+    }
+}
+
 public machine effects_covered(
     worker_service_ceiling: @[u64],
     boundary_fixed_reach: @[u64],
@@ -192,11 +518,8 @@ public machine effects_covered(
     worker_crash_routes: @[CrashRouteRow],
     boundary_crash_routes: @[CrashRouteRow]
 ) -> bool8 {
-    services_covered_loop(worker_service_ceiling, boundary_fixed_reach, boundary_service_ceiling, 0u64) && sync_entries_covered_loop(
-        worker_sync_entries,
-        boundary_sync_entries,
-        0u64
-    ) && crash_routes_covered_loop(worker_crash_routes, boundary_crash_routes, 0u64)
+    all_u64_covered_fast(worker_service_ceiling, boundary_fixed_reach) && all_u64_covered_fast(worker_service_ceiling, boundary_service_ceiling)
+        && all_u64_covered_fast(worker_sync_entries, boundary_sync_entries) && crash_routes_covered_fast(worker_crash_routes, boundary_crash_routes)
 }
 
 public machine execution_backing_carrier(
