@@ -300,7 +300,7 @@ machine write_machine_service_strings(
     match spec.service_reach_count == 0u64 {
         true -> |codec_bytes|::write_u32(semantic_out, offset, 0u32),
         false -> {
-            mutable sorted_svcs: [u32; 32];
+            mutable sorted_svcs: [u32; |canon|::CANONICAL_MAX_SERVICES];
             let svc_count: u64 = spec.service_reach_count;
             match svc_count <= |canon|::CANONICAL_MAX_SERVICES && |publication_lists|::collect_sorted_machine_service_idents(
                     input,

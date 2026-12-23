@@ -103,7 +103,7 @@ machine validate_service_graph(
     input: @|canon|::CanonicalPublishInput
 ) -> bool8
     requires input.service_count <= |canon|::CANONICAL_MAX_SERVICES, input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS {
-    mutable visits: [|canon|::DfsVisit; 32];
+    mutable visits: [|canon|::DfsVisit; |canon|::CANONICAL_MAX_SERVICES];
     |domain_identities|::clear_dfs_visits(@mutable visits[..], input.service_count);
     scan_service_roots(input, @mutable visits[..], 0u64) && check_all_service_closure(input, 0u64)
 
@@ -121,7 +121,7 @@ machine validate_service_graph(
                     false -> true,
                     true -> {
                         visits[slot] = |canon|::DfsVisit { color: 1u8, caller: input.service_count, next_edge: 0u64 };
-                        walk_service_dfs(input, visits, slot, 2080u64)
+                        walk_service_dfs(input, visits, slot, 4096u64)
                     }
                 };
                 transition ok {
