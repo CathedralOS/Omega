@@ -73,6 +73,7 @@ machine proves_record(
                 effect: 0,
                 id: result_value,
                 record: record_type,
+                field: goal.prefix_offsets[0],
                 block_idx: return_block_idx,
                 block_local: return_block_local
             };
@@ -132,8 +133,33 @@ data Value [copy] {
     id: u32;
     // Zero selects the scalar field value. Otherwise require this record type.
     record: u32;
+    field: u32;
     block_idx: u32;
     block_local: u64;
+}
+
+machine projected_record_value(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    goal: |ir|::EnsuresFieldBound,
+    item: Value,
+    inst: |ir|::LoweredInst
+) -> Value {
+    let base_ty: u32 = |records|::instruction(program, inst.arg_a).type_id;
+    match goal.result_peer == 0u32 && inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b != 4294967295u32 && |types|::type_kind(
+            @facts.pool,
+            base_ty
+        ) == |types|::TY_KIND_DATA {
+        false -> Value { .. },
+        true -> Value {
+                effect: 0,
+                id: inst.arg_a,
+                record: base_ty,
+                field: inst.arg_b,
+                block_idx: item.block_idx,
+                block_local: item.block_local
+            }
+    }
 }
 
 machine visit(
@@ -167,7 +193,7 @@ machine visit(
                     transition {
                         block == 0 || block >(owner.block_count as u64) || block > |flow|::MAX_MACHINE_BLOCKS || inst.type_id != expected -> false,
                         inst.op == |ir|::OP_BLOCK_PARAM -> {
-                            let next: u64 = inputs(program, workspace, owner, block, id, item.record, pending, slot, 0);
+                            let next: u64 = inputs(program, workspace, owner, block, id, item.record, item.field, pending, slot, 0);
                             transition next > slot {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, next, remaining - 1),
                                 false -> false
@@ -180,9 +206,9 @@ machine visit(
                                 inst.op != |ir|::OP_FIELD_READ -> false,
                                 _ -> {
                                     let producer: u32 = |records|::result_projection(program, id as u32);
-                                    transition producer != 0 {
-                                        false -> false,
-                                        true ->
+                                    let projected: Value = projected_record_value(program, facts, goal, item, inst);
+                                    transition {
+                                        producer != 0 ->
                                             visit_call_record(
                                                 program,
                                                 facts,
@@ -197,7 +223,12 @@ machine visit(
                                                 slot,
                                                 count,
                                                 remaining
-                                            )
+                                            ),
+                                        projected.record != 0u32 -> {
+                                            pending[slot] = projected;
+                                            visit(program, facts, workspace, verdict, goal, pending, count, remaining - 1)
+                                        },
+                                        _ -> false
                                     }
                                 }
                             }
@@ -209,22 +240,36 @@ machine visit(
                             }
                         },
                         inst.op == |ir|::OP_CALL ->
-                            visit_call_record(program, facts, workspace, verdict, goal, item, id, inst, goal.prefix_offsets[0], pending, slot, count, remaining),
+                            visit_call_record(program, facts, workspace, verdict, goal, item, id, inst, item.field, pending, slot, count, remaining),
                         inst.op == |ir|::OP_LOAD_LOCAL && owned_record(program, facts, inst) -> {
                             let effect: u32 = match item.effect == 0 {
                                 true -> workspace.history.previous[id - 1],
                                 false -> item.effect
                             };
-                            let next: u64 = reaching(program, facts, workspace, goal, pending, slot, id as u32, inst.arg_a, effect, program.insts.length);
+                            let next: u64 = reaching(
+                                program,
+                                facts,
+                                workspace,
+                                goal,
+                                item.field,
+                                pending,
+                                slot,
+                                id as u32,
+                                inst.arg_a,
+                                effect,
+                                program.insts.length
+                            );
                             transition next > slot {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, next, remaining - 1),
                                 false -> false
                             }
                         },
                         inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM -> {
+                            mutable projected_goal: |ir|::EnsuresFieldBound = goal;
+                            projected_goal.prefix_offsets[0] = item.field;
                             let param_ok: bool8 = match goal.value_param != 0 {
-                                true -> |records|::input_bound(program, facts, id as u32, goal),
-                                false -> |records|::constant_input_bound(program, facts, id as u32, goal)
+                                true -> |records|::input_bound(program, facts, id as u32, projected_goal),
+                                false -> |records|::constant_input_bound(program, facts, id as u32, projected_goal)
                             };
                             transition param_ok {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
@@ -233,13 +278,14 @@ machine visit(
                         },
                         inst.op != |ir|::OP_STRUCT_INIT -> false,
                         _ -> {
-                            let arg: u32 = constructor_field(program, inst, goal.prefix_offsets[0]);
+                            let arg: u32 = constructor_field(program, inst, item.field);
                             transition arg != 0 {
                                 true -> {
                                     pending[slot] = Value {
                                         effect: 0,
                                         id: arg,
                                         record: 0,
+                                        field: 0,
                                         block_idx: item.block_idx,
                                         block_local: item.block_local
                                     };
@@ -278,6 +324,7 @@ machine reaching(
     facts: @|types|::LoweredTypes,
     workspace: @|flow|::MachineCheckWorkspace,
     goal: |ir|::EnsuresFieldBound,
+    item_field: u32,
     pending: @mutable [Value],
     count: u64,
     load: u32,
@@ -300,6 +347,7 @@ machine reaching(
                         count,
                         load,
                         |records|::instruction(program, load).type_id,
+                        item_field,
                         workspace.pred_offsets[def_slot - 1],
                         workspace.pred_offsets[def_slot]
                     )
@@ -310,7 +358,7 @@ machine reaching(
             let write: |ir|::LoweredInst = program.insts[id - 1];
             let whole: bool8 = write.op == |ir|::OP_STORE_LOCAL && write.arg_a == local;
             let target: u32 = |bounds|::loaded_local(program, write.arg_a);
-            let field: u64 = goal.prefix_offsets[0] as u64;
+            let field: u64 = item_field as u64;
             let def_slot: u64 = workspace.val_def_block[id - 1] as u64;
             let prior: u32 = workspace.history.previous[id - 1];
             transition {
@@ -323,6 +371,10 @@ machine reaching(
                             true -> write.type_id,
                             false -> 0
                         },
+                        field: match whole {
+                            true -> item_field,
+                            false -> 0u32
+                        },
                         block_idx: program.machines[goal.owner].block_start +| (def_slot as u32),
                         block_local: def_slot - 1
                     };
@@ -331,9 +383,9 @@ machine reaching(
                 // A caller-supplied collection cannot point into a
                 // by-value local allocated in the current frame.
                 write.op == |ir|::OP_INDEX_WRITE && target > 0 && target <= program.locals.length && program.locals[(target as u64) - 1].is_param && |bounds|::stable_collection_local(program, facts, write.arg_a) == target ->
-                    reaching(program, facts, workspace, goal, pending, count, load, local, prior, fuel - 1),
+                    reaching(program, facts, workspace, goal, item_field, pending, count, load, local, prior, fuel - 1),
                 |projection|::unchanged_with_types(program, facts, @workspace.history, effect, prior, local, field + 1, 1) ->
-                    reaching(program, facts, workspace, goal, pending, count, load, local, prior, fuel - 1),
+                    reaching(program, facts, workspace, goal, item_field, pending, count, load, local, prior, fuel - 1),
                 _ -> 0
             }
         }
@@ -345,6 +397,7 @@ machine reaching(
         count: u64,
         load: u32,
         carrier: u32,
+        item_field: u32,
         edge: u64,
         end: u64
     ) -> u64
@@ -356,16 +409,17 @@ machine reaching(
                 let source: u64 = workspace.pred_sources[edge];
                 transition {
                     source >= workspace.block_checked.length || !workspace.block_checked[source] -> 0,
-                    !workspace.normal_exit[source] -> predecessors(workspace, pending, count, load, carrier, edge + 1, end),
+                    !workspace.normal_exit[source] -> predecessors(workspace, pending, count, load, carrier, item_field, edge + 1, end),
                     count >= pending.length || workspace.dominators[source].effect == 0 -> 0,
                     _ -> {
                         pending[count] = Value {
                             id: load,
                             effect: workspace.dominators[source].effect,
                             record: carrier,
+                            field: item_field,
                             ..
                         };
-                        predecessors(workspace, pending, count + 1, load, carrier, edge + 1, end)
+                        predecessors(workspace, pending, count + 1, load, carrier, item_field, edge + 1, end)
                     }
                 }
             }
@@ -647,6 +701,7 @@ machine visit_call_record(
                                     effect: 0,
                                     id: actual_arg,
                                     record: 0,
+                                    field: 0,
                                     block_idx: item.block_idx,
                                     block_local: item.block_local
                                 };
@@ -669,6 +724,7 @@ machine inputs(
     block: u64,
     id: u64,
     record: u32,
+    field: u32,
     pending: @mutable [Value],
     count: u64,
     incoming: u64
@@ -690,17 +746,18 @@ machine inputs(
                     let jump: |ir|::LoweredBlock = program.blocks[slot];
                     transition {
                         jump.terminator_kind != |ir|::TERM_JUMP || (jump.term_target_true as u64) != (owner.block_start as u64) +| block -> 0,
-                        !workspace.normal_exit[source] -> inputs(program, workspace, owner, block, id, record, pending, count, incoming + 1),
+                        !workspace.normal_exit[source] -> inputs(program, workspace, owner, block, id, record, field, pending, count, incoming + 1),
                         count >= pending.length || jump.term_val_a == 0 || (jump.term_val_a as u64) >= id -> 0,
                         _ -> {
                             pending[count] = Value {
                                 effect: 0,
                                 id: jump.term_val_a,
                                 record: record,
+                                field: field,
                                 block_idx: (slot + 1u64) as u32,
                                 block_local: source
                             };
-                            inputs(program, workspace, owner, block, id, record, pending, count + 1, incoming + 1)
+                            inputs(program, workspace, owner, block, id, record, field, pending, count + 1, incoming + 1)
                         }
                     }
                 }
