@@ -303,12 +303,39 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
     let req_fma256: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_FMA_F32X8);
     let req_avx: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_ADD_F32X8);
     let req_avx2: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WRAPPING_ADD_I16X16);
+    let req_vpsrlw: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_SHIFT_RIGHT_LOGICAL_I16X16);
+    let req_bitcast_u8_i16: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_BITCAST_U8X32_TO_I16X16);
+    let req_movemask_u8x32: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_MOVEMASK_U8X32);
     let req_sse2: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(|packed_intrinsics|::PACKED_WRAPPING_ADD_I16X8);
     let invalid_ordinal: u64 = |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT;
     let req_invalid: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(invalid_ordinal as u16);
 
-    let tiers_ok: bool8 = immediate_total == 24u64 && |cpu_features|::x86_feature_set_contains(req_f16c.x86_64, |cpu_features|::X86_FEATURE_F16C)
-        && |cpu_features|::aarch64_feature_set_contains(req_f16c.aarch64, |cpu_features|::AARCH64_FEATURE_NEON) && |cpu_features|::x86_feature_set_contains(
+    let new_avx2_ok: bool8 = |cpu_features|::x86_feature_set_contains(req_vpsrlw.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::aarch64_feature_set_contains(
+        req_vpsrlw.aarch64,
+        |cpu_features|::AARCH64_FEATURE_NEON
+    ) && |cpu_features|::x86_feature_set_contains(req_bitcast_u8_i16.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::aarch64_feature_set_contains(
+        req_bitcast_u8_i16.aarch64,
+        |cpu_features|::AARCH64_FEATURE_NEON
+    ) && |cpu_features|::x86_feature_set_contains(req_movemask_u8x32.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::aarch64_feature_set_contains(
+        req_movemask_u8x32.aarch64,
+        |cpu_features|::AARCH64_FEATURE_NEON
+    );
+    let count_ones_u64_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_INTEGER,
+        "count_ones_u64"
+    );
+    let count_ones_u32_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
+        |bundled_files|::BF_CORE_INTEGER,
+        "count_ones_u32"
+    );
+    let count_ones_ok: bool8 = count_ones_u64_res.found && count_ones_u64_res.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && count_ones_u64_res.intrinsic.sub == |sealed_intrinsics|::CP_SCALAR_BIT
+        && count_ones_u64_res.intrinsic.aux == |sealed_intrinsics|::SCALAR_BIT_COUNT_ONES_U64 && count_ones_u32_res.found && count_ones_u32_res.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE
+        && count_ones_u32_res.intrinsic.sub == |sealed_intrinsics|::CP_SCALAR_BIT && count_ones_u32_res.intrinsic.aux == |sealed_intrinsics|::SCALAR_BIT_COUNT_ONES_U32;
+
+    let tiers_ok: bool8 = immediate_total == 25u64 && new_avx2_ok && count_ones_ok && |cpu_features|::x86_feature_set_contains(
+        req_f16c.x86_64,
+        |cpu_features|::X86_FEATURE_F16C
+    ) && |cpu_features|::aarch64_feature_set_contains(req_f16c.aarch64, |cpu_features|::AARCH64_FEATURE_NEON) && |cpu_features|::x86_feature_set_contains(
         req_usdot16.x86_64,
         |cpu_features|::X86_FEATURE_AVX
     ) && |cpu_features|::x86_feature_set_contains(req_usdot32.x86_64, |cpu_features|::X86_FEATURE_AVX2) && |cpu_features|::x86_feature_set_contains(

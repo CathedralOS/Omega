@@ -785,7 +785,7 @@ machine validate_one_struct_op(
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && (sop.sub_tag == |sop_enc|::FLOAT_POLICY_TRAPPING
                                         || (sop.sub_tag == |sop_enc|::FLOAT_POLICY_SATURATING && sop.id_b != 0u64)),
                                 sop.op_tag == |sop_enc|::OP_INTEGER_BIT_OP ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.sub_tag <= |sop_enc|::BIT_OP_SWAP_BYTES && sop.id_a != 0u64,
+                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.sub_tag <= |sop_enc|::BIT_OP_COUNT_ONES && sop.id_a != 0u64,
                                 _ -> false
                             }
                         }

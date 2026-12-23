@@ -2274,7 +2274,8 @@ machine check_packed_int_binary_ops(
     require_true(encoded.ok && encoded.next_pos == 1u64 && bufs.buf[0] == 157u8);
     let decoded: |po|::PackedIntegerBinaryDecodeResult = |po|::decode_packed_int_binary(@bufs.buf[0..1], 0u64);
     require_true(decoded.status == |po|::PACKED_OP_OK && decoded.operation.tag == unpack.tag);
-    require_true(|po|::validate_packed_int_binary(|po|::packed_int_binary_plain(158u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
+    require_true(|po|::validate_packed_int_binary(|po|::packed_int_binary_plain(|po|::PACKED_INT_BIN_BIT_XOR_I8X64)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_binary(|po|::packed_int_binary_plain(209u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
 }
 
 machine check_packed_int_unary_ops(
@@ -2283,6 +2284,8 @@ machine check_packed_int_unary_ops(
     crashes? Trap {
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_LEFT_I16X16, 15u8)) == |po|::PACKED_OP_OK);
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_LEFT_I16X16, 16u8)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I16X16, 15u8)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I16X16, 16u8)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8, 31u8)) == |po|::PACKED_OP_OK);
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8, 32u8)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_LEFT_U64X2, 63u8)) == |po|::PACKED_OP_OK);
@@ -2302,16 +2305,18 @@ machine check_packed_int_unary_ops(
     let decoded: |po|::PackedIntegerUnaryDecodeResult = |po|::decode_packed_int_unary(@bufs.buf[0..1], 0u64);
     require_true(decoded.status == |po|::PACKED_OP_OK && decoded.operation.tag == load.tag);
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_plain(|po|::PACKED_INT_UNARY_HIGH_HALF_I32X8)) == |po|::PACKED_OP_OK);
-    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_plain(82u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_plain(|po|::PACKED_INT_UNARY_MOVEMASK_U8X32)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_plain(|po|::PACKED_INT_UNARY_BITCAST_U8X32_TO_I16X16)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_plain(88u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
 
-    let unary_shift: |po|::PackedIntegerUnaryOp = |po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8, 19u8);
+    let unary_shift: |po|::PackedIntegerUnaryOp = |po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I16X16, 4u8);
     let w_unary: |cb|::WriteResult = |po|::encode_packed_int_unary(unary_shift, @mutable bufs.buf[..], 0u64);
     require_true(w_unary.ok);
     require_true(w_unary.next_pos == 2u64);
     let d_unary: |po|::PackedIntegerUnaryDecodeResult = |po|::decode_packed_int_unary(@bufs.buf[0..2], 0u64);
     require_true(d_unary.status == |po|::PACKED_OP_OK);
-    require_true(d_unary.operation.tag == |po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8);
-    require_true(d_unary.operation.immediate == 19u8);
+    require_true(d_unary.operation.tag == |po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I16X16);
+    require_true(d_unary.operation.immediate == 4u8);
     require_true(|po|::decode_packed_int_unary(@bufs.buf[0..1], 0u64).status == |po|::PACKED_OP_ERR_TRUNCATED);
 }
 
@@ -2327,6 +2332,8 @@ machine check_packed_float_and_bit_ops(
     require_true(d_fshuf.status == |po|::PACKED_OP_OK);
     require_true(d_fshuf.operation.control == 177u8);
     require_true(|po|::decode_packed_float_unary(@bufs.buf[0..1], 0u64).status == |po|::PACKED_OP_ERR_TRUNCATED);
+    require_true(|po|::validate_packed_float_unary(|po|::packed_float_unary_plain(|po|::PACKED_FLOAT_UNARY_NEG_F32X8)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_float_unary(|po|::packed_float_unary_plain(30u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
 
     require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_ADD_F32X4));
     require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_MAX_F32X8));
@@ -2334,7 +2341,8 @@ machine check_packed_float_and_bit_ops(
     require_true(!|po|::packed_float_binary_tag_is_valid(7u8));
     require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_ADD_F32X16));
     require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_MUL_F32X16));
-    require_true(!|po|::packed_float_binary_tag_is_valid(27u8));
+    require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_CMP_LE_F32X8));
+    require_true(!|po|::packed_float_binary_tag_is_valid(31u8));
 
     require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_FMA_F32X4));
     require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_FMA_F32X8));
@@ -2344,15 +2352,16 @@ machine check_packed_float_and_bit_ops(
     require_true(!|po|::packed_float_ternary_tag_is_valid(2u8));
     require_true(!|po|::packed_float_ternary_tag_is_valid(4u8));
     require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_FMA_F32X16));
-    require_true(!|po|::packed_float_ternary_tag_is_valid(8u8));
+    require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_BIT_SELECT_F32X8));
+    require_true(!|po|::packed_float_ternary_tag_is_valid(9u8));
 
-    let w_bit: |cb|::WriteResult = |po|::encode_scalar_bit_op(|po|::SCALAR_BIT_SWAP_BYTES, @mutable bufs.buf[..], 0u64);
+    let w_bit: |cb|::WriteResult = |po|::encode_scalar_bit_op(|po|::SCALAR_BIT_COUNT_ONES, @mutable bufs.buf[..], 0u64);
     require_true(w_bit.ok);
     require_true(w_bit.next_pos == 1u64);
     let d_bit: |po|::PackedTagDecodeResult = |po|::decode_scalar_bit_op(@bufs.buf[0..1], 0u64);
     require_true(d_bit.status == |po|::PACKED_OP_OK);
-    require_true(d_bit.tag == |po|::SCALAR_BIT_SWAP_BYTES);
-    require_true(!|po|::scalar_bit_op_tag_is_valid(3u8));
+    require_true(d_bit.tag == |po|::SCALAR_BIT_COUNT_ONES);
+    require_true(!|po|::scalar_bit_op_tag_is_valid(4u8));
     require_true(|po|::packed_int_ternary_tag_is_valid(|po|::PACKED_INT_TERNARY_USDOT_ADD_U8_I8X32_TO_I32X8));
     require_true(|po|::packed_int_ternary_tag_is_valid(|po|::PACKED_INT_TERNARY_USDOT_ADD_U8_I8X64_TO_I32X16));
     require_true(!|po|::packed_int_ternary_tag_is_valid(10u8));
@@ -2419,16 +2428,32 @@ public machine test_packed_selector_assignments(
     require_true(|po|::PACKED_INT_BIN_UNPACK_HIGH_DOUBLEWORDS_U8X16 == 155u8);
     require_true(|po|::PACKED_INT_BIN_UNPACK_LOW_QUADWORDS_U8X16 == 156u8);
     require_true(|po|::PACKED_INT_BIN_UNPACK_HIGH_QUADWORDS_U8X16 == 157u8);
+    require_true(|po|::PACKED_INT_BIN_BIT_XOR_I8X64 == 208u8);
     require_true(|po|::PACKED_INT_UNARY_CAST_U64X2_TO_U8X16 == 76u8);
     require_true(|po|::PACKED_INT_UNARY_CAST_U8X16_TO_U64X2 == 77u8);
     require_true(|po|::PACKED_INT_UNARY_LOW_HALF_I16X16 == 78u8);
     require_true(|po|::PACKED_INT_UNARY_HIGH_HALF_I16X16 == 79u8);
     require_true(|po|::PACKED_INT_UNARY_LOW_HALF_I32X8 == 80u8);
     require_true(|po|::PACKED_INT_UNARY_HIGH_HALF_I32X8 == 81u8);
+    require_true(|po|::PACKED_INT_UNARY_ABS_I8X32 == 82u8);
+    require_true(|po|::PACKED_INT_UNARY_BITCAST_I8X32_TO_U8X32 == 83u8);
+    require_true(|po|::PACKED_INT_UNARY_BITCAST_U8X32_TO_I8X32 == 84u8);
+    require_true(|po|::PACKED_INT_UNARY_MOVEMASK_U8X32 == 85u8);
+    require_true(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I16X16 == 86u8);
+    require_true(|po|::PACKED_INT_UNARY_BITCAST_U8X32_TO_I16X16 == 87u8);
     require_true(|po|::PACKED_INT_TERNARY_USDOT_ADD_U8_I8X64_TO_I32X16 == 9u8);
+    require_true(|po|::PACKED_FLOAT_UNARY_LOW_HALF_F32X8 == 27u8);
+    require_true(|po|::PACKED_FLOAT_UNARY_HIGH_HALF_F32X8 == 28u8);
+    require_true(|po|::PACKED_FLOAT_UNARY_NEG_F32X8 == 29u8);
     require_true(|po|::PACKED_FLOAT_BINARY_ADD_F32X16 == 25u8);
     require_true(|po|::PACKED_FLOAT_BINARY_MUL_F32X16 == 26u8);
+    require_true(|po|::PACKED_FLOAT_BINARY_CONCAT_PAIR_F32X4_TO_F32X8 == 27u8);
+    require_true(|po|::PACKED_FLOAT_BINARY_CMP_EQ_F32X8 == 28u8);
+    require_true(|po|::PACKED_FLOAT_BINARY_CMP_LT_F32X8 == 29u8);
+    require_true(|po|::PACKED_FLOAT_BINARY_CMP_LE_F32X8 == 30u8);
     require_true(|po|::PACKED_FLOAT_TERNARY_FMA_F32X16 == 7u8);
+    require_true(|po|::PACKED_FLOAT_TERNARY_BIT_SELECT_F32X8 == 8u8);
+    require_true(|po|::SCALAR_BIT_COUNT_ONES == 3u8);
 }
 
 public machine test_packed_operations_and_scalar_address_models(

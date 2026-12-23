@@ -451,8 +451,8 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
     mutable buf: [u8; 3072];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
-    // 1 (tag 21) + 11 (tags 22..=32) + 2 (tag 44) + 6 (tag 65) + 2 (tag 99) + 8 (tag 91) + 3 (tag 155) = 33 ops
-    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 12u64, 1u64, 33u32);
+    // 1 (tag 21) + 11 (tags 22..=32) + 2 (tag 44) + 6 (tag 65) + 2 (tag 99) + 8 (tag 91) + 4 (tag 155) = 34 ops
+    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 12u64, 1u64, 34u32);
 
     // Op 1: IntegerExactCast (tag 21)
     write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 101u64, u32_scalar_type());
@@ -518,11 +518,11 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
     // Ops 23..30: TrappingInteger (tag 91) across all 8 primitives (1..=8)
     encode_trapping_range(@mutable writer, @mutable buf[..], 1u64);
 
-    // Ops 31..33: IntegerBitOp (tag 155) across TrailingZeros (0), LeadingZeros (1), SwapBytes (2)
+    // Ops 31..34: IntegerBitOp (tag 155) across TrailingZeros (0), LeadingZeros (1), SwapBytes (2), CountOnes (3)
     encode_bit_op_range(@mutable writer, @mutable buf[..], 0u64);
 
     let body_end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 101u64);
-    verify_decoded_machine_body(@buf[..], body_end, 12u64, 1u64, 33u64);
+    verify_decoded_machine_body(@buf[..], body_end, 12u64, 1u64, 34u64);
 
     machine encode_safety_range(
         writer: @mutable |wire|::WireWriter,
@@ -598,10 +598,10 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
         buf: @mutable [u8],
         bit_op: u64
     )
-        requires bit_op <= 3u64
-        terminates by 3u64 - bit_op
+        requires bit_op <= 4u64
+        terminates by 4u64 - bit_op
         crashes? Trap {
-        transition bit_op <= 2u64 {
+        transition bit_op <= 3u64 {
             false -> done(),
             true -> {
                 let op_id: u64 = 31u64 + bit_op;
@@ -1226,7 +1226,7 @@ public machine test_encoder_refusals_zero_partial_writes()
     require_true(|enc|::encode_trapping_integer(@mutable writer, @mutable buf[..], |enc|::TrappingIntegerWire { primitive: 1u8, first: 1u64, second: 0u64 }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_trapping_integer(@mutable writer, @mutable buf[..12], |enc|::TrappingIntegerWire { primitive: 8u8, first: 1u64, second: 0u64 }) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
-    require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..], 3u8, 1u64) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..], 4u8, 1u64) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..], 0u8, 0u64) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     require_true(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..12], 0u8, 1u64) == |codec|::CODEC_ERR_UNEXPECTED_END);
 
@@ -1458,16 +1458,16 @@ public machine test_decoder_refusals_malformed_machine_bodies()
     patch_byte_at(@mutable buf[..], trap_offset, 1u64, 9u8);
     assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
 
-    // 5. IntegerBitOp (155): invalid op tag 3 fails
+    // 5. IntegerBitOp (155): invalid op tag 4 fails
     writer = |wire|::writer_new();
     write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 25u64, 1u64, 1u32);
     write_op_prefix_scalar(@mutable writer, @mutable buf[..], 1u64, 10u64, u32_scalar_type());
     let bit_offset: u64 = writer.offset;
-    require_ok(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..], |enc|::BIT_OP_SWAP_BYTES, 1u64));
+    require_ok(|enc|::encode_integer_bit_op(@mutable writer, @mutable buf[..], |enc|::BIT_OP_COUNT_ONES, 1u64));
     write_op_suffix_none(@mutable writer, @mutable buf[..]);
     let end_5: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 14u64);
     verify_decoded_machine_body(@buf[..], end_5, 25u64, 1u64, 1u64);
-    patch_byte_at(@mutable buf[..], bit_offset, 1u64, 3u8);
+    patch_byte_at(@mutable buf[..], bit_offset, 1u64, 4u8);
     assert_decode_fails(@buf[..], |codec|::CODEC_ERR_INVALID_TAG);
 
     // 6. Projected PrimitiveScalarRead (89): disallowed operand segment & empty path fail closed

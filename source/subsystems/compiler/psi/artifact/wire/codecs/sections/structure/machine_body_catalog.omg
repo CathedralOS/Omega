@@ -3253,7 +3253,7 @@ machine decode_integer_bit_op(
     let operation_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         operation_tag.status != |codec|::CODEC_OK -> operation_tag.status,
-        operation_tag.value > 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+        operation_tag.value > 3u8 -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> |wire|::read_id(reader, bytes).status
     }
 }
