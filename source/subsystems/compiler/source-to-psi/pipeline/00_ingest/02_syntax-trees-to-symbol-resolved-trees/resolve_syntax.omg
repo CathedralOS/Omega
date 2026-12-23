@@ -413,12 +413,24 @@ machine insert_unique_symbol(
 public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    |rside|::init_side_table(resolved);
-    seed_functions(resolved, 0);
-    seed_core(resolved, 0);
-    address_member(resolved);
-    seed_standard_builtins(resolved);
-    quotient_members(resolved);
+    match |rside|::has_intact_builtin_seed(resolved) {
+        true -> |rside|::reset_preserving_builtins(resolved),
+        false -> {
+            |rside|::init_side_table(resolved);
+            seed_functions(resolved, 0);
+            seed_core(resolved, 0);
+            address_member(resolved);
+            seed_standard_builtins(resolved);
+            quotient_members(resolved);
+            let mc_name: u32 = lookup_name_id(@resolved.names, "MachineControl");
+            let mc_sym: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, mc_name, NS_TYPE);
+            let mc_slot: u32 = match mc_sym > 0u32 && (mc_sym as u64) <= MAX_SYMBOLS {
+                true -> mc_sym - 1u32,
+                false -> MAX_SYMBOLS as u32
+            };
+            |rside|::record_builtin_seed(resolved, mc_slot);
+        }
+    };
 
     machine seed_if_absent(
         resolved: @mutable ResolvedSyntaxSideTable,
