@@ -523,7 +523,6 @@
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/recovery/recovery_classification.omg
 56 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/compaction.omg
 56 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/invariants.omg
-132 source/subsystems/compiler/psi-to-code/representations/selected-instructions/effects/catalog_validation.omg
 80 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/admit_foreign_call.omg
 84 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg
 52 source/subsystems/compiler/psi-to-code/representations/selected-instructions/operations/calls/call_helpers.omg
