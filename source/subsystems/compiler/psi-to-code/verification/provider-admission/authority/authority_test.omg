@@ -592,31 +592,63 @@ public machine test_permission_policy_custody_and_retained_reentry(
     let r2: |pphr|::PermissionRow = |pphr|::PermissionRow { schema_id: 1u64, req_id: 20u64, disp_mask: 5u32 };
     let accepted: [|pphr|::PermissionRow; 2] = [r1, r2];
     let retained_ok: [|pphr|::PermissionRow; 2] = [r2, r1];
-    assert_true(|pphr|::validate_package_permission_custody(@accepted[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_retained_package_permissions(@retained_ok[..], @accepted[..]) == |pphr|::PERM_OK);
+    mutable small_ret_scratch: [|pphr|::PermissionRow; 3];
+    mutable small_acc_scratch: [|pphr|::PermissionRow; 3];
+    assert_true(|pphr|::validate_package_permission_custody_indexed_into(@accepted[..], @mutable small_acc_scratch[..]) == |pphr|::PERM_OK);
+    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
+        @retained_ok[..],
+        @accepted[..],
+        @mutable small_ret_scratch[..],
+        @mutable small_acc_scratch[..]
+    ) == |pphr|::PERM_OK);
 
     let dup_custody: [|pphr|::PermissionRow; 2] = [r1, r1];
-    assert_true(|pphr|::validate_package_permission_custody(@dup_custody[..]) == |pphr|::PERM_DUP_CUSTODY);
-    assert_true(|pphr|::validate_retained_package_permissions(@dup_custody[..], @accepted[..]) == |pphr|::PERM_DUP_RETAINED);
+    assert_true(|pphr|::validate_package_permission_custody_indexed_into(@dup_custody[..], @mutable small_acc_scratch[..]) == |pphr|::PERM_DUP_CUSTODY);
+    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
+        @dup_custody[..],
+        @accepted[..],
+        @mutable small_ret_scratch[..],
+        @mutable small_acc_scratch[..]
+    ) == |pphr|::PERM_DUP_RETAINED);
     // Negative: duplicate coordinate in `accepted` fails closed with PERM_DUP_CUSTODY.
     let dup_accepted: [|pphr|::PermissionRow; 3] = [
         r1,
         r2,
         |pphr|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 99u32 }
     ];
-    assert_true(|pphr|::validate_retained_package_permissions(@retained_ok[..], @dup_accepted[..]) == |pphr|::PERM_DUP_CUSTODY);
+    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
+        @retained_ok[..],
+        @dup_accepted[..],
+        @mutable small_ret_scratch[..],
+        @mutable small_acc_scratch[..]
+    ) == |pphr|::PERM_DUP_CUSTODY);
 
     let altered: [|pphr|::PermissionRow; 2] = [
         |pphr|::PermissionRow { schema_id: 1u64, req_id: 10u64, disp_mask: 7u32 },
         r2
     ];
-    assert_true(|pphr|::validate_retained_package_permissions(@altered[..], @accepted[..]) == |pphr|::PERM_ALTERED_DISP);
+    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
+        @altered[..],
+        @accepted[..],
+        @mutable small_ret_scratch[..],
+        @mutable small_acc_scratch[..]
+    ) == |pphr|::PERM_ALTERED_DISP);
 
     let extra: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 2u64, req_id: 99u64, disp_mask: 1u32 }];
-    assert_true(|pphr|::validate_retained_package_permissions(@extra[..], @accepted[..]) == |pphr|::PERM_MISSING_ACCEPTED);
+    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
+        @extra[..],
+        @accepted[..],
+        @mutable small_ret_scratch[..],
+        @mutable small_acc_scratch[..]
+    ) == |pphr|::PERM_MISSING_ACCEPTED);
 
     let partial: [|pphr|::PermissionRow; 1] = [r1];
-    assert_true(|pphr|::validate_retained_package_permissions(@partial[..], @accepted[..]) == |pphr|::PERM_UNRETAINED_ACCEPTED);
+    assert_true(|pphr|::validate_retained_package_permissions_indexed_into(
+        @partial[..],
+        @accepted[..],
+        @mutable small_ret_scratch[..],
+        @mutable small_acc_scratch[..]
+    ) == |pphr|::PERM_UNRETAINED_ACCEPTED);
 
     // 48-row sorted lockstep fast path, reversed unsorted O(N log N) heapsort path, and fail-closed twins.
     mutable sorted48: [|pphr|::PermissionRow; 48];
@@ -625,13 +657,10 @@ public machine test_permission_policy_custody_and_retained_reentry(
     mutable acc_scratch: [|pphr|::PermissionRow; 48];
     fill_perm_rows_48(@mutable sorted48[..], @mutable reversed48[..], 0u64);
 
-    assert_true(|pphr|::validate_package_permission_custody(@sorted48[..]) == |pphr|::PERM_OK);
     assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@sorted48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
     assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[..]) == |pphr|::PERM_OK);
     assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@reversed48[..], @mutable ret_scratch[0u64..47u64]) == |pphr|::PERM_SCRATCH_TOO_SMALL);
 
-    assert_true(|pphr|::validate_retained_package_permissions(@sorted48[..], @sorted48[..]) == |pphr|::PERM_OK);
-    assert_true(|pphr|::validate_retained_package_permissions(@reversed48[..], @sorted48[..]) == |pphr|::PERM_OK);
     assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @sorted48[..],
         @sorted48[..],
@@ -659,7 +688,6 @@ public machine test_permission_policy_custody_and_retained_reentry(
 
     // Left-branch binary-search miss (schema/req strictly smaller than sorted48[0] and between rows).
     let left_miss: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 1u64, req_id: 5u64, disp_mask: 1u32 }];
-    assert_true(|pphr|::validate_retained_package_permissions(@left_miss[..], @sorted48[..]) == |pphr|::PERM_MISSING_ACCEPTED);
     assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @left_miss[..],
         @sorted48[..],
@@ -667,8 +695,7 @@ public machine test_permission_policy_custody_and_retained_reentry(
         @mutable acc_scratch[..]
     ) == |pphr|::PERM_MISSING_ACCEPTED);
 
-    // Unretained row fails closed on both sorted and indexed_into paths.
-    assert_true(|pphr|::validate_retained_package_permissions(@sorted48[0u64..47u64], @sorted48[..]) == |pphr|::PERM_UNRETAINED_ACCEPTED);
+    // Unretained row fails closed on indexed_into path.
     assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @sorted48[0u64..47u64],
         @sorted48[..],
@@ -679,7 +706,6 @@ public machine test_permission_policy_custody_and_retained_reentry(
     // Altered disposition in the middle of 48 rows fails closed.
     mutable altered48: [|pphr|::PermissionRow; 48] = sorted48;
     altered48[23u64].disp_mask = 999u32;
-    assert_true(|pphr|::validate_retained_package_permissions(@altered48[..], @sorted48[..]) == |pphr|::PERM_ALTERED_DISP);
     assert_true(|auth_orch|::authority_validate_retained_package_permissions_indexed_into(
         @altered48[..],
         @sorted48[..],
@@ -911,6 +937,7 @@ public machine test_wired_authority_closure_review_end_to_end(
             mechanism_id: 4u64
         }
     ];
+    mutable phys_sites_scratch: [|auth_rev|::CheckedSiteRecord; 3];
     let phys_ok: |auth_orch|::CheckedPhysicalAdmission = |auth_orch|::admit_checked_physical_sites(
         |auth_rev|::PROFILE_LINUX_X64,
         |auth_rev|::ARCH_X86_64,
@@ -920,7 +947,8 @@ public machine test_wired_authority_closure_review_end_to_end(
         false,
         false,
         @mutable phys_sites[..],
-        3u64
+        3u64,
+        @mutable phys_sites_scratch[..]
     );
     assert_true(phys_ok.status == |auth_orch|::AUTHORITY_OK && phys_ok.unique_site_count == 2u64);
     // Negative twin: port write on AArch64 refused.
@@ -933,7 +961,8 @@ public machine test_wired_authority_closure_review_end_to_end(
         false,
         false,
         @mutable phys_sites[..],
-        2u64
+        2u64,
+        @mutable phys_sites_scratch[..]
     );
     assert_true(phys_wrong_arch.status == |auth_orch|::AUTHORITY_ERR_CHECKED_SITES);
 
@@ -952,6 +981,7 @@ public machine test_wired_authority_closure_review_end_to_end(
     };
 
     let custody_rows: [|pphr|::PermissionRow; 1] = [|pphr|::PermissionRow { schema_id: 1u64, req_id: 100u64, disp_mask: 1u32 }];
+    mutable custody_scratch: [|pphr|::PermissionRow; 2];
     let text_pool: [u8; 11] = "Host::write";
     let spans: [|rcpt|::IdentitySpan; 1] = [|rcpt|::IdentitySpan { start: 0u64, end: 11u64 }];
     let out_tags: [u8; 1] = [|auth|::AUTH_PROCESS_OUTPUT];
@@ -982,8 +1012,10 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable bufs.enc,
         ctx_in,
         @custody_rows[..],
+        @mutable custody_scratch[..],
         @mutable phys_sites[..],
         2u64,
+        @mutable phys_sites_scratch[..],
         policy,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
@@ -1011,8 +1043,10 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable bufs.enc,
         ctx_in,
         @custody_rows[..],
+        @mutable custody_scratch[..],
         @mutable phys_sites[..],
         2u64,
+        @mutable phys_sites_scratch[..],
         policy,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
@@ -1038,8 +1072,10 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable bufs.enc,
         ctx_in,
         @custody_rows[..],
+        @mutable custody_scratch[..],
         @mutable phys_sites[..],
         2u64,
+        @mutable phys_sites_scratch[..],
         policy,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
@@ -1068,8 +1104,10 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable bufs.enc,
         ctx_in,
         @dup_custody[..],
+        @mutable custody_scratch[..],
         @mutable phys_sites[..],
         2u64,
+        @mutable phys_sites_scratch[..],
         policy,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
@@ -1096,8 +1134,10 @@ public machine test_wired_authority_closure_review_end_to_end(
         @mutable bufs.enc,
         bad_ctx_in,
         @custody_rows[..],
+        @mutable custody_scratch[..],
         @mutable phys_sites[..],
         2u64,
+        @mutable phys_sites_scratch[..],
         policy,
         fill_digest32(3u8),
         |tp|::target_linux_x64(),
@@ -1134,7 +1174,8 @@ public machine test_wired_authority_entrypoints(
     assert_true(!|auth_orch|::authority_digest32_is_zero(@nz_d));
 
     mutable empty_rows: [|pphr|::PermissionRow; 1];
-    assert_true(|auth_orch|::authority_validate_package_permission_custody(@empty_rows[0u64..0u64]) == |pphr|::PERM_OK);
+    mutable empty_scratch: [|pphr|::PermissionRow; 1];
+    assert_true(|auth_orch|::authority_validate_package_permission_custody_indexed_into(@empty_rows[0u64..0u64], @mutable empty_scratch[0u64..0u64]) == |pphr|::PERM_OK);
 
     let origin: |rcpt|::TerminalAuthorityClosureLeafOrigin = |auth_orch|::authority_origin_selected_boundary();
     assert_true(origin.kind == |rcpt|::ORIGIN_SELECTED_BOUNDARY);

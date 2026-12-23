@@ -222,43 +222,6 @@ machine has_adjacent_conflicting_site(
     }
 }
 
-machine has_conflicting_partner_loop(
-    sites: @[CheckedSiteRecord],
-    count: u64,
-    anchor: CheckedSiteRecord,
-    j: u64
-) -> bool8
-    requires count <= sites.length && j <= count
-    terminates by count - j {
-    match j >= count {
-        true -> false,
-        false -> {
-            let other: CheckedSiteRecord = sites[j];
-            match site_eq(anchor, other) && !record_eq(anchor, other) {
-                true -> true,
-                false -> has_conflicting_partner_loop(sites, count, anchor, j + 1u64)
-            }
-        }
-    }
-}
-
-machine has_conflicting_site_pair_loop(
-    sites: @[CheckedSiteRecord],
-    count: u64,
-    i: u64
-) -> bool8
-    requires count <= sites.length && i <= count
-    terminates by count - i {
-    match i >= count {
-        true -> false,
-        false ->
-            match has_conflicting_partner_loop(sites, count, sites[i], i + 1u64) {
-                true -> true,
-                false -> has_conflicting_site_pair_loop(sites, count, i + 1u64)
-            }
-    }
-}
-
 machine copy_sites_loop(
     src: @[CheckedSiteRecord],
     dst: @mutable [CheckedSiteRecord],
@@ -427,35 +390,6 @@ machine compact_sorted_sites_from_scratch(
                 }
             }
         }
-    }
-}
-
-public machine dedup_and_verify_checked_sites(
-    sites: @mutable [CheckedSiteRecord],
-    count: u64
-) -> CheckedSitesResult {
-    match count <= sites.length {
-        false -> CheckedSitesResult { ok: false, count: 0u64 },
-        true ->
-            match is_strictly_sorted_sites(@sites[..], count, 0u64) {
-                true -> CheckedSitesResult { ok: true, count: count },
-                false ->
-                    match is_nondecreasing_sites(@sites[..], count, 0u64) {
-                        true ->
-                            match has_adjacent_conflicting_site(@sites[..], count, 0u64) {
-                                true -> CheckedSitesResult { ok: false, count: 0u64 },
-                                false -> dedup_sites_loop(sites, count, 0u64, 0u64)
-                            },
-                        false ->
-                            match has_conflicting_site_pair_loop(@sites[..], count, 0u64) {
-                                true -> CheckedSitesResult { ok: false, count: 0u64 },
-                                false -> {
-                                    sort_sites_in_place(sites, count);
-                                    dedup_sites_loop(sites, count, 0u64, 0u64)
-                                }
-                            }
-                    }
-            }
     }
 }
 
