@@ -347,6 +347,15 @@ fn new_typer<'input>(
         resolved,
         TypedSideTable::from_counts(counts),
     );
+    let mut deferred_body_symbol_set: FlatFnvMap<u32, ()> = FlatFnvMap::new();
+    if !resolved.deferred_body_symbols.is_empty() {
+        deferred_body_symbol_set = FlatFnvMap::with_capacity(resolved.deferred_body_symbols.len());
+        for &sym in &resolved.deferred_body_symbols {
+            deferred_body_symbol_set.insert(sym.raw(), ());
+        }
+    }
+    typer.deferred_body_symbol_set =
+        DeclarationTable(std::borrow::Cow::Owned(deferred_body_symbol_set));
     typer.root_by_symbol = root_by_symbol;
     // Only a fresh declaration pass needs to defer implementation checks.
     // Appended Build bodies already have the installed conformances.
@@ -376,6 +385,7 @@ fn empty_typer<'input>(
         typed,
         parallel_overlay: None,
         root_by_symbol: Vec::new(),
+        deferred_body_symbol_set: DeclarationTable::default(),
         domains_by_source: DeclarationTable::default(),
         data_names: FlatFnvMap::new(),
         data_symbols_by_name: DeclarationNames::new(),
@@ -934,6 +944,7 @@ struct SideTableTyper<'input> {
 
     // Frozen frontend inputs and output side-table.
     root_by_symbol: Vec<ItemHandle>,
+    deferred_body_symbol_set: DeclarationTable<'input, FlatFnvMap<u32, ()>>,
     domains_by_source: DeclarationTable<'input, FlatFnvMap<usize, Vec<SymbolId>>>,
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
@@ -1146,6 +1157,12 @@ impl<'input> SideTableTyper<'input> {
         });
     }
 
+    #[inline]
+    fn is_deferred_body_symbol(&self, symbol: SymbolId) -> bool {
+        !self.deferred_body_symbol_set.is_empty()
+            && self.deferred_body_symbol_set.contains_key(symbol.raw())
+    }
+
     fn bind_symbol_type(&mut self, symbol: SymbolId, type_id: TypeId) {
         let slot = symbol.zero_based_index();
         self.typed.symbol_types.ensure_slot_capacity(slot + 1);
@@ -1153,6 +1170,34 @@ impl<'input> SideTableTyper<'input> {
             self.typed.sym_storage_usage.resize(slot + 1, 0);
         }
         let _ = self.typed.bind_symbol_type(slot as u32, type_id);
+        if let Some(overlay) = &mut self.parallel_overlay {
+            overlay
+                .writes
+                .append(parallel_bodies::BodyWrite::SymbolType {
+                    symbol_slot: slot as u32,
+                    type_id,
+                });
+        }
+    }
+
+    #[inline]
+    fn bind_item_type_recorded(&mut self, slot: u32, type_id: TypeId) {
+        let _ = self.typed.bind_item_type(slot, type_id);
+        if let Some(overlay) = &mut self.parallel_overlay {
+            overlay
+                .writes
+                .append(parallel_bodies::BodyWrite::ItemType { slot, type_id });
+        }
+    }
+
+    #[inline]
+    fn record_build_only_machine_recorded(&mut self, slot: u32) {
+        self.typed.record_build_only_machine(slot);
+        if let Some(overlay) = &mut self.parallel_overlay {
+            overlay
+                .writes
+                .append(parallel_bodies::BodyWrite::BuildOnlyMachine { slot });
+        }
     }
 
     fn unwrap_layout_storage_value_type(&self, ty: TypeId) -> Option<TypeId> {

@@ -265,15 +265,33 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         // An applied callback names a trait member even when the trait follows the machine.
+        let mut parallel_decl_machines: Vec<(&'input Machine, Option<SymbolId>, Option<u32>)> =
+            Vec::new();
+        let mut serial_decl_machines: Vec<(&'input Machine, Option<SymbolId>, Option<u32>)> =
+            Vec::new();
         for &item_handle in &self.ast.roots.items {
             if let Item::Machine(machine) = self.ast.items.item(item_handle) {
                 let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
-                self.type_machine_declaration(
-                    machine,
-                    symbol,
-                    self.dense_index.item_slot(item_handle),
-                );
+                let item_slot = self.dense_index.item_slot(item_handle);
+                if symbol
+                    .and_then(|machine_symbol| self.resolved.attached_owner(machine_symbol))
+                    .is_some()
+                {
+                    serial_decl_machines.push((machine, symbol, item_slot));
+                } else {
+                    parallel_decl_machines.push((machine, symbol, item_slot));
+                }
             }
+        }
+        if worker_budget::current_workers() > 1 && parallel_decl_machines.len() >= 64 {
+            self.type_machine_declarations_parallel(&parallel_decl_machines);
+        } else {
+            for (machine, symbol, item_slot) in parallel_decl_machines {
+                self.type_machine_declaration(machine, symbol, item_slot);
+            }
+        }
+        for (machine, symbol, item_slot) in serial_decl_machines {
+            self.type_machine_declaration(machine, symbol, item_slot);
         }
         // Third pass: check conformances after all traits, data, and machines are registered
         // so forward-declared traits (e.g. `IssuedBy satisfies AccessPolicy` before `trait AccessPolicy`)
@@ -2929,11 +2947,11 @@ impl<'input> SideTableTyper<'input> {
     ) {
         if self.is_unscoped_build_plan_machine(machine) {
             if let Some(slot) = item_slot {
-                self.typed.record_build_only_machine(slot);
+                self.record_build_only_machine_recorded(slot);
             }
             return;
         }
-        if symbol.is_some_and(|sym| self.resolved.deferred_body_symbols.contains(&sym)) {
+        if symbol.is_some_and(|sym| self.is_deferred_body_symbol(sym)) {
             return;
         }
         let attached_owner = symbol
@@ -3062,7 +3080,7 @@ impl<'input> SideTableTyper<'input> {
             self.bind_symbol_type(machine_symbol, machine_type);
         }
         if let Some(slot) = item_slot {
-            let _ = self.typed.bind_item_type(slot, machine_type);
+            self.bind_item_type_recorded(slot, machine_type);
         }
         if let Some(spelling) = machine.spelling
             && let Some(&entry) = self.ast.items.state_handles(machine.states).first()

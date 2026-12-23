@@ -783,14 +783,84 @@ impl<'input> SideTableTyper<'input> {
             self.type_machine_bodies_parallel(&parallel_machines);
         }
         // Proof-only type operands may have no executable use.
-        for (slot, handle) in self.dense_index.type_references.handles() {
-            if self.typed.type_reference_type(slot as u32).is_none()
-                && let TypeReferenceNode::Named(name) =
-                    self.ast.type_references.type_reference(handle)
-                && let Some(ty) = self
-                    .builtin_operand_type(name, self.resolved.type_symbol(self.dense_index, handle))
-            {
-                self.typed.bind_type_reference_type(slot as u32, ty);
+        let tref_count = self.dense_index.type_references.len();
+        let workers = worker_budget::current_workers();
+        if workers > 1 && tref_count >= 1024 {
+            let chunk_count = workers.min(tref_count);
+            let base_chunk = tref_count / chunk_count;
+            let remainder = tref_count % chunk_count;
+            let mut ranges: Vec<std::ops::Range<usize>> = Vec::with_capacity(chunk_count);
+            let mut cursor = 0usize;
+            for chunk_index in 0..chunk_count {
+                let len = base_chunk + usize::from(chunk_index < remainder);
+                if len == 0 {
+                    continue;
+                }
+                ranges.push(cursor..cursor + len);
+                cursor += len;
+            }
+            let ast = self.ast;
+            let dense_index = self.dense_index;
+            let resolved = self.resolved;
+            let typed_ref = &self.typed;
+            let builtins = &resolved.builtin_types;
+            let mut results: Vec<Vec<(u32, &'input str)>> =
+                (0..ranges.len()).map(|_| Vec::new()).collect();
+            worker_budget::scope(|scope| {
+                for (range, slot_out) in ranges.iter().zip(results.iter_mut()) {
+                    scope.spawn(move |_| {
+                        for slot in range.clone() {
+                            if typed_ref.type_reference_type(slot as u32).is_some() {
+                                continue;
+                            }
+                            let Some(handle) = dense_index.type_references.handle_at(slot) else {
+                                continue;
+                            };
+                            let TypeReferenceNode::Named(name) =
+                                ast.type_references.type_reference(handle)
+                            else {
+                                continue;
+                            };
+                            let spelling = name.as_str(ast);
+                            if !generics::is_builtin_type_spelling_candidate(spelling) {
+                                continue;
+                            }
+                            if let Some(symbol) = resolved.type_symbol(dense_index, handle) {
+                                let raw = symbol.raw();
+                                if builtins.is_empty()
+                                    || raw < builtins[0].raw()
+                                    || raw > builtins[builtins.len() - 1].raw()
+                                    || builtins
+                                        .binary_search_by_key(&raw, |candidate| candidate.raw())
+                                        .is_err()
+                                {
+                                    continue;
+                                }
+                            }
+                            slot_out.push((slot as u32, spelling));
+                        }
+                    });
+                }
+            });
+            for chunk_hits in results {
+                for (slot, spelling) in chunk_hits {
+                    if let Some(ty) = builtin_type_from_name(&mut self.typed.type_pool, spelling) {
+                        self.typed.bind_type_reference_type(slot, ty);
+                    }
+                }
+            }
+        } else {
+            for (slot, handle) in self.dense_index.type_references.handles() {
+                if self.typed.type_reference_type(slot as u32).is_none()
+                    && let TypeReferenceNode::Named(name) =
+                        self.ast.type_references.type_reference(handle)
+                    && let Some(ty) = self.builtin_operand_type(
+                        name,
+                        self.resolved.type_symbol(self.dense_index, handle),
+                    )
+                {
+                    self.typed.bind_type_reference_type(slot as u32, ty);
+                }
             }
         }
     }
@@ -823,7 +893,7 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn type_machine_body(&mut self, machine: &'input Machine, symbol: Option<SymbolId>) {
         if self.is_unscoped_build_plan_machine(machine)
-            || symbol.is_some_and(|sym| self.resolved.deferred_body_symbols.contains(&sym))
+            || symbol.is_some_and(|sym| self.is_deferred_body_symbol(sym))
         {
             return;
         }

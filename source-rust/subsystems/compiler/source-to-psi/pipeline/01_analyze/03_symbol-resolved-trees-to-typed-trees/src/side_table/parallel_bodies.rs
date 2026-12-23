@@ -71,11 +71,22 @@ pub(super) enum BodyWrite {
         slot: u32,
         qualification: DomainQualification,
     },
+    SymbolType {
+        symbol_slot: u32,
+        type_id: TypeId,
+    },
+    ItemType {
+        slot: u32,
+        type_id: TypeId,
+    },
+    BuildOnlyMachine {
+        slot: u32,
+    },
 }
 
 pub(super) struct ParallelBodyOverlay<'input> {
     base_typed: &'input TypedSideTable,
-    writes: Arena<BodyWrite>,
+    pub(super) writes: Arena<BodyWrite>,
     body_expr_types: FlatFnvMap<u32, TypeId>,
     body_type_ref_types: FlatFnvMap<u32, TypeId>,
     body_call_targets: FlatFnvMap<u32, u32>,
@@ -445,6 +456,9 @@ impl<'input> SideTableTyper<'input> {
             receiving: refusals::ReceivingContext::default(),
             last_builtin_truth_comparison: None,
             root_by_symbol: base.root_by_symbol.clone(),
+            deferred_body_symbol_set: DeclarationTable(std::borrow::Cow::Borrowed(
+                &base.deferred_body_symbol_set,
+            )),
             domains_by_source: DeclarationTable(std::borrow::Cow::Borrowed(
                 &base.domains_by_source,
             )),
@@ -746,6 +760,24 @@ impl<'input> SideTableTyper<'input> {
                 } => {
                     self.typed.qualifications.bind_domain(slot, qualification);
                 }
+                BodyWrite::SymbolType {
+                    symbol_slot,
+                    type_id,
+                } => {
+                    let mapped = map_id(type_id);
+                    let slot = symbol_slot as usize;
+                    self.typed.symbol_types.ensure_slot_capacity(slot + 1);
+                    if self.typed.sym_storage_usage.len() <= slot {
+                        self.typed.sym_storage_usage.resize(slot + 1, 0);
+                    }
+                    let _ = self.typed.bind_symbol_type(symbol_slot, mapped);
+                }
+                BodyWrite::ItemType { slot, type_id } => {
+                    let _ = self.typed.bind_item_type(slot, map_id(type_id));
+                }
+                BodyWrite::BuildOnlyMachine { slot } => {
+                    self.typed.record_build_only_machine(slot);
+                }
             }
         }
         for (refusal, message) in refusals.into_iter().zip(refusal_messages) {
@@ -777,6 +809,379 @@ impl<'input> SideTableTyper<'input> {
             .metrics
             .borrow_checks
             .saturating_add(u32::try_from(output.borrow_checks).unwrap_or(u32::MAX));
+    }
+
+    pub(super) fn type_machine_declarations_parallel(
+        &mut self,
+        machines: &[(&'input Machine, Option<SymbolId>, Option<u32>)],
+    ) {
+        type DeclChunkResult = (
+            WorkerChunkOutput,
+            Vec<TypeRefusal>,
+            Vec<String>,
+            Vec<generics::GenericParamEntry>,
+            Vec<((u32, u32), u32)>,
+            Vec<(u32, u32)>,
+            Vec<(TypeReferenceHandle, Vec<TypeId>)>,
+            Vec<(SymbolId, SymbolId, String, Vec<TypeId>, CallbackLifetimes)>,
+            Vec<(u32, u32, TraitMethodId, Vec<TypeId>)>,
+            Vec<OperatorMachine>,
+            Vec<AttachedMethodEntry>,
+            Vec<(Option<u32>, Option<SymbolId>, TypeId)>,
+        );
+
+        let worker_count = worker_budget::current_workers().min(machines.len());
+        let base_chunk = machines.len() / worker_count;
+        let remainder = machines.len() % worker_count;
+        let mut ranges: Vec<std::ops::Range<usize>> = Vec::with_capacity(worker_count);
+        let mut cursor = 0usize;
+        for chunk_index in 0..worker_count {
+            let len = base_chunk + usize::from(chunk_index < remainder);
+            if len == 0 {
+                continue;
+            }
+            ranges.push(cursor..cursor + len);
+            cursor += len;
+        }
+
+        let base_rows_len = self.typed.type_pool.rows.len();
+        let base_gp_len = self.generic_params.len();
+        let outputs: Vec<Option<DeclChunkResult>> = {
+            let base: &SideTableTyper<'input> = self;
+            let mut results: Vec<Option<DeclChunkResult>> =
+                (0..ranges.len()).map(|_| None).collect();
+            worker_budget::scope(|scope| {
+                for (range, slot) in ranges.iter().zip(results.iter_mut()) {
+                    let chunk = &machines[range.clone()];
+                    scope.spawn(move |_| {
+                        let mut worker = Self::worker_typer_from(base, chunk.len() * 8);
+                        worker.positive_widths = DeclarationTable::default();
+                        worker.callback_applications = DeclarationTable::default();
+                        worker.machine_satisfies = DeclarationTable::default();
+                        worker.const_param_callable_requirements = DeclarationTable::default();
+                        worker.callback_generic_owners = DeclarationTable::default();
+                        worker.attached_methods = DeclarationTable::default();
+                        worker.top_level_machines = Vec::new();
+                        worker.top_level_machine_by_source_name = DeclarationNames::new();
+                        worker.top_level_machine_by_name = DeclarationNames::new();
+                        worker.top_level_machine_by_symbol = FlatFnvMap::new();
+                        worker.operator_machines = Vec::new();
+
+                        for &(machine, symbol, item_slot) in chunk {
+                            worker.type_machine_declaration(machine, symbol, item_slot);
+                        }
+                        let overlay = worker
+                            .parallel_overlay
+                            .take()
+                            .expect("parallel worker owns overlay");
+                        let new_gp = match worker.generic_params.0 {
+                            std::borrow::Cow::Owned(mut owned) => owned.drain_from(base_gp_len),
+                            std::borrow::Cow::Borrowed(_) => Vec::new(),
+                        };
+                        let new_cb_owners = match worker.callback_generic_owners.0 {
+                            std::borrow::Cow::Owned(owned) => {
+                                owned.iter().map(|&(k, v)| (k, v)).collect()
+                            }
+                            std::borrow::Cow::Borrowed(_) => Vec::new(),
+                        };
+                        let new_pos_widths = match worker.positive_widths.0 {
+                            std::borrow::Cow::Owned(owned) => {
+                                owned.iter().map(|&(k, v)| (k, v)).collect()
+                            }
+                            std::borrow::Cow::Borrowed(_) => Vec::new(),
+                        };
+                        let new_cb_apps = match worker.callback_applications.0 {
+                            std::borrow::Cow::Owned(owned) => owned,
+                            std::borrow::Cow::Borrowed(_) => Vec::new(),
+                        };
+                        let new_satisfies = match worker.machine_satisfies.0 {
+                            std::borrow::Cow::Owned(owned) => owned,
+                            std::borrow::Cow::Borrowed(_) => Vec::new(),
+                        };
+                        let new_const_reqs = match worker.const_param_callable_requirements.0 {
+                            std::borrow::Cow::Owned(owned) => owned,
+                            std::borrow::Cow::Borrowed(_) => Vec::new(),
+                        };
+                        let new_attached = match worker.attached_methods.0 {
+                            std::borrow::Cow::Owned(owned) => owned.entries,
+                            std::borrow::Cow::Borrowed(_) => Vec::new(),
+                        };
+                        let new_top_level: Vec<(Option<u32>, Option<SymbolId>, TypeId)> = worker
+                            .top_level_machines
+                            .into_iter()
+                            .map(|registered| {
+                                (
+                                    registered.item_slot,
+                                    registered.symbol,
+                                    registered.signature,
+                                )
+                            })
+                            .collect();
+                        *slot = Some((
+                            WorkerChunkOutput {
+                                type_pool: worker.typed.type_pool,
+                                writes: overlay.writes,
+                                typed_expressions: overlay.typed_expressions,
+                                lowered_type_refs: overlay.lowered_type_refs,
+                                local_bindings_indexed: overlay.local_bindings_indexed,
+                                borrow_checks: overlay.borrow_checks,
+                            },
+                            worker.typed.type_refusals,
+                            worker.refusal_messages,
+                            new_gp,
+                            new_cb_owners,
+                            new_pos_widths,
+                            new_cb_apps,
+                            new_satisfies,
+                            new_const_reqs,
+                            worker.operator_machines,
+                            new_attached,
+                            new_top_level,
+                        ));
+                    });
+                }
+            });
+            results
+        };
+
+        let mut remap = Vec::new();
+        let mut scratch_ids = Vec::new();
+        let mut scratch_raws = Vec::new();
+        for (
+            output,
+            refusals,
+            refusal_messages,
+            new_gp,
+            new_cb_owners,
+            new_pos_widths,
+            new_cb_apps,
+            new_satisfies,
+            new_const_reqs,
+            new_operators,
+            new_attached,
+            new_top_level,
+        ) in outputs.into_iter().flatten()
+        {
+            let has_new_types = output.type_pool.rows.len() > base_rows_len;
+            if has_new_types {
+                remap_worker_type_pool(
+                    &mut self.typed.type_pool,
+                    &output.type_pool,
+                    base_rows_len,
+                    &mut remap,
+                    &mut scratch_ids,
+                    &mut scratch_raws,
+                );
+            }
+            let map_id = |type_id: TypeId| -> TypeId {
+                if !has_new_types || type_id.zero_based_index() < base_rows_len {
+                    type_id
+                } else {
+                    TypeId::new(remap[type_id.zero_based_index() - base_rows_len])
+                        .expect("remapped type id is nonzero")
+                }
+            };
+
+            for &write in output.writes.storage_view().items {
+                match write {
+                    BodyWrite::None => {}
+                    BodyWrite::ExpressionType { slot, type_id } => {
+                        let _ = self.typed.bind_expression_type(slot, map_id(type_id));
+                    }
+                    BodyWrite::TypeReferenceType { slot, type_id } => {
+                        let _ = self.typed.bind_type_reference_type(slot, map_id(type_id));
+                    }
+                    BodyWrite::LocalType { slot, type_id } => {
+                        let _ = self.typed.bind_local_type(slot, map_id(type_id));
+                    }
+                    BodyWrite::CarrierDomain { slot, symbol } => {
+                        self.typed.bind_carrier_domain(slot, symbol);
+                    }
+                    BodyWrite::Coercion(entry) => {
+                        self.typed.record_coercion(CoercionEntry {
+                            expression_slot: entry.expression_slot,
+                            kind: entry.kind,
+                            source_type: map_id(entry.source_type),
+                            target_type: map_id(entry.target_type),
+                        });
+                    }
+                    BodyWrite::MemberField { slot, field_symbol } => {
+                        self.typed.record_member_field(slot, field_symbol);
+                    }
+                    BodyWrite::FieldApplication(entry) => {
+                        self.typed.record_field_application(FieldApplicationEntry {
+                            receiver_type: map_id(entry.receiver_type),
+                            field_symbol: entry.field_symbol,
+                            field_type: map_id(entry.field_type),
+                        });
+                    }
+                    BodyWrite::CallTarget {
+                        slot,
+                        target_symbol,
+                    } => {
+                        self.typed.record_call_target(slot, target_symbol);
+                    }
+                    BodyWrite::TraitMethod { slot, method } => {
+                        self.typed.record_trait_method(slot, method);
+                    }
+                    BodyWrite::BindingReference {
+                        slot,
+                        type_reference_slot,
+                    } => {
+                        self.typed
+                            .record_binding_reference(slot, type_reference_slot);
+                    }
+                    BodyWrite::BuildMethod { slot, method } => {
+                        self.typed.record_build_method(slot, method);
+                    }
+                    BodyWrite::Visitor(binding) => {
+                        self.typed.record_visitors(binding);
+                    }
+                    BodyWrite::AppliedCallArgument {
+                        slot,
+                        ordinal,
+                        type_id,
+                    } => {
+                        self.typed
+                            .record_applied_call_argument(slot, ordinal, map_id(type_id));
+                    }
+                    BodyWrite::TraitDefaultCall(call) => {
+                        self.typed.record_trait_default_call(
+                            typed_trees::side_table::TraitDefaultCall {
+                                expression_slot: call.expression_slot,
+                                conformance_symbol: call.conformance_symbol,
+                                trait_application: map_id(call.trait_application),
+                                signature_index: call.signature_index,
+                                member_index: call.member_index,
+                            },
+                        );
+                    }
+                    BodyWrite::DomainQualification {
+                        slot,
+                        qualification,
+                    } => {
+                        self.typed.qualifications.bind_domain(slot, qualification);
+                    }
+                    BodyWrite::SymbolType {
+                        symbol_slot,
+                        type_id,
+                    } => {
+                        let mapped = map_id(type_id);
+                        let slot = symbol_slot as usize;
+                        self.typed.symbol_types.ensure_slot_capacity(slot + 1);
+                        if self.typed.sym_storage_usage.len() <= slot {
+                            self.typed.sym_storage_usage.resize(slot + 1, 0);
+                        }
+                        let _ = self.typed.bind_symbol_type(symbol_slot, mapped);
+                    }
+                    BodyWrite::ItemType { slot, type_id } => {
+                        let _ = self.typed.bind_item_type(slot, map_id(type_id));
+                    }
+                    BodyWrite::BuildOnlyMachine { slot } => {
+                        self.typed.record_build_only_machine(slot);
+                    }
+                }
+            }
+            for mut entry in new_gp {
+                entry.const_type = entry.const_type.map(map_id);
+                self.generic_params.push(entry);
+            }
+            for (key, value) in new_cb_owners {
+                self.callback_generic_owners.insert(key, value);
+            }
+            for (symbol, owner) in new_pos_widths {
+                self.positive_widths.insert(symbol, owner);
+            }
+            for (handle, mut args) in new_cb_apps {
+                for arg in &mut args {
+                    *arg = map_id(*arg);
+                }
+                self.callback_applications.push((handle, args));
+            }
+            for (sym, req, req_name, mut args, lifetimes) in new_satisfies {
+                for arg in &mut args {
+                    *arg = map_id(*arg);
+                }
+                self.machine_satisfies
+                    .push((sym, req, req_name, args, lifetimes));
+            }
+            for (owner, index, method, mut args) in new_const_reqs {
+                for arg in &mut args {
+                    *arg = map_id(*arg);
+                }
+                self.const_param_callable_requirements
+                    .push((owner, index, method, args));
+            }
+            for mut op in new_operators {
+                op.machine_type = map_id(op.machine_type);
+                self.operator_machines.push(op);
+            }
+            for mut method in new_attached {
+                method.signature_type = map_id(method.signature_type);
+                self.attached_methods.push(method);
+            }
+            for (item_slot, sym, signature) in new_top_level {
+                let Some(slot) = item_slot else {
+                    continue;
+                };
+                let Some(item_handle) = self.dense_index.items.handle_at(slot as usize) else {
+                    continue;
+                };
+                let Item::Machine(declaration) = self.ast.items.item(item_handle) else {
+                    continue;
+                };
+                let mapped_signature = map_id(signature);
+                let machine_source_id = declaration.name.source_span().source_id;
+                let machine_name = declaration.name.as_str(self.ast);
+                let machine_index = self.top_level_machines.len();
+                self.top_level_machines.push(RegisteredMachine {
+                    item_slot,
+                    declaration,
+                    symbol: sym,
+                    signature: mapped_signature,
+                });
+                self.top_level_machine_by_source_name.insert(
+                    machine_source_id.0 as u32,
+                    machine_name,
+                    machine_index,
+                );
+                let global_scope = 0u32;
+                self.top_level_machine_by_name
+                    .insert(global_scope, machine_name, machine_index);
+                if let Some(sym) = sym {
+                    self.top_level_machine_by_symbol
+                        .insert(sym.raw(), machine_index);
+                }
+            }
+            for (refusal, message) in refusals.into_iter().zip(refusal_messages) {
+                self.refusal_messages.push(message);
+                self.typed.record_refusal(TypeRefusal {
+                    kind: refusal.kind,
+                    span: refusal.span,
+                    expected_type: refusal.expected_type.map(map_id),
+                    found_type: refusal.found_type.map(map_id),
+                });
+            }
+            self.typed.metrics.typed_expressions = self
+                .typed
+                .metrics
+                .typed_expressions
+                .saturating_add(u32::try_from(output.typed_expressions).unwrap_or(u32::MAX));
+            self.typed.metrics.lowered_type_refs = self
+                .typed
+                .metrics
+                .lowered_type_refs
+                .saturating_add(u32::try_from(output.lowered_type_refs).unwrap_or(u32::MAX));
+            self.typed.metrics.local_bindings_indexed =
+                self.typed.metrics.local_bindings_indexed.saturating_add(
+                    u32::try_from(output.local_bindings_indexed).unwrap_or(u32::MAX),
+                );
+            self.typed.metrics.borrow_checks = self
+                .typed
+                .metrics
+                .borrow_checks
+                .saturating_add(u32::try_from(output.borrow_checks).unwrap_or(u32::MAX));
+        }
     }
 }
 

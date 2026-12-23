@@ -54,6 +54,18 @@ impl GenericParameters {
     }
 
     #[inline]
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(super) fn drain_from(&mut self, start: usize) -> Vec<GenericParamEntry> {
+        if start >= self.entries.len() {
+            return Vec::new();
+        }
+        self.entries.drain(start..).collect()
+    }
+
+    #[inline]
     pub(super) fn owner_indices(&self, owner: u32) -> &[usize] {
         self.by_owner.get(owner).map_or(&[], Vec::as_slice)
     }
