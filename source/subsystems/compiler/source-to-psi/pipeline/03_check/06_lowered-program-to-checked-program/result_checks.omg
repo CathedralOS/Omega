@@ -939,7 +939,17 @@ machine proves_ensures_field_bounds(
                         |result_field_limit|::proves(program, facts, workspace, verdict, bound, block_idx, block_local_slot, blk.term_val_a),
                     bound.value_param != 0 && bound.lower && !bound.upper ->
                         !bound.value_param_is_length && |result_field_limit|::proves_lower(program, workspace, bound, block_idx, blk.term_val_a),
-                    _ -> !bound.value_param_is_length && proves_one(program, owner, block_idx, blk, bound, verdict)
+                    _ ->
+                        !bound.value_param_is_length && (proves_one(program, owner, block_idx, blk, bound, verdict) || |result_field_limit|::proves(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            bound,
+                            block_idx,
+                            block_local_slot,
+                            blk.term_val_a
+                        ))
                 };
                 transition proved {
                     false -> false,
