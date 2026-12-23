@@ -148,9 +148,100 @@ pub(super) enum LayoutRoots<'a> {
     Recasts(&'a [u32]),
 }
 
+/// Read-only declaration, call-graph CSR, and symbol-filter tables built once
+/// and shared across every target scope and root walk during layout demand.
+pub(super) struct LayoutDemandShared<'syntax> {
+    index: LayoutDemandIndex<'syntax>,
+    spec_call_offsets: Vec<usize>,
+    spec_call_targets: Vec<prepared_source::side_table::PreparedCallTarget>,
+    layout_storage_symbols_sorted: Vec<u32>,
+    base_reference_filter: Vec<u64>,
+}
+
+impl<'syntax> LayoutDemandShared<'syntax> {
+    pub(super) fn new(typed: &'syntax TypedSyntaxProgram, prepared: &PreparedSideTable) -> Self {
+        use prepared_source::side_table::PreparedCallTarget;
+        let index = LayoutDemandIndex::new(typed, prepared);
+        let spec_count = prepared.specs.len();
+        let mut spec_call_counts = vec![0usize; spec_count];
+        for entry in &prepared.closed_calls {
+            let slot = entry.caller_spec.raw().saturating_sub(1) as usize;
+            if slot < spec_count {
+                spec_call_counts[slot] += 1;
+            }
+        }
+        let mut spec_call_offsets = vec![0usize; spec_count + 1];
+        for slot in 0..spec_count {
+            spec_call_offsets[slot + 1] = spec_call_offsets[slot] + spec_call_counts[slot];
+        }
+        let mut spec_call_targets = vec![PreparedCallTarget::Missing; prepared.closed_calls.len()];
+        let mut spec_call_cursors = spec_call_offsets[..spec_count].to_vec();
+        for entry in &prepared.closed_calls {
+            let slot = entry.caller_spec.raw().saturating_sub(1) as usize;
+            if slot < spec_count {
+                let cursor = spec_call_cursors[slot];
+                spec_call_targets[cursor] = entry.target;
+                spec_call_cursors[slot] = cursor + 1;
+            }
+        }
+        let mut layout_storage_symbols_sorted: Vec<u32> = typed
+            .resolved
+            .layout_storage_symbols
+            .iter()
+            .map(|symbol| symbol.raw())
+            .collect();
+        layout_storage_symbols_sorted.sort_unstable();
+        layout_storage_symbols_sorted.dedup();
+        let mut base_reference_filter =
+            vec![0u64; typed.resolved.expr_syms.as_slice().len().div_ceil(64)];
+        for &(symbol, _) in &index.declarations {
+            if let Some(word) = base_reference_filter.get_mut(symbol as usize / 64) {
+                *word |= 1u64 << (symbol % 64);
+            }
+        }
+        for &(symbol, _) in &index.specializations {
+            if let Some(word) = base_reference_filter.get_mut(symbol as usize / 64) {
+                *word |= 1u64 << (symbol % 64);
+            }
+        }
+        Self {
+            index,
+            spec_call_offsets,
+            spec_call_targets,
+            layout_storage_symbols_sorted,
+            base_reference_filter,
+        }
+    }
+}
+
+#[cfg(test)]
 pub(super) fn collect_demanded_layout_storage_types_for_scope(
     typed: &TypedSyntaxProgram,
     prepared: &PreparedSideTable,
+    roots: LayoutRoots<'_>,
+    scope_providers: &[SideTableProviderSelection],
+    prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
+    scope_target: Option<&str>,
+) -> Vec<crate::compile_time_invocations::DemandedLayoutStorage> {
+    if typed.resolved.layout_storage_symbols.is_empty() {
+        return Vec::new();
+    }
+    let shared = LayoutDemandShared::new(typed, prepared);
+    collect_demanded_layout_storage_types_with_shared(
+        typed,
+        prepared,
+        &shared,
+        roots,
+        scope_providers,
+        prepared_provider_selections,
+        scope_target,
+    )
+}
+
+pub(super) fn collect_demanded_layout_storage_types_with_shared(
+    typed: &TypedSyntaxProgram,
+    prepared: &PreparedSideTable,
+    shared: &LayoutDemandShared<'_>,
     roots: LayoutRoots<'_>,
     scope_providers: &[SideTableProviderSelection],
     prepared_provider_selections: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
@@ -163,7 +254,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     use syntax_trees::statement::{StatementHandle, StatementNode};
     use typed_trees::side_table::{TypeId, TypeKind};
 
-    if typed.resolved.layout_storage_symbols.is_empty() {
+    if shared.layout_storage_symbols_sorted.is_empty() {
         return Vec::new();
     }
 
@@ -173,7 +264,10 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
         LayoutRoots::Product { entry, symbols } => (entry, symbols),
         LayoutRoots::Inspection(symbols) | LayoutRoots::Recasts(symbols) => (None, symbols),
     };
-    let index = LayoutDemandIndex::new(typed, prepared);
+    let index = &shared.index;
+    let spec_call_offsets = shared.spec_call_offsets.as_slice();
+    let spec_call_targets = shared.spec_call_targets.as_slice();
+    let layout_storage_symbols_sorted = shared.layout_storage_symbols_sorted.as_slice();
     let spec_count = prepared.specs.len();
     let mut visited_specs = vec![false; spec_count];
     let mut spec_worklist: Vec<SpecId> = Vec::new();
@@ -182,17 +276,11 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     let mut visited_data_symbols = vec![false; index.declarations.len()];
     let mut visited_symbols = LayoutVisits {
         declarations: vec![false; index.declarations.len()],
-        pending_references: vec![0; typed.resolved.expr_syms.as_slice().len().div_ceil(64)],
+        pending_references: shared.base_reference_filter.clone(),
     };
     // Only these symbols can add a declaration, specialization or provider.
     // Trait members are indexed as declarations. A provider subject can
     // also be imported without a declaration in this syntax tree.
-    for &(symbol, _) in &index.declarations {
-        visited_symbols.include_reference(symbol);
-    }
-    for &(symbol, _) in &index.specializations {
-        visited_symbols.include_reference(symbol);
-    }
     for choice in scope_providers {
         visited_symbols.include_reference(choice.subject.symbol.raw());
     }
@@ -222,14 +310,7 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
         selection_index.push((selection.trait_symbol_id, selection.conformance_symbol_id));
     }
     selection_index.sort_unstable_by_key(|&(trait_symbol, _)| trait_symbol);
-    let mut layout_storage_symbols_sorted: Vec<u32> = typed
-        .resolved
-        .layout_storage_symbols
-        .iter()
-        .map(|symbol| symbol.raw())
-        .collect();
-    layout_storage_symbols_sorted.sort_unstable();
-    layout_storage_symbols_sorted.dedup();
+
     let mut demanded_plain_seen = if layout_storage_symbols_sorted.is_empty() {
         Vec::new()
     } else {
@@ -908,29 +989,6 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
             &mut visited_specs,
             &mut spec_worklist,
         );
-    }
-
-    // Build flat lookup from spec index -> closed_calls indices for O(1) traversal.
-    let mut spec_call_counts = vec![0usize; spec_count];
-    for entry in &prepared.closed_calls {
-        let index = entry.caller_spec.raw().saturating_sub(1) as usize;
-        if index < spec_count {
-            spec_call_counts[index] += 1;
-        }
-    }
-    let mut spec_call_offsets = vec![0usize; spec_count + 1];
-    for index in 0..spec_count {
-        spec_call_offsets[index + 1] = spec_call_offsets[index] + spec_call_counts[index];
-    }
-    let mut spec_call_targets = vec![PreparedCallTarget::Missing; prepared.closed_calls.len()];
-    let mut spec_call_cursors = spec_call_offsets[..spec_count].to_vec();
-    for entry in &prepared.closed_calls {
-        let index = entry.caller_spec.raw().saturating_sub(1) as usize;
-        if index < spec_count {
-            let cursor = spec_call_cursors[index];
-            spec_call_targets[cursor] = entry.target;
-            spec_call_cursors[index] = cursor + 1;
-        }
     }
 
     while !spec_worklist.is_empty() || !symbol_worklist.is_empty() {
