@@ -143,6 +143,43 @@ impl TerminalExecution<'_> {
             | OperationKind::ScalarStructuralField { .. }
             | OperationKind::AtomicAccess { .. } => {}
         }
+        let mut needs_projection = false;
+        operation.kind.visit_storage_uses_with_arguments(
+            |_| true,
+            |storage, _| {
+                if needs_projection {
+                    return;
+                }
+                let path = match storage {
+                    terminal_psi::StructuralStorageUse::Projection(projection) => projection.path,
+                    terminal_psi::StructuralStorageUse::Element { descriptor, .. } => {
+                        descriptor.path
+                    }
+                    terminal_psi::StructuralStorageUse::Place(_)
+                    | terminal_psi::StructuralStorageUse::Canonical { .. }
+                    | terminal_psi::StructuralStorageUse::ObservedField { .. }
+                    | terminal_psi::StructuralStorageUse::Type(_) => return,
+                };
+                for segment in path {
+                    match segment {
+                        StructuralPathSegment::RuntimeIndex { .. }
+                        | StructuralPathSegment::Case(_) => {
+                            needs_projection = true;
+                            return;
+                        }
+                        StructuralPathSegment::AllElements
+                        | StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::FixedIndex(_)
+                        | StructuralPathSegment::FixedRange { .. }
+                        | StructuralPathSegment::RepresentationView { .. }
+                        | StructuralPathSegment::Referent => {}
+                    }
+                }
+            },
+        );
+        if !needs_projection {
+            return Ok(Cow::Borrowed(operation));
+        }
         let projections = operation.kind.structural_projections();
         let count = projections.len();
         let mut selected = None;
