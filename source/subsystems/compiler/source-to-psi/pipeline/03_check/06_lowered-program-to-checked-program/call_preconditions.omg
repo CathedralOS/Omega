@@ -1,3 +1,4 @@
+use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/difference_bounds.omg as difference;
 use proofs/bounds/argument_order.omg;
 use proofs/bounds/record_limits.omg;
@@ -604,19 +605,35 @@ machine check_preconditions(
 
 machine exact_sum_contains(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    history: @|projection_bounds|::History,
     verdict: @|cverdict|::CheckedProgramVerdict,
     carrier: u32,
     sum_id: u64,
+    left_id: u32,
     local: u32
 ) -> bool8 {
-    transition local == |lpir|::LOCAL_NONE || sum_id == 0 || sum_id > program.insts.length || sum_id > verdict.exact_arithmetic_proved.length {
+    let unsigned_carrier: bool8 = |lowered_types|::type_kind(@facts.pool, carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+        @facts.pool,
+        carrier
+    ) == 0u32;
+    transition sum_id == 0 || sum_id > program.insts.length || sum_id > verdict.exact_arithmetic_proved.length {
         true -> false,
         false -> {
             let sum: |lpir|::LoweredInst = program.insts[sum_id - 1];
-            verdict.exact_arithmetic_proved[sum_id - 1] && sum.op == |lpir|::OP_ADD && sum.imm_u64 == 0 && sum.type_id == carrier && (local == |branch_bounds|::stable_local(
+            let local_match: bool8 = local != |lpir|::LOCAL_NONE && (local == |branch_bounds|::stable_local(program, sum.arg_a) || local == |branch_bounds|::stable_local(
                 program,
-                sum.arg_a
-            ) || local == |branch_bounds|::stable_local(program, sum.arg_b))
+                sum.arg_b
+            ));
+            let path_match: bool8 = unsigned_carrier && left_id != 0u32 && (left_id == sum.arg_a || left_id == sum.arg_b || |projection_bounds|::same_path(
+                program,
+                history,
+                left_id,
+                sum.arg_a,
+                0u64,
+                program.insts.length
+            ) || |projection_bounds|::same_path(program, history, left_id, sum.arg_b, 0u64, program.insts.length));
+            verdict.exact_arithmetic_proved[sum_id - 1] && sum.op == |lpir|::OP_ADD && sum.imm_u64 == 0 && sum.type_id == carrier && (local_match || path_match)
         }
     }
 }
@@ -1212,7 +1229,15 @@ machine comparison_holds_direct(
                     ),
                 false -> |difference|::DifferenceBound { .. }
             };
-            let any_diff: |difference|::DifferenceBound = match !by_guard && !direct_diff.proved && inh_right_local != |lpir|::LOCAL_NONE {
+            let right_bound: |cverdict|::Interval = match b > 0u64 && b <= workspace.collection_lengths.length && b <= verdict.ranges.length {
+                false -> |cverdict|::Interval { .. },
+                true ->
+                    match eff_right_length {
+                        true -> workspace.collection_lengths[b - 1u64],
+                        false -> verdict.ranges[b - 1u64]
+                    }
+            };
+            let any_diff: |difference|::DifferenceBound = match !by_guard && !direct_diff.proved && (inh_right_local != |lpir|::LOCAL_NONE || right_bound.known) {
                 true ->
                     |difference|::branch_difference_bound(
                         program,
@@ -1232,7 +1257,7 @@ machine comparison_holds_direct(
                     ),
                 false -> |difference|::DifferenceBound { .. }
             };
-            by_guard || direct_diff.proved || (any_diff.proved && any_diff.upper_local != 0u32 && inherited_comparison(
+            let any_diff_inherited: bool8 = any_diff.proved && any_diff.upper_local != 0u32 && inh_right_local != |lpir|::LOCAL_NONE && inherited_comparison(
                 program,
                 caller_machine_idx,
                 carrier,
@@ -1241,7 +1266,9 @@ machine comparison_holds_direct(
                 any_diff.upper_is_length,
                 inh_right_local,
                 inh_right_length
-            ))
+            );
+            let any_diff_range: bool8 = any_diff.proved && any_diff.upper_range.known && right_bound.known && any_diff.upper_range.maximum <= right_bound.minimum;
+            by_guard || direct_diff.proved || any_diff_inherited || any_diff_range
         }
     };
     let sub_le_right: bool8 = match (relation in |lpir|::ParameterRelation::LessOrEqual || relation in |lpir|::ParameterRelation::Less) && !eff_left_length
@@ -1320,7 +1347,7 @@ machine comparison_holds_direct(
             true,
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && !eff_right_length && relation in |lpir|::ParameterRelation::LessOrEqual && |argument_order|::at_most(program, facts, @workspace.val_def_block[..], @workspace.pred_offsets[..], @workspace.pred_sources[..], verdict, caller_machine_idx, a_init, b_init) ->
             true,
-        relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && exact_sum_contains(program, verdict, carrier, b_init, left_local) ->
+        relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && exact_sum_contains(program, facts, @workspace.history, verdict, carrier, b_init, eff_left, left_local) ->
             true,
         !eff_left_length && !(relation in |lpir|::ParameterRelation::Equal) && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_ADD && program.insts[a_init - 1].type_id == carrier && (|index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, a_init as u32) || (relation in |lpir|::ParameterRelation::LessOrEqual && program.insts[a_init - 1].imm_u64 == 0u64 && (a_init - 1) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[a_init - 1] && |order_proof|::successor_base(program, program.insts[a_init - 1]) != 0u32 && |index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, |order_proof|::successor_base(program, program.insts[a_init - 1])))) ->
             true,
