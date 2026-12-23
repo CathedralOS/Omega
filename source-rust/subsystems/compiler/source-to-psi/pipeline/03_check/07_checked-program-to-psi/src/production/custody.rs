@@ -133,7 +133,18 @@ impl Section6InterfaceBundle {
     pub fn emit_modular_psi(
         artifact: &CanonicalTerminalArtifact,
     ) -> Result<(Vec<u8>, Self), terminal_codec::InterfaceSummaryError> {
-        let bundle = Self::from_terminal_module(artifact.semantic_module())?;
+        let summary = terminal_codec::derive_interface_summary_from_encoded(
+            artifact.semantic_module(),
+            artifact.view().identity(),
+            artifact.semantic_bytes(),
+        )?;
+        let section6_bytes = terminal_codec::encode_interface_summary(&summary)?;
+        let aligned_summaries = terminal_codec::encode_aligned_machine_summaries(&summary)?;
+        let bundle = Self {
+            summary,
+            section6_bytes,
+            aligned_summaries,
+        };
         let bytes = terminal_codec::pack_modular_psi_bytes(
             &bundle.section6_bytes,
             artifact.semantic_bytes(),
