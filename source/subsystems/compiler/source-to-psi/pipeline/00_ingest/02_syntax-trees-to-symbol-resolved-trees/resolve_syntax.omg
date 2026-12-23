@@ -5209,7 +5209,17 @@ machine drain_worklist(
                                 let imported: bool8 = (role == WORK_PATTERN_HEAD || role == WORK_VALUE_PATTERN) && start < name.source_span.span.end
                                     && start < source.length && source[start] == 124u8;
                                 let owner: u32 = stack.postcondition_owner;
-                                let subject: bool8 = match owner != 0 && !imported {
+                                let maybe_result: bool8 = match owner != 0 && !imported {
+                                    false -> false,
+                                    true -> {
+                                        let result_span: |rel|::SyntaxSpan = name.source_span.span;
+                                        match name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && result_span.start <= result_span.end && result_span.end <= source.length {
+                                            true -> |rside|::spelling_equals(@source[result_span.start..result_span.end], "result"),
+                                            false -> true
+                                        }
+                                    }
+                                };
+                                let subject: bool8 = match maybe_result {
                                     false -> false,
                                     true -> {
                                         let key: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
