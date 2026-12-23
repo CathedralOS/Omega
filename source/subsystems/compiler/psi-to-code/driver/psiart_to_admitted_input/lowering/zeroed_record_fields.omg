@@ -2718,8 +2718,9 @@ machine literal_address(
     out_input: @mutable |ir|::AdmittedNativeInputProgram
 ) -> u64
     requires bytes.length <= 65535u64 {
-    transition out_input.target_arch == |ir|::TARGET_ARCH_ALPHA {
-        true -> {
+    transition {
+        out_input.target_arch == |ir|::TARGET_ARCH_ALPHA && start > 65535u64 -> 0,
+        out_input.target_arch == |ir|::TARGET_ARCH_ALPHA -> {
             let at: u64 = $cursor;
             let pointer: u64 = locals.next_register;
             let span: |literals|::Span = |literals|::Span { start: start as u16, length: bytes.length as u16 };
@@ -2740,7 +2741,7 @@ machine literal_address(
                 }
             }
         },
-        false -> {
+        _ -> {
             let size: u64 = match bytes.length == 0 {
                 true -> 1,
                 false -> bytes.length
