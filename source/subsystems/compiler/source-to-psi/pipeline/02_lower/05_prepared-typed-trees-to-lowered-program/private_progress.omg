@@ -5,6 +5,8 @@ use {stage05_lowering_components}/graph.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 
 const LIMIT: u64 = |ir|::MAX_LOWERED_MACHINES;
+const SMALL_LIMIT: u64 = 256u64;
+const SMALL_INSTS: u64 = 4096u64;
 
 public machine needed(
     progress: @[|ir|::MachineProgress],
@@ -24,27 +26,41 @@ public machine settle(
     targets: @[u32]
 ) -> bool8 {
     let n: u64 = progress.length;
-    mutable ranks: [|graph|::RankInput; LIMIT];
     transition {
         n > LIMIT || offsets.length != n + 1 || targets.length > |ir|::MAX_LOWERED_INSTS -> false,
         offsets[0] != 0 || (offsets[n] as u64) != targets.length -> false,
-        !prepare(progress, offsets, @mutable ranks[..n], n) -> false,
-        _ -> {
-            mutable reverse: [u32; LIMIT + 1];
-            mutable sites: [|graph|::ReverseCallSite; |ir|::MAX_LOWERED_INSTS];
-            mutable owners: [u32; LIMIT];
-            mutable components: [|graph|::ComponentMeta; LIMIT];
-            mutable members: [u32; LIMIT];
-            mutable visited: [bool8; LIMIT];
-            mutable finished: [u32; LIMIT];
-            mutable stack: [|graph|::DfsFrame; LIMIT];
-            mutable work: [u32; LIMIT];
-            mutable slots: [u32; LIMIT];
-            let summary: |graph|::DiscoverySummary = |graph|::discover_components(
-                n,
-                targets.length,
+        n <= SMALL_LIMIT && targets.length <= SMALL_INSTS -> settle_small(progress, offsets, targets, n),
+        _ -> settle_large(progress, offsets, targets, n)
+    }
+}
+
+machine settle_small(
+    progress: @mutable [|ir|::MachineProgress],
+    offsets: @[u32],
+    targets: @[u32],
+    n: u64
+) -> bool8
+    requires n <= SMALL_LIMIT && n == progress.length && offsets.length == n + 1 && targets.length <= SMALL_INSTS {
+    mutable ranks: [|graph|::RankInput; SMALL_LIMIT];
+    transition !prepare(progress, offsets, @mutable ranks[..n], n) {
+        true -> false,
+        false -> {
+            mutable reverse: [u32; SMALL_LIMIT + 1];
+            mutable sites: [|graph|::ReverseCallSite; SMALL_INSTS];
+            mutable owners: [u32; SMALL_LIMIT];
+            mutable components: [|graph|::ComponentMeta; SMALL_LIMIT];
+            mutable members: [u32; SMALL_LIMIT];
+            mutable visited: [bool8; SMALL_LIMIT];
+            mutable finished: [u32; SMALL_LIMIT];
+            mutable stack: [|graph|::DfsFrame; SMALL_LIMIT];
+            mutable work: [u32; SMALL_LIMIT];
+            mutable slots: [u32; SMALL_LIMIT];
+            settle_with_buffers(
+                progress,
                 offsets,
                 targets,
+                n,
+                @ranks[..n],
                 @mutable reverse[..],
                 @mutable sites[..],
                 @mutable owners[..],
@@ -55,16 +71,108 @@ public machine settle(
                 @mutable stack[..],
                 @mutable work[..],
                 @mutable slots[..]
-            );
-            let count: u64 = summary.component_count as u64;
-            transition {
-                !summary.ok || count > n -> false,
-                !|graph|::rank_components(offsets, targets, @owners[..n], @members[..n], @ranks[..n], @mutable components[..count]) -> false,
-                _ -> {
-                    publish(progress, @owners[..n], @components[..count], n);
-                    true
-                }
-            }
+            )
+        }
+    }
+}
+
+machine settle_large(
+    progress: @mutable [|ir|::MachineProgress],
+    offsets: @[u32],
+    targets: @[u32],
+    n: u64
+) -> bool8
+    requires n <= LIMIT && n == progress.length && offsets.length == n + 1 && targets.length <= |ir|::MAX_LOWERED_INSTS {
+    mutable ranks: [|graph|::RankInput; LIMIT];
+    transition !prepare(progress, offsets, @mutable ranks[..n], n) {
+        true -> false,
+        false -> {
+            mutable reverse: [u32; LIMIT + 1];
+            mutable sites: [|graph|::ReverseCallSite; |ir|::MAX_LOWERED_INSTS];
+            mutable owners: [u32; LIMIT];
+            mutable components: [|graph|::ComponentMeta; LIMIT];
+            mutable members: [u32; LIMIT];
+            mutable visited: [bool8; LIMIT];
+            mutable finished: [u32; LIMIT];
+            mutable stack: [|graph|::DfsFrame; LIMIT];
+            mutable work: [u32; LIMIT];
+            mutable slots: [u32; LIMIT];
+            settle_with_buffers(
+                progress,
+                offsets,
+                targets,
+                n,
+                @ranks[..n],
+                @mutable reverse[..],
+                @mutable sites[..],
+                @mutable owners[..],
+                @mutable components[..],
+                @mutable members[..],
+                @mutable visited[..],
+                @mutable finished[..],
+                @mutable stack[..],
+                @mutable work[..],
+                @mutable slots[..]
+            )
+        }
+    }
+}
+
+machine settle_with_buffers(
+    progress: @mutable [|ir|::MachineProgress],
+    offsets: @[u32],
+    targets: @[u32],
+    n: u64,
+    ranks: @[|graph|::RankInput],
+    reverse: @mutable [u32],
+    sites: @mutable [|graph|::ReverseCallSite],
+    owners: @mutable [u32],
+    components: @mutable [|graph|::ComponentMeta],
+    members: @mutable [u32],
+    visited: @mutable [bool8],
+    finished: @mutable [u32],
+    stack: @mutable [|graph|::DfsFrame],
+    work: @mutable [u32],
+    slots: @mutable [u32]
+) -> bool8
+    requires n <= LIMIT
+        && n == progress.length
+        && n == ranks.length
+        && offsets.length == n + 1
+        && targets.length <= |ir|::MAX_LOWERED_INSTS
+        && reverse.length >= n + 1
+        && sites.length >= targets.length
+        && owners.length >= n
+        && components.length >= n
+        && members.length >= n
+        && visited.length >= n
+        && finished.length >= n
+        && stack.length >= n
+        && work.length >= n
+        && slots.length >= n {
+    let summary: |graph|::DiscoverySummary = |graph|::discover_components(
+        n,
+        targets.length,
+        offsets,
+        targets,
+        reverse,
+        sites,
+        owners,
+        components,
+        members,
+        visited,
+        finished,
+        stack,
+        work,
+        slots
+    );
+    let count: u64 = summary.component_count as u64;
+    transition {
+        !summary.ok || count > n || n > owners.length || n > members.length || count > components.length -> false,
+        !|graph|::rank_components(offsets, targets, @owners[..n], @members[..n], ranks, @mutable components[..count]) -> false,
+        _ -> {
+            publish(progress, @owners[..n], @components[..count], n);
+            true
         }
     }
 }
