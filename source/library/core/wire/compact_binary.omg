@@ -13,7 +13,29 @@ public machine write_unsigned(
     start: u64,
     value: u64
 ) -> |wire|::EncodeResult {
-    group(out, start, value, 10u64)
+    transition start < out.length {
+        false -> |wire|::EncodeResult::Exhausted,
+        true -> {
+            transition {
+                value < 128u64 -> {
+                    out[start] = value as u8;
+                    |wire|::EncodeResult::Encoded { next: start + 1u64 }
+                },
+                value < 16384u64 && out.length >= 2u64 && start <= out.length - 2u64 -> {
+                    out[start] = ((value & 127u64) as u8) | 128u8;
+                    out[start + 1u64] = (value >> 7u64) as u8;
+                    |wire|::EncodeResult::Encoded { next: start + 2u64 }
+                },
+                value < 2097152u64 && out.length >= 3u64 && start <= out.length - 3u64 -> {
+                    out[start] = ((value & 127u64) as u8) | 128u8;
+                    out[start + 1u64] = (((value >> 7u64) & 127u64) as u8) | 128u8;
+                    out[start + 2u64] = (value >> 14u64) as u8;
+                    |wire|::EncodeResult::Encoded { next: start + 3u64 }
+                },
+                _ -> group(out, start, value, 10u64)
+            }
+        }
+    }
 
     machine group(
         out: @mutable [u8],
