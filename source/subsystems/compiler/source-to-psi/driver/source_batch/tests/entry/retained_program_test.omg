@@ -232,33 +232,24 @@ public machine appends_guarantee_to_its_own_machine(
     |verify|::verify_appended_guarantee(@mutable storage.application.publication, @mutable storage.bytes[..]);
 }
 
-public machine publishes_builtin_numeric_policy_and_refuses_abort_conformance(
+// Direct publication has no selected imports. Exercise the saturating
+// operator here. Policy-domain casts require an installed source batch.
+public machine publishes_saturating_arithmetic_with_a_local_conformance(
     work: @mutable |frontend|::Stage06Workspace
 )
     satisfies RetainedProgramTests::run
     crashes? Trap {
     mutable storage: Storage;
-    let positive: @[u8] = "use {omega}/language/core/numeric/numeric_policy.omg; trait T { machine f() reaches none; } S satisfies T { machine f() reaches none {} } machine add_sat(lhs: u8, rhs: u8) -> u8 requires lhs <= 80u8 && rhs <= 20u8 { let a: u8 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating; let b: u8 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating; let s: u8 in |numeric_policy|::Saturating = a + b; s as - |numeric_policy|::Saturating } machine main() { let r: u8 = add_sat(10u8, 20u8); transition r == 30u8 { true -> pass(), _ -> fail() } machine pass() {} machine fail() {} }";
-    check(|frontend|::parse_through_check_text(positive, work) in |frontend|::ParseThroughCheckResult::Complete);
-    let ok_pub: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+    let text: @[u8] = "trait T { machine f() reaches none; } S satisfies T { machine f() reaches none {} } machine add_sat(lhs: u8, rhs: u8) -> u8 { lhs +| rhs } machine main() { let r: u8 = add_sat(240u8, 32u8); transition r == 255u8 { true -> pass(), _ -> fail() } machine pass() {} machine fail() {} }";
+    check(|frontend|::parse_through_check_text(text, work) in |frontend|::ParseThroughCheckResult::Complete);
+    let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
         2,
         work,
         @mutable storage.application,
         @mutable storage.bytes[..]
     );
-    check(ok_pub.ok);
-
-    let negative: @[u8] = "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none; } BadGate satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}";
-    check(|frontend|::parse_through_check_text(negative, work) in |frontend|::ParseThroughCheckResult::Complete);
-    let bad_pub: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
-        "main",
-        2,
-        work,
-        @mutable storage.application,
-        @mutable storage.bytes[..]
-    );
-    check(!bad_pub.ok);
+    check(result.ok && result.written > 0 && result.entry_machine_id != 0);
 }
 
 public machine publishes_float_comparison_application(
@@ -339,14 +330,27 @@ machine publish_application(
     }
 }
 
+data Refusal [copy] {
+    case Frontend;
+    case Check;
+    case Publication;
+}
+
 machine refuse_application(
     work: @mutable |frontend|::Stage06Workspace,
     storage: @mutable Storage,
     source: @[u8],
-    checked: bool8
+    phase: Refusal
 )
     crashes? Trap {
-    check((|frontend|::parse_through_check_text(source, work) in |frontend|::ParseThroughCheckResult::Complete) == checked);
+    let result: |frontend|::ParseThroughCheckResult = |frontend|::parse_through_check_text(source, work);
+    check(
+        match phase {
+            Refusal::Check -> result in |frontend|::ParseThroughCheckResult::CheckRefused,
+            Refusal::Publication -> result in |frontend|::ParseThroughCheckResult::Complete,
+            Refusal::Frontend -> !(result in |frontend|::ParseThroughCheckResult::Complete)
+        }
+    );
     let refused: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
         3,
@@ -373,7 +377,7 @@ public machine record_domain_is_consumed_by_a_write(
         work,
         @mutable storage,
         "data Cell { value: u32; } domain Cell::Before requires self.value == 0; machine overwrite(cell: @write Cell) requires cell in Before ensures cell in Before { cell.value = 73; } machine main() { mutable cell: Cell = Cell { value: 0 }; overwrite(@write cell); }",
-        false
+        Refusal::Frontend
     );
 }
 
@@ -393,7 +397,7 @@ public machine abort_requires_the_matching_trait_ceiling(
         work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool8) -> u32; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool8) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
-        true
+        Refusal::Check
     );
 }
 
@@ -413,7 +417,7 @@ public machine static_callback_preserves_termination(
         work,
         @mutable storage,
         "data Step = machine(value: u32) -> u32 requires value <= 42 reaches none terminates?; machine apply<const Callback: Step>(value: u32) -> u32 requires value <= 42 terminates? { Callback(value) } machine step(value: u32) -> u32 requires value <= 42 terminates? { transition value < 42 { true -> step(value + 1), false -> value } } machine main() { let result: u32 = apply::<step>(41); }",
-        false
+        Refusal::Frontend
     );
 }
 
@@ -433,13 +437,13 @@ public machine runtime_callback_checks_both_abort_ceilings(
         work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
-        true
+        Refusal::Check
     );
     refuse_application(
         work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let result: u32 = invoke(step, true); }",
-        true
+        Refusal::Publication
     );
 }
 
@@ -459,7 +463,7 @@ public machine checked_record_alternatives_cover_the_call(
         work,
         @mutable storage,
         "data Pair [copy] requires self.left <= 61 || self.right <= 60 { left: u8; right: u8; } machine accept(left: u8, right: u8) requires left <= 60 || right <= 60 {} machine forward(pair: Pair) { accept(pair.left, pair.right); } machine main() { forward(Pair { left: 100, right: 60 }); }",
-        false
+        Refusal::Frontend
     );
 }
 
@@ -479,7 +483,7 @@ public machine ordered_fields_retain_their_ieee_width(
         work,
         @mutable storage,
         "data Reading [copy] requires value >= 0.0 { value: f64; } machine accept(value: f64) requires value >= 0.0 && value <= 0.5 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 0.25 }); }",
-        false
+        Refusal::Frontend
     );
     publish_application(
         work,
@@ -491,7 +495,7 @@ public machine ordered_fields_retain_their_ieee_width(
         work,
         @mutable storage,
         "data Reading [copy] requires value >= 1.25f32 && value <= 3.75f32 { value: f32; } machine accept(value: f32) requires value >= 1.0f32 && value <= 3.0f32 {} machine forward(reading: Reading) { accept(reading.value); } machine main() { forward(Reading { value: 2.0f32 }); }",
-        false
+        Refusal::Frontend
     );
 }
 
@@ -511,7 +515,7 @@ public machine boundary_abort_requires_its_own_ceiling(
         work,
         @mutable storage,
         "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
-        true
+        Refusal::Check
     );
 }
 
@@ -531,19 +535,19 @@ public machine mutable_result_preserves_only_disjoint_bounds(
         work,
         @mutable storage,
         "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool8) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, false)); let item: u8 = items[right]; }",
-        true
+        Refusal::Check
     );
     refuse_application(
         work,
         @mutable storage,
         "machine pick<'scope>(left: @'scope mutable u64, right: @mutable u64) -> @'scope mutable u64 { right } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; set(pick(@mutable left, @mutable right)); }",
-        true
+        Refusal::Check
     );
     refuse_application(
         work,
         @mutable storage,
         "machine set(slot: @mutable u64) { $slot = 9; } machine main() { let value: u64 = 1; set(@mutable value); }",
-        false
+        Refusal::Frontend
     );
 }
 
@@ -563,7 +567,7 @@ public machine returned_bytes_must_outlive_the_caller(
         work,
         @mutable storage,
         "machine label<'name>(text: @[u8]) -> @'name [u8] { text } machine main() { let value: @[u8] = \"ok\"; let text: @[u8] = label(value); }",
-        true
+        Refusal::Check
     );
 }
 
@@ -583,7 +587,7 @@ public machine returned_write_borrow_allows_replacement_only(
         work,
         @mutable storage,
         "machine lend(slot: @write i32) -> @write i32 { slot } machine main() { mutable value: i32 = 7; let destination: @write i32 = lend(@write value); $destination = $destination; }",
-        true
+        Refusal::Check
     );
 }
 
@@ -603,6 +607,6 @@ public machine replacing_a_case_field_requires_an_owned_payload(
         work,
         @mutable storage,
         "data Pair { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool8 { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool8 { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool8 = take(@mutable box); }",
-        false
+        Refusal::Frontend
     );
 }
