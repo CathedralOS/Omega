@@ -827,6 +827,54 @@ machine compare_ranks(
     }
 }
 
+// A call is in tail position when it is the final instruction of its block and
+// either returns directly (`TERM_RETURN`) or jumps (`TERM_JUMP`) through a
+// chain of trivial `OP_BLOCK_PARAM`-only join blocks straight to `TERM_RETURN`.
+machine is_tail_return_call(
+    program: @|ir|::LoweredProgram,
+    caller_slot: u64,
+    body: |ir|::LoweredBlock,
+    instruction: u32,
+    value: u64
+) -> bool8
+    requires caller_slot < |ir|::MAX_LOWERED_MACHINES {
+    let at_end: bool8 = value == (body.inst_start as u64) + (body.inst_count as u64);
+    let unit_ret: bool8 = program.machines[caller_slot].return_type == |types|::TYPE_UNIT;
+    let passes_val: bool8 = body.term_val_a == instruction || (body.term_val_a == 0u32 && unit_ret);
+    transition {
+        !at_end || !passes_val -> false,
+        body.terminator_kind == |ir|::TERM_RETURN -> true,
+        body.terminator_kind == |ir|::TERM_JUMP -> trivial_return_join(program, body.term_target_true, unit_ret, 8u64),
+        _ -> false
+    }
+
+    machine trivial_return_join(
+        program: @|ir|::LoweredProgram,
+        target_block_id: u32,
+        unit_ret: bool8,
+        depth: u64
+    ) -> bool8
+        terminates by depth {
+        let bid: u64 = target_block_id as u64;
+        transition depth == 0u64 || bid == 0u64 || bid >(program.block_count as u64) || bid > program.blocks.length {
+            true -> false,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[bid - 1u64];
+                let passes_param: bool8 = blk.inst_count == 1u32 && (blk.inst_start as u64) < program.insts.length && program.insts[blk.inst_start as u64].op == |ir|::OP_BLOCK_PARAM
+                    && (blk.term_val_a as u64) == (blk.inst_start as u64) + 1u64;
+                transition {
+                    unit_ret && blk.inst_count == 0u32 && blk.term_val_a == 0u32 && blk.terminator_kind == |ir|::TERM_RETURN -> true,
+                    unit_ret && blk.inst_count == 0u32 && blk.term_val_a == 0u32 && blk.terminator_kind == |ir|::TERM_JUMP ->
+                        trivial_return_join(program, blk.term_target_true, true, depth - 1u64),
+                    passes_param && blk.terminator_kind == |ir|::TERM_RETURN -> true,
+                    passes_param && blk.terminator_kind == |ir|::TERM_JUMP -> trivial_return_join(program, blk.term_target_true, unit_ret, depth - 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
 public machine record(
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     program: @|ir|::LoweredProgram,
@@ -851,8 +899,7 @@ public machine record(
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_TERMINATION_CEILING, caller, block_id, instruction, callee),
         _ -> {
             let body: |ir|::LoweredBlock = program.blocks[owner - 1];
-            let tail: bool8 = body.terminator_kind == |ir|::TERM_RETURN && value == (body.inst_start as u64) + (body.inst_count as u64) && (body.term_val_a == instruction
-                || (body.term_val_a == 0 && program.machines[caller_slot].return_type == |types|::TYPE_UNIT));
+            let tail: bool8 = is_tail_return_call(program, caller_slot, body, instruction, value);
             record_site(@mutable workspace.calls, caller_slot, callee_slot, owner - 1, value - 1, tail);
             let kind: u8 = match tail && program.progress[caller_slot].may_diverge {
                 true -> EDGE_STRICT,
