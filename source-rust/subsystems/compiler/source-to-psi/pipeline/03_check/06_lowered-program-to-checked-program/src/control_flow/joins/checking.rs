@@ -46,6 +46,7 @@ pub(crate) fn check<'a>(
         0
     };
     let mut predicates = BlockPredicates::new(block_count, tables);
+    let mut prepared_knowledge: Option<crate::KnowledgeIndex> = None;
     let restored = if reuse {
         let mut checked = machine.plan.checked.lock().expect("join facts");
         if decided.is_some() {
@@ -151,7 +152,7 @@ pub(crate) fn check<'a>(
         }
         if !used_proposal {
             artifacts::compile_timings::counters::record_join_prepare();
-            prepare(
+            prepared_knowledge = prepare(
                 machine.plan,
                 machine.lowered,
                 machine.id,
@@ -385,7 +386,7 @@ pub(crate) fn check<'a>(
         let _ = (release_proofs, any_weakenable, block_count, &mut prior_pool);
         sequential_items.extend(parallel_items);
 
-        let mut sequential_knowledge: Option<crate::KnowledgeIndex> = None;
+        let mut sequential_knowledge: Option<crate::KnowledgeIndex> = prepared_knowledge.take();
         if !sequential_items.is_empty() {
             for item in sequential_items {
                 if item.target_can_weaken && will_weaken.contains(block_position(item.target)) {

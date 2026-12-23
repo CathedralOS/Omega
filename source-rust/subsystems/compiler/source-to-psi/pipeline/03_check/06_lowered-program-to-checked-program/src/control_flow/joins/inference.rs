@@ -113,6 +113,10 @@ pub(super) fn install_settled_inferred(
     true
 }
 
+/// Prepares declared and inferred block-entry predicates for both normal checking
+/// and private-input inference; `check` verifies every arrival before downstream use.
+/// Returns the warm `KnowledgeIndex` built during inference when no later row
+/// invalidated it, so `check` avoids rebuilding the exact same index immediately.
 pub(super) fn prepare<'a, 'proof>(
     plan: &JoinPlan,
     lowered: &TerminalMachine,
@@ -126,7 +130,7 @@ pub(super) fn prepare<'a, 'proof>(
     allow_nested_parallel: bool,
     activity: &mut crate::ProofSearchActivity,
     predicates: &mut BlockPredicates<'proof>,
-) -> Checked<()> {
+) -> Checked<Option<crate::KnowledgeIndex>> {
     admit_authored(
         lowered, id, tables, graph, invariants, storage, references, predicates,
     )?;
@@ -159,7 +163,7 @@ fn infer<'a>(
     allow_nested_parallel: bool,
     activity: &mut crate::ProofSearchActivity,
     predicates: &mut BlockPredicates<'_>,
-) -> Checked<()> {
+) -> Checked<Option<crate::KnowledgeIndex>> {
     let mut dom_index: Option<DominanceRowIndex> = None;
     let mut cached_knowledge: Option<crate::KnowledgeIndex> = None;
     let mut dirty_blocks: Vec<BlockId> = Vec::new();
@@ -455,7 +459,11 @@ fn infer<'a>(
             }
         }
     }
-    Ok(())
+    Ok(if dirty_blocks.is_empty() {
+        cached_knowledge
+    } else {
+        None
+    })
 }
 
 /// Trims an inferred join predicate to fit the kernel's evaluation budget alongside

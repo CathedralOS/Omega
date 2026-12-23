@@ -1448,7 +1448,7 @@ impl KnowledgeIndex {
     /// Callers must fall back to `full` when this smaller slice does not prove
     /// `goal`; unlike `narrowed_or_full`, excluded rows are not guaranteed
     /// variable-disjoint from `goal`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn narrowed_cone(
         &mut self,
         graph: &Graph,
