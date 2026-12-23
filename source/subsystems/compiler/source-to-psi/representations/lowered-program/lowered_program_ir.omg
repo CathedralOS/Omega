@@ -267,6 +267,11 @@ public data ScalarGuard [copy] {
     case NotEqual(subject: GuardSubject, value: i128);
     // Unsigned/address non-wrapping sum bound: embed(base) + embed(length) <= 2^64 (or <= 2^64 - 1 when strict_u64).
     case NoWrap(base: GuardSubject, length: GuardSubject, strict_u64: bool8);
+    // Exact unsigned linear balance or upper bound on scalar parameters:
+    // equal == true:  left_a + left_b == right + right_const
+    // equal == false: left_a + left_b <= right + right_const
+    // (an omitted GuardSubject has local == 0 and denotes 0).
+    case LinearRelation(left_a: GuardSubject, left_b: GuardSubject, right: GuardSubject, right_const: u64, equal: bool8);
 }
 
 public data EntryGuard [copy] {

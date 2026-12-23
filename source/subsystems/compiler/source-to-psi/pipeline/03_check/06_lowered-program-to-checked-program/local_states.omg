@@ -146,16 +146,17 @@ machine tighten_param_ranges_from_comparisons(
     machine_idx: u32,
     states: @mutable |check_workspace|::LocalStateTable
 ) {
-    transition machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+    match machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> {},
         false -> {
             let owner: u64 = (machine_idx - 1u32) as u64;
-            transition |lpir|::comparison_index_ready(program) {
+            match |lpir|::comparison_index_ready(program) {
                 true -> walk_chain(program, facts, states, |lpir|::first_comparison_for_owner(program, owner), |lpir|::MAX_PARAMETER_COMPARISONS),
                 false -> walk_linear(program, facts, owner, states, program.comparison_count)
             }
         }
-    }
+    };
+    tighten_from_linear_guards(program, machine_idx, states, 0u64)
 
     machine apply_pair(
         program: @|lpir|::LoweredProgram,
@@ -542,6 +543,98 @@ machine merge_predecessor_local_states(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine tighten_from_linear_guards(
+    program: @|lpir|::LoweredProgram,
+    machine_idx: u32,
+    states: @mutable |check_workspace|::LocalStateTable,
+    slot: u64
+)
+    requires slot <= program.guards.length
+    terminates by program.guards.length - slot {
+    transition machine_idx == 0u32 || slot >= program.guard_count || slot >= program.guards.length {
+        true -> {},
+        false -> {
+            let guard: |lpir|::EntryGuard = program.guards[slot];
+            match guard.machine_id == machine_idx && guard.carrier == |lowered_types|::TYPE_U64 {
+                true ->
+                    match guard.predicate {
+                        |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } if equal && left_a.field == 0u32 && left_b.field == 0u32 && right.field == 0u32 && left_a.local != 0u32 && left_b.local != 0u32 ->
+                            apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const),
+                        _ -> {}
+                    },
+                false -> {}
+            };
+            tighten_from_linear_guards(program, machine_idx, states, slot + 1u64)
+        }
+    }
+
+    machine intersect_local(
+        states: @mutable |check_workspace|::LocalStateTable,
+        local_id: u32,
+        lo: i128,
+        hi: i128
+    ) {
+        let idx: u64 = local_id as u64;
+        match idx > 0u64 && idx <= states.ranges.length && lo <= hi {
+            false -> {},
+            true -> {
+                let prior: |cverdict|::Interval = states.ranges[idx - 1u64];
+                let new_lo: i128 = match prior.known && prior.minimum > lo {
+                    true -> prior.minimum,
+                    false -> lo
+                };
+                let new_hi: i128 = match prior.known && prior.maximum < hi {
+                    true -> prior.maximum,
+                    false -> hi
+                };
+                match new_lo <= new_hi {
+                    true -> {
+                        states.ranges[idx - 1u64] = |cverdict|::Interval { known: true, minimum: new_lo, maximum: new_hi };
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine apply_linear_balance(
+        states: @mutable |check_workspace|::LocalStateTable,
+        a_loc: u32,
+        b_loc: u32,
+        r_loc: u32,
+        r_const: u64
+    ) {
+        let a_idx: u64 = a_loc as u64;
+        let b_idx: u64 = b_loc as u64;
+        let r_idx: u64 = r_loc as u64;
+        let rhs: |cverdict|::Interval = match {
+            r_idx == 0u64 -> |cverdict|::unsigned_interval(r_const, r_const),
+            r_idx <= states.ranges.length && states.ranges[r_idx - 1u64].known && states.ranges[r_idx - 1u64].minimum >= 0i128 && states.ranges[r_idx - 1u64].maximum <= 18446744073709551615i128 ->
+                |cverdict|::Interval {
+                    known: true,
+                    minimum: states.ranges[r_idx - 1u64].minimum +% (r_const as i128),
+                    maximum: states.ranges[r_idx - 1u64].maximum +% (r_const as i128)
+                },
+            _ -> |cverdict|::Interval { .. }
+        };
+        match rhs.known && a_idx > 0u64 && a_idx <= states.ranges.length && b_idx > 0u64 && b_idx <= states.ranges.length {
+            false -> {},
+            true -> {
+                let b_iv: |cverdict|::Interval = states.ranges[b_idx - 1u64];
+                match b_iv.known && b_iv.minimum >= 0i128 && b_iv.maximum <= rhs.minimum {
+                    true -> intersect_local(states, a_loc, rhs.minimum -% b_iv.maximum, rhs.maximum -% b_iv.minimum),
+                    false -> {}
+                };
+                let a_iv: |cverdict|::Interval = states.ranges[a_idx - 1u64];
+                match a_iv.known && a_iv.minimum >= 0i128 && a_iv.maximum <= rhs.minimum {
+                    true -> intersect_local(states, b_loc, rhs.minimum -% a_iv.maximum, rhs.maximum -% a_iv.minimum),
+                    false -> {}
+                };
             }
         }
     }
