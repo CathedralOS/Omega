@@ -3922,14 +3922,16 @@ machine constant_children(
 
 // Publish a contiguous payload after all children have folded. An alias
 // just copies the resulting ConstValue, including across page retries.
-machine array_constant(
+machine aggregate_constant(
     expressions: @|exprs|::ExpressionTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     elements: |rel|::PageHandleSpan,
     expression: u32,
-    owner: u32,
+    record: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue {
-    let first: u64 = prepared.array_element_count;
+    let first: u64 = prepared.aggregate_operand_count;
     let count: u64 = elements.count as u64;
     let base: u64 = (elements.start.arena_index as u64) -| 1;
     transition {
@@ -3937,40 +3939,54 @@ machine array_constant(
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
             |pside|::const_none()
         },
-        first > prepared.array_elements.length || count > prepared.array_elements.length - first -> {
+        first > prepared.aggregate_operands.length || count > prepared.aggregate_operands.length - first -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0);
             |pside|::const_none()
         },
-        !copy_elements(expressions, base, first, count, prepared) -> |pside|::const_none(),
+        !copy_elements(expressions, resolved, typed, record, base, first, count, count, prepared) -> |pside|::const_none(),
         _ -> {
-            prepared.array_element_count = first + count;
-            |pside|::const_array(expression, owner, first, elements.count)
+            prepared.aggregate_operand_count = first + count;
+            |pside|::const_row(expression, resolved.active_module, record, first, elements.count)
         }
     }
 
     machine copy_elements(
         expressions: @|exprs|::ExpressionTable,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        record: u32,
         base: u64,
         first: u64,
+        count: u64,
         remaining: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool8
         terminates by remaining {
         let source: u64 = base +| (remaining -| 1);
-        let target: u64 = first +| (remaining -| 1);
+        let child: u32 = match {
+            record == 0 && source < expressions.expression_handles.length && source < expressions.handle_count as u64 ->
+                expressions.expression_handles[source].arena_index,
+            record != 0 && source < expressions.fields.length && source < expressions.field_count as u64 -> expressions.fields[source].value.arena_index,
+            _ -> 0
+        };
+        let id: u64 = child as u64;
+        let field: u32 = match record != 0 && id > 0 && id <= typed.initializer_fields.length {
+            true -> typed.initializer_fields[id - 1],
+            false -> 0
+        };
+        let offset: u64 = match record == 0 {
+            true -> remaining -| 1,
+            false -> |pside|::get_sym_field_offset(prepared, field) as u64
+        };
+        let target: u64 = first +| offset;
+        let value: |pside|::ConstValue = |pside|::get_expr_const(prepared, child);
         transition {
             remaining == 0 -> true,
-            source >= expressions.expression_handles.length || source >= expressions.handle_count as u64 || target >= prepared.array_elements.length -> false,
+            record != 0 && (field == 0 || field as u64 > resolved.symbol_parent.length || resolved.symbol_parent[(field - 1) as u64] != record) -> false,
+            offset >= count || target >= prepared.aggregate_operands.length || value.kind == |pside|::CONST_NONE -> false,
             _ -> {
-                let child: u32 = expressions.expression_handles[source].arena_index;
-                let value: |pside|::ConstValue = |pside|::get_expr_const(prepared, child);
-                transition value.kind != |pside|::CONST_NONE {
-                    false -> false,
-                    true -> {
-                        prepared.array_elements[target] = value;
-                        copy_elements(expressions, base, first, remaining - 1, prepared)
-                    }
-                }
+                prepared.aggregate_operands[target] = |pside|::AggregateOperand { field: field, value: value };
+                copy_elements(expressions, resolved, typed, record, base, first, count, remaining - 1, prepared)
             }
         }
     }
@@ -4050,10 +4066,18 @@ machine finish_prep_expr(
                             },
                         |exprs|::ExpressionNode::Boolean { value } -> |pside|::const_bool(value),
                         |exprs|::ExpressionNode::Float { .. } -> |pside|::const_float(),
-                        |exprs|::ExpressionNode::StructLiteral { value } if constant_children(@tables.expressions, SPAN_FIELDS, value.fields, value.fields.count, prepared) ->
-                            |pside|::const_aggregate(arena_index, resolved.active_module),
+                        |exprs|::ExpressionNode::StructLiteral { value } if constant_children(@tables.expressions, SPAN_FIELDS, value.fields, value.fields.count, prepared) -> {
+                            let owner: u32 = |tside|::type_data_a(@typed.pool, typed.expr_types[expr_slot]);
+                            match require_const && owner != 0 && !|tside|::is_variant(typed, resolved.expr_syms[expr_slot]) && |pside|::get_sym_field_count(
+                                    prepared,
+                                    owner
+                                ) == value.fields.count {
+                                true -> aggregate_constant(@tables.expressions, resolved, typed, value.fields, arena_index, owner, prepared),
+                                false -> |pside|::const_aggregate(arena_index, resolved.active_module)
+                            }
+                        },
                         |exprs|::ExpressionNode::ArrayLiteral { elements } if require_const ->
-                            array_constant(@tables.expressions, elements, arena_index, resolved.active_module, prepared),
+                            aggregate_constant(@tables.expressions, resolved, typed, elements, arena_index, 0, prepared),
                         |exprs|::ExpressionNode::Indexed { expression } if require_const -> {
                             let array: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.collection.arena_index);
                             let index: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.index.arena_index);

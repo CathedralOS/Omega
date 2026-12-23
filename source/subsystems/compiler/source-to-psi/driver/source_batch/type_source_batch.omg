@@ -1186,6 +1186,8 @@ public data TypedPage {
     type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
     expr_types: [u32; |tside|::MAX_EXPR_TYPES];
     member_fields: [u32; |tside|::MAX_EXPR_TYPES];
+    // Destination of a record initializer, indexed by its value expression.
+    initializer_fields: [u32; |tside|::MAX_EXPR_TYPES];
     selection_ids: [u32; |tside|::MAX_EXPR_TYPES];
     call_targets: [u32; |tside|::MAX_EXPR_TYPES];
     // An application completed from value arguments belongs to this page.
@@ -1282,6 +1284,7 @@ public machine save_page(
     page.type_ref_types = typed.type_ref_types;
     page.expr_types = typed.expr_types;
     page.member_fields = typed.member_fields;
+    page.initializer_fields = typed.initializer_fields;
     page.call_targets = typed.call_targets;
     page.selection_ids = typed.selection_ids;
     page.inferred_calls = typed.inferred_calls;
@@ -1329,6 +1332,7 @@ machine clear_typed_member_fields(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     typed.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    typed.initializer_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
 }
 
 machine clear_typed_call_targets(
@@ -1383,6 +1387,7 @@ machine clear_page_member_fields(
     page: @mutable TypedPage
 ) {
     page.member_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
+    page.initializer_fields = zero_value::<[u32; |tside|::MAX_EXPR_TYPES]>();
 }
 
 machine clear_page_selection_ids(
@@ -1450,6 +1455,7 @@ public machine load_page(
     typed.type_ref_types = page.type_ref_types;
     typed.expr_types = page.expr_types;
     typed.member_fields = page.member_fields;
+    typed.initializer_fields = page.initializer_fields;
     typed.call_targets = page.call_targets;
     typed.selection_ids = page.selection_ids;
     typed.inferred_calls = page.inferred_calls;
@@ -1604,6 +1610,7 @@ machine load_expression_rows(
             let slot: u64 = count - 1;
             typed.expr_types[slot] = page.expr_types[slot];
             typed.member_fields[slot] = page.member_fields[slot];
+            typed.initializer_fields[slot] = page.initializer_fields[slot];
             typed.call_targets[slot] = page.call_targets[slot];
             typed.selection_ids[slot] = page.selection_ids[slot];
             typed.inferred_calls[slot] = page.inferred_calls[slot];
@@ -1673,6 +1680,7 @@ machine publish_expression_rows(
             let slot: u64 = count - 1;
             page.expr_types[slot] = typed.expr_types[slot];
             page.member_fields[slot] = typed.member_fields[slot];
+            page.initializer_fields[slot] = typed.initializer_fields[slot];
             page.call_targets[slot] = typed.call_targets[slot];
             page.selection_ids[slot] = typed.selection_ids[slot];
             page.inferred_calls[slot] = typed.inferred_calls[slot];
@@ -1711,6 +1719,7 @@ machine clear_expression(
     requires slot < |tside|::MAX_EXPR_TYPES {
     typed.expr_types[slot] = 0;
     typed.member_fields[slot] = 0;
+    typed.initializer_fields[slot] = 0;
     typed.call_targets[slot] = 0;
     typed.selection_ids[slot] = 0;
     typed.inferred_calls[slot] = 0;
@@ -2396,6 +2405,7 @@ machine retire_rows(
             let index: u64 = end - 1;
             page.expr_types[index] = 0;
             page.member_fields[index] = 0;
+            page.initializer_fields[index] = 0;
             page.selection_ids[index] = 0;
             page.call_targets[index] = 0;
             page.inferred_calls[index] = 0;
@@ -2431,6 +2441,7 @@ machine read_rows(
                     let storage: @TypedPage = @blocks[block];
                     page.expr_types[index] = storage.expr_types[slot];
                     page.member_fields[index] = storage.member_fields[slot];
+                    page.initializer_fields[index] = storage.initializer_fields[slot];
                     page.selection_ids[index] = storage.selection_ids[slot];
                     page.call_targets[index] = storage.call_targets[slot];
                     page.inferred_calls[index] = storage.inferred_calls[slot];
@@ -2467,6 +2478,7 @@ machine write_rows(
                     let storage: @mutable TypedPage = @mutable blocks[block];
                     storage.expr_types[slot] = page.expr_types[index];
                     storage.member_fields[slot] = page.member_fields[index];
+                    storage.initializer_fields[slot] = page.initializer_fields[index];
                     storage.selection_ids[slot] = page.selection_ids[index];
                     storage.call_targets[slot] = page.call_targets[index];
                     storage.inferred_calls[slot] = page.inferred_calls[index];

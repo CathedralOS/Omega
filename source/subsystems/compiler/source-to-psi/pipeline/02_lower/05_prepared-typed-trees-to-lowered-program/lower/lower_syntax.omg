@@ -92,7 +92,7 @@ const SPAN_EXPRESSIONS: u8 = 27u8;
 const SPAN_FIELDS: u8 = 28u8;
 const SPAN_STATEMENTS: u8 = 29u8;
 const SPAN_BLOCK: u8 = 30u8;
-const WORK_PREPARED_ARRAY: u8 = 31u8;
+const WORK_PREPARED_AGGREGATE: u8 = 31u8;
 
 machine nested_suspend(
     kind: u8,
@@ -116,7 +116,8 @@ machine expression_work(
 
 // One active array per nesting level. A zero destination writes the
 // expression result. Other destinations name a one-based argument slot.
-data PreparedArrayCursor [copy] {
+data AggregateCursor [copy] {
+    record: u32;
     first: u64;
     count: u64;
     offset: u64;
@@ -126,7 +127,7 @@ data PreparedArrayCursor [copy] {
 }
 
 data LowerWorkItem [copy] {
-    array: PreparedArrayCursor;
+    aggregate: AggregateCursor;
     remaining: u32;
     initializer: u32;
     kind: u8;
@@ -1971,8 +1972,8 @@ machine schedule_aggregate_constant(
     };
     transition {
         constant.kind != |pside|::CONST_AGGREGATE -> {},
-        imported_array(constant, resolved.active_module) ->
-            schedule_array(typed, prepared, program, stack, handle, get_expr_type(typed, handle), constant, 0, symbol),
+        imported_aggregate(constant, resolved.active_module) ->
+            schedule_aggregate(typed, prepared, program, stack, handle, get_expr_type(typed, handle), constant, 0, symbol),
         constant.source_module != resolved.active_module || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || get_expr_type(typed, literal) != get_expr_type(typed, handle) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::StructLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::ArrayLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::String) ->
@@ -2352,7 +2353,7 @@ machine land_integer_destination(
 }
 
 // A foreign page's expression handles have no meaning in this page's value map.
-machine imported_array(
+machine imported_aggregate(
     value: |pside|::ConstValue,
     module_id: u32
 ) -> bool8 {
@@ -2361,7 +2362,7 @@ machine imported_array(
 
 // Reserve the entire row before scheduling children, so nested arrays
 // cannot interleave their own arguments with the parent's.
-machine schedule_array(
+machine schedule_aggregate(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram,
@@ -2372,15 +2373,22 @@ machine schedule_array(
     destination: u32,
     symbol: u32
 ) {
-    let count: u64 = match |tside|::array_length(@typed.pool, ty) {
-        |tside|::FixedArrayLength::Literal { value as size } -> size,
+    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+    let count: u64 = match {
+        value.record_owner == 0 && kind == |tside|::TY_KIND_ARRAY ->
+            match |tside|::array_length(@typed.pool, ty) {
+                |tside|::FixedArrayLength::Literal { value as size } -> size,
+                _ -> |lpir|::MAX_LOWERED_ARGS + 1
+            },
+        value.record_owner != 0 && (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && |tside|::type_data_a(@typed.pool, ty) == value.record_owner ->
+            |pside|::get_sym_field_count(prepared, value.record_owner) as u64,
         _ -> |lpir|::MAX_LOWERED_ARGS + 1
     };
     let first: u64 = value.u64_val -| 1;
     let args: u32 = program.arg_count;
     let end: u64 = (args as u64) +| count;
     transition {
-        value.u64_val == 0 || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_ARRAY || value.i64_val < 0 || count != value.i64_val as u64 || first +| count > prepared.array_element_count || first +| count > prepared.array_elements.length ->
+        value.u64_val == 0 || count > |lpir|::MAX_LOWERED_ARGS || value.i64_val < 0 || count != value.i64_val as u64 || first +| count > prepared.aggregate_operand_count || first +| count > prepared.aggregate_operands.length ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         end > program.args.length -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, symbol),
         _ -> {
@@ -2388,11 +2396,12 @@ machine schedule_array(
             push_item(
                 stack,
                 LowerWorkItem {
-                    kind: WORK_PREPARED_ARRAY,
+                    kind: WORK_PREPARED_AGGREGATE,
                     handle: handle,
                     initializer: stack.initializer,
                     aux_u32: symbol,
-                    array: PreparedArrayCursor {
+                    aggregate: AggregateCursor {
+                        record: value.record_owner,
                         first: first,
                         count: count,
                         args: args,
@@ -2408,7 +2417,8 @@ machine schedule_array(
     }
 }
 
-machine lower_array(
+machine lower_aggregate(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram,
@@ -2417,14 +2427,17 @@ machine lower_array(
     block: u32,
     work: LowerWorkItem
 ) {
-    let row: PreparedArrayCursor = work.array;
+    let row: AggregateCursor = work.aggregate;
     let source: u64 = row.first +| row.offset;
     let slot: u64 = (row.args as u64) +| row.offset;
     let dest: u64 = row.destination as u64;
     let root: u64 = work.handle.arena_index as u64;
     transition {
         row.offset == row.count && row.count <= program.args.length -> {
-            let result: u32 = |lpir|::append_inst(program, block, |lpir|::OP_ARRAY_INIT, row.ty, row.args, row.count as u32, row.count);
+            let result: u32 = match row.record == 0 {
+                true -> |lpir|::append_inst(program, block, |lpir|::OP_ARRAY_INIT, row.ty, row.args, row.count as u32, row.count),
+                false -> |lpir|::append_inst(program, block, |lpir|::OP_STRUCT_INIT, row.ty, row.args, row.count as u32, 0)
+            };
             transition {
                 dest == 0 && root > 0 && root <= values.values.length -> {
                     set_expression_value(values, root - 1, result);
@@ -2435,18 +2448,41 @@ machine lower_array(
                 _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, work.aux_u32)
             }
         },
-        row.offset < row.count && source < prepared.array_elements.length && slot < program.args.length -> {
-            let element: u32 = |tside|::type_data_a(@typed.pool, row.ty);
-            let item: |pside|::ConstValue = prepared.array_elements[source];
+        row.offset < row.count && source < prepared.aggregate_operands.length && slot < program.args.length -> {
+            let operand: |pside|::AggregateOperand = prepared.aggregate_operands[source];
+            let field: u64 = operand.field as u64;
+            let element: u32 = match {
+                row.record == 0 && field == 0 -> |tside|::type_data_a(@typed.pool, row.ty),
+                row.record != 0 && field > 0 && field <= resolved.symbol_parent.length && resolved.symbol_parent[field - 1] == row.record && resolved.symbol_kind[field - 1] == |rside|::KIND_FIELD && |pside|::get_sym_field_offset(prepared, operand.field) as u64 == row.offset ->
+                    |tside|::applied_field_type(typed, row.ty, operand.field),
+                _ -> |tside|::TYPE_NONE
+            };
+            let item: |pside|::ConstValue = operand.value;
             mutable next: LowerWorkItem = work;
-            next.array.offset = row.offset +| 1;
+            next.aggregate.offset = row.offset +| 1;
             push_item(stack, next, program);
-            // Children must precede their parent in the prepared element pool.
+            // Nested rows must end before the first operand of their parent.
             transition {
+                element == |tside|::TYPE_NONE || (item.kind == |pside|::CONST_AGGREGATE && (item.u64_val == 0 || item.i64_val < 0 || (item.u64_val -| 1) +| (item.i64_val as u64) > row.first)) ->
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, work.aux_u32),
+                item.kind == |pside|::CONST_CASE -> {
+                    let symbol: u64 = item.case_symbol as u64;
+                    match symbol > 0 && symbol <= typed.variant_arity.length && typed.variant_arity[symbol - 1] == 0 && |tside|::case_matches_subject(
+                            typed,
+                            item.case_symbol,
+                            element
+                        ) {
+                        true -> {
+                            let id: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CASE_INIT, element, program.arg_count, 0, symbol);
+                            program.args[slot] = id;
+                        },
+                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, work.aux_u32)
+                    }
+                },
                 |tside|::is_int_type(@typed.pool, element) && outside_destination(typed, element, item) ->
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, work.aux_u32),
-                item.kind == |pside|::CONST_AGGREGATE && item.u64_val <= row.first ->
-                    schedule_array(typed, prepared, program, stack, work.handle, element, item, (slot + 1) as u32, work.aux_u32),
+                item.kind == |pside|::CONST_AGGREGATE ->
+                    schedule_aggregate(typed, prepared, program, stack, work.handle, element, item, (slot + 1) as u32, work.aux_u32),
                 _ -> {
                     let id: u32 = emit_const_value(program, block, element, item);
                     transition id != |lpir|::VALUE_NONE {
@@ -3016,7 +3052,7 @@ machine finish_lower_expr(
                                         bound != |lpir|::VALUE_NONE -> bound,
                                         |tside|::is_variant(typed, constructor) ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, constructor as u64),
-                                        imported_array(sym_const, resolved.active_module) -> get_expr_val(val_map, handle),
+                                        imported_aggregate(sym_const, resolved.active_module) -> get_expr_val(val_map, handle),
                                         sym_const.kind == |pside|::CONST_AGGREGATE -> {
                                             let literal: |rel|::PageHandle = |rel|::PageHandle {
                                                 arena_index: sym_const.source_expression,
@@ -4798,8 +4834,8 @@ machine drain_lower_worklist(
                             };
                             block_id
                         },
-                        work.kind == WORK_PREPARED_ARRAY -> {
-                            lower_array(typed, prepared, program, stack, val_map, block_id, work);
+                        work.kind == WORK_PREPARED_AGGREGATE -> {
+                            lower_aggregate(resolved, typed, prepared, program, stack, val_map, block_id, work);
                             block_id
                         },
                         work.kind == WORK_EXPR_FINISH || work.kind == WORK_SUSPENSION_FINISH -> {

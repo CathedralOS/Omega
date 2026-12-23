@@ -298,6 +298,13 @@ machine check_struct_literal_fields(
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
                 let field_sym: u32 = fields[offset];
+                let operand_id: u64 = field_init.value.arena_index as u64;
+                match operand_id > 0 && operand_id <= typed.initializer_fields.length {
+                    true -> {
+                        typed.initializer_fields[operand_id - 1] = field_sym;
+                    },
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                };
                 let declared: u32 = field_type(resolved, typed, receiver, field_sym);
                 let expected_ty: u32 = |input_indices|::bind_fields(@tables.expressions, resolved, base, count, fields, declared, typed);
                 let operand: |rel|::PageHandle = |record_casts|::operand(@tables.expressions, field_init.value);
