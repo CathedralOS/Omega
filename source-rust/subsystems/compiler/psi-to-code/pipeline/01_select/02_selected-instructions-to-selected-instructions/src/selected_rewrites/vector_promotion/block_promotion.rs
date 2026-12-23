@@ -123,6 +123,7 @@ impl<'a> BlockCtx<'a> {
         &mut self,
         block: &SelectedBlock,
         flags_live_at_term: bool,
+        x86_features: target::X86FeatureSet,
     ) -> Result<Vec<SelectedInstruction>, StructuralRewriteError> {
         let orig_insts = &block.instructions;
         if orig_insts.is_empty() {
@@ -149,6 +150,10 @@ impl<'a> BlockCtx<'a> {
             }
         }
         let arch = self.environment.physical().model().architecture;
+        // Both x86 extracts encode as VEX instructions (VMOVQ and VPEXTRQ).
+        // Without AVX, keep the load and let pending stores flush normally.
+        let can_extract = arch != target::Architecture::X86_64
+            || x86_features.contains(target::X86TargetFeature::Avx);
         let bsl_target = self
             .packed_keys
             .bit_select_i16x8_reg
@@ -719,6 +724,7 @@ impl<'a> BlockCtx<'a> {
                         let forward_vec_half = if forward_gpr.is_none()
                             && width == 8
                             && can_forward_base
+                            && can_extract
                             && let Some((src_vec, is_high)) = match_vec_half_bytes(&bytes)
                             && !self.multi_def_vregs.contains(&src_vec)
                         {
@@ -735,6 +741,7 @@ impl<'a> BlockCtx<'a> {
                             && forward_vec_half.is_none()
                             && width == 8
                             && can_forward_base
+                            && can_extract
                             && let Some(broadcast_key) = self.packed_keys.broadcast_gpr
                             && let Some(extract_key) = self.keys.packed_to_gpr64
                             && let Some((g, lane_bytes)) = self.match_gpr_splat_bytes(&bytes)

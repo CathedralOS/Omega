@@ -1,4 +1,4 @@
-// Choose scalar bit scans and 128-bit pair construction on the final selected CFG.
+// Choose scalar bit scans and 128-bit vector forms on the final selected CFG.
 // A feature probe only authorizes instructions on its proven successor paths.
 use super::{
     StructuralRewriteError, ValidatedTargetRegisterEnvironment, constraint_row,
@@ -153,11 +153,25 @@ fn has_x86_form_candidate(function: &SelectedFunction) -> bool {
                 | Kind::CountOnesU64
                 | Kind::CountOnesU32
                 | Kind::PackedFromGpr64Pair
+                | Kind::PackedMaterializeZero
                 | Kind::PackedShiftLeftUniformI16x8Reg
                 | Kind::PackedShiftLeftU32x4Reg { .. }
                 | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
         )
     })
+}
+
+fn needs_sse2_fallback(
+    block: &selected_instructions::SelectedBlock,
+    features: target::X86FeatureSet,
+) -> bool {
+    !features.contains(X86TargetFeature::Avx)
+        && block.instructions.iter().any(|row| {
+            matches!(
+                row.kind,
+                Kind::PackedFromGpr64Pair | Kind::PackedMaterializeZero
+            )
+        })
 }
 
 fn block_needs_x86_form_rewrite(
@@ -176,11 +190,7 @@ fn block_needs_x86_form_rewrite(
             .instructions
             .iter()
             .any(|instruction| matches!(instruction.kind, Kind::CountOnesU64 | Kind::CountOnesU32));
-    let use_sse2 = !features.contains(X86TargetFeature::Avx)
-        && block
-            .instructions
-            .iter()
-            .any(|instruction| instruction.kind == Kind::PackedFromGpr64Pair);
+    let use_sse2 = needs_sse2_fallback(block, features);
     let use_vex_shift = features.contains(X86TargetFeature::Avx)
         && block.instructions.iter().any(|row| {
             matches!(
@@ -214,11 +224,6 @@ fn apply_x86_forms_to_function(
             && block.instructions.iter().any(|instruction| {
                 matches!(instruction.kind, Kind::CountOnesU64 | Kind::CountOnesU32)
             });
-        let use_sse2 = !features.contains(X86TargetFeature::Avx)
-            && block
-                .instructions
-                .iter()
-                .any(|instruction| instruction.kind == Kind::PackedFromGpr64Pair);
         let use_vex_shift = features.contains(X86TargetFeature::Avx)
             && block.instructions.iter().any(|row| {
                 matches!(
@@ -228,6 +233,7 @@ fn apply_x86_forms_to_function(
                         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
                 )
             });
+        let use_sse2 = needs_sse2_fallback(block, features);
         if !use_tzcnt && !use_popcnt && !use_sse2 && !use_vex_shift {
             continue;
         }
@@ -296,6 +302,19 @@ fn apply_x86_forms_to_function(
             }
         }
         if use_sse2 {
+            let mut expand_pairs = false;
+            // PXOR and VPXOR share the same single-destination constraint.
+            // Only the latter requires AVX, even when the destination is XMM.
+            for row in &mut function.blocks[block_index].instructions {
+                if row.kind == Kind::PackedMaterializeZero {
+                    row.kind = Kind::PackedSseMaterializeZero;
+                } else if row.kind == Kind::PackedFromGpr64Pair {
+                    expand_pairs = true;
+                }
+            }
+            if !expand_pairs {
+                continue;
+            }
             let next = next_instruction.get_or_insert_with(|| {
                 function
                     .instructions_and_terminators()

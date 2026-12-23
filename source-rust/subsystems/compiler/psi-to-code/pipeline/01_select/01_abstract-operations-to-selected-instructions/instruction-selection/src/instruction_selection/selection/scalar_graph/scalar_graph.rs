@@ -1308,10 +1308,10 @@ pub(crate) fn select_function(
         function,
         &mut selected,
         constraints,
-        catalog,
         environment,
         builder.edge_work,
         builder.allow_vector128_copy,
+        builder.x86_deployment_features,
     )?;
     if let Some(dissolved) = dissolved {
         crate::instruction_selection::selection::shared_parameters::drop_copies_with_register_flags(

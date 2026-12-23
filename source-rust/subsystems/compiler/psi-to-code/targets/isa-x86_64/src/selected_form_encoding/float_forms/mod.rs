@@ -1,7 +1,7 @@
 // x86-64 IEEE 754 floating-point selected-form encoders and validators.
 //
 // Five submodules partition the float surface by carrier and responsibility:
-// - `float_bits`: raw `vmovd`/`vmovq` bit transfers between XMM and GPR registers.
+// - `float_bits`: raw `movd`/`movq` bit transfers between XMM and GPR registers.
 // - `floating_control`: MXCSR save/restore (`stmxcsr`/`ldmxcsr`) at boundary stack slots.
 // - `float_result_policy`: non-finite trapping and infinity-to-max-finite clamping.
 // - `ieee_float_arithmetic`: GPR-carried float arithmetic, directed rounding,
