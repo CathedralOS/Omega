@@ -139,12 +139,61 @@ machine header_operand(
 ) -> |expressions|::ExpressionResult {
     let goal: |expressions|::Goal = parser.expressions.goal;
     parser.expressions.goal = |expressions|::Goal::PatternComponent;
-    let operand: |expressions|::Step = |expressions|::Step::Operand { cursor: cursor, depth: parser.expressions.base };
-    let parsed: |refs|::Progress = |refs|::statement_operand(source, stream, generation, tables, parser, operand);
-    parser.expressions.goal = goal;
-    match parsed {
-        |refs|::Progress::Done { result } -> |refs|::expression_result(result),
-        _ -> |expressions|::ExpressionResult::Incomplete
+    let status: u8 = |expressions|::parse_expr_fast(
+        source,
+        stream,
+        cursor,
+        generation,
+        @mutable tables.expressions,
+        @mutable tables.type_references,
+        @mutable parser.expressions,
+        parser.expressions.base
+    );
+    transition status == |expressions|::FAST_PARSED && parser.depth == 0u64 {
+        true -> {
+            parser.expressions.goal = goal;
+            mutable rest: |input|::ParserCursor = cursor;
+            rest.pos = parser.expressions.fast_pos;
+            |expressions|::ExpressionResult::Parsed { handle: parser.expressions.fast_handle, rest: rest }
+        },
+        false -> {
+            transition status {
+                |expressions|::FAST_EXPECTED -> {
+                    parser.expressions.goal = goal;
+                    mutable site: |input|::ParserCursor = cursor;
+                    site.pos = parser.expressions.fast_pos;
+                    |expressions|::ExpressionResult::Expected { code: parser.expressions.fast_expected_code, site: site }
+                },
+                |expressions|::FAST_REFUSED -> {
+                    parser.expressions.goal = goal;
+                    mutable site: |input|::ParserCursor = cursor;
+                    site.pos = parser.expressions.fast_pos;
+                    |expressions|::ExpressionResult::Refused { error: parser.expressions.fast_error, site: site }
+                },
+                |expressions|::FAST_INCOMPLETE -> {
+                    parser.expressions.goal = goal;
+                    |expressions|::ExpressionResult::Incomplete
+                },
+                _ -> {
+                    let parsed: |refs|::Progress = match status == |expressions|::FAST_HANDOFF {
+                        true -> |refs|::statement_operand_handoff(source, stream, generation, tables, parser),
+                        false -> {
+                            mutable rest: |input|::ParserCursor = cursor;
+                            rest.pos = parser.expressions.fast_pos;
+                            let stop_step: |expressions|::Step = |expressions|::Step::Stop {
+                                result: |expressions|::ExpressionResult::Parsed { handle: parser.expressions.fast_handle, rest: rest }
+                            };
+                            |refs|::statement_operand(source, stream, generation, tables, parser, stop_step)
+                        }
+                    };
+                    parser.expressions.goal = goal;
+                    match parsed {
+                        |refs|::Progress::Done { result } -> |refs|::expression_result(result),
+                        _ -> |expressions|::ExpressionResult::Incomplete
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -342,7 +391,12 @@ machine next_arm(
                 site: cursor
             },
         _ -> {
-            let arrow: |input|::OptionalTokenOffset = |input|::find_top_level_punctuation(stream, cursor, |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW);
+            let arrow_code: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
+            let after_first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let arrow: |input|::OptionalTokenOffset = match |input|::cursor_code(stream, after_first) == arrow_code && after_first.pos >= cursor.pos {
+                true -> |input|::OptionalTokenOffset { found: true, offset: after_first.pos - cursor.pos },
+                false -> |input|::find_top_level_punctuation(stream, cursor, arrow_code)
+            };
             transition {
                 !arrow.found -> Result::Expression {
                         error: |expressions|::ExpressionError::MissingArrow,
@@ -777,7 +831,7 @@ machine components(
                 false -> |spans|::PageHandle { .. },
                 true -> |spans|::PageHandle { arena_index: (first + offset) as u32, generation: generation }
             };
-            let bare: |rows|::BareDecomposition = match capture.arena_index != 0 {
+            let bare: |rows|::BareDecomposition = match capture.arena_index != 0 && code == |tokens|::KIND_IDENTIFIER && !wildcard {
                 false -> |rows|::BareDecomposition::None,
                 true -> |rows|::parse_bare_decomposition(stream, source, cursor, capture, @mutable tables.expressions)
             };
@@ -798,6 +852,23 @@ machine components(
                 |rows|::BareDecomposition::None ->
                     match {
                         wildcard -> |expressions|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after },
+                        (code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE) && (after.pos == cursor.end || next == |tokens|::KEYWORD_BASE + |keywords|::KW_IF || (list && (next == |input|::PUNCT_COMMA || next == |input|::PUNCT_RIGHT_PAREN))) -> {
+                            let b_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                            let b_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                                source_id: cursor.source_id as u64,
+                                span: |spans|::SyntaxSpan { start: b_span.start as u64, end: b_span.end as u64 }
+                            };
+                            let b_handle: |spans|::PageHandle = |values|::insert(
+                                @mutable tables.expressions,
+                                generation,
+                                b_loc,
+                                |values|::ExpressionNode::Boolean { value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE }
+                            );
+                            match b_handle.arena_index == 0u32 {
+                                true -> |expressions|::ExpressionResult::Incomplete,
+                                false -> |expressions|::ExpressionResult::Parsed { handle: b_handle, rest: after }
+                            }
+                        },
                         capture.arena_index != 0 && code == |input|::PUNCT_LEFT_PAREN && (count == 1 || |expressions|::starts_positional_arm(stream, cursor)) ->
                             positional_component(
                                 source,

@@ -1314,6 +1314,77 @@ machine is_in_domain_suffix(
     allows_domain_suffix && code == |tokens|::KIND_IDENTIFIER && |input|::at_contextual(source, stream, cursor, "in")
 }
 
+machine try_parse_contiguous_qualified_type(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    allows_domain_suffix: bool8,
+    table: @mutable |types|::TypeReferenceTable
+) -> TypeResult {
+    let start_pos: u64 = cursor.pos;
+    transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < cursor.end && cursor.end <= stream.kinds.length && stream.kinds[start_pos + 1u64] == |tokens|::KIND_IDENTIFIER
+            && stream.kinds[start_pos + 2u64] == |input|::PUNCT_PIPE && stream.kinds[start_pos + 3u64] == |input|::PUNCT_COLON_COLON && stream.kinds[start_pos + 4u64] == |tokens|::KIND_IDENTIFIER {
+        false -> TypeResult::Incomplete,
+        true -> {
+            mutable name_cursor: |input|::ParserCursor = cursor;
+            name_cursor.pos = start_pos + 4u64;
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, name_cursor);
+            let next_code: u8 = |input|::cursor_code(stream, after);
+            let name_slot: u64 = table.used;
+            let node_slot: u64 = table.count;
+            transition {
+                next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET -> TypeResult::Incomplete,
+                is_in_domain_suffix(source, stream, after, next_code, allows_domain_suffix) -> TypeResult::Incomplete,
+                name_slot >= table.names.length || name_slot >= 4294967295u64 || node_slot >= table.nodes.length || node_slot >= 4294967295u64 ->
+                    TypeResult::Incomplete,
+                _ -> {
+                    let sid: u64 = cursor.source_id as u64;
+                    let qual_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                        source_id: sid,
+                        span: |spans|::SyntaxSpan {
+                            start: stream.starts[start_pos + 1u64] as u64,
+                            end: stream.starts[start_pos + 2u64] as u64
+                        }
+                    };
+                    let name_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                        source_id: sid,
+                        span: |spans|::SyntaxSpan {
+                            start: stream.starts[start_pos + 4u64] as u64,
+                            end: stream.starts[start_pos + 5u64] as u64
+                        }
+                    };
+                    table.names[name_slot] = |ids|::ident_source_backed(generation, name_loc);
+                    table.used = name_slot + 1u64;
+                    let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle {
+                            arena_index: (name_slot + 1u64) as u32,
+                            generation: generation
+                        },
+                        count: 1u32
+                    };
+                    table.nodes[node_slot] = |types|::TypeReferenceNode::Named {
+                        name: |types|::StaticName {
+                            qualifier: |ids|::ident_source_backed(generation, qual_loc),
+                            qualifier_offset: stream.starts[start_pos] as u64,
+                            path: path
+                        }
+                    };
+                    table.count = node_slot + 1u64;
+                    table.qualified_count = table.qualified_count +| 1u64;
+                    TypeResult::Parsed {
+                        handle: |spans|::PageHandle {
+                            arena_index: (node_slot + 1u64) as u32,
+                            generation: generation
+                        },
+                        rest: after
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine try_parse_simple_named_type(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -1323,6 +1394,25 @@ machine try_parse_simple_named_type(
     table: @mutable |types|::TypeReferenceTable
 ) -> TypeResult {
     let qualified: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_PIPE;
+    let fast_qualified: TypeResult = match qualified {
+        true -> try_parse_contiguous_qualified_type(source, stream, cursor, generation, allows_domain_suffix, table),
+        false -> TypeResult::Incomplete
+    };
+    transition fast_qualified {
+        TypeResult::Parsed { .. } -> fast_qualified,
+        _ -> try_parse_simple_named_type_general(source, stream, cursor, generation, allows_domain_suffix, qualified, table)
+    }
+}
+
+machine try_parse_simple_named_type_general(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    allows_domain_suffix: bool8,
+    qualified: bool8,
+    table: @mutable |types|::TypeReferenceTable
+) -> TypeResult {
     transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
         |input|::FileQualifierResult::Expected { .. } -> TypeResult::Incomplete,
         |input|::FileQualifierResult::Taken { qualifier, offset, rest as name_cursor } -> {
@@ -1358,6 +1448,12 @@ machine try_parse_simple_named_type(
                                 name: |types|::StaticName { qualifier: qualifier, qualifier_offset: offset, path: path }
                             };
                             table.count = node_slot + 1u64;
+                            match qualified {
+                                true -> {
+                                    table.qualified_count = table.qualified_count +| 1u64;
+                                },
+                                false -> {}
+                            };
                             TypeResult::Parsed {
                                 handle: |spans|::PageHandle {
                                     arena_index: (node_slot + 1u64) as u32,
@@ -1430,7 +1526,7 @@ machine simple_referee(
     }
 }
 
-machine try_parse_simple_type(
+public machine try_parse_simple_type(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -1525,26 +1621,37 @@ public machine parse_expression_handle_with_stack(
     initialize(stack);
     stack.expressions.goal = goal;
     let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(tables);
-    let inline_step: |expressions|::Step = |expressions|::run_operand_inline(
+    let status: u8 = |expressions|::parse_expr_fast(
         source,
         stream,
+        cursor,
         generation,
         @mutable tables.expressions,
         @mutable tables.type_references,
         @mutable stack.expressions,
-        cursor,
-        0u64,
-        8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
+        0u64
     );
-    transition inline_step {
-        |expressions|::Step::Stop { result } -> {
-            match result {
-                |expressions|::ExpressionResult::Parsed { .. } -> {},
-                _ -> {
-                    |trees|::rewind_operand(tables, checkpoint);
-                }
-            };
-            result
+    transition status {
+        |expressions|::FAST_PARSED -> {
+            mutable rest: |input|::ParserCursor = cursor;
+            rest.pos = stack.expressions.fast_pos;
+            |expressions|::ExpressionResult::Parsed { handle: stack.expressions.fast_handle, rest: rest }
+        },
+        |expressions|::FAST_EXPECTED -> {
+            |trees|::rewind_operand(tables, checkpoint);
+            mutable site: |input|::ParserCursor = cursor;
+            site.pos = stack.expressions.fast_pos;
+            |expressions|::ExpressionResult::Expected { code: stack.expressions.fast_expected_code, site: site }
+        },
+        |expressions|::FAST_REFUSED -> {
+            |trees|::rewind_operand(tables, checkpoint);
+            mutable site: |input|::ParserCursor = cursor;
+            site.pos = stack.expressions.fast_pos;
+            |expressions|::ExpressionResult::Refused { error: stack.expressions.fast_error, site: site }
+        },
+        |expressions|::FAST_INCOMPLETE -> {
+            |trees|::rewind_operand(tables, checkpoint);
+            |expressions|::ExpressionResult::Incomplete
         },
         _ -> {
             let result: TypeResult = match run(
@@ -1553,7 +1660,7 @@ public machine parse_expression_handle_with_stack(
                     generation,
                     tables,
                     stack,
-                    Step::Expression { next: inline_step },
+                    Step::Expression { next: stack.expressions.handoff },
                     8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
                 ) {
                 Step::Stop { result as parsed } -> parsed,
@@ -1615,6 +1722,38 @@ public machine initialize(
 public data Progress [copy] {
     case Done(result: TypeResult);
     case Block(opening: |input|::ParserCursor, depth: u64);
+}
+
+public machine statement_operand_handoff(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack
+) -> Progress {
+    transition stack.expressions.handoff {
+        |expressions|::Step::Block { opening, depth } -> {
+            transition stack.depth == 0u64 {
+                true -> Progress::Block { opening: opening, depth: depth },
+                false -> Progress::Done { result: TypeResult::Incomplete }
+            }
+        },
+        _ -> {
+            transition run(
+                    source,
+                    stream,
+                    generation,
+                    tables,
+                    stack,
+                    Step::Expression { next: stack.expressions.handoff },
+                    8u64 * |tokens|::COMPACT_MAX_TOKENS + 2u64
+                ) {
+                Step::Block { opening, depth } -> Progress::Block { opening: opening, depth: depth },
+                Step::Stop { result } -> Progress::Done { result: result },
+                _ -> Progress::Done { result: TypeResult::Incomplete }
+            }
+        }
+    }
 }
 
 // A statement operand can suspend at a block arm. Its caller owns the

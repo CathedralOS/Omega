@@ -157,7 +157,23 @@ public machine build_call_expression_handle(
             };
             transition valid {
                 false -> |rel|::PageHandle { .. },
-                true -> |values|::insert(table, callee.generation, location, |values|::ExpressionNode::Call { value: call })
+                true -> {
+                    match call.target_is_static && call.receiver.arena_index == 0u32 && call.machine_arguments.count == 0u32 && call.arguments.count == 1u32 {
+                        true -> {
+                            let target_span: |rel|::SyntaxSpan = call.target.source_span.span;
+                            let may_describe: bool8 = call.target.kind == |ids|::IDENT_KIND_OWNED || (target_span.end > target_span.start && target_span.end <= source.length
+                                && (source[target_span.end - 1u64] == 100u8 || source[target_span.end - 1u64] == 114u8 || source[target_span.end - 1u64] == 102u8));
+                            match may_describe {
+                                true -> {
+                                    table.has_description_call = true;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    |values|::insert(table, callee.generation, location, |values|::ExpressionNode::Call { value: call })
+                }
             }
         }
     }
