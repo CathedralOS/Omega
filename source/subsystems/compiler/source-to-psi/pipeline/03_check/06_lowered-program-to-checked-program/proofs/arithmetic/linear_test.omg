@@ -359,29 +359,55 @@ public machine test_gaussian_elimination_and_whole_integer_uses()
     assert_condition(doubled_res.succeeded);
     let doubled_form: |linear_prover|::LinearForm = doubled_res.form;
 
+    mutable working_uses: [i64; 4];
+    mutable contradiction_uses: [i64; 4];
+    mutable exact_coeffs: [i64; 4];
+
     let unit_equations: [|linear_prover|::LinearForm; 1] = [unit_form];
-    mutable unit_basis: [|linear_prover|::LinearRow; 4];
-    let unit_built: |linear_prover|::BasisBuildResult = |linear_prover|::build_linear_basis(@unit_equations[..], 1u64, @mutable unit_basis[..]);
+    mutable unit_basis: [|linear_prover|::LinearBasisRow; 4];
+    mutable unit_basis_uses: [i64; 4];
+    let unit_built: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+        @unit_equations[..],
+        1u64,
+        @mutable unit_basis[..],
+        @mutable unit_basis_uses[..],
+        @mutable working_uses[..],
+        @mutable contradiction_uses[..]
+    );
     assert_condition(unit_built.succeeded && unit_built.basis_count == 1u64 && !unit_built.has_contradiction);
-    let solved_doubled: |linear_prover|::TargetReductionResult = |linear_prover|::reduce_linear_target(
+    let solved_doubled: |linear_prover|::TargetReductionSliceResult = |linear_prover|::reduce_linear_target_slice(
         @unit_basis[..],
+        @unit_basis_uses[..],
         unit_built.basis_count,
         1u64,
-        @doubled_form
+        @doubled_form,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
     assert_condition(solved_doubled.solved && solved_doubled.residual == 0i64 && solved_doubled.used_equation_count == 1u64);
-    assert_condition(solved_doubled.coefficients[0u64] == 2i64);
+    assert_condition(exact_coeffs[0u64] == 2i64);
 
     // Reverse direction: `2 * x == 0` MUST NOT prove `x == 0` (non-integer coefficient 1/2).
     let doubled_equations: [|linear_prover|::LinearForm; 1] = [doubled_form];
-    mutable doubled_basis: [|linear_prover|::LinearRow; 4];
-    let doubled_built: |linear_prover|::BasisBuildResult = |linear_prover|::build_linear_basis(@doubled_equations[..], 1u64, @mutable doubled_basis[..]);
+    mutable doubled_basis: [|linear_prover|::LinearBasisRow; 4];
+    mutable doubled_basis_uses: [i64; 4];
+    let doubled_built: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+        @doubled_equations[..],
+        1u64,
+        @mutable doubled_basis[..],
+        @mutable doubled_basis_uses[..],
+        @mutable working_uses[..],
+        @mutable contradiction_uses[..]
+    );
     assert_condition(doubled_built.succeeded && doubled_built.basis_count == 1u64);
-    let refused_unit: |linear_prover|::TargetReductionResult = |linear_prover|::reduce_linear_target(
+    let refused_unit: |linear_prover|::TargetReductionSliceResult = |linear_prover|::reduce_linear_target_slice(
         @doubled_basis[..],
+        @doubled_basis_uses[..],
         doubled_built.basis_count,
         1u64,
-        @unit_form
+        @unit_form,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
     assert_condition(!refused_unit.solved);
 
@@ -403,8 +429,16 @@ public machine test_gaussian_elimination_and_whole_integer_uses()
     assert_condition(first_equation.succeeded && second_equation.succeeded);
 
     let system_equations: [|linear_prover|::LinearForm; 2] = [first_equation.form, second_equation.form];
-    mutable system_basis: [|linear_prover|::LinearRow; 4];
-    let system_built: |linear_prover|::BasisBuildResult = |linear_prover|::build_linear_basis(@system_equations[..], 2u64, @mutable system_basis[..]);
+    mutable system_basis: [|linear_prover|::LinearBasisRow; 4];
+    mutable system_basis_uses: [i64; 8];
+    let system_built: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+        @system_equations[..],
+        2u64,
+        @mutable system_basis[..],
+        @mutable system_basis_uses[..],
+        @mutable working_uses[..],
+        @mutable contradiction_uses[..]
+    );
     assert_condition(system_built.succeeded && system_built.basis_count == 2u64 && !system_built.has_contradiction);
 
     // Solve `2 * atom0 == 2` and `2 * atom0 < 3`, refuse `2 * atom0 < 2`.
@@ -412,51 +446,89 @@ public machine test_gaussian_elimination_and_whole_integer_uses()
     let const_two: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(2i64);
     let const_three: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(3i64);
 
-    let solved_const: |linear_prover|::OptionalI64 = |linear_prover|::solve_linear_constant(@system_basis[..], system_built.basis_count, 2u64, @two_first.form);
-    assert_condition(solved_const.present && solved_const.value == 2i64);
-
-    let equality_solution: |linear_prover|::TargetReductionResult = |linear_prover|::solve_linear_equality_from_basis(
+    let solved_const: |linear_prover|::OptionalI64 = |linear_prover|::solve_linear_constant_slice(
         @system_basis[..],
+        @system_basis_uses[..],
         system_built.basis_count,
         2u64,
         @two_first.form,
-        @const_two
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
-    assert_condition(equality_solution.solved && equality_solution.residual == 0i64 && equality_solution.used_equation_count >= 1u64);
+    assert_condition(solved_const.present && solved_const.value == 2i64);
 
-    let order_less_equal_ok: |linear_prover|::TargetReductionResult = |linear_prover|::solve_linear_order_from_basis(
+    let equality_solution: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_equality_from_basis_slice(
         @system_basis[..],
+        @system_basis_uses[..],
         system_built.basis_count,
         2u64,
         @two_first.form,
         @const_two,
-        false
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
+    );
+    assert_condition(equality_solution.solved && equality_solution.residual == 0i64 && equality_solution.used_equation_count >= 1u64);
+
+    let order_less_equal_ok: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_order_from_basis_slice(
+        @system_basis[..],
+        @system_basis_uses[..],
+        system_built.basis_count,
+        2u64,
+        @two_first.form,
+        @const_two,
+        false,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
     assert_condition(order_less_equal_ok.solved);
 
-    let order_less_than_ok: |linear_prover|::TargetReductionResult = |linear_prover|::solve_linear_order_from_basis(
+    let order_less_than_ok: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_order_from_basis_slice(
         @system_basis[..],
+        @system_basis_uses[..],
         system_built.basis_count,
         2u64,
         @two_first.form,
         @const_three,
-        true
+        true,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
     assert_condition(order_less_than_ok.solved);
 
-    let order_less_than_refused: |linear_prover|::TargetReductionResult = |linear_prover|::solve_linear_order_from_basis(
+    let order_less_than_refused: |linear_prover|::TargetReductionSliceResult = |linear_prover|::solve_linear_order_from_basis_slice(
         @system_basis[..],
+        @system_basis_uses[..],
         system_built.basis_count,
         2u64,
         @two_first.form,
         @const_two,
-        true
+        true,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
     assert_condition(!order_less_than_refused.solved);
 
     // Contradiction against basis: `2 * atom0 == 3` contradicts `2 * atom0 == 2`, whereas `2 * atom0 == 2` does not.
-    assert_condition(|linear_prover|::check_linear_equality_contradiction(@system_basis[..], system_built.basis_count, 2u64, @two_first.form, @const_three));
-    assert_condition(!|linear_prover|::check_linear_equality_contradiction(@system_basis[..], system_built.basis_count, 2u64, @two_first.form, @const_two));
+    assert_condition(|linear_prover|::check_linear_equality_contradiction_slice(
+        @system_basis[..],
+        @system_basis_uses[..],
+        system_built.basis_count,
+        2u64,
+        @two_first.form,
+        @const_three,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
+    ));
+    assert_condition(!|linear_prover|::check_linear_equality_contradiction_slice(
+        @system_basis[..],
+        @system_basis_uses[..],
+        system_built.basis_count,
+        2u64,
+        @two_first.form,
+        @const_two,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
+    ));
 
     // Direct inconsistent equation system: `atom0 - 1 == 0` and `atom0 - 2 == 0`.
     let minus_one: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(-1i64);
@@ -464,11 +536,15 @@ public machine test_gaussian_elimination_and_whole_integer_uses()
     let inconsistent_first: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_add(@atom_first, @minus_one);
     let inconsistent_second: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_add(@atom_first, @minus_two);
     let inconsistent_equations: [|linear_prover|::LinearForm; 2] = [inconsistent_first.form, inconsistent_second.form];
-    mutable inconsistent_basis: [|linear_prover|::LinearRow; 4];
-    let inconsistent_built: |linear_prover|::BasisBuildResult = |linear_prover|::build_linear_basis(
+    mutable inconsistent_basis: [|linear_prover|::LinearBasisRow; 4];
+    mutable inconsistent_basis_uses: [i64; 8];
+    let inconsistent_built: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
         @inconsistent_equations[..],
         2u64,
-        @mutable inconsistent_basis[..]
+        @mutable inconsistent_basis[..],
+        @mutable inconsistent_basis_uses[..],
+        @mutable working_uses[..],
+        @mutable contradiction_uses[..]
     );
     assert_condition(inconsistent_built.succeeded && inconsistent_built.has_contradiction && inconsistent_built.contradiction_constant != 0i64);
 }
@@ -506,11 +582,15 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
     assert_condition(premise_positive.succeeded && premise_upper.succeeded);
 
     let loop_premises: [|linear_prover|::OrderPremise; 2] = [premise_positive.premise, premise_upper.premise];
-    mutable empty_basis: [|linear_prover|::LinearRow; 1];
+    mutable empty_basis: [|linear_prover|::LinearBasisRow; 1];
+    mutable empty_uses: [i64; 1];
+    mutable scratch_working: [i64; 1];
+    mutable scratch_exact: [i64; 1];
 
     // Positive: `remaining - 1` cannot underflow or overflow, and satisfies `remaining - 1 < 8` and `remaining - 1 <= 7`.
     let sub_check: |linear_prover|::UnsignedSubCheckResult = |linear_prover|::prove_exact_unsigned_subtraction_safe(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @loop_premises[..],
@@ -518,12 +598,15 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
         @atoms[..],
         5u64,
         @remaining_form,
-        @one_form
+        @one_form,
+        @mutable scratch_working[..],
+        @mutable scratch_exact[..]
     );
     assert_condition(sub_check.safe && sub_check.no_underflow && sub_check.no_overflow);
 
     assert_condition(|linear_prover|::prove_unsigned_subtraction_upper_bound(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @loop_premises[..],
@@ -533,10 +616,13 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
         @remaining_form,
         @one_form,
         @eight_form,
-        true
+        true,
+        @mutable scratch_working[..],
+        @mutable scratch_exact[..]
     ));
     assert_condition(|linear_prover|::prove_unsigned_subtraction_upper_bound(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @loop_premises[..],
@@ -546,12 +632,15 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
         @remaining_form,
         @one_form,
         @seven_form,
-        false
+        false,
+        @mutable scratch_working[..],
+        @mutable scratch_exact[..]
     ));
 
     // Negative: `remaining - 1 < 7` MUST be refused (false when `remaining == 8`).
     assert_condition(!|linear_prover|::prove_unsigned_subtraction_upper_bound(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @loop_premises[..],
@@ -561,13 +650,16 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
         @remaining_form,
         @one_form,
         @seven_form,
-        true
+        true,
+        @mutable scratch_working[..],
+        @mutable scratch_exact[..]
     ));
 
     // Negative: without `0 < remaining` (only `remaining <= 8`), `remaining - 1` MUST be refused for underflow.
     let upper_only_premises: [|linear_prover|::OrderPremise; 1] = [premise_upper.premise];
     let unsafe_underflow: |linear_prover|::UnsignedSubCheckResult = |linear_prover|::prove_exact_unsigned_subtraction_safe(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @upper_only_premises[..],
@@ -575,7 +667,9 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
         @atoms[..],
         5u64,
         @remaining_form,
-        @one_form
+        @one_form,
+        @mutable scratch_working[..],
+        @mutable scratch_exact[..]
     );
     assert_condition(!unsafe_underflow.safe && !unsafe_underflow.no_underflow);
 
@@ -630,6 +724,7 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
     let signed_sub_premises: [|linear_prover|::OrderPremise; 1] = [signed_le_rem.premise];
     let signed_sub_check: |linear_prover|::UnsignedSubCheckResult = |linear_prover|::prove_exact_unsigned_subtraction_safe(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @signed_sub_premises[..],
@@ -637,7 +732,9 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
         @atoms[..],
         5u64,
         @remaining_form,
-        @signed_offset_form
+        @signed_offset_form,
+        @mutable scratch_working[..],
+        @mutable scratch_exact[..]
     );
     assert_condition(signed_sub_check.no_underflow && !signed_sub_check.no_overflow && !signed_sub_check.safe);
 }
@@ -661,7 +758,11 @@ public machine test_linear_inequality_chaining_and_contradictions()
     let four_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(4i64);
     let six_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(6i64);
     let eight_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_constant(8i64);
-    mutable empty_basis: [|linear_prover|::LinearRow; 1];
+    mutable empty_basis: [|linear_prover|::LinearBasisRow; 1];
+    mutable empty_uses: [i64; 1];
+    mutable working_uses: [i64; 2];
+    mutable contradiction_uses: [i64; 2];
+    mutable exact_coeffs: [i64; 2];
 
     // Transitive strict chaining: `first <= second` and `second < third` proves `first < third`.
     let chain_first_premise: |linear_prover|::OrderPremiseResult = |linear_prover|::normalize_order_premise(@first_form, @second_form, false, 0u64);
@@ -669,6 +770,7 @@ public machine test_linear_inequality_chaining_and_contradictions()
     let chain_premises: [|linear_prover|::OrderPremise; 2] = [chain_first_premise.premise, chain_second_premise.premise];
     let transitive_less_than: |linear_prover|::OrderImplicationResult = |linear_prover|::prove_linear_order_implication(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @chain_premises[..],
@@ -677,13 +779,16 @@ public machine test_linear_inequality_chaining_and_contradictions()
         4u64,
         @first_form,
         @third_form,
-        true
+        true,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
     assert_condition(transitive_less_than.proved && transitive_less_than.first_premise_index == 0u64 && transitive_less_than.second_premise_index == 1u64);
 
     // Negative: reverse direction `third <= first` is refused.
     let reverse_refused: |linear_prover|::OrderImplicationResult = |linear_prover|::prove_linear_order_implication(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @chain_premises[..],
@@ -692,7 +797,9 @@ public machine test_linear_inequality_chaining_and_contradictions()
         4u64,
         @third_form,
         @first_form,
-        false
+        false,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
     assert_condition(!reverse_refused.proved);
 
@@ -705,6 +812,7 @@ public machine test_linear_inequality_chaining_and_contradictions()
 
     assert_condition(|linear_prover|::prove_linear_order_implication(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @bound_premises[..],
@@ -713,10 +821,13 @@ public machine test_linear_inequality_chaining_and_contradictions()
         4u64,
         @sum_first_second.form,
         @eight_form,
-        true
+        true,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     ).proved);
     assert_condition(|linear_prover|::prove_linear_order_implication(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @bound_premises[..],
@@ -725,10 +836,13 @@ public machine test_linear_inequality_chaining_and_contradictions()
         4u64,
         @sum_first_second.form,
         @six_form,
-        false
+        false,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     ).proved);
     assert_condition(!|linear_prover|::prove_linear_order_implication(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @bound_premises[..],
@@ -737,7 +851,9 @@ public machine test_linear_inequality_chaining_and_contradictions()
         4u64,
         @sum_first_second.form,
         @six_form,
-        true
+        true,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     ).proved);
 
     // Basis + premise combined implication & contradiction:
@@ -746,8 +862,16 @@ public machine test_linear_inequality_chaining_and_contradictions()
     let first_minus_second: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_subtract(@first_form, @second_form);
     let successor_equation: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_add(@first_minus_second.form, @one_const);
     let equation_list: [|linear_prover|::LinearForm; 1] = [successor_equation.form];
-    mutable successor_basis: [|linear_prover|::LinearRow; 2];
-    let successor_built: |linear_prover|::BasisBuildResult = |linear_prover|::build_linear_basis(@equation_list[..], 1u64, @mutable successor_basis[..]);
+    mutable successor_basis: [|linear_prover|::LinearBasisRow; 2];
+    mutable successor_basis_uses: [i64; 2];
+    let successor_built: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+        @equation_list[..],
+        1u64,
+        @mutable successor_basis[..],
+        @mutable successor_basis_uses[..],
+        @mutable working_uses[..],
+        @mutable contradiction_uses[..]
+    );
     assert_condition(successor_built.succeeded && successor_built.basis_count == 1u64);
 
     let premise_first_le_third: |linear_prover|::OrderPremiseResult = |linear_prover|::normalize_order_premise(@first_form, @third_form, false, 4u64);
@@ -755,6 +879,7 @@ public machine test_linear_inequality_chaining_and_contradictions()
     let third_plus_one: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_add(@third_form, @one_const);
     let basis_implication: |linear_prover|::OrderImplicationResult = |linear_prover|::prove_linear_order_implication(
         @successor_basis[..],
+        @successor_basis_uses[..],
         successor_built.basis_count,
         1u64,
         @single_premise_list[..],
@@ -763,11 +888,14 @@ public machine test_linear_inequality_chaining_and_contradictions()
         4u64,
         @second_form,
         @third_plus_one.form,
-        false
+        false,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
     assert_condition(basis_implication.proved && basis_implication.used_basis);
     assert_condition(!|linear_prover|::prove_linear_order_implication(
         @successor_basis[..],
+        @successor_basis_uses[..],
         successor_built.basis_count,
         1u64,
         @single_premise_list[..],
@@ -776,26 +904,42 @@ public machine test_linear_inequality_chaining_and_contradictions()
         4u64,
         @second_form,
         @third_form,
-        false
+        false,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     ).proved);
 
     // Contradiction detection: positive cases.
     // 1) Unsigned `unsigned_count < 0`.
     let unsigned_less_than_zero: |linear_prover|::OrderPremiseResult = |linear_prover|::normalize_order_premise(@unsigned_form, @zero_form, true, 5u64);
     let conflict_unsigned: [|linear_prover|::OrderPremise; 1] = [unsigned_less_than_zero.premise];
-    assert_condition(|linear_prover|::detect_order_contradiction(@empty_basis[..], 0u64, 0u64, @conflict_unsigned[..], 1u64, @atoms[..], 4u64).contradictory);
+    assert_condition(|linear_prover|::detect_order_contradiction(
+        @empty_basis[..],
+        @empty_uses[..],
+        0u64,
+        0u64,
+        @conflict_unsigned[..],
+        1u64,
+        @atoms[..],
+        4u64,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
+    ).contradictory);
 
     // 2) Antisymmetry conflict: `first <= second` and `second < first`.
     let second_less_than_first: |linear_prover|::OrderPremiseResult = |linear_prover|::normalize_order_premise(@second_form, @first_form, true, 6u64);
     let conflict_pair: [|linear_prover|::OrderPremise; 2] = [chain_first_premise.premise, second_less_than_first.premise];
     let pair_conflict: |linear_prover|::ContradictionResult = |linear_prover|::detect_order_contradiction(
         @empty_basis[..],
+        @empty_uses[..],
         0u64,
         0u64,
         @conflict_pair[..],
         2u64,
         @atoms[..],
-        4u64
+        4u64,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     );
     assert_condition(pair_conflict.contradictory && pair_conflict.first_premise_index == 0u64 && pair_conflict.second_premise_index == 1u64);
 
@@ -804,34 +948,62 @@ public machine test_linear_inequality_chaining_and_contradictions()
     let conflict_with_basis: [|linear_prover|::OrderPremise; 1] = [second_less_equal_first.premise];
     assert_condition(|linear_prover|::detect_order_contradiction(
         @successor_basis[..],
+        @successor_basis_uses[..],
         successor_built.basis_count,
         1u64,
         @conflict_with_basis[..],
         1u64,
         @atoms[..],
-        4u64
+        4u64,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     ).contradictory);
 
     // Contradiction detection: negative (satisfiable) cases.
     // 1) Signed `first < 0` is satisfiable.
     let signed_less_than_zero: |linear_prover|::OrderPremiseResult = |linear_prover|::normalize_order_premise(@first_form, @zero_form, true, 8u64);
     let satisfiable_signed: [|linear_prover|::OrderPremise; 1] = [signed_less_than_zero.premise];
-    assert_condition(!|linear_prover|::detect_order_contradiction(@empty_basis[..], 0u64, 0u64, @satisfiable_signed[..], 1u64, @atoms[..], 4u64).contradictory);
+    assert_condition(!|linear_prover|::detect_order_contradiction(
+        @empty_basis[..],
+        @empty_uses[..],
+        0u64,
+        0u64,
+        @satisfiable_signed[..],
+        1u64,
+        @atoms[..],
+        4u64,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
+    ).contradictory);
 
     // 2) `first <= second` and `second <= first` is satisfiable (`first == second`).
     let satisfiable_pair: [|linear_prover|::OrderPremise; 2] = [chain_first_premise.premise, second_less_equal_first.premise];
-    assert_condition(!|linear_prover|::detect_order_contradiction(@empty_basis[..], 0u64, 0u64, @satisfiable_pair[..], 2u64, @atoms[..], 4u64).contradictory);
+    assert_condition(!|linear_prover|::detect_order_contradiction(
+        @empty_basis[..],
+        @empty_uses[..],
+        0u64,
+        0u64,
+        @satisfiable_pair[..],
+        2u64,
+        @atoms[..],
+        4u64,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
+    ).contradictory);
 
     // 3) `second == first + 1` with `first <= second` is satisfiable.
     let satisfiable_with_basis: [|linear_prover|::OrderPremise; 1] = [chain_first_premise.premise];
     assert_condition(!|linear_prover|::detect_order_contradiction(
         @successor_basis[..],
+        @successor_basis_uses[..],
         successor_built.basis_count,
         1u64,
         @satisfiable_with_basis[..],
         1u64,
         @atoms[..],
-        4u64
+        4u64,
+        @mutable working_uses[..],
+        @mutable exact_coeffs[..]
     ).contradictory);
 }
 
@@ -912,8 +1084,18 @@ public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
         |linear_prover|::linear_form_atom(0u64),
         |linear_prover|::linear_form_atom(1u64)
     ];
-    mutable tiny_basis: [|linear_prover|::LinearRow; 1];
-    let tiny_built: |linear_prover|::BasisBuildResult = |linear_prover|::build_linear_basis(@independent_equations[..], 2u64, @mutable tiny_basis[..]);
+    mutable tiny_basis: [|linear_prover|::LinearBasisRow; 1];
+    mutable tiny_basis_uses: [i64; 4];
+    mutable tiny_working: [i64; 2];
+    mutable tiny_contra: [i64; 2];
+    let tiny_built: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+        @independent_equations[..],
+        2u64,
+        @mutable tiny_basis[..],
+        @mutable tiny_basis_uses[..],
+        @mutable tiny_working[..],
+        @mutable tiny_contra[..]
+    );
     assert_condition(!tiny_built.succeeded);
 
     // 5. Acyclic value-equality filter (`linear.rs::acyclic_value_equalities`):
@@ -1109,7 +1291,7 @@ machine build_acyclic_chain_defs(
 public machine test_unbounded_linear_slices_and_pivot_swap()
     satisfies LinearArithmeticTests::run
     crashes? Trap {
-    // 1. Regression for Euclidean odd-swap pivot_atom preservation (both legacy and slice):
+    // 1. Regression for Euclidean odd-swap pivot_atom preservation:
     // eq0: 2*x - 4 = 0, eq1: x - 2 = 0 -> single swap must preserve basis[0].pivot_atom == 0.
     let atom_x: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(0u64);
     let two_x: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_scale(@atom_x, 2i64);
@@ -1124,12 +1306,31 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
     swap_eqs[0u64] = eq_two_x.form;
     swap_eqs[1u64] = eq_one_x.form;
 
-    mutable legacy_swap_basis: [|linear_prover|::LinearRow; 2];
-    let legacy_built: |linear_prover|::BasisBuildResult = |linear_prover|::build_linear_basis(@swap_eqs[..], 2u64, @mutable legacy_swap_basis[..]);
-    assert_condition(legacy_built.succeeded && legacy_built.basis_count == 1u64 && !legacy_built.has_contradiction);
-    assert_condition(legacy_swap_basis[0u64].pivot_atom == 0u64);
-    let legacy_x_val: |linear_prover|::OptionalI64 = |linear_prover|::solve_linear_constant(@legacy_swap_basis[..], legacy_built.basis_count, 2u64, @atom_x);
-    assert_condition(legacy_x_val.present && legacy_x_val.value == 2i64);
+    mutable swap_basis: [|linear_prover|::LinearBasisRow; 2];
+    mutable swap_basis_uses: [i64; 4];
+    mutable swap_working_uses: [i64; 2];
+    mutable swap_contradiction_uses: [i64; 2];
+    mutable swap_exact_coeffs: [i64; 2];
+    let swap_built: |linear_prover|::BasisBuildSliceResult = |linear_prover|::build_linear_basis_slice(
+        @swap_eqs[..],
+        2u64,
+        @mutable swap_basis[..],
+        @mutable swap_basis_uses[..],
+        @mutable swap_working_uses[..],
+        @mutable swap_contradiction_uses[..]
+    );
+    assert_condition(swap_built.succeeded && swap_built.basis_count == 1u64 && !swap_built.has_contradiction);
+    assert_condition(swap_basis[0u64].pivot_atom == 0u64);
+    let swap_x_val: |linear_prover|::OptionalI64 = |linear_prover|::solve_linear_constant_slice(
+        @swap_basis[..],
+        @swap_basis_uses[..],
+        swap_built.basis_count,
+        2u64,
+        @atom_x,
+        @mutable swap_working_uses[..],
+        @mutable swap_exact_coeffs[..]
+    );
+    assert_condition(swap_x_val.present && swap_x_val.value == 2i64);
 
     // 2. Expression normalization on a 42-deep chain: fails closed with 32 frames, succeeds with 64.
     mutable deep_nodes: [|linear_prover|::LinearExprNode; 42];
