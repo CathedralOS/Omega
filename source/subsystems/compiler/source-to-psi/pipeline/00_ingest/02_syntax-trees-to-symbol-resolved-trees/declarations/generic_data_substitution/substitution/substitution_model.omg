@@ -355,8 +355,6 @@ public machine composite_substitution_needs_insert(
 // hash-prefiltered inline-16-to-open-addressed environment map with O(1) lookup,
 // insertion, and Knuth backward-shift deletion + `swap_remove` slot relocation.
 public const ENV_INLINE_LIMIT: u64 = 16u64;
-public const ENV_MAX_ROWS: u64 = 64u64;
-public const ENV_SLOT_COUNT: u64 = 128u64;
 const ENV_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data GenericEnvEntry [copy] {
@@ -370,24 +368,10 @@ public data GenericEnvLookup [copy] {
     value: u64;
 }
 
-public data GenericEnvMap {
-    len: u64;
-    using_open_slots: bool8;
-    rows: [GenericEnvEntry; 64];
-    slots: [u64; 128];
-}
-
 data GenericEnvMatch [copy] {
     found: bool8;
     row_position: u64;
     slot_position: u64;
-}
-
-public machine generic_env_init(
-    env: @mutable GenericEnvMap
-) {
-    env.len = 0u64;
-    env.using_open_slots = false;
 }
 
 machine generic_env_hash(
@@ -802,49 +786,4 @@ public machine generic_env_remove_slices(
             }
         }
     }
-}
-
-public machine generic_env_get(
-    env: @GenericEnvMap,
-    key_id: u64
-) -> GenericEnvLookup {
-    let row_count: u64 = match env.len <= ENV_MAX_ROWS {
-        true -> env.len,
-        false -> ENV_MAX_ROWS
-    };
-    let state: GenericEnvSliceState = GenericEnvSliceState { len: row_count, using_open_slots: env.using_open_slots };
-    generic_env_get_slices(@env.rows[..], state, @env.slots[..], key_id)
-}
-
-public machine generic_env_insert(
-    env: @mutable GenericEnvMap,
-    key_id: u64,
-    value: u64
-) -> bool8 {
-    let state: GenericEnvSliceState = GenericEnvSliceState { len: env.len, using_open_slots: env.using_open_slots };
-    let res: GenericEnvSliceInsertResult = generic_env_insert_slices(@mutable env.rows[..], state, @mutable env.slots[..], key_id, value);
-    match res.ok {
-        true -> {
-            env.len = res.state.len;
-            env.using_open_slots = res.state.using_open_slots;
-        },
-        false -> {}
-    };
-    res.ok
-}
-
-public machine generic_env_remove(
-    env: @mutable GenericEnvMap,
-    key_id: u64
-) -> GenericEnvLookup {
-    let state: GenericEnvSliceState = GenericEnvSliceState { len: env.len, using_open_slots: env.using_open_slots };
-    let res: GenericEnvSliceRemoveResult = generic_env_remove_slices(@mutable env.rows[..], state, @mutable env.slots[..], key_id);
-    match res.found {
-        true -> {
-            env.len = res.state.len;
-            env.using_open_slots = res.state.using_open_slots;
-        },
-        false -> {}
-    };
-    GenericEnvLookup { found: res.found, value: res.value }
 }
