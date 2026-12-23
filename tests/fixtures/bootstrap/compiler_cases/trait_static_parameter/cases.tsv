@@ -28,3 +28,8 @@ reach-empty	refuse	1	0	value(
 reach-escape	refuse	1	0	|helper|::read::<Worker>()
 reach-substitute	refuse	1	1	F::value()
 reach-duplicate	refuse	2	1	trait File
+forward-post	exit	42
+bound-both	exit	42
+bound-wrong-arg	refuse	2	0	|helper|::read::<Worker>(
+bound-wrong-exit	refuse	2	1	ensures result
+forward-unproved	refuse	2	1	ensures result

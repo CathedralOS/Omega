@@ -1,0 +1,19 @@
+use helper.omg;
+Worker satisfies |helper|::ArgumentFile {
+    machine open(
+    ) -> u64
+        reaches |helper|::Power {
+        0
+    }
+}
+
+machine main(
+) -> u8
+    reaches |helper|::Power {
+    mutable out: [u8; 2] = [42, 1];
+    let r: u64 = |helper|::read::<Worker>(1, @mutable out[..]);
+    transition r == 1 {
+        true -> 42,
+        false -> 0
+    }
+}
