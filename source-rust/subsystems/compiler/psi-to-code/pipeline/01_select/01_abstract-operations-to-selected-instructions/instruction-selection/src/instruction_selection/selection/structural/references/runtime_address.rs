@@ -153,14 +153,8 @@ pub(crate) fn scale(
     if indices.is_empty() {
         return Ok(address);
     }
-    scale_at_site(
-        builder,
-        super::super::provenance(row),
-        place,
-        byte_offset,
-        address,
-        indices,
-    )
+    let scale_prov = super::super::provenance_for(builder, row);
+    scale_at_site(builder, scale_prov, place, byte_offset, address, indices)
 }
 
 pub(crate) fn index_register(
@@ -340,9 +334,10 @@ pub(crate) fn cross_references<Slot: PreparedPointerChase>(
     if pointer_slots.is_empty() {
         return Ok((pointer, 0));
     }
+    let cross_prov = super::super::provenance_for(builder, row);
     cross_references_at_site(
         builder,
-        super::super::provenance(row),
+        cross_prov,
         crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(
             row,
         ),

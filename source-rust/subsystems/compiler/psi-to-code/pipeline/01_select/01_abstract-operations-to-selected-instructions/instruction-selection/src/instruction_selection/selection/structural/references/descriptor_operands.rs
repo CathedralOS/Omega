@@ -6,7 +6,7 @@ use super::super::runtime_address::{
 };
 use super::super::{
     Builder, SelectedMemoryAccessRole, VirtualRegisterId, invalid, memory, place_pointer,
-    provenance, transport_register,
+    provenance_for, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
@@ -282,7 +282,8 @@ pub(crate) fn backing(
                 8,
                 SelectedMemoryAccessRole::ReadPlace,
             )?;
-            builder.emit_load64(displacement, pointer, output, provenance(row))?;
+            let load_prov = provenance_for(builder, row);
+            builder.emit_load64(displacement, pointer, output, load_prov)?;
         }
         StructuralTypeShape::ElementView { access: None, .. } => {
             let layout = function
@@ -292,16 +293,18 @@ pub(crate) fn backing(
             let offset = displacement
                 .checked_add(layout.elements_offset)
                 .ok_or_else(invalid)?;
-            builder.emit_address_offset(offset, pointer, output, provenance(row))?;
+            let offset_prov = provenance_for(builder, row);
+            builder.emit_address_offset(offset, pointer, output, offset_prov)?;
         }
         StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedOwned {
             ..
         }) => {
+            let offset_prov = provenance_for(builder, row);
             builder.emit_address_offset(
                 displacement.checked_add(8).ok_or(invalid())?,
                 pointer,
                 output,
-                provenance(row),
+                offset_prov,
             )?;
         }
         StructuralTypeShape::FixedArray { .. }
@@ -313,7 +316,8 @@ pub(crate) fn backing(
                 .is_some()
             }) =>
         {
-            builder.emit_address_offset(displacement, pointer, output, provenance(row))?;
+            let offset_prov = provenance_for(builder, row);
+            builder.emit_address_offset(displacement, pointer, output, offset_prov)?;
         }
         StructuralTypeShape::Opaque
         | StructuralTypeShape::BorrowingOpaque { .. }
@@ -456,11 +460,12 @@ pub(crate) fn view_words(
             8,
             SelectedMemoryAccessRole::ReadPlace,
         )?;
+        let load_prov = provenance_for(builder, row);
         builder.emit_load64(
             displacement.checked_add(offset).ok_or_else(invalid)?,
             pointer,
             output,
-            provenance(row),
+            load_prov,
         )?;
     }
     Ok([backing, length])

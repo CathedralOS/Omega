@@ -292,6 +292,10 @@ pub(crate) fn project_function_selection_transport(
     }
 
     for block in &selected.blocks {
+        let last_trapping_index = block
+            .instructions
+            .iter()
+            .rposition(|inst| matches!(inst.kind, SelectedInstructionKind::TrappingInteger { .. }));
         for (instruction_index, instruction) in block.instructions.iter().enumerate() {
             for operand in &instruction.operands {
                 if !operand.access.writes() {
@@ -304,14 +308,16 @@ pub(crate) fn project_function_selection_transport(
                         .saturating_add(1);
                     definition_summaries[slot].defining_instruction = Some(instruction.id);
 
-                    if let Some(register) = selected.virtual_register(operand.virtual_register)
+                    if let Some(last_trapping) = last_trapping_index
+                        && instruction_index < last_trapping
+                        && let Some(register) = selected.virtual_register(operand.virtual_register)
                         && let VirtualRegisterOrigin::InstructionResult {
                             instruction: origin_instruction,
                             source_value,
                         } = register.origin
                         && origin_instruction == instruction.id
                         && register_precedes_same_value_trapping_check(
-                            &block.instructions[(instruction_index + 1)..],
+                            &block.instructions[(instruction_index + 1)..=last_trapping],
                             register.id,
                             source_value,
                         )
