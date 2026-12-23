@@ -147,18 +147,35 @@ pub(super) fn parse(
             trees.push(syntax);
             Some(page)
         } else {
+            // Schedule large fresh pages first within each admitted frontier.
+            // Keep output slots in capture order so execution order cannot
+            // change a page generation, import coordinate or diagnostic.
             let mut results = Vec::with_capacity(page_count);
-            page_files
-                .par_iter_mut()
+            results.resize_with(page_count, || None);
+            let mut jobs: Vec<_> = page_files
+                .into_iter()
+                .zip(&mut results)
                 .enumerate()
-                .map_init(
-                    tokens::TokenScratch::default,
-                    |scratch, (index, (reused, files))| {
-                        restore_or_parse(index, reused.take(), files, scratch)
-                    },
-                )
-                .collect_into_vec(&mut results);
-            for (syntax, page) in results {
+                .map(|(index, ((reused, files), slot))| {
+                    let bytes = if reused.is_some() {
+                        0
+                    } else {
+                        files.iter().map(|file| file.source.len()).sum::<usize>()
+                    };
+                    ((std::cmp::Reverse(bytes), index), reused, files, slot)
+                })
+                .collect();
+            if worker_budget::current_workers() > 1 {
+                jobs.sort_unstable_by_key(|job| job.0);
+            }
+            jobs.par_iter_mut().drive_with_init(
+                tokens::TokenScratch::default,
+                |scratch, _, ((_, index), reused, files, slot)| {
+                    **slot = Some(restore_or_parse(*index, reused.take(), files, scratch));
+                },
+            );
+            for result in results {
+                let (syntax, page) = result.expect("one parse result per scheduled page");
                 trees.push(syntax);
                 pages.push(page);
             }
