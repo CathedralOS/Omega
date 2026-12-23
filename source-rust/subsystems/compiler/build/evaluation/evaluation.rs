@@ -86,7 +86,8 @@ impl PreparedBuildEvaluation {
         &self.declaration_usage
     }
 
-    /// Retain provider helper work charged to this returned activation with its source work.
+    /// Retain provider helper work charged to this returned activation with its source work
+    /// and release checked summaries, source maps, and host installations immediately.
     pub fn record_return(
         &mut self,
         returned: &crate::build_execution::ReturnedBuild,
@@ -94,6 +95,14 @@ impl PreparedBuildEvaluation {
         self.validate_return(returned)?;
         self.source_completion_accounting
             .append(returned.helper_accounting.clone());
+        self.execution
+            .release_after_interpret()
+            .map_err(|diagnostics| {
+                CompileFailure::source_completion(
+                    diagnostics,
+                    self.source_completion_accounting.clone(),
+                )
+            })?;
         Ok(())
     }
 

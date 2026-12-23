@@ -193,6 +193,7 @@ fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode
         |_len| Ok(1024),
         1024,
         &mut scratch,
+        true,
     )
     .expect("initial read populates SourceReads");
     assert!(!first_exec);
@@ -208,6 +209,7 @@ fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode
         |_len| Ok(1024),
         1024,
         &mut untouched_scratch,
+        true,
     )
     .expect("unchanged second read hits fast path");
     assert!(std::ptr::eq(&*first_bytes, &*second_bytes));
@@ -229,6 +231,7 @@ fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode
         |_len| Ok(1024),
         1024,
         &mut scratch,
+        true,
     )
     .expect("mode change falls through cleanly");
     assert!(third_exec);
@@ -245,6 +248,7 @@ fn observed_read_fast_path_reuses_unchanged_entry_and_reloads_after_edit_or_mode
         |_len| Ok(1024),
         1024,
         &mut scratch,
+        true,
     )
     .expect("edited content falls through cleanly");
     assert_eq!(&*fourth_bytes, b"public machine sample() -> i32 { 2 }\n");

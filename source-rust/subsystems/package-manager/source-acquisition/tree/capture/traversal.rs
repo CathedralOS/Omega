@@ -14,7 +14,9 @@ use crate::source_acquisition::limits::{DEFAULT_BUILD_OUTPUT_DIRECTORY, LocalSou
 use crate::source_acquisition::tree::filesystem::{
     CapturedEntryObservation, require_unchanged_entry,
 };
-use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_captured_directory};
+use crate::source_acquisition::tree::filesystem::{
+    IoResultAt, io_error, open_captured_directory, open_captured_directory_with_metadata,
+};
 
 /// Cap retained capability directory handles so deep or wide trees never press
 /// against host file-descriptor limits while still avoiding per-file root walks.
@@ -156,8 +158,22 @@ pub(super) fn open_verified_child(
     leaf: &OsStr,
     display_path: &Path,
 ) -> Result<Arc<CapabilityDirectory>, SourceResolveError> {
-    match open_captured_directory(parent_directory, leaf, display_path) {
-        Ok(child) => Ok(Arc::new(child)),
+    open_verified_child_with_metadata(parent_directory, leaf, display_path).map(|(child, _)| child)
+}
+
+pub(super) fn open_verified_child_with_metadata(
+    parent_directory: &CapabilityDirectory,
+    leaf: &OsStr,
+    display_path: &Path,
+) -> Result<
+    (
+        Arc<CapabilityDirectory>,
+        platform_custody::capability::fs::Metadata,
+    ),
+    SourceResolveError,
+> {
+    match open_captured_directory_with_metadata(parent_directory, leaf, display_path) {
+        Ok((child, metadata)) => Ok((Arc::new(child), metadata)),
         Err(error)
             if matches!(
                 error.kind(),

@@ -3,7 +3,7 @@
 
 #[cfg(unix)]
 use super::{
-    CapabilityDirectory, LocalSourceLimits, OsStr, ambient_authority, open_canonical_source_root,
+    CapabilityDirectory, LocalSourceLimits, OsStr, ambient_authority, open_canonical_source_root_with_metadata,
     open_captured_directory, read_capability_file_bounded, temp_root,
 };
 #[cfg(unix)]
@@ -80,7 +80,7 @@ fn local_capture_does_not_follow_replaced_root_leaf() {
 
     std::fs::rename(&root, &retained).expect("relocate classified source root");
     std::os::unix::fs::symlink(&replacement, &root).expect("replace source root with symlink");
-    let _error = open_canonical_source_root(&canonical_root)
+    let _error = open_canonical_source_root_with_metadata(&canonical_root)
         .expect_err("root acquisition must not follow a replacement symlink");
 
     std::fs::remove_file(&root).expect("remove replacement root symlink");
