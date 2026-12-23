@@ -28,7 +28,7 @@ pub(super) fn lower_function(
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
     callables: &terminal_psi::TerminalCallableCatalog,
     borrowed_reference_sources: super::control_flow::references::BorrowedSources,
-    stored_reference_effects: super::control_flow::references::StoredEffectCatalog,
+    stored_reference_effects: &super::control_flow::references::StoredEffectCatalog,
     scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
     structural_types: &StructuralTypeLookup<'_>,
     boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,

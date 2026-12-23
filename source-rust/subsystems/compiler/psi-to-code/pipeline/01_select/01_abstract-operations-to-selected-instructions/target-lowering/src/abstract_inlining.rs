@@ -182,78 +182,204 @@ pub(crate) fn inline_acyclic_calls(
 
     // Tarjan SCC: emits components in reverse topological order (callees before callers!).
     let (sccs, is_cyclic) = tarjan_sccs(machine_count, &edges);
-    let bottom_up_order: Vec<usize> = sccs.into_iter().flatten().collect();
+    let mut scc_of = vec![0usize; machine_count];
+    for (scc_idx, component) in sccs.iter().enumerate() {
+        for &member in component {
+            scc_of[member] = scc_idx;
+        }
+    }
+    let mut scc_height = vec![0usize; sccs.len()];
+    for (scc_idx, component) in sccs.iter().enumerate() {
+        let mut max_child_height: Option<usize> = None;
+        for &member in component {
+            for &callee_idx in &edges[member] {
+                let callee_scc = scc_of[callee_idx];
+                if callee_scc != scc_idx {
+                    max_child_height = Some(
+                        max_child_height
+                            .map_or(scc_height[callee_scc], |h| h.max(scc_height[callee_scc])),
+                    );
+                }
+            }
+        }
+        scc_height[scc_idx] = max_child_height.map_or(0, |h| h + 1);
+    }
+    let max_height = scc_height.iter().copied().max().unwrap_or(0);
+    let mut waves: Vec<Vec<usize>> = vec![Vec::new(); max_height + 1];
+    for component in &sccs {
+        for &member in component {
+            waves[scc_height[scc_of[member]]].push(member);
+        }
+    }
 
     let structural_types = plan.structural_types.as_slice();
     let mut callee_facts: Vec<CalleeInlineFacts> =
         vec![CalleeInlineFacts::default(); machine_count];
     let mut modified_machines: Vec<MachineId> = Vec::new();
+    let mut slots: Vec<Option<AbstractFunction>> = plan.functions.drain(..).map(Some).collect();
+    let use_parallel = worker_budget::current_workers() > 1 && machine_count >= 2;
 
-    for caller_idx in bottom_up_order {
-        let caller_machine = plan.functions[caller_idx].machine;
+    let inline_one_caller = |caller_idx: usize,
+                             caller: &mut AbstractFunction,
+                             read_slots: &[Option<AbstractFunction>],
+                             read_facts: &[CalleeInlineFacts]|
+     -> Option<CalleeInlineFacts> {
+        let caller_machine = caller.machine;
         if lowering_facts.assembly_call_plan(caller_machine).is_some() {
-            continue;
+            return None;
         }
-        let mut caller_ops = callee_facts[caller_idx].op_count(&plan.functions[caller_idx]);
+        let mut caller_ops = function_op_count(caller);
         if caller_ops > CALLER_MAX_OPS {
-            continue;
+            return None;
         }
-
         let mut changed = false;
         let mut guard_rounds = 0usize;
-        let caller_has_probe = function_has_cpu_feature_probe(&plan.functions[caller_idx]);
+        let caller_has_probe = function_has_cpu_feature_probe(caller);
         loop {
             guard_rounds += 1;
             if guard_rounds > 256 || caller_ops > CALLER_MAX_OPS {
                 break;
             }
             let next_site = find_next_inline_site(
-                &plan.functions,
+                caller,
+                read_slots,
                 caller_idx,
                 caller_has_probe,
                 &machine_index,
                 &is_cyclic,
                 &call_site_counts,
-                &mut callee_facts,
+                read_facts,
                 &excluded_machines,
                 lowering_facts,
                 structural_types,
                 mode,
                 caller_ops,
             );
-            let Some((block_idx, op_idx, callee_idx)) = next_site else {
+            let Some((block_idx, op_idx, callee_idx, caller_roots)) = next_site else {
                 break;
             };
-            let callee_snapshot = plan.functions[callee_idx].clone();
-            let caller_mut = &mut plan.functions[caller_idx];
+            let Some(callee_ref) = read_slots[callee_idx].as_ref() else {
+                break;
+            };
             if inline_call_site(
-                caller_mut,
+                caller,
                 block_idx,
                 op_idx,
-                &callee_snapshot,
+                callee_ref,
+                &caller_roots,
                 structural_types,
             ) {
                 changed = true;
-                caller_ops = function_op_count(caller_mut);
+                caller_ops = function_op_count(caller);
             } else {
                 break;
             }
         }
-
-        if changed {
-            let caller_mut = &mut plan.functions[caller_idx];
-            merge_trivial_jump_blocks(caller_mut);
-            if caller_mut.blocks.len() > 1
-                && !caller_mut.blocks.is_sorted_by_key(|block| block.block)
-            {
-                caller_mut.blocks.sort_by_key(|block| block.block);
-            }
-            caller_mut.inlined_origins.sort_and_dedup();
-            caller_mut.place_facts = compute_function_place_facts(caller_mut, structural_types);
-            callee_facts[caller_idx] = CalleeInlineFacts::default();
-            modified_machines.push(caller_machine);
+        if !changed {
+            return None;
         }
+        merge_trivial_jump_blocks(caller);
+        if caller.blocks.len() > 1 && !caller.blocks.is_sorted_by_key(|block| block.block) {
+            caller.blocks.sort_by_key(|block| block.block);
+        }
+        caller.inlined_origins.sort_and_dedup();
+        caller.place_facts = compute_function_place_facts(caller, structural_types);
+        let ops = function_op_count(caller);
+        let is_simd = is_simd_or_bitop_function(caller);
+        let sound = !excluded_machines.contains_key(&caller.machine)
+            && callee_is_sound_to_inline(caller, lowering_facts);
+        Some(CalleeInlineFacts {
+            op_count: Some(ops),
+            is_simd_or_bitop: Some(is_simd),
+            sound: Some(sound),
+        })
+    };
+
+    for wave_indices in waves {
+        if wave_indices.is_empty() {
+            continue;
+        }
+        // Precompute callee facts for all non-cyclic wave-0..h-1 targets?
+        // Actually compute facts for every callee referenced by this wave
+        // once before borrowing `read_slots` immutably.
+        for &caller_idx in &wave_indices {
+            for &callee_idx in &edges[caller_idx] {
+                if callee_idx == caller_idx || is_cyclic[callee_idx] {
+                    continue;
+                }
+                if callee_facts[callee_idx].op_count.is_some()
+                    && callee_facts[callee_idx].is_simd_or_bitop.is_some()
+                    && callee_facts[callee_idx].sound.is_some()
+                {
+                    continue;
+                }
+                let Some(callee) = slots[callee_idx].as_ref() else {
+                    continue;
+                };
+                let facts = &mut callee_facts[callee_idx];
+                let ops = facts.op_count(callee);
+                let blocks = callee.blocks.len();
+                let eligible_size =
+                    ops <= SINGLE_SITE_CALLEE_MAX_OPS && blocks <= SINGLE_SITE_CALLEE_MAX_BLOCKS;
+                if eligible_size {
+                    facts.is_simd_or_bitop(callee);
+                    facts.is_sound(callee, lowering_facts, &excluded_machines);
+                }
+            }
+        }
+        let mut wave_items: Vec<(usize, AbstractFunction, usize)> =
+            Vec::with_capacity(wave_indices.len());
+        for caller_idx in wave_indices {
+            let caller = slots[caller_idx]
+                .take()
+                .expect("each function exists in exactly one SCC wave");
+            let weight = function_op_count(&caller);
+            wave_items.push((caller_idx, caller, weight));
+        }
+        let wave_results: Vec<(usize, Option<CalleeInlineFacts>)> = if use_parallel
+            && wave_items.len() >= 2
+        {
+            use worker_budget::prelude::*;
+            let read_slots = &slots[..];
+            let read_facts = &callee_facts[..];
+            wave_items.sort_unstable_by(|left, right| {
+                right.2.cmp(&left.2).then_with(|| left.0.cmp(&right.0))
+            });
+            wave_items
+                .par_iter_mut()
+                .with_max_len(1)
+                .map(|(caller_idx, caller, _)| {
+                    let updated = inline_one_caller(*caller_idx, caller, read_slots, read_facts);
+                    (*caller_idx, updated)
+                })
+                .collect()
+        } else {
+            let read_slots = &slots[..];
+            let read_facts = &callee_facts[..];
+            wave_items
+                .iter_mut()
+                .map(|(caller_idx, caller, _)| {
+                    let updated = inline_one_caller(*caller_idx, caller, read_slots, read_facts);
+                    (*caller_idx, updated)
+                })
+                .collect()
+        };
+        let mut wave_modified: Vec<MachineId> = Vec::new();
+        for ((caller_idx, caller, _), (_, updated)) in wave_items.into_iter().zip(wave_results) {
+            if let Some(facts) = updated {
+                callee_facts[caller_idx] = facts;
+                wave_modified.push(caller.machine);
+            }
+            slots[caller_idx] = Some(caller);
+        }
+        wave_modified.sort_unstable();
+        modified_machines.extend(wave_modified);
     }
+
+    plan.functions = slots
+        .into_iter()
+        .map(|slot| slot.expect("every function restored after SCC waves"))
+        .collect();
 
     if modified_machines.is_empty() {
         return Ok(false);
@@ -833,20 +959,25 @@ fn callee_is_sound_to_inline(
 
 #[allow(clippy::too_many_arguments)]
 fn find_next_inline_site(
-    functions: &[AbstractFunction],
+    caller: &AbstractFunction,
+    read_slots: &[Option<AbstractFunction>],
     caller_idx: usize,
     caller_has_probe: bool,
     machine_index: &DenseIdMap<MachineId, usize>,
     is_cyclic: &[bool],
     call_site_counts: &[usize],
-    callee_facts: &mut [CalleeInlineFacts],
+    callee_facts: &[CalleeInlineFacts],
     excluded_machines: &DenseIdMap<MachineId, ()>,
     lowering_facts: &AdmittedLoweringFacts,
     structural_types: &[StructuralTypeDeclaration],
     mode: InlineMode,
     caller_ops: usize,
-) -> Option<(usize, usize, usize)> {
-    let caller = &functions[caller_idx];
+) -> Option<(
+    usize,
+    usize,
+    usize,
+    DenseIdMap<PlaceId, StructuralWindowRoot>,
+)> {
     let mut caller_roots: Option<DenseIdMap<PlaceId, StructuralWindowRoot>> = None;
     for (block_idx, block) in caller.blocks.iter().enumerate() {
         for (op_idx, operation) in block.operations.iter().enumerate() {
@@ -894,17 +1025,19 @@ fn find_next_inline_site(
             if callee_idx == caller_idx || is_cyclic[callee_idx] {
                 continue;
             }
-            let callee = &functions[callee_idx];
-            let facts = &mut callee_facts[callee_idx];
-            if caller_has_probe && !facts.is_simd_or_bitop(callee) {
+            let Some(callee) = read_slots[callee_idx].as_ref() else {
                 continue;
-            }
+            };
+            let mut facts = callee_facts[callee_idx];
             if scalar_args.len() != callee.parameters.len()
                 || structural_args.len() != callee.structural_parameters.len()
             {
                 continue;
             }
             if !facts.within_budget(callee, call_site_counts[callee_idx], mode, caller_ops) {
+                continue;
+            }
+            if caller_has_probe && !facts.is_simd_or_bitop(callee) {
                 continue;
             }
             if !facts.is_sound(callee, lowering_facts, excluded_machines) {
@@ -920,7 +1053,8 @@ fn find_next_inline_site(
             ) {
                 continue;
             }
-            return Some((block_idx, op_idx, callee_idx));
+            let roots = caller_roots.expect("caller roots initialized before return");
+            return Some((block_idx, op_idx, callee_idx, roots));
         }
     }
     None
@@ -3822,9 +3956,9 @@ fn inline_call_site(
     block_idx: usize,
     op_idx: usize,
     callee: &AbstractFunction,
+    caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
-    let caller_roots = collect_caller_window_roots(caller);
     let mut alloc = IdAllocator::from_function(caller);
 
     #[allow(

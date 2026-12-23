@@ -885,9 +885,10 @@ mod tests {
             BlockId, IntegerType, IntegerValue, OperationId, ScalarBitOperation,
         };
 
+        let empty_effects: std::sync::Arc<_> = std::sync::Arc::new(Default::default());
         let live = LiveDefinitions {
             borrowed_reference_sources: std::sync::Arc::new(Default::default()),
-            stored_reference_effects: std::sync::Arc::new(Default::default()),
+            stored_reference_effects: &empty_effects,
             reference_position: (BlockId::new(1).unwrap(), 0),
             access_formals: Vec::new(),
             structural_homes: Default::default(),

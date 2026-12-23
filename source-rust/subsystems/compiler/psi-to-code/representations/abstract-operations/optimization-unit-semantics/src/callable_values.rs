@@ -850,10 +850,26 @@ fn project<'a, 'f>(
     // function count justify parallel dispatch overhead.
     let projected = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
         use worker_budget::prelude::*;
-        functions
+        let mut order: Vec<(usize, usize)> = functions
+            .iter()
+            .enumerate()
+            .map(|(index, function)| {
+                let nodes: usize = function.blocks.iter().map(|block| block.nodes.len()).sum();
+                let weight = function
+                    .blocks
+                    .len()
+                    .saturating_mul(16)
+                    .saturating_add(nodes);
+                (weight, index)
+            })
+            .collect();
+        order.sort_unstable_by(|left, right| {
+            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+        });
+        order
             .par_iter()
-            .zip(graph.par_iter())
-            .map(project_one)
+            .with_max_len(1)
+            .map(|&(_, index)| project_one((&functions[index], &graph[index])))
             .collect::<CallableValueResult<Vec<_>>>()?
     } else {
         functions
