@@ -252,10 +252,9 @@ impl PlannedProduct {
         Ok(())
     }
     /// Source subject carried by `build_handoff`. A Build-purpose handoff
-    /// retains the sources consumed before seeding unimported validation-subject
-    /// modules so full-package review and `open_pending_for_handoff` produce the
-    /// same Build-library handoff; Product handoffs commit to the checked
-    /// Product's complete selected sources.
+    /// retains the sources consumed before seeding package-local tests and
+    /// unimported validation-subject modules so full-package review and
+    /// `open_pending_for_handoff` produce the exact same dependency handoff.
     pub fn handoff_subject(
         &self,
     ) -> Result<package_compilation::PackageCompilationSubject, CompileFailure> {
@@ -263,25 +262,13 @@ impl PlannedProduct {
             .package_inputs()
             .ok_or_else(|| refusal("dependency has no acquired package graph".into()))?;
         let source = self.source();
-        if inputs.compilation_purpose()
-            == package_compilation::build_declarations::DependencyPurpose::Build
-        {
-            package_compilation::derive_package_compilation_subject_from_map(
-                source.handoff_source_files(),
-                &source.parsed.files,
-                inputs,
-                &source.generated_source_custody,
-            )
-            .map_err(Into::into)
-        } else {
-            package_compilation::derive_package_compilation_subject_from_map(
-                source.parsed.files.selected_files(),
-                &source.parsed.files,
-                inputs,
-                &source.generated_source_custody,
-            )
-            .map_err(Into::into)
-        }
+        package_compilation::derive_package_compilation_subject_from_map(
+            source.handoff_source_files(),
+            &source.parsed.files,
+            inputs,
+            &source.generated_source_custody,
+        )
+        .map_err(Into::into)
     }
 
     // Test groups belong to the registering package. No declaration crosses
@@ -353,23 +340,12 @@ impl PlannedProduct {
             ));
         }
         let source = self.source();
-        let subject = if sibling_inputs.compilation_purpose()
-            == package_compilation::build_declarations::DependencyPurpose::Build
-        {
-            package_compilation::derive_package_compilation_subject_from_map(
-                source.handoff_source_files(),
-                &source.parsed.files,
-                sibling_inputs,
-                &source.generated_source_custody,
-            )
-        } else {
-            package_compilation::derive_package_compilation_subject_from_map(
-                source.parsed.files.selected_files(),
-                &source.parsed.files,
-                sibling_inputs,
-                &source.generated_source_custody,
-            )
-        }?;
+        let subject = package_compilation::derive_package_compilation_subject_from_map(
+            source.handoff_source_files(),
+            &source.parsed.files,
+            sibling_inputs,
+            &source.generated_source_custody,
+        )?;
         Ok(existing_handoff.with_rebound_purpose_and_subject(
             sibling_inputs.compilation_purpose(),
             subject.dependency_closure().clone(),

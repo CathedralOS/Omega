@@ -514,7 +514,7 @@ impl ImmutableSourceParseCheckpoint {
             && product
                 .as_ref()
                 .is_some_and(checkpoint::ProductSourceSelection::includes_product_subject);
-        if let Some(product) = product {
+        if let Some(product) = &product {
             product.seed_handoff(
                 &mut source_storage,
                 &mut imports,
@@ -621,6 +621,9 @@ impl ImmutableSourceParseCheckpoint {
             )
         });
         if seed_product_subject {
+            if let Some(product) = product {
+                product.seed_local_tests(&mut source_storage, &mut imports, package_inputs)?;
+            }
             for path in source_storage.product_subject_sources(catalogue)? {
                 imports.seed(path, source_provenance::DependencyScope::Product);
             }

@@ -516,9 +516,6 @@ impl<'pass> PackageReviewRound<'pass> {
                         || bundle.purpose() != dependency_purpose
                         || bundle.source_consumption_commitment()
                             != review.handoff_source_consumption_commitment()
-                        || (dependency_purpose.is_product()
-                            && bundle.source_consumption_commitment()
-                                != review.source_consumption_commitment())
                     {
                         return Err(refused(vec![
                             PackageCompilationInputError::BuildHandoffCustodyMismatch {

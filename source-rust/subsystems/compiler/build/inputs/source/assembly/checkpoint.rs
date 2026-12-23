@@ -100,24 +100,26 @@ impl ProductSourceSelection<'_> {
     }
 
     /// Select the Product roots needed for a Build handoff after dependency
-    /// Builds have supplied their files. Unimported validation-subject modules
-    /// are seeded separately when the caller checks the complete package.
+    /// Builds have supplied their files. Package-local test groups and
+    /// unimported validation-subject modules stay out of the dependency handoff
+    /// and are seeded separately when the caller checks the complete package.
     pub(super) fn seed_handoff(
-        self,
+        &self,
         storage: &mut SourceStorage,
         imports: &mut ImportQueue,
         packages: Option<&PackageCompilationInputs>,
         default_build: bool,
     ) -> Result<(), Vec<Diagnostic>> {
         use source_provenance::DependencyScope::Product;
-        // Default Build and test roots select a target after assembly.
-        // Admit the candidate contracts before resolving any entry.
+        // Default Build roots select a target after assembly. Admit the
+        // candidate entry contracts before resolving any entry; local test
+        // groups are seeded separately in `seed_local_tests`.
         crate::source::source_imports::seed_entry_contracts(
             storage,
             imports,
             packages,
             self.entries.bindings,
-            default_build || self.entries.has_registered_tests,
+            default_build,
             self.entries.is_shared_library,
         )?;
         if let Some(named) = &storage.entry
@@ -131,6 +133,7 @@ impl ProductSourceSelection<'_> {
             packages,
             self.entries.bindings,
             self.declarations,
+            false,
         )?;
         if let Some(packages) = packages {
             seed_described_entries(imports, packages, self.entries.bindings);
@@ -139,6 +142,28 @@ impl ProductSourceSelection<'_> {
             imports.seed(root.clone(), Product);
         }
         Ok(())
+    }
+
+    /// Seed package-local test-runner entry contracts and `builder.tests`
+    /// operand files for full-package compilation and review, after handoff
+    /// sources have been recorded (`wiki/spec/build/testing.md`).
+    pub(super) fn seed_local_tests(
+        self,
+        storage: &mut SourceStorage,
+        imports: &mut ImportQueue,
+        packages: Option<&PackageCompilationInputs>,
+    ) -> Result<(), Vec<Diagnostic>> {
+        if self.entries.has_registered_tests {
+            crate::source::source_imports::seed_entry_contracts(
+                storage,
+                imports,
+                packages,
+                &[],
+                true,
+                self.entries.is_shared_library,
+            )?;
+        }
+        seed_operand_files(imports, storage, packages, &[], self.declarations, true)
     }
 }
 
@@ -149,6 +174,7 @@ fn seed_operand_files(
     packages: Option<&PackageCompilationInputs>,
     bindings: &[ProductEntryBinding],
     declarations: &[Arc<ProductDeclarationRequest>],
+    only_test_facets: bool,
 ) -> Result<(), Vec<Diagnostic>> {
     let entry_operands = bindings.iter().flat_map(|binding| {
         let implementation = match &binding.implementation {
@@ -159,12 +185,15 @@ fn seed_operand_files(
             .chain(implementation)
             .map(|path| (binding.source_span, path))
     });
-    let declaration_operands = declarations.iter().flat_map(|request| {
-        request
-            .operands
-            .iter()
-            .map(|operand| (operand.source_span, operand.path.as_str()))
-    });
+    let declaration_operands = declarations
+        .iter()
+        .filter(|request| request.operation.uses_tests_facet() == only_test_facets)
+        .flat_map(|request| {
+            request
+                .operands
+                .iter()
+                .map(|operand| (operand.source_span, operand.path.as_str()))
+        });
     let mut visited: Vec<(source_text::SourceId, &str)> = Vec::new();
     for (span, path) in entry_operands.chain(declaration_operands) {
         let Some(alias) =
