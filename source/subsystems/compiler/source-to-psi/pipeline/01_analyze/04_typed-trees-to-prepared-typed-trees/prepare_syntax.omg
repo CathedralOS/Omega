@@ -5108,7 +5108,7 @@ machine drain_with_initializers(
                         work.kind == WORK_RANK_INPUT -> expand_rank_input(tables, typed, work_handle(work), work.explicit_cast, prepared),
                         work.kind == WORK_EXPR_FINISH -> finish_prep_expr(caller, tables, resolved, typed, work, context, prepared),
                         work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(tables, work, prepared),
-                        work.kind == WORK_STMT -> expand_stmt_work_item(tables, work, prepared),
+                        work.kind == WORK_STMT -> expand_stmt_work_item(tables, resolved, work, prepared),
                         _ -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, work.kind as u32)
                     };
                 }
@@ -5348,7 +5348,11 @@ machine expand_expr_node_work(
             match integer_landing(typed, expr_slot, expression) && operand != 0 && operand <= typed.expr_types.length && typed.expr_types[operand - 1] == |tside|::TYPE_UNTYPED_INT
                     && operand <= tables.expressions.nodes.length && tables.expressions.nodes[operand - 1] in |exprs|::ExpressionNode::Binary {
                 true -> |anonymous_arithmetic|::prepare(@tables.expressions, typed, expression.value, true, prepared),
-                false -> push_work(WORK_EXPR_EXPAND, expression.value, work.require_const, prepared)
+                false ->
+                    match fast_body {
+                        true -> push_fast_body_expr(tables, resolved, expression.value, prepared),
+                        false -> push_work(WORK_EXPR_EXPAND, expression.value, work.require_const, prepared)
+                    }
             };
         },
         |exprs|::ExpressionNode::Call { value } -> expand_call_expr(caller, tables, resolved, typed, expr_slot, work, value, prepared),
@@ -5356,7 +5360,7 @@ machine expand_expr_node_work(
             push_finish(work, prepared);
             let indices: |rel|::PageHandleSpan = expression.domain_arguments;
             push_domain_indices(tables, typed, indices.start.arena_index, indices.count, prepared);
-            push_work(WORK_EXPR_EXPAND, expression.value, false, prepared);
+            push_fast_body_expr(tables, resolved, expression.value, prepared);
         },
         |exprs|::ExpressionNode::StructLiteral { value } -> {
             match fast_body && value.fields.count > 0u32 {
@@ -5383,6 +5387,7 @@ machine expand_expr_node_work(
 
 machine expand_stmt_work_item(
     tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
     work: |pside|::PreparedWorkItem,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
@@ -5394,14 +5399,14 @@ machine expand_stmt_work_item(
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
                     match tables.statements.statements[stmt_slot] {
-                        |flow|::StatementNode::LocalData { value } -> push_work(WORK_EXPR_EXPAND, value.initial_value, false, prepared),
+                        |flow|::StatementNode::LocalData { value } -> push_fast_body_expr(tables, resolved, value.initial_value, prepared),
                         |flow|::StatementNode::Assignment { value } -> {
-                            push_work(WORK_EXPR_EXPAND, value.value, false, prepared);
-                            push_work(WORK_EXPR_EXPAND, value.target, false, prepared);
+                            push_fast_body_expr(tables, resolved, value.value, prepared);
+                            push_fast_body_expr(tables, resolved, value.target, prepared);
                         },
-                        |flow|::StatementNode::Call { value } -> push_work(WORK_EXPR_EXPAND, value.expression, false, prepared),
-                        |flow|::StatementNode::Expression { expression } -> push_work(WORK_EXPR_EXPAND, expression, false, prepared),
-                        |flow|::StatementNode::ProofOutputBindingStatement { value } -> push_work(WORK_EXPR_EXPAND, value.call, false, prepared),
+                        |flow|::StatementNode::Call { value } -> push_fast_body_expr(tables, resolved, value.expression, prepared),
+                        |flow|::StatementNode::Expression { expression } -> push_fast_body_expr(tables, resolved, expression, prepared),
+                        |flow|::StatementNode::ProofOutputBindingStatement { value } -> push_fast_body_expr(tables, resolved, value.call, prepared),
                         |flow|::StatementNode::Dispatch { handle } -> push_dispatch(@tables.statements.dispatches, handle, prepared),
                         |flow|::StatementNode::Transition { value } -> push_exit(@tables.statements, value.guard, value.target, prepared),
                         |flow|::StatementNode::AuthoredAssembly { .. } -> {}
@@ -7710,9 +7715,9 @@ machine expand_call_expr(
                 true -> push_span(SPAN_EXPRESSIONS, value.arguments, tables.expressions.expression_handles.length, work.require_const, prepared),
                 false -> {}
             };
-            push_work(WORK_EXPR_EXPAND, value.callee, false, prepared);
+            push_fast_body_expr(tables, resolved, value.callee, prepared);
             match value.receiver.arena_index != 0u32 {
-                true -> push_work(WORK_EXPR_EXPAND, value.receiver, false, prepared),
+                true -> push_fast_body_expr(tables, resolved, value.receiver, prepared),
                 false -> {}
             };
         }
