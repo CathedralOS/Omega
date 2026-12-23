@@ -50,6 +50,8 @@ public data FormatIndexResult [copy] {
     len: u64;
 }
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 machine index_header(
 ) -> [u8; 27] {
     "omega-native-components-v1\n"
@@ -63,8 +65,19 @@ machine copy_bytes(
     requires src.length <= dst.length
     requires i <= src.length
     terminates by src.length - i {
-    transition i < src.length {
-        true -> {
+    transition {
+        src.length >= 32u64 && i <= src.length - 32u64 -> {
+            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
+            |byte_obs|::store_u64_le(dst, i + 8u64, |byte_obs|::load_u64_le(src, i + 8u64));
+            |byte_obs|::store_u64_le(dst, i + 16u64, |byte_obs|::load_u64_le(src, i + 16u64));
+            |byte_obs|::store_u64_le(dst, i + 24u64, |byte_obs|::load_u64_le(src, i + 24u64));
+            copy_bytes(dst, src, i + 32u64)
+        },
+        src.length >= 8u64 && i <= src.length - 8u64 -> {
+            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
+            copy_bytes(dst, src, i + 8u64)
+        },
+        i < src.length -> {
             dst[i] = src[i];
             copy_bytes(dst, src, i + 1u64)
         },
