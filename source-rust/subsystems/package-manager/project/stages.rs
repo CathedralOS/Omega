@@ -160,14 +160,17 @@ impl SourceHost<'_, '_> {
                 });
             };
             self.acquisitions.admit_successor()?;
-            let speculative_config = if dependency.is_none() {
+            let speculative_config = if dependency.is_none() && worker_budget::current_workers() > 1
+            {
                 self.prepare_speculative_successor_pre_execute(&receiving, next_entry.as_str())
             } else {
                 None
             };
             let (libraries, inputs) = if let Some(config) = speculative_config {
-                let speculative_thread =
-                    std::thread::spawn(move || run_speculative_local_pre_execute(config));
+                let pool = worker_budget::PoolHandle::current();
+                let speculative_thread = std::thread::spawn(move || {
+                    pool.enter(|| run_speculative_local_pre_execute(config))
+                });
                 let successor_result =
                     self.successor_inputs(&receiving, stage.returned(), requests);
                 // Always join speculative workers before returning so all sponsored
