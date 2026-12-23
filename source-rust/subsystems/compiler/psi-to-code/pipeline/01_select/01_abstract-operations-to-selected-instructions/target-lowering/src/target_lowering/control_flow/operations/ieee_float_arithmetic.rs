@@ -98,7 +98,8 @@ pub(crate) fn lower(
             },
             layout,
         };
-        live.structural_homes.insert(result.place, home.clone());
+        live.structural_homes
+            .insert(result.place, std::sync::Arc::new(home.clone()));
         provenance.operations.push(*psi_operation);
         operations.push(TargetUnitOperation::IeeeFloatClassify {
             psi_operation: *psi_operation,

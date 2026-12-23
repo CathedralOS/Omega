@@ -711,7 +711,7 @@ fn completed_descriptor_operation<'function>(
     function: &'function AbstractFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    homes: &DenseIdMap<PlaceId, std::sync::Arc<target_operations::TargetStructuralHomeRequirement>>,
 ) -> Option<(
     &'function AbstractOperation,
     OperationId,
@@ -747,7 +747,7 @@ pub(crate) fn completed_descriptor<'function>(
     function: &'function AbstractFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    homes: &DenseIdMap<PlaceId, std::sync::Arc<target_operations::TargetStructuralHomeRequirement>>,
 ) -> Option<(
     OperationId,
     &'function terminal_psi::StructuralOperationResult,
@@ -760,7 +760,7 @@ pub(crate) fn descriptor_result<'function>(
     function: &'function AbstractFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
-    homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    homes: &DenseIdMap<PlaceId, std::sync::Arc<target_operations::TargetStructuralHomeRequirement>>,
 ) -> Option<(
     OperationId,
     &'function terminal_psi::StructuralOperationResult,

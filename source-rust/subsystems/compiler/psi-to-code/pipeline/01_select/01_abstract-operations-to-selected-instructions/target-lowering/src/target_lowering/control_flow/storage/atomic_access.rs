@@ -195,7 +195,7 @@ pub(crate) fn lower(
         };
         if live
             .structural_homes
-            .insert(outcome.place, home.clone())
+            .insert(outcome.place, std::sync::Arc::new(home.clone()))
             .is_some()
         {
             return Err(LoweringError::unsupported_control_flow(function.machine));

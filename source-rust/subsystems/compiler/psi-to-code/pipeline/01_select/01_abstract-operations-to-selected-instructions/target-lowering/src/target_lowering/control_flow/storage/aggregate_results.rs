@@ -7,6 +7,7 @@ use crate::target_lowering::structural_layout::structural_sum_layout;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use calling_conventions::terminal_layout::StructuralLayouts;
 use semantic_vocabulary::{OperationId, StructuralTypeId};
+use std::sync::Arc;
 use target_operations::{TargetStructuralHomeLayout, TargetStructuralHomeRequirement};
 use terminal_semantics::canonical_static_projection;
 
@@ -87,20 +88,12 @@ pub(crate) fn block_home(
             declaration.structural_type,
         ));
     }
-    let result = terminal_psi::StructuralResultDeclaration {
-        reference_sources: Vec::new(),
-        place: declaration.place,
-        structural_type: declaration.structural_type,
-        multiplicity: declaration.multiplicity,
-        qualifications: declaration.qualifications.clone(),
-        projected_qualifications: declaration.projected_qualifications.clone(),
-    };
     Ok(TargetStructuralHomeRequirement {
         origin: target_operations::TargetStructuralHomeOrigin::BlockParameter {
             block,
             declaration: declaration.clone(),
         },
-        layout: result_home_layout(&result, types)?,
+        layout: value_home_layout(declaration.structural_type, types)?,
     })
 }
 
@@ -137,20 +130,12 @@ pub(crate) fn home(
     result: &terminal_psi::StructuralOperationResult,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralHomeRequirement, LoweringError> {
-    let declaration = terminal_psi::StructuralResultDeclaration {
-        reference_sources: Vec::new(),
-        place: result.place,
-        structural_type: result.structural_type,
-        multiplicity: result.multiplicity,
-        qualifications: result.qualifications.clone(),
-        projected_qualifications: result.projected_qualifications.clone(),
-    };
     Ok(TargetStructuralHomeRequirement {
         origin: target_operations::TargetStructuralHomeOrigin::OperationResult {
             operation,
             result: result.clone(),
         },
-        layout: result_home_layout(&declaration, types)?,
+        layout: value_home_layout(result.structural_type, types)?,
     })
 }
 
@@ -163,7 +148,7 @@ pub(crate) fn publish_home(
     let result_home = home(operation_id, result, types)?;
     Ok(live
         .structural_homes
-        .insert(result.place, result_home.clone())
+        .insert(result.place, Arc::new(result_home.clone()))
         .is_none()
         .then_some(result_home))
 }

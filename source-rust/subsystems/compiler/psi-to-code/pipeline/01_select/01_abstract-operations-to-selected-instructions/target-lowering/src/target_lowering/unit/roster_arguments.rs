@@ -30,7 +30,7 @@ pub(crate) fn lower_structural_argument(
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
-    local_homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    local_homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
     established_views: &DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
     operations: &[TargetUnitOperation],
     scalar_sources: &ScalarSources<'_>,
@@ -331,7 +331,7 @@ fn owned_owner_home(
     argument: &terminal_psi::StructuralArgument,
     callee_parameter: &terminal_psi::StructuralParameterDeclaration,
     function: &AbstractFunction,
-    local_homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    local_homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> Option<OperationId> {
     if !argument.path.is_empty()

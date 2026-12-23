@@ -41,6 +41,7 @@ use references::{merge_arrivals, merge_borrowed_arrivals};
 use semantic_vocabulary::{
     BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId, ValueId,
 };
+use std::sync::Arc;
 use target::NativeTarget;
 use target_operations::{
     BoundarySettlementBinding, ScalarFunctionAbi, TargetControlTerminator, TargetFunction,
@@ -143,7 +144,7 @@ pub(crate) struct LiveDefinitions {
     access_formals: Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>, // Entry formals bound to access-view plans.
     // Dominator-scoped value and storage maps (checkpointed/rolled back on DFS exit).
     pub(super) structural_homes:
-        ScopedDenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>, // Live owned/view structural homes.
+        ScopedDenseIdMap<PlaceId, Arc<target_operations::TargetStructuralHomeRequirement>>, // Live owned/view structural homes.
     pub(super) integers: ScopedDenseIdMap<ValueId, KnownUnitInteger>, // Known integer constants, params, and homes.
     booleans: ScopedDenseIdMap<ValueId, (OperationId, bool, semantic_vocabulary::ScalarType)>, // Known boolean immediates.
     pub(super) scalar_homes: ScalarHomes, // Materialized non-immediate scalar homes.
@@ -182,7 +183,7 @@ struct LiveCheckpoint {
 struct LiveBlockDelta {
     structural_homes: Vec<(
         PlaceId,
-        Option<target_operations::TargetStructuralHomeRequirement>,
+        Option<Arc<target_operations::TargetStructuralHomeRequirement>>,
     )>,
     integers: Vec<(ValueId, Option<KnownUnitInteger>)>,
     booleans: Vec<(
@@ -1045,7 +1046,7 @@ pub(crate) fn lower(
                                 block_home(entries[position].block, parameter, structural_types)?;
                             if live
                                 .structural_homes
-                                .insert(parameter.place, home)
+                                .insert(parameter.place, Arc::new(home))
                                 .is_some()
                             {
                                 return Err(LoweringError::unsupported_control_flow(

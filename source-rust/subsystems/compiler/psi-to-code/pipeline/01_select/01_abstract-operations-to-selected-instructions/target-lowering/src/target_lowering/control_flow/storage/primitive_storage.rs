@@ -442,13 +442,13 @@ pub(crate) fn lower(
                 .structural_homes
                 .insert(
                     result.place,
-                    TargetStructuralHomeRequirement {
+                    std::sync::Arc::new(TargetStructuralHomeRequirement {
                         origin: target_operations::TargetStructuralHomeOrigin::OperationResult {
                             operation: *psi_operation,
                             result: result.clone(),
                         },
                         layout: TargetStructuralHomeLayout::Aggregate(shape),
-                    },
+                    }),
                 )
                 .is_some()
             {
