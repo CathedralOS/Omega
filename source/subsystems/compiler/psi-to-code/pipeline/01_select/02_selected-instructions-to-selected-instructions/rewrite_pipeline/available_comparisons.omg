@@ -69,7 +69,8 @@ machine index_rows(
     rows: @[|ir|::SelectedInstructionEntry],
     first: u64,
     i: u64,
-    track_defs: bool8
+    track_defs: bool8,
+    epoch: u32
 )
     requires i <= rows.length
     terminates by rows.length - i {
@@ -78,9 +79,9 @@ machine index_rows(
         true -> {
             let inst: @|ir|::SelectedInstructionEntry = @rows[i];
             let op: u8 = inst.opcode;
-            let epoch: u32 = state.epoch;
-            match op < 64u8 && ((PLAIN_COMPARE_MASK >>(op as u64)) & 1u64) != 0u64 && inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0
-                    && |flags|::row_is_scalar_compare(inst) {
+            let is_cmp: bool8 = op < 64u8 && ((PLAIN_COMPARE_MASK >>(op as u64)) & 1u64) != 0u64 && inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN
+                && inst.shift_amount == 0 && |flags|::row_is_scalar_compare(inst);
+            match is_cmp {
                 true -> {
                     let listed: u64 = state.compare_count;
                     match listed < LISTED {
@@ -93,7 +94,7 @@ machine index_rows(
                 },
                 false -> {}
             };
-            match track_defs {
+            match track_defs && !is_cmp && op != |ir|::SEL_OP_NOP {
                 false -> {},
                 true -> {
                     let dst: u64 = (inst.destination_vreg as u64);
@@ -124,7 +125,7 @@ machine index_rows(
                     };
                 }
             };
-            index_rows(state, rows, first, i + 1, track_defs)
+            index_rows(state, rows, first, i + 1, track_defs, epoch)
         }
     }
 }
@@ -432,7 +433,7 @@ machine visit_blocks(
                         false -> {
                             state.reached[local] = false;
                             state.input[local].known = false;
-                            index_rows(state, @program.instructions[first..first + len], first, 0, !(state.query in Query::Redundant));
+                            index_rows(state, @program.instructions[first..first + len], first, 0, !(state.query in Query::Redundant), state.epoch);
                         },
                         true -> {
                             mutable facts: Condition = state.input[local];

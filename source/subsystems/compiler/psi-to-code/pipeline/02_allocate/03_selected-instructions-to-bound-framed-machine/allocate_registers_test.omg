@@ -1274,7 +1274,7 @@ public machine test_allocate_selected_instructions(
     require_ok(bufs.bound.admitted);
     let add_inst: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0u64];
     let call_inst: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[1u64];
-    require_ok(call_inst.call_arg_count == 8u64 && bufs.bound.arguments.rows[0u64].preg == add_inst.destination_preg);
+    require_ok((call_inst.call_arg_count as u64) == 8u64 && bufs.bound.arguments.rows[0u64].preg == add_inst.destination_preg);
     require_ok(bufs.bound.arguments.rows[7u64].preg == add_inst.source_right_preg);
 
     // 2. Negative twin: ABI mismatched with target architecture fails closed.

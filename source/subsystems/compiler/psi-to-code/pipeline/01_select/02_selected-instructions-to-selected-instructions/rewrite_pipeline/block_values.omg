@@ -15,6 +15,7 @@ public data Index {
     defined: [u16; REGISTERS];
     previous: [u16; INSTRUCTIONS];
     barrier: u16;
+    has_any_expression: bool8;
 }
 
 public machine define(
@@ -188,6 +189,37 @@ public data Insertion [copy] {
     case Indexed(reg: u64);
 }
 
+// Fast direct recorder for callers that have already checked eligibility
+// (no flags, no storage, no high result, GPR32/GPR64, dst < REGISTERS).
+// Returns the normalized left vreg when indexed, or REGISTERS when skipped.
+public machine record_alu_rr_direct(
+    index: @mutable Index,
+    op: u8,
+    dst: u64,
+    src_left: u64,
+    src_right: u64,
+    cursor: u64
+) -> u64
+    requires cursor < INSTRUCTIONS {
+    let left: u64 = match src_left > src_right && op != |ir|::SEL_OP_SUB_RR {
+        true -> src_right,
+        false -> src_left
+    };
+    let right: u64 = match src_left > src_right && op != |ir|::SEL_OP_SUB_RR {
+        true -> src_left,
+        false -> src_right
+    };
+    transition left >= REGISTERS || right >= REGISTERS || dst == left || dst == right {
+        true -> REGISTERS,
+        false -> {
+            index.previous[cursor] = index.expressions[left];
+            index.expressions[left] = (cursor + 1) as u16;
+            index.has_any_expression = true;
+            left
+        }
+    }
+}
+
 public machine record_expression(
     index: @mutable Index,
     inst: |ir|::SelectedInstructionEntry,
@@ -210,6 +242,7 @@ machine record_expression_row(
         _ -> {
             index.previous[cursor] = index.expressions[args.left];
             index.expressions[args.left] = (cursor + 1) as u16;
+            index.has_any_expression = true;
             Insertion::Indexed { reg: args.left }
         }
     }
@@ -231,12 +264,17 @@ public machine reuse_expression(
     cursor: u64
 ) -> bool8
     requires cursor < INSTRUCTIONS {
-    let request: @|ir|::SelectedInstructionEntry = @program.instructions[cursor];
-    let args: Inputs = inputs(request);
-    transition {
-        !eligible(request) || args.left >= REGISTERS || args.right >= REGISTERS -> false,
-        (index.expressions[args.left] as u64) > cursor -> false,
-        _ -> search(index, program, cursor, args, index.expressions[args.left] as u64)
+    transition !index.has_any_expression {
+        true -> false,
+        false -> {
+            let request: @|ir|::SelectedInstructionEntry = @program.instructions[cursor];
+            let args: Inputs = inputs(request);
+            transition {
+                !eligible(request) || args.left >= REGISTERS || args.right >= REGISTERS -> false,
+                (index.expressions[args.left] as u64) > cursor -> false,
+                _ -> search(index, program, cursor, args, index.expressions[args.left] as u64)
+            }
+        }
     }
 
     machine search(

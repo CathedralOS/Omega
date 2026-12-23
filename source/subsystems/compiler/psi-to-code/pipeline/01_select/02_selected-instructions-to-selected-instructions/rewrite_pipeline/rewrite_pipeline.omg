@@ -1137,9 +1137,24 @@ machine invalidate_definition(
     requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     match written < MAX_REWRITE_VREGS {
         true -> {
-            constants.has_copy_of[written] = false;
-            constants.has_imm_def[written] = false;
-            constants.has_rr_def[written] = false;
+            match constants.has_any_copy_alias {
+                true -> {
+                    constants.has_copy_of[written] = false;
+                },
+                false -> {}
+            };
+            match constants.has_any_imm_def {
+                true -> {
+                    constants.has_imm_def[written] = false;
+                },
+                false -> {}
+            };
+            match constants.has_any_rr_def {
+                true -> {
+                    constants.has_rr_def[written] = false;
+                },
+                false -> {}
+            };
         },
         false -> {}
     };
@@ -1686,6 +1701,7 @@ machine clear_constant_track(
     constants: @mutable ConstantTrackTable
 ) {
     constants.block_values.barrier = 0u16;
+    constants.block_values.has_any_expression = false;
 
     constants.wrote_nop = false;
     constants.has_live_mat_bool = false;
@@ -2574,6 +2590,20 @@ machine fold_shift_count(
     }
 }
 
+machine rr_pair_may_cancel(
+    op: u8,
+    def_op: u8
+) -> bool8 {
+    match op {
+        |selected_ir|::SEL_OP_ADD_RR -> def_op == |selected_ir|::SEL_OP_SUB_RR,
+        |selected_ir|::SEL_OP_SUB_RR -> def_op == |selected_ir|::SEL_OP_ADD_RR || def_op == |selected_ir|::SEL_OP_SUB_RR,
+        |selected_ir|::SEL_OP_XOR_RR -> def_op == |selected_ir|::SEL_OP_XOR_RR,
+        |selected_ir|::SEL_OP_AND_RR -> def_op == |selected_ir|::SEL_OP_OR_RR || def_op == |selected_ir|::SEL_OP_AND_RR,
+        |selected_ir|::SEL_OP_OR_RR -> def_op == |selected_ir|::SEL_OP_AND_RR || def_op == |selected_ir|::SEL_OP_OR_RR,
+        _ -> false
+    }
+}
+
 machine is_clean_alu_rr_fast(
     inst: @|selected_ir|::SelectedInstructionEntry,
     constants: @ConstantTrackTable
@@ -2587,7 +2617,7 @@ machine is_clean_alu_rr_fast(
         !is_alu || inst.writes_flags || inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING || left == right || constants.has_live_mat_bool -> false,
         constants.has_any_alu_imm_def && ((left < MAX_REWRITE_VREGS && imm_def_live(constants, left)) || (right < MAX_REWRITE_VREGS && imm_def_live(constants, right))) ->
             false,
-        constants.has_any_rr_def && ((left < MAX_REWRITE_VREGS && rr_def_live(constants, left)) || (right < MAX_REWRITE_VREGS && rr_def_live(constants, right))) ->
+        constants.has_any_rr_def && ((left < MAX_REWRITE_VREGS && constants.has_rr_def[left] && rr_pair_may_cancel(op, constants.rr_def_opcode[left]) && ((constants.rr_def_lhs[left] as u64) == right || (constants.rr_def_rhs[left] as u64) == right)) || (right < MAX_REWRITE_VREGS && constants.has_rr_def[right] && rr_pair_may_cancel(op, constants.rr_def_opcode[right]) && ((constants.rr_def_lhs[right] as u64) == left || (constants.rr_def_rhs[right] as u64) == left))) ->
             false,
         !constants.has_any_known -> true,
         _ -> {
@@ -2739,6 +2769,10 @@ machine rewrite_block_instructions_loop(
                     };
                     rewrite_block_instructions_loop(program, addr_arch, cursor + 1u64, block_end, constants)
                 },
+                raw_op == |selected_ir|::SEL_OP_CMP_RR && !constants.has_live_mat_bool && !constants.has_pending_commuted_cmp && program.instructions[cursor].auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && program.instructions[cursor].shift_amount == 0u8 && (program.instructions[cursor].source_left_vreg as u64) != (program.instructions[cursor].source_right_vreg as u64) && (!constants.has_any_known || (!((program.instructions[cursor].source_left_vreg as u64) < MAX_REWRITE_VREGS && constants.known[program.instructions[cursor].source_left_vreg as u64]) && !((program.instructions[cursor].source_right_vreg as u64) < MAX_REWRITE_VREGS && constants.known[program.instructions[cursor].source_right_vreg as u64]))) && (!constants.has_any_alu_imm_def || (!imm_def_live(constants, program.instructions[cursor].source_left_vreg as u64) && !imm_def_live(constants, program.instructions[cursor].source_right_vreg as u64))) -> {
+                    constants.flags.known = false;
+                    rewrite_block_instructions_loop(program, addr_arch, cursor + 1u64, block_end, constants)
+                },
                 is_clean_alu_rr_fast(@program.instructions[cursor], constants) -> {
                     let is_x64_f: bool8 = addr_arch == |addr_mode|::ARCH_X86_64;
                     let f_left: u64 = (program.instructions[cursor].source_left_vreg as u64);
@@ -2808,7 +2842,12 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    match constants.rules.scalar && |values|::reuse_expression(@constants.block_values, program, cursor) {
+                    let f_reused: bool8 = constants.rules.scalar && constants.block_values.has_any_expression && |values|::reuse_expression(
+                        @constants.block_values,
+                        program,
+                        cursor
+                    );
+                    match f_reused {
                         true -> {
                             program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
                         },
@@ -2820,6 +2859,7 @@ machine rewrite_block_instructions_loop(
                     let f_op: u8 = f_inst.opcode;
                     let f_sl: u64 = (f_inst.source_left_vreg as u64);
                     let f_sr: u64 = (f_inst.source_right_vreg as u64);
+                    let f_common_rr: bool8 = !f_reused && f_op == raw_op;
                     invalidate_definition(constants, f_dst, cursor);
                     match f_high != 0u64 && f_high < MAX_REWRITE_VREGS {
                         true -> {
@@ -2830,33 +2870,40 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    match f_dst < MAX_REWRITE_VREGS {
+                    match f_common_rr {
                         true -> {
-                            let f_cb: u8 = compute_result_clean_bits(f_inst, constants);
-                            let f_sb: u8 = compute_result_signed_bits(f_inst, constants, f_cb);
-                            mark_dirty_vreg(constants, f_dst);
-                            constants.known[f_dst] = false;
-                            constants.values[f_dst] = 0u64;
-                            constants.clean_bits[f_dst] = f_cb;
-                            constants.signed_bits[f_dst] = f_sb;
-                            match opcode_is_imm_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < MAX_REWRITE_VREGS && f_dst != f_sl {
+                            match f_dst < MAX_REWRITE_VREGS {
                                 true -> {
-                                    constants.has_any_imm_def = true;
-                                    match opcode_triggers_alu_rr_imm_def(f_op, f_inst.immediate_value) {
-                                        true -> {
-                                            constants.has_any_alu_imm_def = true;
-                                        },
-                                        false -> {}
+                                    let f_cb: u8 = match f_op == |selected_ir|::SEL_OP_ADD_RR || f_op == |selected_ir|::SEL_OP_SUB_RR {
+                                        true -> 64u8,
+                                        false -> {
+                                            let lcb: u8 = match f_sl < MAX_REWRITE_VREGS {
+                                                true -> constants.clean_bits[f_sl],
+                                                false -> 64u8
+                                            };
+                                            let rcb: u8 = match f_sr < MAX_REWRITE_VREGS {
+                                                true -> constants.clean_bits[f_sr],
+                                                false -> 64u8
+                                            };
+                                            match f_op == |selected_ir|::SEL_OP_AND_RR {
+                                                true ->
+                                                    match lcb < rcb {
+                                                        true -> lcb,
+                                                        false -> rcb
+                                                    },
+                                                false ->
+                                                    match lcb > rcb {
+                                                        true -> lcb,
+                                                        false -> rcb
+                                                    }
+                                            }
+                                        }
                                     };
-                                    constants.has_imm_def[f_dst] = true;
-                                    constants.imm_def_opcode[f_dst] = f_op;
-                                    constants.imm_def_src[f_dst] = f_sl as u16;
-                                    constants.imm_def_imm[f_dst] = f_inst.immediate_value;
-                                    constants.imm_def_shift[f_dst] = f_inst.shift_amount;
-                                },
-                                false ->
-                                    match opcode_is_rr_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < MAX_REWRITE_VREGS && f_sr < MAX_REWRITE_VREGS
-                                            && f_dst != f_sl && f_dst != f_sr {
+                                    constants.known[f_dst] = false;
+                                    constants.values[f_dst] = 0u64;
+                                    constants.clean_bits[f_dst] = f_cb;
+                                    constants.signed_bits[f_dst] = 64u8;
+                                    match f_sl < MAX_REWRITE_VREGS && f_sr < MAX_REWRITE_VREGS && f_dst != f_sl && f_dst != f_sr {
                                         true -> {
                                             constants.has_any_rr_def = true;
                                             constants.has_rr_def[f_dst] = true;
@@ -2865,34 +2912,93 @@ machine rewrite_block_instructions_loop(
                                             constants.rr_def_rhs[f_dst] = f_sr as u16;
                                         },
                                         false -> {}
-                                    }
-                            };
-                        },
-                        false -> {}
-                    };
-                    match constants.rules.scalar && f_op != |selected_ir|::SEL_OP_COPY_I64 {
-                        true -> {
-                            match |values|::record_expression_row(@mutable constants.block_values, f_inst, cursor) {
-                                |values|::Insertion::Indexed { reg } -> mark_dirty_vreg(constants, reg),
-                                |values|::Insertion::Skipped -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                    match f_op == |selected_ir|::SEL_OP_COPY_I64 && f_dst < MAX_REWRITE_VREGS && f_sl < MAX_REWRITE_VREGS && f_dst != f_sl {
-                        true -> {
-                            mark_dirty_vreg(constants, f_dst);
-                            let f_alias: u64 = resolve_copy_alias(constants, f_sl);
-                            match f_alias < MAX_REWRITE_VREGS {
-                                true -> {
-                                    constants.has_any_copy_alias = true;
-                                    constants.has_copy_of[f_dst] = true;
-                                    constants.copy_of[f_dst] = f_alias as u16;
+                                    };
+                                    match constants.rules.scalar && !f_inst.reads_flags && f_inst.result_storage_bytes == 0u16 && f_inst.local_storage_bytes == 0u16
+                                            && f_high == 0u64 && (f_inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 || f_inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR32) {
+                                        true -> {
+                                            let indexed_left: u64 = |values|::record_alu_rr_direct(
+                                                @mutable constants.block_values,
+                                                f_op,
+                                                f_dst,
+                                                f_sl,
+                                                f_sr,
+                                                cursor
+                                            );
+                                            match indexed_left < MAX_REWRITE_VREGS {
+                                                true -> mark_dirty_vreg(constants, indexed_left),
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
                                 },
                                 false -> {}
                             };
                         },
-                        false -> {}
+                        false -> {
+                            match f_dst < MAX_REWRITE_VREGS {
+                                true -> {
+                                    let f_cb: u8 = compute_result_clean_bits(f_inst, constants);
+                                    let f_sb: u8 = compute_result_signed_bits(f_inst, constants, f_cb);
+                                    constants.known[f_dst] = false;
+                                    constants.values[f_dst] = 0u64;
+                                    constants.clean_bits[f_dst] = f_cb;
+                                    constants.signed_bits[f_dst] = f_sb;
+                                    match opcode_is_imm_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < MAX_REWRITE_VREGS && f_dst != f_sl {
+                                        true -> {
+                                            constants.has_any_imm_def = true;
+                                            match opcode_triggers_alu_rr_imm_def(f_op, f_inst.immediate_value) {
+                                                true -> {
+                                                    constants.has_any_alu_imm_def = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            constants.has_imm_def[f_dst] = true;
+                                            constants.imm_def_opcode[f_dst] = f_op;
+                                            constants.imm_def_src[f_dst] = f_sl as u16;
+                                            constants.imm_def_imm[f_dst] = f_inst.immediate_value;
+                                            constants.imm_def_shift[f_dst] = f_inst.shift_amount;
+                                        },
+                                        false ->
+                                            match opcode_is_rr_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < MAX_REWRITE_VREGS && f_sr < MAX_REWRITE_VREGS
+                                                    && f_dst != f_sl && f_dst != f_sr {
+                                                true -> {
+                                                    constants.has_any_rr_def = true;
+                                                    constants.has_rr_def[f_dst] = true;
+                                                    constants.rr_def_opcode[f_dst] = f_op;
+                                                    constants.rr_def_lhs[f_dst] = f_sl as u16;
+                                                    constants.rr_def_rhs[f_dst] = f_sr as u16;
+                                                },
+                                                false -> {}
+                                            }
+                                    };
+                                },
+                                false -> {}
+                            };
+                            match constants.rules.scalar && f_op != |selected_ir|::SEL_OP_COPY_I64 {
+                                true -> {
+                                    match |values|::record_expression_row(@mutable constants.block_values, f_inst, cursor) {
+                                        |values|::Insertion::Indexed { reg } -> mark_dirty_vreg(constants, reg),
+                                        |values|::Insertion::Skipped -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            match f_op == |selected_ir|::SEL_OP_COPY_I64 && f_dst < MAX_REWRITE_VREGS && f_sl < MAX_REWRITE_VREGS && f_dst != f_sl {
+                                true -> {
+                                    let f_alias: u64 = resolve_copy_alias(constants, f_sl);
+                                    match f_alias < MAX_REWRITE_VREGS {
+                                        true -> {
+                                            constants.has_any_copy_alias = true;
+                                            constants.has_copy_of[f_dst] = true;
+                                            constants.copy_of[f_dst] = f_alias as u16;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
                     };
                     constants.has_live_mat_bool = false;
                     match constants.has_pending_commuted_cmp {
@@ -3912,7 +4018,11 @@ machine rewrite_block_instructions_loop(
                                 },
                                 false -> {}
                             };
-                            match constants.rules.scalar && |values|::reuse_expression(@constants.block_values, program, cursor) {
+                            match constants.rules.scalar && constants.block_values.has_any_expression && |values|::reuse_expression(
+                                    @constants.block_values,
+                                    program,
+                                    cursor
+                                ) {
                                 true -> {
                                     program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
                                 },
