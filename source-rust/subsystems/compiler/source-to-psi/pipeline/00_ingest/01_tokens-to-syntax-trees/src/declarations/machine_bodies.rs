@@ -126,15 +126,28 @@ fn parse_children<'tokens, 'source>(
 }
 
 pub(crate) fn starts_machine_member(input: Input<'_, '_>) -> bool {
-    if input.first_punctuation() == Some(PunctuationKind::RightBrace) {
-        return true;
-    }
-    match input.current_word_spelling() {
-        Some("public" | "machine") => true,
-        Some("boundary" | "asm") => starts_machine_declaration(input),
-        Some("entry") => starts_retired_entry_member(input),
-        Some("state") => starts_state_member(input),
-        Some("invariant") => starts_retired_invariant_member(input),
+    use tokens::CompactTokenKind;
+    const RIGHT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::RightBrace);
+    const PUBLIC: u8 = CompactTokenKind::encode_keyword(KeywordKind::Public);
+    const MACHINE: u8 = CompactTokenKind::encode_keyword(KeywordKind::Machine);
+    const STATE: u8 = CompactTokenKind::encode_keyword(KeywordKind::State);
+
+    let Some(code) = input.first_compact_kind() else {
+        return false;
+    };
+    match code.0 {
+        RIGHT_BRACE | PUBLIC | MACHINE => true,
+        STATE => starts_state_member(input),
+        CompactTokenKind::IDENTIFIER => {
+            let bytes = input.first_spelling_bytes().unwrap_or_default();
+            match (bytes.len(), bytes.first().copied()) {
+                (8, Some(b'b')) if bytes == b"boundary" => starts_machine_declaration(input),
+                (3, Some(b'a')) if bytes == b"asm" => starts_machine_declaration(input),
+                (5, Some(b'e')) if bytes == b"entry" => starts_retired_entry_member(input),
+                (9, Some(b'i')) if bytes == b"invariant" => starts_retired_invariant_member(input),
+                _ => false,
+            }
+        }
         _ => false,
     }
 }
