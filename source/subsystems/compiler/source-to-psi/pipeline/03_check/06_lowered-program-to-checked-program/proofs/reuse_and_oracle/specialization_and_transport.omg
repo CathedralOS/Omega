@@ -1096,7 +1096,7 @@ public machine scalar_terms_equal_slice(
     compare_scalar_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps) == CMP_EQUAL
 }
 
-public machine compare_scalar_terms(
+machine local_compare_scalar_terms(
     left_arena: @[ScalarTermNode],
     left_root: u64,
     right_arena: @[ScalarTermNode],
@@ -1105,15 +1105,6 @@ public machine compare_scalar_terms(
     mutable left_stack: [u64; 32];
     mutable right_stack: [u64; 32];
     compare_scalar_terms_slice(left_arena, left_root, right_arena, right_root, @mutable left_stack[..], @mutable right_stack[..], MAX_TRANSPORT_WORK_STEPS)
-}
-
-public machine scalar_terms_equal(
-    left_arena: @[ScalarTermNode],
-    left_root: u64,
-    right_arena: @[ScalarTermNode],
-    right_root: u64
-) -> bool8 {
-    compare_scalar_terms(left_arena, left_root, right_arena, right_root) == CMP_EQUAL
 }
 
 machine compare_math_term_step(
@@ -1236,7 +1227,7 @@ public machine math_terms_equal_slice(
     compare_math_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps) == CMP_EQUAL
 }
 
-public machine compare_math_terms(
+machine local_compare_math_terms(
     left_arena: @[IntegerMathTermNode],
     left_root: u64,
     right_arena: @[IntegerMathTermNode],
@@ -1245,15 +1236,6 @@ public machine compare_math_terms(
     mutable left_stack: [u64; 32];
     mutable right_stack: [u64; 32];
     compare_math_terms_slice(left_arena, left_root, right_arena, right_root, @mutable left_stack[..], @mutable right_stack[..], MAX_TRANSPORT_WORK_STEPS)
-}
-
-public machine math_terms_equal(
-    left_arena: @[IntegerMathTermNode],
-    left_root: u64,
-    right_arena: @[IntegerMathTermNode],
-    right_root: u64
-) -> bool8 {
-    compare_math_terms(left_arena, left_root, right_arena, right_root) == CMP_EQUAL
 }
 
 machine scalar_term_list_equal_step(
@@ -1749,7 +1731,7 @@ public machine propositions_equal_slice(
     }
 }
 
-public machine propositions_equal(
+machine local_propositions_equal(
     left_terms: @[ScalarTermNode],
     left_maths: @[IntegerMathTermNode],
     left_props: @[PropositionNode],
@@ -2053,18 +2035,6 @@ public machine collect_proposition_leaf_terms_slice(
             collect_leaf_terms_step(terms, props, children, work_stack, 1u64, out_leaves, 0u64, max_steps)
         }
     }
-}
-
-public machine collect_proposition_leaf_terms(
-    terms: @[ScalarTermNode],
-    props: @[PropositionNode],
-    children: @[u64],
-    prop_root: u64,
-    out_leaves: @mutable [u64]
-) -> LeafCollectResult
-    ensures result.leaf_count <= out_leaves.length {
-    mutable work_stack: [u64; 32];
-    collect_proposition_leaf_terms_slice(terms, props, children, prop_root, out_leaves, @mutable work_stack[..], MAX_TRANSPORT_WORK_STEPS)
 }
 
 // --- 4. Instantiation Core & Proof/Term/Proposition Transport Engine ---
@@ -2938,7 +2908,7 @@ public machine transport_scalar_term_slice(
 }
 
 // Mirrors `Transport::term` (`transport.rs:370-418`).
-public machine transport_scalar_term(
+machine local_transport_scalar_term(
     policy: TransportPolicy,
     instantiation: @InstantiationState,
     specialization_values: @[ValueTableRow],
@@ -3290,7 +3260,7 @@ public machine transport_integer_math_term_slice(
 }
 
 // Mirrors `Transport::math` (`transport.rs:420-458`). Refuses `MATH_TERM_EMBED`.
-public machine transport_integer_math_term(
+machine local_transport_integer_math_term(
     policy: TransportPolicy,
     instantiation: @InstantiationState,
     specialization_values: @[ValueTableRow],
@@ -3379,7 +3349,7 @@ machine transport_float_source_list_step(
                     },
                 true -> {
                     let source_term_id: u64 = source_prop_children[child_start + child_offset];
-                    let moved: NodeTransportResult = transport_scalar_term(
+                    let moved: NodeTransportResult = local_transport_scalar_term(
                         policy,
                         instantiation,
                         specialization_values,
@@ -3528,7 +3498,7 @@ machine orient_math_proposition_node(
     right_index: u64
 ) -> PropositionNode {
     mutable built_prop: PropositionNode = source_prop;
-    let should_swap: bool8 = source_prop.kind == PROP_INT_MATH_EQUAL && compare_math_terms(dest_maths, left_index, dest_maths, right_index) == CMP_GREATER;
+    let should_swap: bool8 = source_prop.kind == PROP_INT_MATH_EQUAL && local_compare_math_terms(dest_maths, left_index, dest_maths, right_index) == CMP_GREATER;
     match should_swap {
         true -> {
             built_prop.left_index = right_index;
@@ -3584,7 +3554,7 @@ machine transport_build_proposition_node(
         false ->
             match source_prop.kind == PROP_EQUAL || source_prop.kind == PROP_LESS_THAN || source_prop.kind == PROP_LESS_OR_EQUAL {
                 true -> {
-                    let moved_left: NodeTransportResult = transport_scalar_term(
+                    let moved_left: NodeTransportResult = local_transport_scalar_term(
                         policy,
                         instantiation,
                         specialization_values,
@@ -3623,7 +3593,7 @@ machine transport_build_proposition_node(
                                 }
                             },
                         true -> {
-                            let moved_right: NodeTransportResult = transport_scalar_term(
+                            let moved_right: NodeTransportResult = local_transport_scalar_term(
                                 policy,
                                 instantiation,
                                 specialization_values,
@@ -3678,7 +3648,7 @@ machine transport_build_proposition_node(
                 false ->
                     match source_prop.kind == PROP_SCALAR_IEEE_FLOAT_COMPARISON {
                         true -> {
-                            let moved_left: NodeTransportResult = transport_scalar_term(
+                            let moved_left: NodeTransportResult = local_transport_scalar_term(
                                 policy,
                                 instantiation,
                                 specialization_values,
@@ -3717,7 +3687,7 @@ machine transport_build_proposition_node(
                                         }
                                     },
                                 true -> {
-                                    let moved_right: NodeTransportResult = transport_scalar_term(
+                                    let moved_right: NodeTransportResult = local_transport_scalar_term(
                                         policy,
                                         instantiation,
                                         specialization_values,
@@ -3766,7 +3736,7 @@ machine transport_build_proposition_node(
                                                         counts: after_right_counts
                                                     },
                                                 true -> {
-                                                    let term_cmp: u8 = compare_scalar_terms(
+                                                    let term_cmp: u8 = local_compare_scalar_terms(
                                                         @dest_terms[..],
                                                         moved_left.result_node_index,
                                                         @dest_terms[..],
@@ -3798,7 +3768,7 @@ machine transport_build_proposition_node(
                         false ->
                             match source_prop.kind == PROP_INT_MATH_EQUAL || source_prop.kind == PROP_INT_MATH_LESS_THAN || source_prop.kind == PROP_INT_MATH_LESS_OR_EQUAL {
                                 true -> {
-                                    let moved_left: NodeTransportResult = transport_integer_math_term(
+                                    let moved_left: NodeTransportResult = local_transport_integer_math_term(
                                         policy,
                                         instantiation,
                                         specialization_values,
@@ -3837,7 +3807,7 @@ machine transport_build_proposition_node(
                                                 }
                                             },
                                         true -> {
-                                            let moved_right: NodeTransportResult = transport_integer_math_term(
+                                            let moved_right: NodeTransportResult = local_transport_integer_math_term(
                                                 policy,
                                                 instantiation,
                                                 specialization_values,
@@ -3959,7 +3929,7 @@ machine transport_build_proposition_node(
                                         false ->
                                             match source_prop.kind == PROP_FLOAT_INT_CONVERSION {
                                                 true -> {
-                                                    let moved_src: NodeTransportResult = transport_scalar_term(
+                                                    let moved_src: NodeTransportResult = local_transport_scalar_term(
                                                         policy,
                                                         instantiation,
                                                         specialization_values,
@@ -3998,7 +3968,7 @@ machine transport_build_proposition_node(
                                                                 }
                                                             },
                                                         true -> {
-                                                            let moved_res: NodeTransportResult = transport_scalar_term(
+                                                            let moved_res: NodeTransportResult = local_transport_scalar_term(
                                                                 policy,
                                                                 instantiation,
                                                                 specialization_values,
@@ -4069,7 +4039,7 @@ machine transport_build_proposition_node(
                                                 false ->
                                                     match source_prop.kind == PROP_IEEE_FLOAT_INT_EXACT || source_prop.kind == PROP_INT_IEEE_FLOAT_EXACT {
                                                         true -> {
-                                                            let moved_src: NodeTransportResult = transport_scalar_term(
+                                                            let moved_src: NodeTransportResult = local_transport_scalar_term(
                                                                 policy,
                                                                 instantiation,
                                                                 specialization_values,
@@ -4634,7 +4604,7 @@ public machine transport_proposition_slice(
 }
 
 // Mirrors `Transport::proposition` (`transport.rs:460-550`).
-public machine transport_proposition(
+machine local_transport_proposition(
     policy: TransportPolicy,
     instantiation: @InstantiationState,
     specialization_values: @[ValueTableRow],
@@ -5231,7 +5201,7 @@ machine transport_remap_proof_rule(
                                     },
                                 true -> {
                                     let replacement_concl: u64 = dest_proofs[substitution.target_index_or_proof_id].conclusion_prop_index;
-                                    let concl_matches: bool8 = propositions_equal(
+                                    let concl_matches: bool8 = local_propositions_equal(
                                         @dest_terms[..],
                                         @dest_maths[..],
                                         dest_props,
@@ -5358,7 +5328,7 @@ machine transport_remap_proof_rule(
                 false ->
                     match source_node.rule_kind == PROOF_RULE_INTEGER_MATH_ORDER_TRANSLATION {
                         true -> {
-                            let moved_addend: NodeTransportResult = transport_integer_math_term(
+                            let moved_addend: NodeTransportResult = local_transport_integer_math_term(
                                 policy,
                                 instantiation,
                                 specialization_values,
@@ -5423,7 +5393,7 @@ machine transport_remap_proof_rule(
                                         counts: base_counts
                                     },
                                 true -> {
-                                    let moved_root: NodeTransportResult = transport_scalar_term(
+                                    let moved_root: NodeTransportResult = local_transport_scalar_term(
                                         policy,
                                         instantiation,
                                         specialization_values,
@@ -5464,7 +5434,7 @@ machine transport_remap_proof_rule(
                                                 }
                                             },
                                         true -> {
-                                            let moved_target: NodeTransportResult = transport_scalar_term(
+                                            let moved_target: NodeTransportResult = local_transport_scalar_term(
                                                 policy,
                                                 instantiation,
                                                 specialization_values,
@@ -5926,7 +5896,7 @@ machine transport_proof_dag_step(
                                                     }
                                                 },
                                                 false -> {
-                                                    let moved_concl: NodeTransportResult = transport_proposition(
+                                                    let moved_concl: NodeTransportResult = local_transport_proposition(
                                                         policy,
                                                         instantiation,
                                                         specialization_values,
@@ -6276,7 +6246,7 @@ public machine transport_proof_dag_slice(
 
 // Mirrors `Transport::proof_evidence` (`transport.rs:346-796`), preserving DAG
 // sharing via `|tables|::TransportedProofIndex`.
-public machine transport_proof_dag(
+machine local_transport_proof_dag(
     policy: TransportPolicy,
     instantiation: @InstantiationState,
     specialization_values: @[ValueTableRow],
@@ -6729,38 +6699,6 @@ public machine instantiation_match_structural_type_slice(
     }
 }
 
-// Mirrors `Instantiation::structural_type` (`specialization.rs:523-675`).
-public machine instantiation_match_structural_type(
-    state: @mutable InstantiationState,
-    generic_machine_id: u64,
-    generic_values: @[ValueTableRow],
-    generic_storage: @[GenericStorageBinding],
-    generic_types: @[StructuralTypeRow],
-    specialization_types: @[StructuralTypeRow],
-    generic_type_id: u64,
-    specialization_type_id: u64,
-    visited: @mutable [StructuralTypePair],
-    visited_count: u64
-) -> StructuralMatchResult
-    requires visited_count <= visited.length
-    ensures result.next_visited_count <= visited.length {
-    mutable work_pairs: [StructuralTypePair; 32];
-    instantiation_match_structural_type_slice(
-        state,
-        generic_machine_id,
-        generic_values,
-        generic_storage,
-        generic_types,
-        specialization_types,
-        generic_type_id,
-        specialization_type_id,
-        visited,
-        visited_count,
-        @mutable work_pairs[..],
-        MAX_STRUCTURAL_WORK_STEPS
-    )
-}
-
 machine unify_bind_leaves_step(
     state: @mutable InstantiationState,
     generic_terms: @[ScalarTermNode],
@@ -6967,7 +6905,7 @@ public machine instantiation_unify_proposition_slice(
 }
 
 // Mirrors `Instantiation::unify` (`specialization.rs:775-825`).
-public machine instantiation_unify_proposition(
+machine local_instantiation_unify_proposition(
     state: @mutable InstantiationState,
     specialization_values: @[ValueTableRow],
     generic_terms: @[ScalarTermNode],
@@ -7140,7 +7078,7 @@ machine pair_requires_backtrack_step(
                                     ),
                                 false -> {
                                     copy_bound_params_step(@state.bound_parameters[..], @mutable frames[depth].saved_bound[..], 0u64);
-                                    let unified: bool8 = instantiation_unify_proposition(
+                                    let unified: bool8 = local_instantiation_unify_proposition(
                                         state,
                                         specialization_values,
                                         generic_terms,
@@ -7307,49 +7245,6 @@ public machine instantiation_pair_requires_clauses_slice(
                     }
             }
     }
-}
-
-// Mirrors `Instantiation::pair_requires` (`specialization.rs:509-521`, `827-868`)
-// including the `> 8` requires clause complexity cap (`STATUS_UNSUPPORTED`).
-public machine instantiation_pair_requires_clauses(
-    state: @mutable InstantiationState,
-    specialization_values: @[ValueTableRow],
-    generic_terms: @[ScalarTermNode],
-    generic_maths: @[IntegerMathTermNode],
-    generic_props: @[PropositionNode],
-    generic_prop_children: @[u64],
-    generic_requires: @[u64],
-    generic_requires_start: u64,
-    generic_requires_count: u64,
-    spec_terms: @[ScalarTermNode],
-    spec_maths: @[IntegerMathTermNode],
-    spec_props: @[PropositionNode],
-    spec_prop_children: @[u64],
-    spec_requires: @[u64],
-    spec_requires_start: u64,
-    spec_requires_count: u64
-) -> u8 {
-    mutable taken: [bool8; 32];
-    instantiation_pair_requires_clauses_slice(
-        state,
-        specialization_values,
-        generic_terms,
-        generic_maths,
-        generic_props,
-        generic_prop_children,
-        generic_requires,
-        generic_requires_start,
-        generic_requires_count,
-        spec_terms,
-        spec_maths,
-        spec_props,
-        spec_prop_children,
-        spec_requires,
-        spec_requires_start,
-        spec_requires_count,
-        @mutable taken[..],
-        MAX_PAIRING_WORK_STEPS
-    )
 }
 
 machine bind_rigid_types_from_values_step(
@@ -7570,7 +7465,7 @@ machine unify_ensures_step(
     match clause_index < clause_count {
         false -> true,
         true ->
-            match instantiation_unify_proposition(
+            match local_instantiation_unify_proposition(
                     state,
                     specialization_values,
                     generic_terms,
@@ -7817,65 +7712,6 @@ public machine instantiation_build_from_machines_slice(
                 }
             }
     }
-}
-
-// Mirrors `Instantiation::of` (`specialization.rs:309-518`).
-public machine instantiation_build_from_machines(
-    same_module: bool8,
-    generic_summary: MachineContractSummary,
-    spec_summary: MachineContractSummary,
-    generic_values: @[ValueTableRow],
-    specialization_values: @[ValueTableRow],
-    generic_storage: @[GenericStorageBinding],
-    generic_types: @[StructuralTypeRow],
-    specialization_types: @[StructuralTypeRow],
-    generic_structural_params: @[StructuralParamRow],
-    spec_structural_params: @[StructuralParamRow],
-    generic_terms: @[ScalarTermNode],
-    generic_maths: @[IntegerMathTermNode],
-    generic_props: @[PropositionNode],
-    generic_prop_children: @[u64],
-    generic_requires: @[u64],
-    generic_ensures: @[u64],
-    spec_terms: @[ScalarTermNode],
-    spec_maths: @[IntegerMathTermNode],
-    spec_props: @[PropositionNode],
-    spec_prop_children: @[u64],
-    spec_requires: @[u64],
-    spec_ensures: @[u64]
-) -> InstantiationBuildResult {
-    mutable visited: [StructuralTypePair; 32];
-    mutable work_pairs: [StructuralTypePair; 32];
-    mutable taken: [bool8; 32];
-    instantiation_build_from_machines_slice(
-        same_module,
-        generic_summary,
-        spec_summary,
-        generic_values,
-        specialization_values,
-        generic_storage,
-        generic_types,
-        specialization_types,
-        generic_structural_params,
-        spec_structural_params,
-        generic_terms,
-        generic_maths,
-        generic_props,
-        generic_prop_children,
-        generic_requires,
-        generic_ensures,
-        spec_terms,
-        spec_maths,
-        spec_props,
-        spec_prop_children,
-        spec_requires,
-        spec_ensures,
-        @mutable visited[..],
-        @mutable work_pairs[..],
-        @mutable taken[..],
-        MAX_STRUCTURAL_WORK_STEPS,
-        MAX_PAIRING_WORK_STEPS
-    )
 }
 
 machine closed_operations_contains_step(
@@ -8754,7 +8590,7 @@ machine find_entry_requirement_step(
             let knowledge_slot: u64 = find_knowledge_row_step(spec_knowledge, row_id, 0u64);
             match knowledge_slot < spec_knowledge.length {
                 true ->
-                    match spec_knowledge[knowledge_slot].justification_kind == JUSTIFICATION_ENTRY_REQUIREMENT && propositions_equal(
+                    match spec_knowledge[knowledge_slot].justification_kind == JUSTIFICATION_ENTRY_REQUIREMENT && local_propositions_equal(
                             terms,
                             maths,
                             props,
@@ -9204,44 +9040,6 @@ public machine lift_fixed_integer_relation_slice(
     }
 }
 
-public machine lift_fixed_integer_relation(
-    source_terms: @[ScalarTermNode],
-    source_props: @[PropositionNode],
-    prop_index: u64,
-    dest_maths: @mutable [IntegerMathTermNode],
-    dest_props: @mutable [PropositionNode],
-    counts: ArenaCounts
-) -> NodeTransportResult
-    requires counts.math_term_count <= dest_maths.length
-    requires counts.proposition_count <= dest_props.length
-    ensures result.counts.scalar_term_count == counts.scalar_term_count
-    ensures result.counts.math_term_count <= dest_maths.length
-    ensures result.counts.proposition_count <= dest_props.length
-    ensures result.counts.prop_child_count == counts.prop_child_count
-    ensures result.counts.proof_node_count == counts.proof_node_count
-    ensures result.counts.proof_child_count == counts.proof_child_count
-    ensures result.counts.def_axiom_count == counts.def_axiom_count
-    ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    mutable work_stack: [WorkFrame; 32];
-    mutable local_map: [ExplicitValueMapping; 32];
-    mutable cmp_left_stack: [u64; 32];
-    mutable cmp_right_stack: [u64; 32];
-    lift_fixed_integer_relation_slice(
-        source_terms,
-        source_props,
-        prop_index,
-        dest_maths,
-        dest_props,
-        counts,
-        @mutable work_stack[..],
-        @mutable local_map[..],
-        @mutable cmp_left_stack[..],
-        @mutable cmp_right_stack[..],
-        MAX_TRANSPORT_WORK_STEPS
-    )
-}
-
 // Mirrors `carry.rs::same_relation` (`carry.rs:844-848`) over caller-owned scratch slices.
 public machine carry_same_relation_slice(
     terms: @[ScalarTermNode],
@@ -9352,7 +9150,7 @@ public machine carry_same_relation_slice(
 }
 
 // Mirrors `carry.rs::same_relation` (`carry.rs:844-848`).
-public machine carry_same_relation(
+machine local_carry_same_relation(
     terms: @[ScalarTermNode],
     maths: @[IntegerMathTermNode],
     props: @[PropositionNode],
@@ -9543,7 +9341,7 @@ machine find_call_assumption_step(
             match knowledge_slot < spec_knowledge.length {
                 true ->
                     match spec_knowledge[knowledge_slot].justification_kind == JUSTIFICATION_CALLEE_GUARANTEE && spec_knowledge[knowledge_slot].justification_invocation_id == invocation_id
-                            && carry_same_relation(terms, maths, props, prop_children, assumed_prop, concluded_prop) {
+                            && local_carry_same_relation(terms, maths, props, prop_children, assumed_prop, concluded_prop) {
                         true -> KnowledgePositionResult { status: STATUS_OK, position: assumption_index },
                         false ->
                             find_call_assumption_step(
@@ -10268,52 +10066,6 @@ public machine carry_match_unique_proof_slice(
     )
 }
 
-// Mirrors `Carry::matching_proof` (`carry.rs:614-668`): finds the unique
-// transported proof concluding `goal_prop` (with exact fixed-width -> math
-// integer restatement when applicable); refuses ambiguity as `STATUS_FOREIGN_IDENTITY`.
-public machine carry_match_unique_proof(
-    candidates: @[CandidateProofMatchInput],
-    goal_prop: u64,
-    target_assumption_count: u64,
-    terms: @[ScalarTermNode],
-    maths: @mutable [IntegerMathTermNode],
-    props: @mutable [PropositionNode],
-    prop_children: @[u64],
-    proofs: @mutable [ProofNodeRecord],
-    counts: ArenaCounts
-) -> UniqueProofMatchResult
-    requires counts.math_term_count <= maths.length
-    requires counts.proposition_count <= props.length
-    requires counts.proof_node_count <= proofs.length
-    ensures result.counts.math_term_count <= maths.length
-    ensures result.counts.proposition_count <= props.length
-    ensures result.counts.proof_node_count <= proofs.length {
-    mutable scratch_maths: [IntegerMathTermNode; 32];
-    mutable scratch_props: [PropositionNode; 2];
-    mutable work_stack: [WorkFrame; 32];
-    mutable local_map: [ExplicitValueMapping; 32];
-    mutable cmp_left_stack: [u64; 32];
-    mutable cmp_right_stack: [u64; 32];
-    carry_match_unique_proof_slice(
-        candidates,
-        goal_prop,
-        target_assumption_count,
-        terms,
-        maths,
-        props,
-        prop_children,
-        proofs,
-        counts,
-        @mutable scratch_maths[..],
-        @mutable scratch_props[..],
-        @mutable work_stack[..],
-        @mutable local_map[..],
-        @mutable cmp_left_stack[..],
-        @mutable cmp_right_stack[..],
-        MAX_TRANSPORT_WORK_STEPS
-    )
-}
-
 // --- 7. Call-Site Reverification (`transport.rs::reverify_at_call`) ---
 
 machine find_obligation_discharged_step(
@@ -10405,7 +10157,7 @@ machine transport_callee_requires_list_step(
                 counts: entry_counts
             },
         true -> {
-            let moved: NodeTransportResult = transport_proposition(
+            let moved: NodeTransportResult = local_transport_proposition(
                 policy,
                 instantiation,
                 caller_values,
@@ -10586,7 +10338,7 @@ public machine reverify_at_call_prepare(
                                                 target_assumption_count: 0u64,
                                                 forbid_axioms: false
                                             };
-                                            let moved_goal: NodeTransportResult = transport_proposition(
+                                            let moved_goal: NodeTransportResult = local_transport_proposition(
                                                 call_policy,
                                                 @dummy_state,
                                                 caller_values,
@@ -10656,7 +10408,7 @@ public machine reverify_at_call_prepare(
                                                                 counts: reqs_counts
                                                             },
                                                         true -> {
-                                                            let moved_proof: NodeTransportResult = transport_proof_dag(
+                                                            let moved_proof: NodeTransportResult = local_transport_proof_dag(
                                                                 call_policy,
                                                                 @dummy_state,
                                                                 caller_values,
