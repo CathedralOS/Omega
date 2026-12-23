@@ -25,6 +25,10 @@ impl RetainedAllocation {
         &self.body
     }
 
+    pub(crate) fn selected(&self) -> selected_instruction_analyses::SelectedProgramRef<'_> {
+        selected_instruction_analyses::SelectedProgramRef::new(&self.current.selected)
+    }
+
     pub(crate) fn facts(&self) -> register_homes::AllocatedProgramFacts<'_> {
         use selected_instruction_analyses::SelectedProgramView;
         let current = &self.current;
@@ -51,17 +55,19 @@ impl RetainedAllocation {
     pub(crate) fn publish(self) -> Result<AllocationResult, crate::RegisterAllocationError> {
         let machine = crate::post_allocation::stage_optimized_post_allocation_machine_plan(&self)
             .map_err(crate::RegisterAllocationError::PostAllocationMachine)?;
-        let framed = crate::plan_function_frame(machine.body, machine.current)
-            .map_err(crate::RegisterAllocationError::Frame)?;
-        let retain_replay = self.body.retains_stage_inputs();
-        let replay = if retain_replay {
-            Some(self)
+        let plan_frame = || crate::plan_function_frame(machine.body, machine.current);
+        // Frame planning reads only the lowered machine, so unless a replay
+        // was requested the allocation tables are released while it runs.
+        let (framed, replay) = if self.body.retains_stage_inputs() {
+            (plan_frame(), Some(self))
         } else {
-            self.parallel_drop();
-            None
+            (
+                crate::allocation::while_releasing(|| self.parallel_drop(), plan_frame),
+                None,
+            )
         };
         Ok(AllocationResult {
-            program: framed,
+            program: framed.map_err(crate::RegisterAllocationError::Frame)?,
             replay,
             machine_replay: machine.replay,
         })

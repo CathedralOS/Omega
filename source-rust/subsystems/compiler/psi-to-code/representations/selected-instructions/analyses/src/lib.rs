@@ -76,6 +76,7 @@ pub(crate) use inputs::{handoff, optimization_input, selected_input};
 pub(crate) use precolored::fixed_precolored_segment_homes;
 pub(crate) use recovery::{allocation_recovery_catalog, recovery_reanalysis};
 
+pub use admission::allocation_legality::compute::AnalyzedFunction;
 pub use allocation_legality::{
     AllocationLegalityAnchorCounts, AllocationLegalityError, AllocationLegalityValidationReceipt,
     ValidatedAllocationLegality, analyze_allocation_legality,
@@ -121,8 +122,9 @@ pub use liveness::{
     admit_optimized_liveness, analyze_liveness, stage_optimized_liveness,
 };
 pub use machine_effects::{
-    MachineEffectError, MachineEffectStageError, ValidatedPreAllocationMachineEffects,
-    analyze_machine_effects, analyze_pre_allocation_machine_effects,
+    MachineEffectDerivation, MachineEffectError, MachineEffectStageError,
+    ValidatedPreAllocationMachineEffects, analyze_machine_effects,
+    analyze_pre_allocation_machine_effects, derive_machine_effects,
     prepared_machine_effect_catalog,
 };
 pub use optimization_input::SelectedOptimizationInput;

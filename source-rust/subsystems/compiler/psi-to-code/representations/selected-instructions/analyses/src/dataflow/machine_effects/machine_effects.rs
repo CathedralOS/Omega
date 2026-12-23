@@ -26,6 +26,7 @@ mod error;
 mod facts;
 
 pub use error::MachineEffectStageError;
+pub use facts::MachineEffectDerivation;
 pub use facts::MachineEffectError;
 pub use facts::ValidatedPreAllocationMachineEffects;
 pub use facts::{
@@ -51,6 +52,16 @@ pub fn analyze_machine_effects<S: SelectedProgramView>(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<ValidatedPreAllocationMachineEffects, MachineEffectStageError> {
     analysis::analyze(selected, environment)
+}
+
+/// Machine effects derived one function at a time from the catalog that
+/// `prepared_machine_effect_catalog` returned for this environment.
+pub fn derive_machine_effects<'a, S: SelectedProgramView>(
+    selected: &'a S,
+    environment: &'a ValidatedTargetRegisterEnvironment,
+    catalog: &'a selected_instructions::PreparedMachineEffectCatalog,
+) -> Result<MachineEffectDerivation<'a>, MachineEffectStageError> {
+    analysis::derive(selected, environment, catalog)
 }
 
 #[cfg(test)]

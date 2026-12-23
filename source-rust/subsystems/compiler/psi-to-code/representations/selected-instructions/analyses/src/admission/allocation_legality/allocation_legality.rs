@@ -64,6 +64,7 @@ pub(crate) fn analyze_allocation_legality_partial(
     constraints: &PreparedRegisterConstraintCatalog,
     reservations: &ValidatedRegisterReservationProfile,
     selected_keys: &TargetRegisterEnvironmentConstraintKeys,
+    needs_recovery: impl Fn(compute::AnalyzedFunction<'_>) -> bool + Sync,
 ) -> Result<
     Result<
         ValidatedAllocationLegality,
@@ -79,6 +80,7 @@ pub(crate) fn analyze_allocation_legality_partial(
         constraints,
         reservations,
         selected_keys,
+        needs_recovery,
     )? {
         Ok(plan) => Ok(Ok(validate::admit(plan, &[], &[])?)),
         Err(partial) => Ok(Err(partial)),

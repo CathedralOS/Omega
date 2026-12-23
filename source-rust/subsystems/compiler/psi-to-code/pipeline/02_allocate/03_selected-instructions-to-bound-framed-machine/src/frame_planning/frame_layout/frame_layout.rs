@@ -64,23 +64,30 @@ pub(crate) fn stage_target_frame_layout(
     policy: TargetFrameLayoutPolicy,
     audit: bool,
 ) -> Result<ValidatedTargetFrameLayout, TargetFrameLayoutError> {
-    let demands = Arc::new(prepare_frame_demands(machine, environment)?);
-    let use_vex_xmm_saves = if environment.target().architecture == target::Architecture::X86_64 {
-        let vec256_class = environment
-            .physical()
-            .model()
-            .view_named("ymm0")
-            .map(|view| view.class);
-        let function_refs: Vec<&selected_instructions::SelectedFunction> =
-            selected_functions.iter().collect();
-        selected_instruction_analyses::compute_x86_entry_avx_proven(
-            &function_refs,
-            contracts,
-            vec256_class,
-        )
-    } else {
-        vec![false; machine.functions.len()]
+    let prove_vex_xmm_saves = || {
+        if environment.target().architecture == target::Architecture::X86_64 {
+            let vec256_class = environment
+                .physical()
+                .model()
+                .view_named("ymm0")
+                .map(|view| view.class);
+            let function_refs: Vec<&selected_instructions::SelectedFunction> =
+                selected_functions.iter().collect();
+            selected_instruction_analyses::compute_x86_entry_avx_proven(
+                &function_refs,
+                contracts,
+                vec256_class,
+            )
+        } else {
+            vec![false; machine.functions.len()]
+        }
     };
+    // Each scans every function and reads nothing the other writes.
+    let (demands, use_vex_xmm_saves) = worker_budget::join(
+        || prepare_frame_demands(machine, environment),
+        prove_vex_xmm_saves,
+    );
+    let demands = Arc::new(demands?);
     let plan = derive_frame_layout(
         machine,
         &demands,

@@ -201,7 +201,6 @@ pub(crate) struct PlannedColdCallSplit<'env> {
     descriptor: selected_instructions::SelectedLocalStorageSlot,
     constraints: SpillAccessConstraints<'env>,
     intervals_by_block: Vec<(usize, Vec<(usize, usize)>)>,
-    pub(crate) has_clobbers: bool,
 }
 
 fn clobbers_intersect_class(clobbers: &[RegisterUnitId], class_units: &UnitBitSet) -> bool {
@@ -1210,8 +1209,7 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
                     .copied(),
             );
         }
-        let has_clobbers = !before_call_clobbers.is_empty() || !after_call_clobbers.is_empty();
-        if has_clobbers {
+        if !before_call_clobbers.is_empty() || !after_call_clobbers.is_empty() {
             let mut before_call_positions = Vec::new();
             before_call_positions.resize_with(func.blocks.len(), BlockUsePositions::default);
             let mut after_call_positions = Vec::new();
@@ -1268,7 +1266,6 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
             },
             constraints,
             intervals_by_block,
-            has_clobbers,
         });
     }
 

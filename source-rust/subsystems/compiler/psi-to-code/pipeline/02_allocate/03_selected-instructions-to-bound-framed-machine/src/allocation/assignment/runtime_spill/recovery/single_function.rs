@@ -7,6 +7,8 @@ use crate::register_mask::RegisterMask;
 
 #[path = "frontier.rs"]
 mod frontier;
+#[path = "shortage.rs"]
+mod shortage;
 
 pub(crate) struct SingleFunctionNoCandidateRecovered {
     pub(super) func_idx: usize,
@@ -452,6 +454,32 @@ fn record_claimed_shared_slots(
     }
 }
 
+/// Account for `victim` and pick the failure to relieve next. `None` ends the
+/// round: every remaining failure needs fresh live ranges to judge.
+fn advance_round(
+    domain: Option<&FailedDomain<'_>>,
+    victim: VirtualRegisterId,
+    transformation: PostAllocationSelectedTransformation,
+    pending_pressure: &mut Vec<crate::allocation::RegisterHomeError>,
+    round: &mut shortage::RoundShortage,
+    index: Option<&BatchFunctionIndex>,
+    ranges: &FunctionLiveRanges,
+    function: usize,
+) -> Option<crate::allocation::RegisterHomeError> {
+    if let Some(domain) = domain {
+        domain.retain_unrelieved(victim, pending_pressure);
+    } else {
+        pending_pressure.clear();
+    }
+    let Some(index) = index else {
+        return pending_pressure.pop();
+    };
+    round.retire(ranges, index, victim, transformation);
+    pending_pressure
+        .pop()
+        .or_else(|| round.next(ranges, index, function))
+}
+
 fn recover_single_function_pass(
     input: SingleFunctionRecoveryInput<'_>,
     options: RecoveryPassOptions<'_>,
@@ -510,6 +538,7 @@ fn recover_single_function_pass(
     let mut slot_reuse_scratch =
         crate::allocation::rewrites::runtime_spill::slot::BatchSlotReuseScratch::default();
     let mut round_had_single_failure = pending_pressure.is_empty();
+    let mut round = shortage::RoundShortage::default();
     let mut constants =
         crate::allocation::rewrites::runtime_rematerialization::constants::ConstantBatch::default();
     let mut pending_remats =
@@ -568,7 +597,49 @@ fn recover_single_function_pass(
             recorded,
         })
     };
+    let mut refresh = false;
     loop {
+        if std::mem::take(&mut refresh) {
+            for index in batch_indices.drain(..).flatten() {
+                batch_index_scratch.recycle(index);
+            }
+            let unsealed = reanalyze_unsealed_with_scratch(
+                environment,
+                availability,
+                &analysis_source.selected(),
+                &current_facts,
+                &current.selected(),
+                &mut reanalysis_scratch,
+            )?;
+            match home_reuse.probe_all(
+                environment.identity(),
+                current.selected().selected_plan(),
+                unsealed.legality_functions(),
+                unsealed.range_functions(),
+                environment.physical(),
+                callees,
+            ) {
+                Ok(()) => return finish(current, unsealed, &mut home_reuse, recorded),
+                Err(error) if error.admits_runtime_recovery() => {
+                    failure = error;
+                    current_facts = unsealed;
+                    analysis_source = current.clone();
+                    // Reverse so `pop()` drains remaining failures in original order,
+                    // and drop the first element already captured in `failure`.
+                    pending_pressure = home_reuse.take_pressure();
+                    pending_pressure.reverse();
+                    pending_pressure.pop();
+                    round_had_single_failure = pending_pressure.is_empty();
+                    batch_spills = 0;
+                    direct_batch = true;
+                }
+                Err(error) => {
+                    return Err(RuntimeSpillAllocationError::Homes(
+                        remap_home_error_function(error, func_idx),
+                    ));
+                }
+            }
+        }
         if !priorities.is_empty() && recorded.len() >= trial_limit {
             return Err(RuntimeSpillAllocationError::Homes(failure));
         }
@@ -686,6 +757,18 @@ fn recover_single_function_pass(
                 environment.target().architecture,
             )
         });
+        let round_index = batch_indices.get(pressured).and_then(Option::as_ref);
+        let round_ranges: &FunctionLiveRanges = &current_facts.range_functions()[pressured];
+        if fresh_round {
+            round.begin(&failure, &pending_pressure);
+        }
+        // One victim cannot settle this failure, so the round stays open.
+        let needs_more_victims = pending_pressure.is_empty()
+            && round_index
+                .zip(frontier::failed(&failure))
+                .is_some_and(|(index, failed)| round.excess(round_ranges, index, failed) > 1);
+        let needs_more_rematerializations =
+            needs_more_victims || (pending_pressure.is_empty() && round.repeats_lone_failure());
         // Only compare fresh probes. Queued spills retire victims before
         // their rewrites change the interference graph.
         if fresh_round
@@ -799,7 +882,9 @@ fn recover_single_function_pass(
             && pending_spills.is_empty()
             && pending_cold_splits.is_empty()
             && pending_remats.is_empty()
-            && (!pending_pressure.is_empty() || !constants.is_empty())
+            && (!pending_pressure.is_empty()
+                || needs_more_rematerializations
+                || !constants.is_empty())
             && let Some(pressure) = domain.as_ref()
             && !pressure.intrinsic
             && !selection::may_split(pressure, scope, roster)
@@ -822,8 +907,16 @@ fn recover_single_function_pass(
                 )
                 .is_some()
         {
-            pressure.retain_unrelieved(register, &mut pending_pressure);
-            if let Some(next) = pending_pressure.pop() {
+            if let Some(next) = advance_round(
+                Some(pressure),
+                register,
+                PostAllocationSelectedTransformation::RuntimeRematerialization,
+                &mut pending_pressure,
+                &mut round,
+                round_index,
+                round_ranges,
+                pressured,
+            ) {
                 roster.remove_register(register);
                 recorded.push(PostAllocationSelectedTransformation::RuntimeRematerialization);
                 failure = next;
@@ -834,6 +927,7 @@ fn recover_single_function_pass(
         } else if !constants.is_empty() {
             current =
                 RuntimeSpillStepRewrite::Rematerialization(constants.finish(&selected, pressured));
+            refresh = round.is_held_open();
             continue;
         }
         let split = if completed_constants.is_none() && regional.is_none() && batch.is_none() {
@@ -875,7 +969,9 @@ fn recover_single_function_pass(
         } else if regional.is_none() && batch.is_none() && split.is_none() && before_use.is_none() {
             let allow_queue = pending_spills.is_empty()
                 && pending_cold_splits.is_empty()
-                && (!pending_pressure.is_empty() || !pending_remats.is_empty());
+                && (!pending_pressure.is_empty()
+                    || needs_more_rematerializations
+                    || !pending_remats.is_empty());
             selection::admissible_rematerialization_batched(
                 domain.as_ref(),
                 scope,
@@ -893,59 +989,29 @@ fn recover_single_function_pass(
         if let Some(selection::RematChoice::Queued(candidate)) = remat {
             roster.remove_register(candidate.1);
             recorded.push(PostAllocationSelectedTransformation::RuntimeRematerialization);
-            if let Some(domain) = &domain {
-                domain.retain_unrelieved(candidate.1, &mut pending_pressure);
-            } else {
-                pending_pressure.clear();
-            }
-            if let Some(next_failure) = pending_pressure.pop() {
+            if let Some(next_failure) = advance_round(
+                domain.as_ref(),
+                candidate.1,
+                PostAllocationSelectedTransformation::RuntimeRematerialization,
+                &mut pending_pressure,
+                &mut round,
+                round_index,
+                round_ranges,
+                pressured,
+            ) {
                 failure = next_failure;
                 continue;
             }
             drop(domain);
-            let rewrite = flush_pending_remats(current, &mut pending_remats)?;
-            for index in batch_indices.drain(..).flatten() {
-                batch_index_scratch.recycle(index);
-            }
-            let unsealed = reanalyze_unsealed_with_scratch(
-                environment,
-                availability,
-                &analysis_source.selected(),
-                &current_facts,
-                &rewrite.selected(),
-                &mut reanalysis_scratch,
-            )?;
-            let probe_result = home_reuse.probe_all(
-                environment.identity(),
-                rewrite.selected().selected_plan(),
-                unsealed.legality_functions(),
-                unsealed.range_functions(),
-                environment.physical(),
-                callees,
-            );
-            match probe_result {
-                Ok(()) => {
-                    return finish(rewrite, unsealed, &mut home_reuse, recorded);
-                }
-                Err(error) if error.admits_runtime_recovery() => {
-                    failure = error;
-                    current_facts = unsealed;
-                    current = rewrite;
-                    analysis_source = current.clone();
-                    pending_pressure = home_reuse.take_pressure();
-                    pending_pressure.reverse();
-                    pending_pressure.pop();
-                    round_had_single_failure = pending_pressure.is_empty();
-                    batch_spills = 0;
-                    direct_batch = true;
-                    continue;
-                }
-                Err(error) => {
-                    return Err(RuntimeSpillAllocationError::Homes(
-                        remap_home_error_function(error, func_idx),
-                    ));
-                }
-            }
+            current = flush_pending_remats(current, &mut pending_remats)?;
+            refresh = true;
+            continue;
+        }
+        if remat.is_none() && round.is_held_open() && !pending_remats.is_empty() {
+            drop(domain);
+            current = flush_pending_remats(current, &mut pending_remats)?;
+            refresh = true;
+            continue;
         }
         let remat = match remat {
             Some(selection::RematChoice::Applied(candidate, remat)) => Some((candidate, remat)),
@@ -1057,6 +1123,7 @@ fn recover_single_function_pass(
                 roster.remove_register(victim);
             }
             pending_pressure.clear();
+            round.end();
             (
                 RuntimeSpillStepRewrite::Rematerialization(batch),
                 PostAllocationSelectedTransformation::RuntimeRematerialization,
@@ -1104,6 +1171,7 @@ fn recover_single_function_pass(
             *performed_spill = true;
             rewritten_candidate = (pressured, reg);
             pending_pressure.clear();
+            round.end();
             (
                 RuntimeSpillStepRewrite::Merged(rewritten),
                 PostAllocationSelectedTransformation::RuntimeSplit,
@@ -1112,20 +1180,27 @@ fn recover_single_function_pass(
             let candidate = planned.candidate;
             *performed_spill = true;
             rewritten_candidate = (pressured, candidate);
-            let can_batch_cold = !planned.has_clobbers
-                && (pending_cold_splits.is_empty()
-                    || pending_cold_splits_function == Some(pressured))
-                && (!pending_pressure.is_empty() || !pending_cold_splits.is_empty());
+            // Planning proved that each save and reload clobbers only units
+            // that are dead where it lands, so splits can share a rewrite.
+            let can_batch_cold = (pending_cold_splits.is_empty()
+                || pending_cold_splits_function == Some(pressured))
+                && (!pending_pressure.is_empty()
+                    || needs_more_victims
+                    || !pending_cold_splits.is_empty());
             if can_batch_cold {
                 pending_cold_splits_function = Some(pressured);
                 pending_cold_splits.push(planned);
                 recorded.push(PostAllocationSelectedTransformation::RuntimeSplit);
-                if let Some(domain) = &domain {
-                    domain.retain_unrelieved(candidate, &mut pending_pressure);
-                } else {
-                    pending_pressure.clear();
-                }
-                if let Some(next_failure) = pending_pressure.pop() {
+                if let Some(next_failure) = advance_round(
+                    domain.as_ref(),
+                    candidate,
+                    PostAllocationSelectedTransformation::RuntimeSplit,
+                    &mut pending_pressure,
+                    &mut round,
+                    round_index,
+                    round_ranges,
+                    pressured,
+                ) {
                     failure = next_failure;
                     continue;
                 }
@@ -1150,6 +1225,7 @@ fn recover_single_function_pass(
                     )
                     .expect("planned cold-call split applies cleanly");
                 pending_pressure.clear();
+                round.end();
                 (
                     RuntimeSpillStepRewrite::Merged(selected_instructions::SelectedProgram {
                         plan: std::sync::Arc::new(transformed),
@@ -1188,48 +1264,8 @@ fn recover_single_function_pass(
                     analysis_source.selected().selected_plan(),
                 ) && *selected.selected_plan() != *analysis_source.selected().selected_plan()
                 {
-                    for index in batch_indices.drain(..).flatten() {
-                        batch_index_scratch.recycle(index);
-                    }
-                    let unsealed = reanalyze_unsealed_with_scratch(
-                        environment,
-                        availability,
-                        &analysis_source.selected(),
-                        &current_facts,
-                        &selected,
-                        &mut reanalysis_scratch,
-                    )?;
-                    match home_reuse.probe_all(
-                        environment.identity(),
-                        selected.selected_plan(),
-                        unsealed.legality_functions(),
-                        unsealed.range_functions(),
-                        environment.physical(),
-                        callees,
-                    ) {
-                        Ok(()) => {
-                            return finish(current, unsealed, &mut home_reuse, recorded);
-                        }
-                        Err(error) if error.admits_runtime_recovery() => {
-                            failure = error;
-                            current_facts = unsealed;
-                            analysis_source = current.clone();
-                            pending_pressure = home_reuse.take_pressure();
-                            // Reverse so `pop()` drains remaining failures in original order,
-                            // and drop the first element already captured in `failure`.
-                            pending_pressure.reverse();
-                            pending_pressure.pop();
-                            round_had_single_failure = pending_pressure.is_empty();
-                            batch_spills = 0;
-                            direct_batch = true;
-                            continue;
-                        }
-                        Err(error) => {
-                            return Err(RuntimeSpillAllocationError::Homes(
-                                remap_home_error_function(error, func_idx),
-                            ));
-                        }
-                    }
+                    refresh = true;
+                    continue;
                 }
                 break;
             };
@@ -1333,6 +1369,7 @@ fn recover_single_function_pass(
                 if allow_shared
                     && pending_pressure.is_empty()
                     && round_had_single_failure
+                    && !needs_more_victims
                     && pending_spills.is_empty()
                 {
                     match spill(RuntimeSpillSpanPolicy::UnitWriteCrossing) {
@@ -1479,7 +1516,11 @@ fn recover_single_function_pass(
                                 &admitted,
                             )
                         });
-                    if batchable && (!pending_pressure.is_empty() || !pending_spills.is_empty()) {
+                    if batchable
+                        && (!pending_pressure.is_empty()
+                            || needs_more_victims
+                            || !pending_spills.is_empty())
+                    {
                         record_claimed_shared_slots(&admitted, &mut claimed_shared_slots);
                         pending_spills_function = Some(function);
                         #[cfg(feature = "allocation-research")]
@@ -1489,12 +1530,16 @@ fn recover_single_function_pass(
                         *performed_spill = true;
                         batch_spills += 1;
                         recorded.push(PostAllocationSelectedTransformation::RuntimeSpill);
-                        if let Some(domain) = &domain {
-                            domain.retain_unrelieved(register, &mut pending_pressure);
-                        } else {
-                            pending_pressure.clear();
-                        }
-                        if let Some(next_failure) = pending_pressure.pop() {
+                        if let Some(next_failure) = advance_round(
+                            domain.as_ref(),
+                            register,
+                            PostAllocationSelectedTransformation::RuntimeSpill,
+                            &mut pending_pressure,
+                            &mut round,
+                            round_index,
+                            round_ranges,
+                            pressured,
+                        ) {
                             failure = next_failure;
                             continue;
                         }
@@ -1579,12 +1624,16 @@ fn recover_single_function_pass(
                 direct_batch = false;
             }
             recorded.push(step_transformation);
-            if let Some(domain) = &domain {
-                domain.retain_unrelieved(rewritten_candidate.1, &mut pending_pressure);
-            } else {
-                pending_pressure.clear();
-            }
-            if let Some(next_failure) = pending_pressure.pop() {
+            if let Some(next_failure) = advance_round(
+                domain.as_ref(),
+                rewritten_candidate.1,
+                step_transformation,
+                &mut pending_pressure,
+                &mut round,
+                round_index,
+                round_ranges,
+                pressured,
+            ) {
                 current = rewrite;
                 failure = next_failure;
                 continue;

@@ -176,11 +176,10 @@ pub(crate) struct ResolvedSpillSource<'source> {
 
 impl RuntimeSpillSource {
     /// Extract the lightweight metadata and anchor validation counts needed to
-    /// seal recovery, then immediately drop the dead pre-recovery IR and
-    /// analysis tables in parallel so peak memory stays bounded during recovery
-    /// and machine-effect admission.
-    pub(crate) fn into_released(self) -> ReleasedSpillSource {
-        let released = {
+    /// seal recovery. Nothing after this reads the pre-recovery IR or analysis
+    /// tables; the caller drops `self` while recovery starts.
+    pub(crate) fn released(&self) -> ReleasedSpillSource {
+        {
             let resolved = self.resolve();
             ReleasedSpillSource {
                 environment: resolved.environment.clone(),
@@ -193,9 +192,7 @@ impl RuntimeSpillSource {
                     .legality
                     .map(ValidatedAllocationLegality::anchor_counts),
             }
-        };
-        self.parallel_drop();
-        released
+        }
     }
 
     pub(crate) fn parallel_drop(self) {

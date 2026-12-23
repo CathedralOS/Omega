@@ -24,6 +24,7 @@ mod custody;
 mod policies;
 
 use crate::ValidatedAllocatorAvailability;
+use crate::admission::allocation_legality::compute::{AnalyzedFunction, only_missing_views};
 
 use crate::{
     AllocationLegalityError, AllocatorAvailabilityError, StagedOptimizedLiveRanges,
@@ -81,8 +82,18 @@ pub fn stage_optimized_allocation_legality_for_recovery(
     ranges: StagedOptimizedLiveRanges,
     requirement: AllocatorAvailabilityRequirement,
 ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
+    stage_optimized_allocation_legality_before_recovery(ranges, requirement, only_missing_views)
+}
+
+/// Same as `stage_optimized_allocation_legality_for_recovery`, but also stops
+/// when `needs_recovery` names one of the leading functions.
+pub(crate) fn stage_optimized_allocation_legality_before_recovery(
+    ranges: StagedOptimizedLiveRanges,
+    requirement: AllocatorAvailabilityRequirement,
+    needs_recovery: impl Fn(AnalyzedFunction<'_>) -> bool + Sync,
+) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
     let availability = materialize_availability(&ranges, requirement)?;
-    compute::compute_allocation_legality_for_recovery(ranges, availability)
+    compute::compute_allocation_legality_for_recovery(ranges, availability, needs_recovery)
 }
 
 /// Stage a legality analysis a rewrite already validated for `ranges`' program.
@@ -121,12 +132,14 @@ pub(crate) fn stage_optimized_allocation_legality_with_availability(
 #[derive(Debug)]
 pub enum PreparedAllocationLegality {
     Ready(StagedOptimizedAllocationLegality),
+    /// A function has no candidate views, or a leading function failed the
+    /// caller's recovery test.
     NoCandidateViews {
         ranges: StagedOptimizedLiveRanges,
         availability: ValidatedAllocatorAvailability,
-        /// Per-function legalities already computed before `NoCandidateViews`
-        /// was observed, so pre-legality recovery can reuse unchanged functions
-        /// in O(1) instead of recomputing legality across the entire program.
+        /// Legality of the leading functions, up to where the need for recovery
+        /// was observed. Recovery reuses the unchanged ones and computes the
+        /// rest; an absent row means only that nothing was computed for it.
         cached_legality: Vec<Option<std::sync::Arc<register_homes::FunctionAllocationLegality>>>,
     },
 }
@@ -193,11 +206,21 @@ impl StagedOptimizedAllocationLegality {
         self,
         requirement: AllocatorAvailabilityRequirement,
     ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
+        self.for_availability_before_recovery(requirement, only_missing_views)
+    }
+
+    /// Same as `for_availability_for_recovery`, but a new derivation also stops
+    /// when `needs_recovery` names one of the leading functions.
+    pub(crate) fn for_availability_before_recovery(
+        self,
+        requirement: AllocatorAvailabilityRequirement,
+        needs_recovery: impl Fn(AnalyzedFunction<'_>) -> bool + Sync,
+    ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
         let required = materialize_availability(&self.ranges, requirement)?;
         if required.receipt().identity() == self.availability.receipt().identity() {
             return Ok(PreparedAllocationLegality::Ready(self));
         }
-        compute::compute_allocation_legality_for_recovery(self.ranges, required)
+        compute::compute_allocation_legality_for_recovery(self.ranges, required, needs_recovery)
     }
 
     pub const fn legality(&self) -> &ValidatedAllocationLegality {

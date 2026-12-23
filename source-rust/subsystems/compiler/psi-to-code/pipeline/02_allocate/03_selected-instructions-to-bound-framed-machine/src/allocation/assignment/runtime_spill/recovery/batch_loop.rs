@@ -102,15 +102,35 @@ pub(super) fn recover_before_legality(
             &cached_legality,
         )
         .map_err(map_reanalysis_error)?;
-        if worker_budget::current_workers() > 1 && cached_legality.len() >= 2 {
-            use worker_budget::prelude::*;
-            cached_legality.into_par_iter().for_each(drop);
-        } else {
-            drop(cached_legality);
-        }
         (rewrite, partial, recorded)
     };
-    let source = source.into_released();
+    let released = source.released();
+    crate::allocation::while_releasing(
+        || {
+            drop(cached_legality);
+            source.parallel_drop();
+        },
+        || {
+            recover_from_partial_legality(
+                released,
+                rewrite,
+                partial,
+                recorded,
+                search,
+                retain_liveness,
+            )
+        },
+    )
+}
+
+fn recover_from_partial_legality(
+    source: ReleasedSpillSource,
+    rewrite: RuntimeSpillStepRewrite,
+    partial: PartialLegalityRecoveryFacts,
+    recorded: Vec<PostAllocationSelectedTransformation>,
+    search: selected_instruction_analyses::RecoverySearch,
+    retain_liveness: bool,
+) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let sites = partial.no_candidate_views();
     if sites.is_empty() {
         let initial_facts = partial
@@ -245,19 +265,24 @@ pub(super) fn recover_over(
         let recorded = vec![rewrite.transformation()];
         (rewrite, initial_facts, recorded, fixed_changed)
     };
-    let source = source.into_released();
+    let released = source.released();
     let mut home_reuse = home_reuse;
     if fixed_changed {
         home_reuse.ipra_mut().clear();
     }
-    recover_over_unsealed(
-        source,
-        rewrite,
-        initial_facts,
-        home_reuse,
-        recorded,
-        search,
-        retain_liveness,
+    crate::allocation::while_releasing(
+        || source.parallel_drop(),
+        || {
+            recover_over_unsealed(
+                released,
+                rewrite,
+                initial_facts,
+                home_reuse,
+                recorded,
+                search,
+                retain_liveness,
+            )
+        },
     )
 }
 
@@ -614,23 +639,29 @@ fn recover_over_unsealed(
         let merged_plan_arc = std::sync::Arc::new(merged_plan);
         let (merged_facts, replaced_facts) =
             initial_facts.replace_functions(std::sync::Arc::clone(&merged_plan_arc), fact_updates);
-        // The replaced bodies and tables are dead from here on.
-        worker_budget::join(
-            || rewrite.parallel_drop(),
-            || replaced_facts.parallel_drop(),
-        );
         let merged_program = selected_instructions::SelectedProgram {
             plan: merged_plan_arc,
             optimization_unit: opt_unit,
             work_schedule: work_sched,
         };
-        return publish_recovery(
-            source,
-            RuntimeSpillStepRewrite::Merged(merged_program),
-            merged_facts,
-            &mut home_reuse,
-            &recorded,
-            retain_liveness,
+        // The replaced bodies and tables are dead from here on.
+        return crate::allocation::while_releasing(
+            || {
+                worker_budget::join(
+                    || rewrite.parallel_drop(),
+                    || replaced_facts.parallel_drop(),
+                );
+            },
+            || {
+                publish_recovery(
+                    source,
+                    RuntimeSpillStepRewrite::Merged(merged_program),
+                    merged_facts,
+                    &mut home_reuse,
+                    &recorded,
+                    retain_liveness,
+                )
+            },
         );
     }
     let initial_failure = match home_reuse.probe_all(

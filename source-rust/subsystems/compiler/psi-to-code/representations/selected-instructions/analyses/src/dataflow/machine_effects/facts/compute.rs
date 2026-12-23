@@ -10,7 +10,7 @@ use selected_instructions::{
     MachineAlternative, MachineEffectDeclaration, MachineEncodedControlEffect,
     MachineEncodedMemoryEffect, MachineEncodedStackEffect, MachineEncodedTrapBehavior,
     MachineSemanticKind, PreparedMachineEffectCatalog, SelectedFunction, SelectedInstruction,
-    SelectedInstructionKind,
+    SelectedInstructionKind, SelectedInstructionPlan,
 };
 
 use crate::MachineEffectError;
@@ -19,116 +19,153 @@ use selected_instructions::{
     PreAllocationMachineEffectPlan,
 };
 
-pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgramView>(
-    selected: &S,
-    register_environment: TargetRegisterEnvironmentIdentity,
-    physical: &ValidatedPhysicalRegisterModel,
-    constraints: &PreparedRegisterConstraintCatalog,
-    reservations: &ValidatedRegisterReservationProfile,
-    selected_keys: &TargetRegisterEnvironmentConstraintKeys,
-    catalog: &PreparedMachineEffectCatalog,
-) -> Result<PreAllocationMachineEffectPlan, MachineEffectError> {
-    let source = selected.selected_plan();
-    if source.work_schedule != selected.work_schedule_identity() {
-        return Err(MachineEffectError::SelectedRootMismatch);
+/// Derives one function's machine effects at a time, so a consumer can use a
+/// function's rows and release them before the next function's are built.
+pub struct MachineEffectDerivation<'a> {
+    source: &'a SelectedInstructionPlan,
+    physical: &'a ValidatedPhysicalRegisterModel,
+    constraints_by_key: ConstraintLookupTable<'a>,
+    declarations_by_key: DeclarationLookupTable<'a>,
+    roots: PreAllocationMachineEffectPlan, // Identities every derived function shares; holds no functions.
+}
+
+impl<'a> MachineEffectDerivation<'a> {
+    pub fn new<S: SelectedProgramView>(
+        selected: &'a S,
+        register_environment: TargetRegisterEnvironmentIdentity,
+        physical: &'a ValidatedPhysicalRegisterModel,
+        constraints: &'a PreparedRegisterConstraintCatalog,
+        reservations: &ValidatedRegisterReservationProfile,
+        selected_keys: &TargetRegisterEnvironmentConstraintKeys,
+        catalog: &'a PreparedMachineEffectCatalog,
+    ) -> Result<Self, MachineEffectError> {
+        let source = selected.selected_plan();
+        if source.work_schedule != selected.work_schedule_identity() {
+            return Err(MachineEffectError::SelectedRootMismatch);
+        }
+        if target_register_environment_identity(
+            source.target,
+            physical,
+            constraints,
+            reservations,
+            selected_keys,
+        ) != register_environment
+        {
+            return Err(MachineEffectError::RegisterEnvironmentMismatch);
+        }
+        validate_catalog_roots(source.target, constraints, selected_keys, catalog)?;
+        Ok(Self {
+            source,
+            physical,
+            constraints_by_key: ConstraintLookupTable::build(&constraints.catalog().constraints),
+            declarations_by_key: DeclarationLookupTable::build(&catalog.catalog().declarations),
+            roots: PreAllocationMachineEffectPlan {
+                selected: selected.shared_selected_plan(),
+                optimization_unit: selected.optimization_unit_identity(),
+                work_schedule: selected.work_schedule_identity(),
+                target: source.target,
+                register_environment,
+                register_constraints: constraints.identity(),
+                machine_effect_catalog: catalog.identity(),
+                functions: Vec::new(),
+            },
+        })
     }
-    if target_register_environment_identity(
-        source.target,
-        physical,
-        constraints,
-        reservations,
-        selected_keys,
-    ) != register_environment
-    {
-        return Err(MachineEffectError::RegisterEnvironmentMismatch);
+
+    /// The identities these effects are derived from, without any rows.
+    pub fn into_roots(self) -> PreAllocationMachineEffectPlan {
+        self.roots
     }
-    validate_catalog_roots(source.target, constraints, selected_keys, catalog)?;
-    let constraint_index = ConstraintLookupTable::build(&constraints.catalog().constraints);
-    let declarations_by_key = DeclarationLookupTable::build(&catalog.catalog().declarations);
-    let compute_one =
-        |function: &SelectedFunction| -> Result<FunctionMachineEffects, MachineEffectError> {
-            let calls = SortedCalls::build(&function.calls)?;
-            let foreign_calls = ForeignCallIndex::build(&function.normalized_foreign_calls);
-            let mut blocks = Vec::with_capacity(function.blocks.len());
-            for block in &function.blocks {
-                let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
-                for instruction in &block.instructions {
-                    instructions.push(compute_instruction(
-                        function,
-                        instruction,
-                        &calls,
-                        &foreign_calls,
-                        physical,
-                        &constraint_index,
-                        &declarations_by_key,
-                    )?);
-                }
-                let terminator = selected_instructions::terminator_instruction(&block.terminator);
+
+    /// Check every instruction of one function against its constraint and
+    /// declaration, and return its effects in roster order.
+    pub fn function(
+        &self,
+        function_index: usize,
+    ) -> Result<FunctionMachineEffects, MachineEffectError> {
+        let function = &self.source.functions[function_index];
+        let calls = SortedCalls::build(&function.calls)?;
+        let foreign_calls = ForeignCallIndex::build(&function.normalized_foreign_calls);
+        let mut blocks = Vec::with_capacity(function.blocks.len());
+        for block in &function.blocks {
+            let mut instructions = Vec::with_capacity(block.instructions.len() + 1);
+            for instruction in &block.instructions {
                 instructions.push(compute_instruction(
                     function,
-                    terminator,
+                    instruction,
                     &calls,
                     &foreign_calls,
-                    physical,
-                    &constraint_index,
-                    &declarations_by_key,
+                    self.physical,
+                    &self.constraints_by_key,
+                    &self.declarations_by_key,
                 )?);
-                blocks.push(BlockMachineEffects {
-                    block: block.id,
-                    instructions,
-                });
             }
-            Ok(FunctionMachineEffects {
-                machine: function.machine,
-                blocks,
-            })
-        };
-    // Only fan out across workers when there are at least two functions to
-    // split; single-function plans stay inline without rayon dispatch overhead.
-    let functions = if worker_budget::current_workers() > 1 && source.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        let mut order: Vec<usize> = (0..source.functions.len()).collect();
-        order.sort_unstable_by(|&left, &right| {
-            let left_function = &source.functions[left];
-            let right_function = &source.functions[right];
-            (
-                right_function.blocks.len(),
-                right_function.virtual_registers.len(),
-                left,
-            )
-                .cmp(&(
-                    left_function.blocks.len(),
-                    left_function.virtual_registers.len(),
-                    right,
-                ))
-        });
-        let mut indexed: Vec<_> = order
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|function_index| {
-                compute_one(&source.functions[function_index])
-                    .map(|effects| (function_index, effects))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
-        indexed.into_iter().map(|(_, effects)| effects).collect()
-    } else {
-        source
-            .functions
-            .iter()
-            .map(compute_one)
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    Ok(PreAllocationMachineEffectPlan {
-        selected: selected.shared_selected_plan(),
-        optimization_unit: selected.optimization_unit_identity(),
-        work_schedule: selected.work_schedule_identity(),
-        target: source.target,
-        register_environment,
-        register_constraints: constraints.identity(),
-        machine_effect_catalog: catalog.identity(),
-        functions,
-    })
+            let terminator = selected_instructions::terminator_instruction(&block.terminator);
+            instructions.push(compute_instruction(
+                function,
+                terminator,
+                &calls,
+                &foreign_calls,
+                self.physical,
+                &self.constraints_by_key,
+                &self.declarations_by_key,
+            )?);
+            blocks.push(BlockMachineEffects {
+                block: block.id,
+                instructions,
+            });
+        }
+        Ok(FunctionMachineEffects {
+            machine: function.machine,
+            blocks,
+        })
+    }
+
+    fn all_functions(&self) -> Result<Vec<FunctionMachineEffects>, MachineEffectError> {
+        let source = self.source;
+        // Only fan out across workers when there are at least two functions to
+        // split; single-function plans stay inline without rayon dispatch overhead.
+        if worker_budget::current_workers() > 1 && source.functions.len() >= 2 {
+            use worker_budget::prelude::*;
+            let mut order: Vec<usize> = (0..source.functions.len()).collect();
+            order.sort_unstable_by(|&left, &right| {
+                let left_function = &source.functions[left];
+                let right_function = &source.functions[right];
+                (
+                    right_function.blocks.len(),
+                    right_function.virtual_registers.len(),
+                    left,
+                )
+                    .cmp(&(
+                        left_function.blocks.len(),
+                        left_function.virtual_registers.len(),
+                        right,
+                    ))
+            });
+            let mut indexed: Vec<_> = order
+                .into_par_iter()
+                .with_max_len(1)
+                .map(|function_index| {
+                    self.function(function_index)
+                        .map(|effects| (function_index, effects))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
+            Ok(indexed.into_iter().map(|(_, effects)| effects).collect())
+        } else {
+            (0..source.functions.len())
+                .map(|function_index| self.function(function_index))
+                .collect()
+        }
+    }
+
+    pub(super) fn into_plan(self) -> Result<PreAllocationMachineEffectPlan, MachineEffectError> {
+        let functions = self.all_functions()?;
+        Ok(PreAllocationMachineEffectPlan {
+            functions,
+            ..self.roots
+        })
+    }
 }
 
 fn validate_catalog_roots(

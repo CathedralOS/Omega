@@ -1,9 +1,16 @@
-// We construct the baseline `PostAllocationMachinePlan` from validated register
-// homes and pre-allocation machine effects, resolving each instruction's
-// physical operands and selecting its unique baseline machine alternative.
+// We construct the `PostAllocationMachinePlan` from validated register homes and
+// machine effects, resolving each instruction's physical operands and selecting
+// its unique baseline machine alternative. Each function's effects are derived,
+// read by its baseline rows and by the selected declared-form rules, and
+// released before the worker takes another function.
 
 use std::sync::Arc;
 
+use super::OptimizedPostAllocationMachinePipelineError;
+use super::optimization::{
+    DeclaredFormRules, FunctionRuleRun, PostAllocationMachineOptimizationRun,
+};
+use optimization_core::OptimizationWorkBudget;
 use post_allocation_machine::{
     MachineAlternativeChoiceRule, PhysicalAddressOperation as Address, PhysicalOperandFootprint,
     PostAllocationMachineBlock, PostAllocationMachineFunction, PostAllocationMachineInstruction,
@@ -16,10 +23,11 @@ use register_model::{
     PreparedRegisterConstraintCatalog, RegisterOperandAccess, RegisterUnitList,
     TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
 };
+use selected_instruction_analyses::{MachineEffectDerivation, MachineEffectStageError};
 use selected_instructions::{
     BlockMachineEffects, InstructionMachineEffects, MachineAlternative,
-    MachineAlternativeApplicability, PreAllocationMachineEffectPlan, SelectedBlock,
-    SelectedInstruction, SelectedInstructionPlan, VirtualRegisterId,
+    MachineAlternativeApplicability, SelectedBlock, SelectedInstruction, SelectedInstructionPlan,
+    VirtualRegisterId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +53,7 @@ impl ValidatedPostAllocationMachinePlan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PostAllocationMachineError {
+    MachineEffects(MachineEffectStageError),
     TargetMismatch,
     SelectedRootMismatch,
     RangeRootMismatch,
@@ -102,22 +111,41 @@ pub(crate) struct PlanSources<'a> {
     pub(crate) register_environment: TargetRegisterEnvironmentIdentity,
     pub(crate) physical: &'a ValidatedPhysicalRegisterModel,
     pub(crate) constraints: &'a PreparedRegisterConstraintCatalog,
+    pub(crate) effects: &'a MachineEffectDerivation<'a>,
 }
 
 pub(crate) fn compute_post_allocation_machine_plan(
     sources: &PlanSources<'_>,
-) -> Result<PostAllocationMachinePlan, PostAllocationMachineError> {
-    validate_roots(sources)?;
+    rules: &DeclaredFormRules,
+    budget: OptimizationWorkBudget,
+) -> Result<
+    (
+        PostAllocationMachinePlan,
+        PostAllocationMachineOptimizationRun,
+    ),
+    OptimizedPostAllocationMachinePipelineError,
+> {
+    validate_roots(sources).map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
     let allocation = sources.allocation;
     let selected_plan = allocation.selected.plan;
-    let functions = build_functions(
+    let lowered = lower_functions(
         selected_plan,
-        allocation.effects,
+        sources.effects,
         allocation.homes,
         sources.physical,
+        rules,
     )?;
-    // `validate_roots` proved the effects plan names this selected program.
-    Ok(PostAllocationMachinePlan {
+    let mut functions = Vec::with_capacity(lowered.len());
+    let mut runs = Vec::with_capacity(lowered.len());
+    for (function, run) in lowered {
+        functions.push(function);
+        runs.push(run);
+    }
+    let optimization = rules
+        .finish(&functions, runs, budget)
+        .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
+    // `validate_roots` proved the effects roots name this selected program.
+    let plan = PostAllocationMachinePlan {
         selected: Arc::clone(&allocation.effects.selected),
         homes: register_homes::RegisterHomePlanHandle::of(allocation.homes),
         post_allocation_manifest: Arc::clone(allocation.publication.record()),
@@ -128,7 +156,8 @@ pub(crate) fn compute_post_allocation_machine_plan(
         machine_effect_catalog: allocation.effects.machine_effect_catalog,
         choice_rule: MachineAlternativeChoiceRule::UniqueApplicableInCatalogOrderV1,
         functions,
-    })
+    };
+    Ok((plan, optimization))
 }
 
 fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachineError> {
@@ -137,6 +166,7 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
         register_environment,
         physical,
         constraints,
+        effects: _, // Every lowered row checks its effects against the selected instruction.
     } = *sources;
     let AllocatedProgramFacts {
         selected,
@@ -290,21 +320,24 @@ impl<'homes> PreparedHomes<'homes> {
     }
 }
 
-fn build_functions(
+fn lower_functions(
     selected: &SelectedInstructionPlan,
-    effects: &PreAllocationMachineEffectPlan,
+    effects: &MachineEffectDerivation<'_>,
     homes: &RegisterHomePlan,
     physical: &ValidatedPhysicalRegisterModel,
-) -> Result<Vec<PostAllocationMachineFunction>, PostAllocationMachineError> {
+    rules: &DeclaredFormRules,
+) -> Result<
+    Vec<(PostAllocationMachineFunction, FunctionRuleRun)>,
+    OptimizedPostAllocationMachinePipelineError,
+> {
     let build_one =
-        |(function_index, function): (usize, &selected_instructions::SelectedFunction)| {
-            let effect_function = effects
-                .functions
-                .get(function_index)
-                .filter(|effects| effects.machine == function.machine)
-                .ok_or(PostAllocationMachineError::FunctionMismatch {
+        |function_index: usize, effect_function: &selected_instructions::FunctionMachineEffects| {
+            let function = &selected.functions[function_index];
+            if effect_function.machine != function.machine {
+                return Err(PostAllocationMachineError::FunctionMismatch {
                     function: function_index,
-                })?;
+                });
+            }
             let home_function = homes
                 .functions
                 .get(function_index)
@@ -337,6 +370,24 @@ fn build_functions(
                 blocks,
             })
         };
+    let lower_one = |function_index: usize| {
+        let effect_function = effects
+            .function(function_index)
+            .map_err(MachineEffectStageError::Analysis)
+            .map_err(PostAllocationMachineError::MachineEffects)
+            .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+        let mut function = build_one(function_index, &effect_function)
+            .map_err(OptimizedPostAllocationMachinePipelineError::PostAllocation)?;
+        let run = rules
+            .run(
+                function_index,
+                &selected.functions[function_index],
+                &mut function,
+                &effect_function,
+            )
+            .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
+        Ok((function, run))
+    };
     if worker_budget::current_workers() > 1 && selected.functions.len() >= 2 {
         use worker_budget::prelude::*;
         let mut order: Vec<usize> = (0..selected.functions.len()).collect();
@@ -364,18 +415,13 @@ fn build_functions(
             .into_par_iter()
             .with_max_len(1)
             .map(|function_index| {
-                build_one((function_index, &selected.functions[function_index]))
-                    .map(|built| (function_index, built))
+                lower_one(function_index).map(|lowered| (function_index, lowered))
             })
             .collect::<Result<Vec<_>, _>>()?;
         indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
-        Ok(indexed.into_iter().map(|(_, built)| built).collect())
+        Ok(indexed.into_iter().map(|(_, lowered)| lowered).collect())
     } else {
-        let mut built = Vec::with_capacity(selected.functions.len());
-        for (index, function) in selected.functions.iter().enumerate() {
-            built.push(build_one((index, function))?);
-        }
-        Ok(built)
+        (0..selected.functions.len()).map(lower_one).collect()
     }
 }
 

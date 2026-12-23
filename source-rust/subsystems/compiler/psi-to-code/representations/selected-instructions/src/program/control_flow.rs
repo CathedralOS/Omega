@@ -65,6 +65,43 @@ impl std::ops::DerefMut for SelectedFunction {
 }
 
 impl SelectedFunction {
+    /// A copy of this function that names `virtual_registers` instead of its
+    /// own. Blocks stay shared, and the replaced register rows are not copied.
+    pub fn with_virtual_registers(&self, virtual_registers: Vec<VirtualRegister>) -> Self {
+        let SelectedFunctionContracts {
+            machine,
+            attachment,
+            provenance,
+            structural,
+            structural_block_parameters,
+            local_storage_slots,
+            outgoing_arguments,
+            calls,
+            normalized_foreign_calls,
+            memory_accesses,
+            boundary_settlements,
+            virtual_registers: _, // Replaced by the caller's rows.
+        } = &*self.contracts;
+        let contracts = SelectedFunctionContracts {
+            machine: *machine,
+            attachment: *attachment,
+            provenance: provenance.clone(),
+            structural: structural.clone(),
+            structural_block_parameters: structural_block_parameters.clone(),
+            local_storage_slots: local_storage_slots.clone(),
+            outgoing_arguments: outgoing_arguments.clone(),
+            calls: calls.clone(),
+            normalized_foreign_calls: normalized_foreign_calls.clone(),
+            memory_accesses: memory_accesses.clone(),
+            boundary_settlements: boundary_settlements.clone(),
+            virtual_registers,
+        };
+        Self {
+            contracts: std::sync::Arc::new(contracts),
+            ..self.clone()
+        }
+    }
+
     pub fn block(&self, block: SelectedBlockId) -> Option<&SelectedBlock> {
         self.block_index(block).map(|index| &self.blocks[index])
     }

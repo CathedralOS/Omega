@@ -5,7 +5,8 @@ use crate::{
     PreparedAllocationLegality, SelectedOptimizationInput, StagedOptimizedAllocationLegality,
     StagedOptimizedLiveRanges, StagedOptimizedLiveness, ValidatedAllocationLegality,
     ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedLiveness,
-    legality::stage_optimized_allocation_legality_for_recovery,
+    allocation_legality::compute::AnalyzedFunction,
+    legality::stage_optimized_allocation_legality_before_recovery,
 };
 use selected_analysis_facts::{
     AllocationLegalityFacts, LiveRangeFacts, LivenessFacts, SelectedFacts, SelectedFactsParts,
@@ -89,13 +90,21 @@ fn decompose_facts(
 /// returning live ranges and allocator availability when allocation legality
 /// fails only because a live range has `NoCandidateViews`, allowing Stage 07
 /// runtime recovery to spill or split it.
+///
+/// Recovery rewrites and analyzes every body again, so deriving legality for the
+/// whole program first is wasted once any function needs it. `needs_recovery`
+/// tests the leading functions of a large program and stops the derivation at
+/// the first that does.
 pub fn prepare_allocation_legality_for_recovery(
     facts: SelectedFacts,
     required: Option<AllocatorAvailabilityRequirement>,
+    needs_recovery: impl Fn(AnalyzedFunction<'_>) -> bool + Sync,
 ) -> Result<PreparedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
     let (ranges, legality, required) = decompose_facts(facts, required);
     match legality {
-        None => stage_optimized_allocation_legality_for_recovery(ranges, required),
+        None => {
+            stage_optimized_allocation_legality_before_recovery(ranges, required, needs_recovery)
+        }
         Some(legality) => {
             let environment = ranges.register_environment();
             let availability = ValidatedAllocatorAvailability::from_plan(
@@ -113,7 +122,7 @@ pub fn prepare_allocation_legality_for_recovery(
                     function_counts: legality.function_counts,
                 },
             )
-            .for_availability_for_recovery(required)
+            .for_availability_before_recovery(required, needs_recovery)
         }
     }
 }

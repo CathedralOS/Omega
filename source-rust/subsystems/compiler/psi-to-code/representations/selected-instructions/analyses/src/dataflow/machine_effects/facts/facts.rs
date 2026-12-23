@@ -7,7 +7,9 @@
 // all share matching root identities, then delegates per-function computation
 // to `compute` (using `foreign_call` for call-site constraint/declaration
 // instantiation) and seals the resulting `PreAllocationMachineEffectPlan`
-// through `validate`.
+// through `validate`. `MachineEffectDerivation` performs the same checks and
+// hands out one function at a time, so a single reader never holds the
+// whole program's rows.
 
 // Scope boundary: this module owns instruction-level effect derivation and
 // constraint verification against an already-prepared catalog. Target catalog
@@ -17,7 +19,9 @@ mod compute;
 mod foreign_call;
 mod validate;
 
-pub use compute::{machine_alternative_is_transparent, machine_semantic_kind};
+pub use compute::{
+    MachineEffectDerivation, machine_alternative_is_transparent, machine_semantic_kind,
+};
 pub use selected_instructions::PreAllocationMachineEffectPlan;
 
 use crate::SelectedProgramView;
@@ -39,7 +43,7 @@ pub fn analyze_pre_allocation_machine_effects<S: SelectedProgramView>(
     selected_keys: &TargetRegisterEnvironmentConstraintKeys,
     catalog: &PreparedMachineEffectCatalog,
 ) -> Result<ValidatedPreAllocationMachineEffects, MachineEffectError> {
-    let plan = compute::compute_terminal_pre_allocation_machine_effects(
+    let plan = MachineEffectDerivation::new(
         selected,
         register_environment,
         physical,
@@ -47,7 +51,8 @@ pub fn analyze_pre_allocation_machine_effects<S: SelectedProgramView>(
         reservations,
         selected_keys,
         catalog,
-    )?;
+    )?
+    .into_plan()?;
     validate::seal_pre_allocation_machine_effects(plan)
 }
 

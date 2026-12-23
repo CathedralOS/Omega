@@ -585,7 +585,10 @@ fn rewrite_function_with_counts(
         return Err(FixedOccurrencesError::SourceMismatch);
     }
     if !block_updates.is_empty() || !settlement_updates.is_empty() {
-        let mut updated = function.clone();
+        let mut updated = match registers {
+            Some(registers) => function.with_virtual_registers(registers),
+            None => function.clone(),
+        };
         for (ordinal, producer, copy) in copies.foreign_inputs {
             use selected_instructions::calls::normalized_foreign::ScalarArgumentTransport;
             let call = updated
@@ -597,9 +600,6 @@ fn rewrite_function_with_counts(
                     *argument = ScalarArgumentTransport::Register(copy);
                 }
             }
-        }
-        if let Some(regs) = registers {
-            updated.virtual_registers = regs;
         }
         for (settlement_idx, new_pos) in settlement_updates {
             updated.boundary_settlements[settlement_idx].instruction_index = new_pos;

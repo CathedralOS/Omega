@@ -60,17 +60,21 @@ pub(super) fn pinned_execution_owner(
     available: &[RegisterViewId],
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Option<RegisterViewId> {
-    let owner = selected_instructions::calls::private_inputs::execution_owner(physical)?.id;
-    if available.binary_search(&owner).is_ok() || fixed_constraints.is_empty() {
+    // Few registers enter pinned to one view throughout. Test that before
+    // finding the owner's view by name.
+    let pinned = fixed_constraints.first()?.view;
+    if fixed_constraints
+        .iter()
+        .any(|constraint| constraint.view != pinned)
+        || !fixed_constraints
+            .iter()
+            .any(|constraint| constraint.site == VirtualFixedConstraintSite::Entry)
+        || available.binary_search(&pinned).is_ok()
+    {
         return None;
     }
-    let has_entry = fixed_constraints.iter().any(|constraint| {
-        constraint.site == VirtualFixedConstraintSite::Entry && constraint.view == owner
-    });
-    let all_owner = fixed_constraints
-        .iter()
-        .all(|constraint| constraint.view == owner);
-    (has_entry && all_owner).then_some(owner)
+    let owner = selected_instructions::calls::private_inputs::execution_owner(physical)?.id;
+    (pinned == owner).then_some(owner)
 }
 
 pub(super) fn for_early_clobber(
