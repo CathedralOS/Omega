@@ -173,33 +173,33 @@ public data ResultHome [copy] {
 }
 
 public data BoundInstructionEntry [copy] {
+    trapping: TrappingInteger;
+    immediate_value: u64;
+    call_target_id: u64;
+    call_arg_start: u64;
+    call_arg_count: u64;
+    memory_offset: u32;
+    logical_imm_bits: u32;
     literal: |literals|::Span;
+    high_result: ResultHome;
     // A nonzero extent requests a caller-owned, frame-local result slot.
     result_storage_bytes: u16;
-    opcode: u8;
-    integer_registers: |machine_forms|::IntegerRegisters;
-    trapping: TrappingInteger;
-    saturating: |arithmetic|::SaturatingForm;
-    word_extension: |arithmetic|::IntegerWordExtension;
-    register_class: u8;
-    destination_preg: u8;
-    high_result: ResultHome;
-    source_left_preg: u8;
-    source_right_preg: u8;
     destination_spill_slot: u16;
     source_left_spill_slot: u16;
     source_right_spill_slot: u16;
-    immediate_value: u64;
+    outgoing_bytes: u16;
+    integer_registers: |machine_forms|::IntegerRegisters;
+    saturating: |arithmetic|::SaturatingForm;
+    word_extension: |arithmetic|::IntegerWordExtension;
+    opcode: u8;
+    register_class: u8;
+    destination_preg: u8;
+    source_left_preg: u8;
+    source_right_preg: u8;
     auxiliary_kind: u8;
     shift_amount: u8;
-    memory_offset: u32;
     memory_width_bytes: u8;
     logical_imm_encoded: bool8;
-    logical_imm_bits: u32;
-    call_target_id: u64;
-    outgoing_bytes: u16;
-    call_arg_start: u64;
-    call_arg_count: u64;
     reads_flags: bool8;
     writes_flags: bool8;
 }

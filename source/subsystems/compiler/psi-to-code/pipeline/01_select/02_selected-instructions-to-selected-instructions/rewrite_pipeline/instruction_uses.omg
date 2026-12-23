@@ -202,7 +202,7 @@ machine index_instructions(
                         true -> {
                             let span: |selected_ir|::CallArgumentSpan = inst.arguments;
                             match |selected_ir|::contains_arguments(@program.arguments, span) {
-                                true -> mark_call_arguments(trace, @program.arguments.vregs[span.start..span.start + span.count], 0),
+                                true -> mark_call_arguments(trace, @program.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0),
                                 false -> {
                                     trace.invalid = true;
                                 }

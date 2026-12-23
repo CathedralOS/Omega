@@ -2493,6 +2493,38 @@ machine fold_shift_count(
     }
 }
 
+machine is_clean_alu_rr_fast(
+    inst: @|selected_ir|::SelectedInstructionEntry,
+    constants: @ConstantTrackTable
+) -> bool8 {
+    let op: u8 = inst.opcode;
+    let is_alu: bool8 = op == |selected_ir|::SEL_OP_ADD_RR || op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR
+        || op == |selected_ir|::SEL_OP_XOR_RR;
+    let left: u64 = inst.source_left_vreg;
+    let right: u64 = inst.source_right_vreg;
+    transition {
+        !is_alu || inst.writes_flags || inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING || left == right || constants.has_live_mat_bool -> false,
+        constants.has_any_imm_def && ((left < MAX_REWRITE_VREGS && imm_def_live(constants, left)) || (right < MAX_REWRITE_VREGS && imm_def_live(constants, right))) ->
+            false,
+        constants.has_any_rr_def && ((left < MAX_REWRITE_VREGS && rr_def_live(constants, left)) || (right < MAX_REWRITE_VREGS && rr_def_live(constants, right))) ->
+            false,
+        !constants.has_any_known -> true,
+        _ -> {
+            let lk: bool8 = left < MAX_REWRITE_VREGS && constants.known[left];
+            let rk: bool8 = right < MAX_REWRITE_VREGS && constants.known[right];
+            let lv: u64 = match left < MAX_REWRITE_VREGS {
+                true -> constants.values[left],
+                false -> 0u64
+            };
+            let rv: u64 = match right < MAX_REWRITE_VREGS {
+                true -> constants.values[right],
+                false -> 0u64
+            };
+            !(lk && rk) && !(lk && (lv == 0u64 || lv == ALL_ONES_U64)) && !(rk && (rv == 0u64 || rv == ALL_ONES_U64))
+        }
+    }
+}
+
 machine rewrite_block_instructions_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     addr_arch: u8,
@@ -2526,7 +2558,12 @@ machine rewrite_block_instructions_loop(
                     let is_call_inst: bool8 = raw_op == |selected_ir|::SEL_OP_CALL_DIRECT || raw_op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
                     let span: |selected_ir|::CallArgumentSpan = program.instructions[cursor].arguments;
                     match constants.rules.call_operands && is_call_inst && |selected_ir|::contains_arguments(@program.arguments, span) {
-                        true -> rewrite_call_arguments(constants, @mutable program.arguments.vregs[span.start..span.start + span.count], 0),
+                        true ->
+                            rewrite_call_arguments(
+                                constants,
+                                @mutable program.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)],
+                                0
+                            ),
                         false -> {}
                     };
                 },
@@ -2609,6 +2646,162 @@ machine rewrite_block_instructions_loop(
                     };
                     rewrite_block_instructions_loop(program, addr_arch, cursor + 1u64, block_end, constants)
                 },
+                is_clean_alu_rr_fast(@program.instructions[cursor], constants) -> {
+                    let is_x64_f: bool8 = addr_arch == |addr_mode|::ARCH_X86_64;
+                    let f_left: u64 = program.instructions[cursor].source_left_vreg;
+                    let f_right: u64 = program.instructions[cursor].source_right_vreg;
+                    let f_rhs_c: bool8 = constants.rules.scalar && constants.has_any_known && f_right < MAX_REWRITE_VREGS && constants.known[f_right];
+                    let f_lhs_c: bool8 = constants.rules.scalar && constants.has_any_known && raw_op != |selected_ir|::SEL_OP_SUB_RR && f_left < MAX_REWRITE_VREGS
+                        && constants.known[f_left];
+                    match f_rhs_c || f_lhs_c {
+                        true -> {
+                            let f_reg: u64 = match f_rhs_c {
+                                true -> f_left,
+                                false -> f_right
+                            };
+                            let f_lv: u64 = match f_left < MAX_REWRITE_VREGS {
+                                true -> constants.values[f_left],
+                                false -> 0u64
+                            };
+                            let f_rv: u64 = match f_right < MAX_REWRITE_VREGS {
+                                true -> constants.values[f_right],
+                                false -> 0u64
+                            };
+                            let f_imm: u64 = match f_rhs_c {
+                                true -> f_rv,
+                                false -> f_lv
+                            };
+                            let f_is_bit: bool8 = raw_op == |selected_ir|::SEL_OP_AND_RR || raw_op == |selected_ir|::SEL_OP_OR_RR || raw_op == |selected_ir|::SEL_OP_XOR_RR;
+                            match raw_op == |selected_ir|::SEL_OP_AND_RR && (f_imm == 255u64 || f_imm == 65535u64 || f_imm == 4294967295u64) {
+                                true -> {
+                                    program.instructions[cursor].opcode = match f_imm {
+                                        255u64 -> |selected_ir|::SEL_OP_ZEXT_U8,
+                                        65535u64 -> |selected_ir|::SEL_OP_ZEXT_U16,
+                                        _ -> |selected_ir|::SEL_OP_ZEXT_U32
+                                    };
+                                    program.instructions[cursor].source_left_vreg = f_reg;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.instructions[cursor].immediate_value = f_imm;
+                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                },
+                                false -> {
+                                    let f_fits: bool8 = match is_x64_f {
+                                        true -> imm_fits_x64_signed32(f_imm),
+                                        false ->
+                                            match {
+                                                !f_is_bit -> imm_fits_arm64_add_sub_cmp(f_imm),
+                                                raw_op == |selected_ir|::SEL_OP_XOR_RR && f_imm == ALL_ONES_U64 -> true,
+                                                _ -> |a64_imm|::aarch64_logical_immediate_encoding(f_imm).present
+                                            }
+                                    };
+                                    match f_fits {
+                                        true -> {
+                                            program.instructions[cursor].opcode = match raw_op {
+                                                |selected_ir|::SEL_OP_ADD_RR -> |selected_ir|::SEL_OP_ADD_RI,
+                                                |selected_ir|::SEL_OP_SUB_RR -> |selected_ir|::SEL_OP_SUB_RI,
+                                                |selected_ir|::SEL_OP_AND_RR -> |selected_ir|::SEL_OP_AND_RI,
+                                                |selected_ir|::SEL_OP_OR_RR -> |selected_ir|::SEL_OP_OR_RI,
+                                                _ -> |selected_ir|::SEL_OP_XOR_RI
+                                            };
+                                            program.instructions[cursor].source_left_vreg = f_reg;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = f_imm;
+                                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                    match constants.rules.scalar && |values|::reuse_expression(@constants.block_values, program, cursor) {
+                        true -> {
+                            program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
+                        },
+                        false -> {}
+                    };
+                    let f_inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
+                    let f_dst: u64 = f_inst.destination_vreg;
+                    let f_high: u64 = f_inst.high_result_vreg;
+                    let f_op: u8 = f_inst.opcode;
+                    let f_sl: u64 = f_inst.source_left_vreg;
+                    let f_sr: u64 = f_inst.source_right_vreg;
+                    invalidate_definition(constants, f_dst, cursor);
+                    match f_high != 0u64 && f_high < MAX_REWRITE_VREGS {
+                        true -> {
+                            invalidate_definition(constants, f_high, cursor);
+                            constants.known[f_high] = false;
+                            constants.clean_bits[f_high] = 64u8;
+                            constants.signed_bits[f_high] = 64u8;
+                        },
+                        false -> {}
+                    };
+                    match f_dst < MAX_REWRITE_VREGS {
+                        true -> {
+                            let f_cb: u8 = compute_result_clean_bits(f_inst, constants);
+                            let f_sb: u8 = compute_result_signed_bits(f_inst, constants, f_cb);
+                            mark_dirty_vreg(constants, f_dst);
+                            constants.known[f_dst] = false;
+                            constants.values[f_dst] = 0u64;
+                            constants.clean_bits[f_dst] = f_cb;
+                            constants.signed_bits[f_dst] = f_sb;
+                            match opcode_is_imm_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < MAX_REWRITE_VREGS && f_dst != f_sl {
+                                true -> {
+                                    constants.has_any_imm_def = true;
+                                    constants.has_imm_def[f_dst] = true;
+                                    constants.imm_def_opcode[f_dst] = f_op;
+                                    constants.imm_def_src[f_dst] = f_sl as u16;
+                                    constants.imm_def_imm[f_dst] = f_inst.immediate_value;
+                                    constants.imm_def_shift[f_dst] = f_inst.shift_amount;
+                                },
+                                false ->
+                                    match opcode_is_rr_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < MAX_REWRITE_VREGS && f_sr < MAX_REWRITE_VREGS
+                                            && f_dst != f_sl && f_dst != f_sr {
+                                        true -> {
+                                            constants.has_any_rr_def = true;
+                                            constants.has_rr_def[f_dst] = true;
+                                            constants.rr_def_opcode[f_dst] = f_op;
+                                            constants.rr_def_lhs[f_dst] = f_sl as u16;
+                                            constants.rr_def_rhs[f_dst] = f_sr as u16;
+                                        },
+                                        false -> {}
+                                    }
+                            };
+                        },
+                        false -> {}
+                    };
+                    match constants.rules.scalar && f_op != |selected_ir|::SEL_OP_COPY_I64 {
+                        true -> {
+                            match |values|::record_expression_row(@mutable constants.block_values, f_inst, cursor) {
+                                |values|::Insertion::Indexed { reg } -> mark_dirty_vreg(constants, reg),
+                                |values|::Insertion::Skipped -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match f_op == |selected_ir|::SEL_OP_COPY_I64 && f_dst < MAX_REWRITE_VREGS && f_sl < MAX_REWRITE_VREGS && f_dst != f_sl {
+                        true -> {
+                            mark_dirty_vreg(constants, f_dst);
+                            let f_alias: u64 = resolve_copy_alias(constants, f_sl);
+                            match f_alias < MAX_REWRITE_VREGS {
+                                true -> {
+                                    constants.has_any_copy_alias = true;
+                                    constants.has_copy_of[f_dst] = true;
+                                    constants.copy_of[f_dst] = f_alias as u16;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    constants.has_live_mat_bool = false;
+                    match constants.has_pending_commuted_cmp {
+                        true -> update_pending_commuted_cmp_at(f_inst, cursor, constants),
+                        false -> {}
+                    };
+                    rewrite_block_instructions_loop(program, addr_arch, cursor + 1u64, block_end, constants)
+                },
                 raw_op == |selected_ir|::SEL_OP_STORE_MEM -> {
                     let store_status: u32 = rewrite_memory(program, addr_arch, cursor, constants);
                     match store_status == |selected_ir|::REWRITE_OK {
@@ -2626,7 +2819,13 @@ machine rewrite_block_instructions_loop(
                     let right: u64 = inst.source_right_vreg;
                     let immediate: u64 = inst.immediate_value;
                     // 0. Fold constant-to-constant expressions and self-cancellation identities in place.
-                    let fold_outcome: ConstantFoldOutcome = try_fold_constant_or_self_cancel(inst, constants);
+                    let might_fold: bool8 = !writes_flags && (constants.has_any_known || constants.has_any_imm_def || constants.has_any_rr_def
+                        || constants.has_live_mat_bool || left == right || opcode == |selected_ir|::SEL_OP_CSEL || (opcode == |selected_ir|::SEL_OP_MAT_BOOL
+                        && constants.flags.known));
+                    let fold_outcome: ConstantFoldOutcome = match might_fold {
+                        true -> try_fold_constant_or_self_cancel(inst, constants),
+                        false -> ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 }
+                    };
                     let simplify_scalar: bool8 = constants.rules.scalar && fold_outcome.kind == 0u8;
                     match fold_outcome.kind != 0 && (opcode == |selected_ir|::SEL_OP_MAT_BOOL || opcode == |selected_ir|::SEL_OP_CSEL) {
                         true -> {
@@ -3206,12 +3405,17 @@ machine rewrite_block_instructions_loop(
                     // 2e. Cancel double-NOT `CMP_RR(~a, ~b) -> CMP_RR(b, a)` (exact for all signed, unsigned,
                     //     and equality predicates), then fold RR ALU and CMP_RR with an encodable constant
                     //     operand into RI / CMP_ZERO forms.
-                    match constants.has_any_imm_def && simplify_scalar {
-                        true -> cancel_double_not_cmp_rr_at(program, cursor, constants, simplify_scalar),
+                    let is_x64_arch: bool8 = addr_arch == |addr_mode|::ARCH_X86_64;
+                    match opcode == |selected_ir|::SEL_OP_CMP_RR {
+                        true -> {
+                            match constants.has_any_imm_def && simplify_scalar {
+                                true -> cancel_double_not_cmp_rr_at(program, cursor, constants, simplify_scalar),
+                                false -> {}
+                            };
+                            fold_or_record_cmp_rr_at(program, cursor, constants, simplify_scalar, is_x64_arch);
+                        },
                         false -> {}
                     };
-                    let is_x64_arch: bool8 = program.target_arch == |selected_ir|::SEL_ARCH_X86_64;
-                    fold_or_record_cmp_rr_at(program, cursor, constants, simplify_scalar, is_x64_arch);
                     let cur_inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
                     let is_wrap_add_sub: bool8 = (cur_inst.opcode == |selected_ir|::SEL_OP_ADD_RR || cur_inst.opcode == |selected_ir|::SEL_OP_SUB_RR)
                         && cur_inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
@@ -3228,9 +3432,13 @@ machine rewrite_block_instructions_loop(
                                         true -> cur_inst.source_left_vreg,
                                         false -> cur_inst.source_right_vreg
                                     };
-                                    let imm_val: u64 = match rhs_const {
+                                    let imm_val: u64 = match rhs_const && cur_inst.source_right_vreg < MAX_REWRITE_VREGS {
                                         true -> constants.values[cur_inst.source_right_vreg],
-                                        false -> constants.values[cur_inst.source_left_vreg]
+                                        false ->
+                                            match cur_inst.source_left_vreg < MAX_REWRITE_VREGS {
+                                                true -> constants.values[cur_inst.source_left_vreg],
+                                                false -> 0u64
+                                            }
                                     };
                                     match cur_inst.opcode == |selected_ir|::SEL_OP_AND_RR && (imm_val == 255u64 || imm_val == 65535u64 || imm_val == 4294967295u64) {
                                         true -> {
@@ -4228,7 +4436,7 @@ machine block_insts_read_vreg(
             let is_call_op: bool8 = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
             let span: |selected_ir|::CallArgumentSpan = inst.arguments;
             let reads_call: bool8 = is_call_op && (!|selected_ir|::contains_arguments(@program.arguments, span) || call_reads(
-                @program.arguments.vregs[span.start..span.start + span.count],
+                @program.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)],
                 target_vreg,
                 0
             ));
@@ -4514,7 +4722,7 @@ machine build_use_counts_for_range(
                     true -> {
                         let span: |selected_ir|::CallArgumentSpan = inst.arguments;
                         match |selected_ir|::contains_arguments(@program.arguments, span) {
-                            true -> scan_call_args(@program.arguments.vregs[span.start..span.start + span.count], 0u64, counts),
+                            true -> scan_call_args(@program.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0u64, counts),
                             false -> {
                                 counts.built = false;
                             }

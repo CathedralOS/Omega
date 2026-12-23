@@ -1494,8 +1494,8 @@ machine select_single_operation(
                                                                                                             result_storage_bytes: extent,
                                                                                                             call_target_id: operation.call_target_id,
                                                                                                             arguments: |selected_ir|::CallArgumentSpan {
-                                                                                                                start: first,
-                                                                                                                count: arg_count
+                                                                                                                start: first as u16,
+                                                                                                                count: arg_count as u16
                                                                                                             },
                                                                                                             writes_flags: true,
                                                                                                             ..

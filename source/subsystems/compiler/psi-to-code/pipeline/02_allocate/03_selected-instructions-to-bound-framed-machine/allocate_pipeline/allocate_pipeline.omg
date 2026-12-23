@@ -1144,8 +1144,8 @@ machine scan_reverse(
                 false -> 0u64,
                 true -> {
                     let span: |selected_ir|::CallArgumentSpan = program.instructions[idx].arguments;
-                    let first: u64 = span.start;
-                    let count: u64 = span.count;
+                    let first: u64 = span.start as u64;
+                    let count: u64 = span.count as u64;
                     match first <= program.arguments.vregs.length && count <= program.arguments.vregs.length - first {
                         true -> call_operand_bits(state, word, @program.arguments.vregs[first..first + count], 0, 0),
                         false -> 0u64
@@ -2180,8 +2180,8 @@ public machine allocate_with_state(
                                     true -> inst.arguments,
                                     false -> |selected_ir|::CallArgumentSpan { .. }
                                 };
-                                let count: u64 = span.count;
-                                let offset: u64 = span.start;
+                                let count: u64 = span.count as u64;
+                                let offset: u64 = span.start as u64;
                                 let args_ok: bool8 = match count == 0u64 {
                                     true -> {
                                         state.outgoing.stack_bytes = 0;
@@ -2216,7 +2216,12 @@ public machine allocate_with_state(
                                                 || !bind_local(inst, state, @mutable displacement) {
                                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                             false -> {
-                                                out_prog.arguments.count = first + count;
+                                                match count != 0u64 && first <= out_prog.arguments.rows.length && count <= out_prog.arguments.rows.length - first {
+                                                    true -> {
+                                                        out_prog.arguments.count = first + count;
+                                                    },
+                                                    false -> {}
+                                                };
                                                 write_bound_instruction(
                                                     inst,
                                                     state,
