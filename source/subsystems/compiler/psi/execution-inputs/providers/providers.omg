@@ -144,8 +144,8 @@ public machine bytes_eq_slice(
     ) -> bool8
         requires a.length == b.length && i <= a.length
         terminates by a.length - i {
-        transition {
-            a.length >= 32u64 && i <= a.length - 32u64 ->
+        transition a.length >= 32u64 && i <= a.length - 32u64 {
+            true ->
                 match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) && |byte_obs|::load_u64_le(a, i + 8u64) == |byte_obs|::load_u64_le(
                         b,
                         i + 8u64
@@ -154,19 +154,25 @@ public machine bytes_eq_slice(
                         i + 24u64
                     ) {
                     true -> loop_eq(a, b, i + 32u64),
-                    _ -> false
+                    false -> false
                 },
-            a.length >= 8u64 && i <= a.length - 8u64 ->
-                match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) {
-                    true -> loop_eq(a, b, i + 8u64),
-                    _ -> false
-                },
-            i < a.length ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
+            false ->
+                match a.length >= 8u64 && i <= a.length - 8u64 {
+                    true ->
+                        match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) {
+                            true -> loop_eq(a, b, i + 8u64),
+                            false -> false
+                        },
+                    false ->
+                        match i < a.length {
+                            true ->
+                                match a[i] == b[i] {
+                                    true -> loop_eq(a, b, i + 1u64),
+                                    false -> false
+                                },
+                            false -> true
+                        }
+                }
         }
     }
 }
@@ -204,23 +210,29 @@ public machine intern_identity_slice(
     )
         requires len <= dst.length && len <= text.length && i <= len
         terminates by len - i {
-        transition {
-            len >= 32u64 && i <= len - 32u64 -> {
+        transition len >= 32u64 && i <= len - 32u64 {
+            true -> {
                 |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(text, i));
                 |byte_obs|::store_u64_le(dst, i + 8u64, |byte_obs|::load_u64_le(text, i + 8u64));
                 |byte_obs|::store_u64_le(dst, i + 16u64, |byte_obs|::load_u64_le(text, i + 16u64));
                 |byte_obs|::store_u64_le(dst, i + 24u64, |byte_obs|::load_u64_le(text, i + 24u64));
                 copy_bytes(dst, text, len, i + 32u64)
             },
-            len >= 8u64 && i <= len - 8u64 -> {
-                |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(text, i));
-                copy_bytes(dst, text, len, i + 8u64)
-            },
-            i < len -> {
-                dst[i] = text[i];
-                copy_bytes(dst, text, len, i + 1u64)
-            },
-            _ -> {}
+            false ->
+                match len >= 8u64 && i <= len - 8u64 {
+                    true -> {
+                        |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(text, i));
+                        copy_bytes(dst, text, len, i + 8u64)
+                    },
+                    false ->
+                        match i < len {
+                            true -> {
+                                dst[i] = text[i];
+                                copy_bytes(dst, text, len, i + 1u64)
+                            },
+                            false -> {}
+                        }
+                }
         }
     }
 }
