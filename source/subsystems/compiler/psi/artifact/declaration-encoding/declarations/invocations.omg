@@ -10,6 +10,7 @@ Encodes and decodes canonical callable reachability summaries
 plus `decode_callable_invocations_canonical` byte-for-byte canonical checking.
 */
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use error.omg as err;
 use wire.omg as w;
 use tags.omg;
@@ -1750,13 +1751,28 @@ machine inv_bytes_equal_loop(
 ) -> bool8
     requires idx <= len && len <= a.length && len <= b.length
     terminates by len - idx {
-    transition idx < len {
-        true -> {
-            transition a[idx] == b[idx] {
+    transition {
+        len >= 32u64 && idx <= len - 32u64 ->
+            match |byte_obs|::load_u64_le(a, idx) == |byte_obs|::load_u64_le(b, idx) && |byte_obs|::load_u64_le(a, idx + 8u64) == |byte_obs|::load_u64_le(
+                    b,
+                    idx + 8u64
+                ) && |byte_obs|::load_u64_le(a, idx + 16u64) == |byte_obs|::load_u64_le(b, idx + 16u64) && |byte_obs|::load_u64_le(a, idx + 24u64) == |byte_obs|::load_u64_le(
+                    b,
+                    idx + 24u64
+                ) {
+                true -> inv_bytes_equal_loop(a, b, idx + 32u64, len),
+                _ -> false
+            },
+        len >= 8u64 && idx <= len - 8u64 ->
+            match |byte_obs|::load_u64_le(a, idx) == |byte_obs|::load_u64_le(b, idx) {
+                true -> inv_bytes_equal_loop(a, b, idx + 8u64, len),
+                _ -> false
+            },
+        idx < len ->
+            match a[idx] == b[idx] {
                 true -> inv_bytes_equal_loop(a, b, idx + 1u64, len),
                 _ -> false
-            }
-        },
+            },
         _ -> true
     }
 }

@@ -3,6 +3,8 @@
 // and `codec.rs::execution_code` in the self-host Omega subset with zero heap
 // allocations.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 public const DEFAULT_LOAD_WORK_UNITS: u64 = 17592186044416u64;
 
 public const LOAD_OK: u8 = 0u8;
@@ -277,8 +279,24 @@ public machine closed_same_program(
     ) -> bool8
         requires x.length == y.length && i <= x.length
         terminates by x.length - i {
-        transition i < x.length {
-            true ->
+        transition {
+            x.length >= 32u64 && i <= x.length - 32u64 ->
+                match |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) && |byte_obs|::load_u64_le(x, i + 8u64) == |byte_obs|::load_u64_le(
+                        y,
+                        i + 8u64
+                    ) && |byte_obs|::load_u64_le(x, i + 16u64) == |byte_obs|::load_u64_le(y, i + 16u64) && |byte_obs|::load_u64_le(x, i + 24u64) == |byte_obs|::load_u64_le(
+                        y,
+                        i + 24u64
+                    ) {
+                    true -> bytes_eq_range(x, y, i + 32u64),
+                    _ -> false
+                },
+            x.length >= 8u64 && i <= x.length - 8u64 ->
+                match |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) {
+                    true -> bytes_eq_range(x, y, i + 8u64),
+                    _ -> false
+                },
+            i < x.length ->
                 match x[i] == y[i] {
                     true -> bytes_eq_range(x, y, i + 1u64),
                     _ -> false
