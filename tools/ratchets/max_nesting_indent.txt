@@ -1568,7 +1568,6 @@
 112 source/subsystems/source/analysis/allocation/lifetime.omg
 56 source/subsystems/source/analysis/layout/ordering.omg
 96 source/subsystems/source/analysis/model.omg
-192 source/subsystems/source/analysis/wire/decode.omg
 96 source/subsystems/source/analysis/wire/encode.omg
 64 source/subsystems/source/complexity/inputs_and_estimate.omg
 168 source/subsystems/source/complexity/paths.omg
