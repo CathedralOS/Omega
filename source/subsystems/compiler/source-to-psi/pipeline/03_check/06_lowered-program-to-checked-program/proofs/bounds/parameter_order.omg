@@ -273,13 +273,18 @@ machine ordered(
                         Limit::Constant { maximum } -> bounded_parameters(program, query, maximum, 0, 0),
                         Limit::Any -> 18446744073709551615u64
                     };
+                    let inclusive_mask: u64 = match target {
+                        Limit::Constant { maximum } if strict && maximum > 0u64 -> bounded_parameters(program, query, maximum - 1u64, 0, 0),
+                        _ -> 0u64
+                    };
                     // A machine can establish the order entirely in its body,
                     // even when the program has no entry comparisons.
                     let direct: Bounds = close(program, query, seed(program, query, value, edges, positive, negative, Bounds { .. }, 0));
                     transition {
-                        matches(direct, mask, strict) -> true,
+                        matches(direct, mask, inclusive_mask, strict) -> true,
                         mask == 0 -> false,
                         via_parameter(program, query, direct, value, mask, strict, edges, positive, negative, 0) -> true,
+                        inclusive_mask != 0 && via_parameter(program, query, direct, value, inclusive_mask, false, edges, positive, negative, 0) -> true,
                         value.delta != 1i128 -> false,
                         _ -> {
                             // The affine operand comes from exact arithmetic.
@@ -293,13 +298,24 @@ machine ordered(
                                 different: direct.different
                             };
                             let final_bounds: Bounds = close(program, query, advanced);
-                            matches(final_bounds, mask, strict) || (!strict && via_parameter(
+                            matches(final_bounds, mask, inclusive_mask, strict) || (!strict && via_parameter(
                                 program,
                                 query,
                                 final_bounds,
                                 value,
                                 mask,
                                 strict,
+                                edges,
+                                positive,
+                                negative,
+                                0
+                            )) || (inclusive_mask != 0 && via_parameter(
+                                program,
+                                query,
+                                final_bounds,
+                                value,
+                                inclusive_mask,
+                                false,
                                 edges,
                                 positive,
                                 negative,
@@ -358,10 +374,11 @@ machine ordered(
     machine matches(
         known: Bounds,
         mask: u64,
+        inclusive_mask: u64,
         strict: bool8
     ) -> bool8 {
         match strict {
-            true -> (known.below & mask) != 0,
+            true -> (known.below & mask) != 0 || (known.at_most & inclusive_mask) != 0,
             false -> (known.at_most & mask) != 0
         }
     }
