@@ -272,11 +272,11 @@ fn publish_recovery(
     retain_liveness: bool,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let facts = seal_recovery_facts(&source, facts, &rewrite.selected(), retain_liveness)?;
-    let homes = assign_reusing(
-        &source.environment,
-        &facts.ranges,
+    let homes = crate::allocation::assignment::home_assignment::assign_register_homes_taking(
         &facts.legality,
-        Some(home_reuse),
+        &facts.ranges,
+        &source.environment,
+        home_reuse,
     )
     .map_err(RuntimeSpillAllocationError::Homes)?;
     let manifest = project_recovery_manifest(

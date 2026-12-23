@@ -48,6 +48,21 @@ pub(crate) fn assign_register_homes_reusing(
     })
 }
 
+pub(crate) fn assign_register_homes_taking(
+    legality: &ValidatedAllocationLegality,
+    ranges: &ValidatedLiveRanges,
+    environment: &ValidatedTargetRegisterEnvironment,
+    reuse: &mut compute::FunctionHomeReuse,
+) -> Result<AssignedRegisterHomes, RegisterHomeError> {
+    let plan =
+        compute::compute_terminal_register_homes_taking(legality, ranges, environment, reuse)?;
+    let receipt = receipt::build(&plan);
+    Ok(AssignedRegisterHomes {
+        plan: plan.into(),
+        receipt,
+    })
+}
+
 copy_receipt! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct RegisterHomeReceipt {

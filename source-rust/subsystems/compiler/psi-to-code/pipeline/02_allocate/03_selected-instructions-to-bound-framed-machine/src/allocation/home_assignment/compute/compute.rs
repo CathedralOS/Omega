@@ -290,6 +290,109 @@ impl FunctionHomeReuse {
             .map(|entry| entry.homes)
     }
 
+    pub(crate) fn take_matching_homes(
+        &mut self,
+        register_environment: TargetRegisterEnvironmentIdentity,
+        index: usize,
+        legality: &Arc<FunctionAllocationLegality>,
+        refined_legality: Option<&FunctionAllocationLegality>,
+        ranges: &Arc<FunctionLiveRanges>,
+    ) -> Option<FunctionRegisterHomes> {
+        if self.register_environment != Some(register_environment) {
+            return None;
+        }
+        let matches = self
+            .functions
+            .get(index)
+            .and_then(Option::as_ref)
+            .is_some_and(|prior| prior.matches_inputs(legality, refined_legality, ranges));
+        if !matches {
+            return None;
+        }
+        self.functions[index].take().map(|entry| entry.homes)
+    }
+
+    /// Ensures `self.functions[index]` holds valid homes for `(legality, ranges)`
+    /// without cloning `FunctionRegisterHomes` on success or `pressure` on failure.
+    #[allow(clippy::too_many_arguments)]
+    fn probe_into_slot(
+        &mut self,
+        register_environment: TargetRegisterEnvironmentIdentity,
+        index: usize,
+        legality: &Arc<FunctionAllocationLegality>,
+        refined_legality: Option<&FunctionAllocationLegality>,
+        ranges: &Arc<FunctionLiveRanges>,
+        selected: Option<&SelectedFunction>,
+        physical: &ValidatedPhysicalRegisterModel,
+    ) -> Result<(), RegisterHomeError> {
+        if self.register_environment != Some(register_environment) {
+            self.register_environment = Some(register_environment);
+            self.functions.clear();
+            self.failures.clear();
+            self.ipra.clear();
+        }
+        if let Some(Some(prior)) = self.functions.get(index)
+            && prior.matches_inputs(legality, refined_legality, ranges)
+        {
+            return Ok(());
+        }
+        if let Some(Some(prior)) = self.failures.get(index)
+            && prior.matches_inputs(legality, refined_legality, ranges)
+        {
+            self.pressure.extend(prior.pressure.iter().cloned());
+            return Err(prior.error.clone());
+        }
+        let effective = refined_legality.unwrap_or(legality.as_ref());
+        let stored_refined = refined_legality.map(|refined| Arc::new(refined.clone()));
+        let mut local_pressure = Vec::new();
+        let homes = match compute_function_with_avoided_views_and_scratch(
+            PlacementInputs {
+                function: index,
+                legality: effective,
+                ranges,
+                selected,
+                physical,
+                avoid_mask: RegisterMask::EMPTY,
+                avoid_views: &[],
+            },
+            Some(&mut local_pressure),
+            &mut self.scratch,
+        ) {
+            Ok(homes) => homes,
+            Err(error) => {
+                if error.admits_runtime_recovery() {
+                    if self.failures.len() <= index {
+                        self.failures.resize_with(index + 1, || None);
+                    }
+                    self.pressure.extend(local_pressure.iter().cloned());
+                    self.failures[index] = Some(ReusableFunctionFailure {
+                        legality: Arc::clone(legality),
+                        refined_legality: stored_refined,
+                        ranges: Arc::clone(ranges),
+                        error: error.clone(),
+                        pressure: local_pressure,
+                    });
+                } else {
+                    self.pressure.extend(local_pressure);
+                }
+                return Err(error);
+            }
+        };
+        if self.functions.len() <= index {
+            self.functions.resize_with(index + 1, || None);
+        }
+        self.functions[index] = Some(ReusableFunctionHomes {
+            legality: Arc::clone(legality),
+            refined_legality: stored_refined,
+            ranges: Arc::clone(ranges),
+            homes,
+        });
+        if let Some(slot) = self.failures.get_mut(index) {
+            *slot = None;
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn compute(
         &mut self,
@@ -429,12 +532,7 @@ impl FunctionHomeReuse {
                         std::borrow::Cow::Borrowed(_) => None,
                     }
                 });
-            if let Some(Some(prior)) = self.functions.get(index)
-                && prior.matches_inputs(legality, refined.as_ref(), ranges)
-            {
-                continue;
-            }
-            self.compute_with_refined(
+            self.probe_into_slot(
                 register_environment,
                 index,
                 legality,
@@ -442,8 +540,6 @@ impl FunctionHomeReuse {
                 ranges,
                 selected,
                 physical,
-                RegisterMask::EMPTY,
-                &[],
             )?;
         }
         Ok(())
@@ -454,7 +550,26 @@ pub(crate) fn compute_terminal_register_homes(
     legality: &ValidatedAllocationLegality,
     ranges: &ValidatedLiveRanges,
     environment: &ValidatedTargetRegisterEnvironment,
+    reuse: Option<&mut FunctionHomeReuse>,
+) -> Result<RegisterHomePlan, RegisterHomeError> {
+    compute_terminal_register_homes_mode(legality, ranges, environment, reuse, false)
+}
+
+pub(crate) fn compute_terminal_register_homes_taking(
+    legality: &ValidatedAllocationLegality,
+    ranges: &ValidatedLiveRanges,
+    environment: &ValidatedTargetRegisterEnvironment,
+    reuse: &mut FunctionHomeReuse,
+) -> Result<RegisterHomePlan, RegisterHomeError> {
+    compute_terminal_register_homes_mode(legality, ranges, environment, Some(reuse), true)
+}
+
+fn compute_terminal_register_homes_mode(
+    legality: &ValidatedAllocationLegality,
+    ranges: &ValidatedLiveRanges,
+    environment: &ValidatedTargetRegisterEnvironment,
     mut reuse: Option<&mut FunctionHomeReuse>,
+    take_homes: bool,
 ) -> Result<RegisterHomePlan, RegisterHomeError> {
     let register_environment = environment.identity();
     if legality.plan().selected != ranges.plan().selected
@@ -603,17 +718,31 @@ pub(crate) fn compute_terminal_register_homes(
             let fn_ranges = &ranges.plan().functions[index];
             let selected = selected_plan.functions.get(index);
             let homes = match reuse.as_deref_mut() {
-                Some(reuse) => reuse.compute_with_refined(
-                    register_environment,
-                    index,
-                    fn_legality,
-                    None,
-                    fn_ranges,
-                    selected,
-                    environment.physical(),
-                    RegisterMask::EMPTY,
-                    &[],
-                )?,
+                Some(reuse) => {
+                    if take_homes
+                        && let Some(homes) = reuse.take_matching_homes(
+                            register_environment,
+                            index,
+                            fn_legality,
+                            None,
+                            fn_ranges,
+                        )
+                    {
+                        homes
+                    } else {
+                        reuse.compute_with_refined(
+                            register_environment,
+                            index,
+                            fn_legality,
+                            None,
+                            fn_ranges,
+                            selected,
+                            environment.physical(),
+                            RegisterMask::EMPTY,
+                            &[],
+                        )?
+                    }
+                }
                 None => compute_function_with_avoided_views_and_scratch(
                     PlacementInputs {
                         function: index,

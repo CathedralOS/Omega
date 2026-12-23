@@ -476,6 +476,7 @@ fn recover_single_function_pass(
     let mut analysis_source = current.clone();
     let mut current_facts = initial_facts;
     let mut batch_indices: Vec<Option<BatchFunctionIndex>> = Vec::new();
+    let mut batch_index_scratch = super::candidates::BatchFunctionIndexScratch::default();
     let mut rosters: Vec<Option<FunctionRoster>> = Vec::new();
     // Spill, split, and rematerialization rewrites only change instructions
     // inside existing blocks, never blocks or CFG edges, so block dominance
@@ -613,7 +614,7 @@ fn recover_single_function_pass(
             if f >= batch_indices.len() {
                 batch_indices.resize_with(f + 1, || None);
             }
-            batch_indices[f] = Some(BatchFunctionIndex::with_function_legality_depths_and_focus(
+            batch_indices[f] = Some(BatchFunctionIndex::build_reusing(
                 func_ranges,
                 func_body,
                 current_facts
@@ -623,6 +624,7 @@ fn recover_single_function_pass(
                 Some(environment.physical()),
                 Some(topology),
                 Some(&focus),
+                &mut batch_index_scratch,
             ));
         }
         let domain =
@@ -1069,7 +1071,9 @@ fn recover_single_function_pass(
                 }
                 let selected = current.selected();
                 if *selected.selected_plan() != *analysis_source.selected().selected_plan() {
-                    batch_indices.clear();
+                    for index in batch_indices.drain(..).flatten() {
+                        batch_index_scratch.recycle(index);
+                    }
                     let unsealed = reanalyze_unsealed(
                         environment,
                         availability,
@@ -1569,7 +1573,9 @@ fn recover_single_function_pass(
             }
         }
         drop(domain);
-        batch_indices.clear();
+        for index in batch_indices.drain(..).flatten() {
+            batch_index_scratch.recycle(index);
+        }
         let reused_pressure = match &rewrite {
             RuntimeSpillStepRewrite::Spill(bounded) => {
                 failed_crossing.and_then(|probe| probe.reuse_for(bounded))

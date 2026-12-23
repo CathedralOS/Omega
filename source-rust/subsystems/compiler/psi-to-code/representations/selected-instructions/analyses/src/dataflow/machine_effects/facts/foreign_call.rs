@@ -2,10 +2,7 @@
 
 use std::borrow::Cow;
 
-use register_model::{
-    PreparedRegisterConstraintCatalog, RegisterInstructionConstraint,
-    ValidatedPhysicalRegisterModel,
-};
+use register_model::{RegisterInstructionConstraint, ValidatedPhysicalRegisterModel};
 use selected_instructions::{
     MachineEffectDeclaration, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
 };
@@ -18,16 +15,12 @@ pub(super) fn constraint<'catalog>(
     record: Option<&selected_instructions::SelectedCallContract>,
     foreign_record: Option<&selected_instructions::SelectedNormalizedForeignCall>,
     physical: &ValidatedPhysicalRegisterModel,
-    catalog: &'catalog PreparedRegisterConstraintCatalog,
+    catalog: &'catalog super::compute::ConstraintLookupTable<'catalog>,
 ) -> Result<Cow<'catalog, RegisterInstructionConstraint>, MachineEffectError> {
     let invalid = || MachineEffectError::ConstraintEffectMismatch {
         instruction: instruction.id,
     };
-    let base = register_model::find_register_constraint(
-        &catalog.catalog().constraints,
-        instruction.constraint,
-    )
-    .ok_or_else(invalid)?;
+    let base = catalog.find(instruction.constraint).ok_or_else(invalid)?;
     if let Some(target) = instruction.kind.call_target() {
         use selected_instructions::calls::{dynamic, private_inputs, tail_call};
         let row = if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {
