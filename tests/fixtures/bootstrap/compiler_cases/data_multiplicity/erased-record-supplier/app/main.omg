@@ -1,0 +1,5 @@
+use {lib}/limits.omg;
+data Wrap<T, base: address, n: u64> [linear] {
+    proof [erased]: |limits|::Parts<T, base, n>;
+}
+machine main() -> u8 { 42 }

@@ -914,6 +914,7 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     machine private_record(index: i32) {
         transition self.data_layouts[index] {
             OmegaDataLayoutStatus::GenericTemplate -> field(index, 0)
+            OmegaDataLayoutStatus::Erased -> field(index, 0)
             _ -> record(index + 1)
         }
     }
@@ -934,6 +935,7 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     machine declared_field(index: i32, offset: i32, row: OmegaDataFieldSyntax) {
         transition self.data_layouts[index] {
             OmegaDataLayoutStatus::GenericTemplate -> template_field(index, offset, row)
+            OmegaDataLayoutStatus::Erased -> template_field(index, offset, row)
             _ -> plain_declared_field(index, offset, row)
         }
     }

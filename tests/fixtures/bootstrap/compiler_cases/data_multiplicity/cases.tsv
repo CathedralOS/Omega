@@ -4,6 +4,17 @@ repeated-linear	refuse	1
 linear-record-declaration	exit	42
 linear-sum-needs-custody	refuse	2
 erased-markers	exit	42
+erased-record-fields	exit	42
+erased-record-domain	refuse	2
+erased-record-supplier	exit	42
+erased-record-missing-domain	refuse	2
+erased-record-private	refuse	1
+erased-record-unknown	refuse	1
+erased-record-repeat	refuse	1
+erased-record-copy	refuse	1
+erased-record-index	refuse	1
+erased-record-mixed	refuse	2
+erased-record-runtime	refuse	2
 erased-repeat	refuse	1
 erased-index-type	refuse	2
 erased-member	refuse	2

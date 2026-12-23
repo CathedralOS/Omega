@@ -1,0 +1,6 @@
+public data Extent<Space, base: address, size: u64> [linear, erased] {}
+public data Parts<Space, start: address, count: u64> [copy, erased] {
+    left [erased]: Extent<Space, start, count>;
+    right [erased]: Extent<Space, start, count>;
+}
+machine main() -> u8 { 42 }
