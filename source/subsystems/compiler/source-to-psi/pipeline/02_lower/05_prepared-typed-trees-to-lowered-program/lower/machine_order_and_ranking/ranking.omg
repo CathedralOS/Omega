@@ -193,17 +193,6 @@ public machine same_rank_computation_into(
     }
 }
 
-public machine same_rank_computation(
-    nodes: @[RankOpNode],
-    left: u64,
-    right: u64,
-    budget: u64
-) -> SameRankResult {
-    mutable stack_left: [u64; 16];
-    mutable stack_right: [u64; 16];
-    same_rank_computation_into(nodes, left, right, budget, @mutable stack_left[..], @mutable stack_right[..])
-}
-
 public machine fixed_bound_ok_same_value(
 ) -> u64 {
     0u64
@@ -686,40 +675,4 @@ public machine publish_rankings_into(
                     )
             }
     }
-}
-
-public machine publish_rankings(
-    nodes: @[RankOpNode],
-    value_budget: u64,
-    block_ranks: @[BlockRankEntry],
-    block_count: u64,
-    component_count: u64,
-    heads: @[HeadBinding],
-    head_count: u64,
-    successor_transfers: @[TransferRank],
-    successor_transfer_count: u64,
-    assembly_transfers: @[TransferRank],
-    assembly_transfer_count: u64,
-    edges: @[CycleEdge],
-    edge_count: u64
-) -> PublishRankingSummary {
-    mutable stack_left: [u64; 16];
-    mutable stack_right: [u64; 16];
-    publish_rankings_into(
-        nodes,
-        value_budget,
-        block_ranks,
-        block_count,
-        component_count,
-        heads,
-        head_count,
-        successor_transfers,
-        successor_transfer_count,
-        assembly_transfers,
-        assembly_transfer_count,
-        edges,
-        edge_count,
-        @mutable stack_left[..],
-        @mutable stack_right[..]
-    )
 }

@@ -33,13 +33,6 @@ public data AssociatedClause [copy] {
     encodable: bool8;
 }
 
-public data ClausesResult [copy] {
-    status: u64;
-    items: [AssociatedClause; 8];
-    len: u64;
-    did_sort: bool8;
-}
-
 public data ValueRow [copy] {
     scalar_type: u64;
     origin: u64;
@@ -110,53 +103,6 @@ machine check_encodable_loop(
                 false -> false,
                 true -> check_encodable_loop(items, len, idx + 1u64)
             }
-    }
-}
-
-// Stable insertion of element `key_item` downward into sorted prefix `arr[0..pos]`.
-machine stable_insert_down(
-    arr: @mutable [AssociatedClause],
-    key_item: AssociatedClause,
-    pos: u64
-) -> bool8
-    requires arr.length > 0u64
-    terminates by pos {
-    match (pos > 0u64) && (pos < arr.length) {
-        false -> {
-            arr[0u64] = key_item;
-            true
-        },
-        true -> {
-            let prev_idx: u64 = pos - 1u64;
-            let prev: AssociatedClause = arr[prev_idx];
-            match prev.order_key <= key_item.order_key {
-                true -> {
-                    arr[pos] = key_item;
-                    true
-                },
-                false -> {
-                    arr[pos] = prev;
-                    stable_insert_down(arr, key_item, prev_idx)
-                }
-            }
-        }
-    }
-}
-
-machine stable_sort_loop(
-    arr: @mutable [AssociatedClause],
-    len: u64,
-    idx: u64
-) -> bool8
-    requires arr.length > 0u64 && idx <= arr.length
-    terminates by arr.length - idx {
-    match (idx < len) && (idx < arr.length) {
-        false -> true,
-        true -> {
-            let item: AssociatedClause = arr[idx];
-            _ = stable_insert_down(arr, item, idx);
-            stable_sort_loop(arr, len, idx + 1u64)
-        }
     }
 }
 
@@ -419,44 +365,6 @@ public machine associated_clauses_into(
                                     }
                                 }
                             }
-                    }
-            }
-    }
-}
-
-public machine associated_clauses(
-    input: [AssociatedClause; 8],
-    len: u64,
-    repeated_mode: u64
-) -> ClausesResult {
-    match (len == 0u64) || (len > 8u64) {
-        true -> ClausesResult { status: 0u64, items: input, len: 0u64, did_sort: false },
-        false ->
-            match len == 1u64 {
-                true ->
-                    match input[0u64].encodable {
-                        false -> ClausesResult { status: 1u64, items: input, len: 0u64, did_sort: false },
-                        true -> ClausesResult { status: 0u64, items: input, len: 1u64, did_sort: false }
-                    },
-                false ->
-                    match check_encodable_loop(@input[..], len, 0u64) {
-                        false -> ClausesResult { status: 1u64, items: input, len: 0u64, did_sort: false },
-                        true -> {
-                            mutable out: [AssociatedClause; 8] = input;
-                            match clauses_sorted_loop(@out[..], len, 1u64) {
-                                true -> {},
-                                false -> {
-                                    _ = stable_sort_loop(@mutable out[..], len, 1u64);
-                                }
-                            };
-                            match (repeated_mode == 1u64) && has_adjacent_dup(@out[..], len, 0u64) {
-                                true -> ClausesResult { status: 2u64, items: out, len: 0u64, did_sort: true },
-                                false -> {
-                                    let final_len: u64 = dedup_sorted_loop(@mutable out[..], len, 1u64, 1u64);
-                                    ClausesResult { status: 0u64, items: out, len: final_len, did_sort: true }
-                                }
-                            }
-                        }
                     }
             }
     }
