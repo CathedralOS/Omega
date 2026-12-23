@@ -160,26 +160,6 @@ public machine dec_budget_charge_context(
     |cmp|::budget_charge_context(budget, amount)
 }
 
-public machine dec_build_shortest_path_tree(
-    pkg_count: u64,
-    root_idx: u32,
-    edges: @[|pth|::DependencyEdge],
-    budget: @mutable |cmp|::ChangeBudget
-) -> |pth|::ShortestPathTree
-    reaches none {
-    |pth|::build_shortest_path_tree(pkg_count, root_idx, edges, budget)
-}
-
-public machine dec_extract_dependency_path(
-    tree: @|pth|::ShortestPathTree,
-    edges: @[|pth|::DependencyEdge],
-    target_idx: u32,
-    budget: @mutable |cmp|::ChangeBudget
-) -> |pth|::ExtractedPathResult
-    reaches none {
-    |pth|::extract_dependency_path(tree, edges, target_idx, budget)
-}
-
 public machine dec_build_shortest_path_tree_into(
     pkg_count: u64,
     root_idx: u32,

@@ -10,8 +10,6 @@ budgets (zero `terminates?`).
 
 use diff/compare.omg as cmp;
 
-public const MAX_PATH_PACKAGES: u64 = 32u64;
-public const MAX_PATH_EDGES: u64 = 64u64;
 public const PARENT_NONE: u32 = 4294967295u32;
 
 public const PATH_OK: u8 = 0u8;
@@ -40,20 +38,6 @@ public data DependencyPathStep [copy] {
     dependency_index: u32;
     alias_id: u64;
     target_idx: u32;
-}
-
-public data ShortestPathTree [copy] {
-    root_idx: u32;
-    pkg_count: u64;
-    parents: [ParentLink; 32];
-    status: u8;
-}
-
-public data ExtractedPathResult [copy] {
-    root_idx: u32;
-    steps: [DependencyPathStep; 32];
-    steps_len: u64;
-    status: u8;
 }
 
 public data ExtractedPathSliceResult [copy] {
@@ -263,36 +247,6 @@ public machine build_shortest_path_tree_into(
     }
 }
 
-// Fixed-32 compatibility wrapper over `build_shortest_path_tree_into`.
-public machine build_shortest_path_tree(
-    pkg_count: u64,
-    root_idx: u32,
-    edges: @[DependencyEdge],
-    budget: @mutable |cmp|::ChangeBudget
-) -> ShortestPathTree
-    reaches none {
-    mutable parents: [ParentLink; 32];
-    let root_u64: u64 = root_idx as u64;
-    transition pkg_count > MAX_PATH_PACKAGES || edges.length > MAX_PATH_EDGES || root_u64 >= pkg_count {
-        true -> ShortestPathTree {
-                root_idx: root_idx,
-                pkg_count: pkg_count,
-                parents: parents,
-                status: PATH_ERR_INVALID_SOURCE_PATH
-            },
-        _ -> {
-            mutable queue_items: [u32; 32];
-            let walk_st: u8 = build_shortest_path_tree_into(pkg_count, root_idx, edges, budget, @mutable parents[..], @mutable queue_items[..]);
-            ShortestPathTree {
-                root_idx: root_idx,
-                pkg_count: pkg_count,
-                parents: parents,
-                status: walk_st
-            }
-        }
-    }
-}
-
 machine collect_reversed_steps_slice(
     root_idx: u32,
     pkg_count: u64,
@@ -469,43 +423,6 @@ public machine extract_dependency_path_into(
                             false -> PATH_ERR_ALLOCATION_FAILED
                         }
                     }
-            }
-        }
-    }
-}
-
-// Fixed-32 compatibility wrapper over `extract_dependency_path_into`.
-public machine extract_dependency_path(
-    tree: @ShortestPathTree,
-    edges: @[DependencyEdge],
-    target_idx: u32,
-    budget: @mutable |cmp|::ChangeBudget
-) -> ExtractedPathResult
-    reaches none {
-    mutable steps: [DependencyPathStep; 32];
-    let target_u64: u64 = target_idx as u64;
-    transition tree.status != PATH_OK || tree.pkg_count > MAX_PATH_PACKAGES || target_u64 >= tree.pkg_count {
-        true -> ExtractedPathResult {
-                root_idx: tree.root_idx,
-                steps: steps,
-                steps_len: 0u64,
-                status: PATH_ERR_INVALID_SOURCE_PATH
-            },
-        _ -> {
-            let res: ExtractedPathSliceResult = extract_dependency_path_into(
-                tree.root_idx,
-                tree.pkg_count,
-                @tree.parents[..],
-                edges,
-                target_idx,
-                budget,
-                @mutable steps[..]
-            );
-            ExtractedPathResult {
-                root_idx: res.root_idx,
-                steps: steps,
-                steps_len: res.steps_len,
-                status: res.status
             }
         }
     }

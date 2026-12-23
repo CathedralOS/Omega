@@ -72,70 +72,60 @@ public machine test_policy_decision_resolution(
         disposition: |db|::DISP_ACCEPT
     };
 
-    let ok_all: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let ok_all: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[..],
-        4u64,
-        @bufs.decisions[..],
-        3u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..4u64],
+        @bufs.decisions[0u64..3u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(ok_all.err == |db|::DEC_OK && ok_all.decision_count == 3u64 && ok_all.all_accepted);
     require_true(bufs.sorted_decisions[0].kind == |db|::SUBJ_ROOT_ROLE && bufs.sorted_decisions[1].kind == |db|::SUBJ_SOURCE_REPLACEMENT && bufs.sorted_decisions[2].kind == |db|::SUBJ_ROW);
 
     // Rejecting one required decision resolves cleanly with all_accepted = false.
     bufs.decisions[0].disposition = |db|::DISP_REJECT;
-    let ok_rej: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let ok_rej: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[..],
-        4u64,
-        @bufs.decisions[..],
-        3u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..4u64],
+        @bufs.decisions[0u64..3u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(ok_rej.err == |db|::DEC_OK && !ok_rej.all_accepted);
 
     // Wrong comparison fingerprint -> ERR_WRONG_COMPARISON.
-    let e_fp: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let e_fp: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         999u64,
         998u64,
-        @bufs.raw_subjects[..],
-        4u64,
-        @bufs.decisions[..],
-        3u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..4u64],
+        @bufs.decisions[0u64..3u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(e_fp.err == |db|::ERR_WRONG_COMPARISON);
 
     // Missing decision -> ERR_MISSING_DECISION.
-    let e_miss: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let e_miss: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[..],
-        4u64,
-        @bufs.decisions[..],
-        2u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..4u64],
+        @bufs.decisions[0u64..2u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(e_miss.err == |db|::ERR_MISSING_DECISION);
 
     // Too many decisions -> ERR_TOO_MANY_DECISIONS.
     bufs.decisions[3] = bufs.decisions[2];
-    let e_many: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let e_many: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[..],
-        4u64,
-        @bufs.decisions[..],
-        4u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..4u64],
+        @bufs.decisions[0u64..4u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(e_many.err == |db|::ERR_TOO_MANY_DECISIONS);
 
@@ -145,15 +135,13 @@ public machine test_policy_decision_resolution(
         digest_id: 10,
         disposition: |db|::DISP_ACCEPT
     };
-    let e_nb: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let e_nb: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[..],
-        4u64,
-        @bufs.decisions[..],
-        3u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..4u64],
+        @bufs.decisions[0u64..3u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(e_nb.err == |db|::ERR_NON_BLOCKING_CHANGE);
 
@@ -163,43 +151,37 @@ public machine test_policy_decision_resolution(
         digest_id: 777,
         disposition: |db|::DISP_ACCEPT
     };
-    let e_unk: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let e_unk: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[..],
-        4u64,
-        @bufs.decisions[..],
-        3u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..4u64],
+        @bufs.decisions[0u64..3u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(e_unk.err == |db|::ERR_UNKNOWN_SUBJECT);
 
     // Duplicate decision -> ERR_DUPLICATE_DECISION.
     bufs.decisions[0] = bufs.decisions[1];
-    let e_dup: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let e_dup: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[..],
-        4u64,
-        @bufs.decisions[..],
-        3u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..4u64],
+        @bufs.decisions[0u64..3u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(e_dup.err == |db|::ERR_DUPLICATE_DECISION);
 
     // Duplicate comparison subject -> ERR_DUPLICATE_COMPARISON_SUBJECT.
     bufs.raw_subjects[4] = bufs.raw_subjects[0];
-    let e_dup_subj: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let e_dup_subj: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         999u64,
         999u64,
-        @bufs.raw_subjects[..],
-        5u64,
-        @bufs.decisions[..],
-        3u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..5u64],
+        @bufs.decisions[0u64..3u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(e_dup_subj.err == |db|::ERR_DUPLICATE_COMPARISON_SUBJECT);
 }
@@ -243,55 +225,51 @@ public machine test_semantic_bindings_and_permission_scoping(
         role: |db|::ROLE_FILESYSTEM_HOST
     };
 
-    let ok: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
-        @bufs.binding_inputs[..],
-        3u64,
+    let ok: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+        @bufs.binding_inputs[0u64..3u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles,
-        @mutable bufs.groups
+        @mutable bufs.seen_roles[..],
+        @mutable bufs.groups[..]
     );
     require_true(ok.err == |db|::BIND_OK && ok.group_count == 2u64 && bufs.groups[0].binding_count == 2u64 && bufs.groups[1].binding_count == 1u64);
 
     // Duplicate role for same (consumer, purpose) -> ERR_DUPLICATE_CONSUMER_ROLE.
     bufs.binding_inputs[1].role = |db|::ROLE_FILESYSTEM_HOST;
-    let dup: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
-        @bufs.binding_inputs[..],
-        3u64,
+    let dup: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+        @bufs.binding_inputs[0u64..3u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles,
-        @mutable bufs.groups
+        @mutable bufs.seen_roles[..],
+        @mutable bufs.groups[..]
     );
     require_true(dup.err == |db|::ERR_DUPLICATE_CONSUMER_ROLE);
     bufs.binding_inputs[1].role = |db|::ROLE_TIME_HOST;
 
     // Build occurrence with wrong target (product target 10 instead of exec_profile 20) -> ERR_CONTEXT_MISMATCH.
     bufs.binding_inputs[2].target_id = 10u32;
-    let ctx_err: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
-        @bufs.binding_inputs[..],
-        3u64,
+    let ctx_err: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+        @bufs.binding_inputs[0u64..3u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles,
-        @mutable bufs.groups
+        @mutable bufs.seen_roles[..],
+        @mutable bufs.groups[..]
     );
     require_true(ctx_err.err == |db|::ERR_CONTEXT_MISMATCH);
     bufs.binding_inputs[2].target_id = 20u32;
 
     // Absent custody -> ERR_CONSUMER_ABSENT.
     bufs.binding_inputs[0].has_custody = false;
-    let abs_err: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
-        @bufs.binding_inputs[..],
-        3u64,
+    let abs_err: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+        @bufs.binding_inputs[0u64..3u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles,
-        @mutable bufs.groups
+        @mutable bufs.seen_roles[..],
+        @mutable bufs.groups[..]
     );
     require_true(abs_err.err == |db|::ERR_CONSUMER_ABSENT);
 
@@ -306,56 +284,50 @@ public machine test_semantic_bindings_and_permission_scoping(
     // Invalid binding purpose or role rejected with ERR_INVALID_CANDIDATE_BINDING.
     bufs.binding_inputs[0].has_custody = true;
     bufs.binding_inputs[0].purpose = 99u8;
-    let bad_purpose: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
-        @bufs.binding_inputs[..],
-        1u64,
+    let bad_purpose: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+        @bufs.binding_inputs[0u64..1u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles,
-        @mutable bufs.groups
+        @mutable bufs.seen_roles[..],
+        @mutable bufs.groups[..]
     );
     require_true(bad_purpose.err == |db|::ERR_INVALID_CANDIDATE_BINDING);
     bufs.binding_inputs[0].purpose = |db|::PURPOSE_PRODUCT;
 
     bufs.binding_inputs[0].role = 99u8;
-    let bad_role: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer(
-        @bufs.binding_inputs[..],
-        1u64,
+    let bad_role: |db|::BindingsValidationResult = |db|::semantic_bindings_by_consumer_into(
+        @bufs.binding_inputs[0u64..1u64],
         10u32,
         true,
         20u32,
-        @mutable bufs.seen_roles,
-        @mutable bufs.groups
+        @mutable bufs.seen_roles[..],
+        @mutable bufs.groups[..]
     );
     require_true(bad_role.err == |db|::ERR_INVALID_CANDIDATE_BINDING);
 
-    // Invalid subject kind and invalid disposition rejected in resolve_package_policy_decisions.
+    // Invalid subject kind and invalid disposition rejected in resolve_package_policy_decisions_into.
     bufs.raw_subjects[0] = |db|::PolicySubjectEntry { kind: 99u8, digest_id: 1, required: true };
     bufs.decisions[0] = |db|::PolicyDecisionEntry { kind: 99u8, digest_id: 1, disposition: |db|::DISP_ACCEPT };
-    let bad_subj_kind: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let bad_subj_kind: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         1u64,
         1u64,
-        @bufs.raw_subjects[..],
-        1u64,
-        @bufs.decisions[..],
-        1u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..1u64],
+        @bufs.decisions[0u64..1u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(bad_subj_kind.err == |db|::ERR_INVALID_SUBJECT_KIND);
 
     bufs.raw_subjects[0] = |db|::PolicySubjectEntry { kind: |db|::SUBJ_ROW, digest_id: 1, required: true };
     bufs.decisions[0] = |db|::PolicyDecisionEntry { kind: |db|::SUBJ_ROW, digest_id: 1, disposition: 0u8 };
-    let bad_disp: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions(
+    let bad_disp: |db|::DecisionResolutionResult = |db|::resolve_package_policy_decisions_into(
         1u64,
         1u64,
-        @bufs.raw_subjects[..],
-        1u64,
-        @bufs.decisions[..],
-        1u64,
-        @mutable bufs.sorted_subjects,
-        @mutable bufs.sorted_decisions
+        @bufs.raw_subjects[0u64..1u64],
+        @bufs.decisions[0u64..1u64],
+        @mutable bufs.sorted_subjects[..],
+        @mutable bufs.sorted_decisions[..]
     );
     require_true(bad_disp.err == |db|::ERR_INVALID_DISPOSITION);
 }

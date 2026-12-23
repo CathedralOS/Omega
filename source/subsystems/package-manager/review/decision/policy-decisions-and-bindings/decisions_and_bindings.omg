@@ -50,9 +50,6 @@ public const PERM_KEEP_EXISTING: u8 = 0;
 public const PERM_DERIVE_SETTLED: u8 = 1;
 public const PERM_CLEAR: u8 = 2;
 
-public const MAX_SUBJECTS: u64 = 16;
-public const MAX_BINDINGS: u64 = 16;
-
 // =========================================================================
 // 1. Policy decision resolution (`review/decision/decision.rs`)
 // =========================================================================
@@ -609,27 +606,6 @@ public machine resolve_package_policy_decisions_into(
     }
 }
 
-public machine resolve_package_policy_decisions(
-    expected_fp: u64,
-    comparison_fp: u64,
-    raw_subjects: @[PolicySubjectEntry],
-    subj_len: u64,
-    decisions: @[PolicyDecisionEntry],
-    dec_len: u64,
-    sorted_subjects_scratch: @mutable [PolicySubjectEntry; 16],
-    sorted_decisions_out: @mutable [PolicyDecisionEntry; 16]
-) -> DecisionResolutionResult
-    requires subj_len <= raw_subjects.length, dec_len <= decisions.length {
-    resolve_package_policy_decisions_into(
-        expected_fp,
-        comparison_fp,
-        @raw_subjects[0u64..subj_len],
-        @decisions[0u64..dec_len],
-        @mutable sorted_subjects_scratch[..],
-        @mutable sorted_decisions_out[..]
-    )
-}
-
 // =========================================================================
 // 2. Consumer-scoped semantic bindings (`review/candidate/semantic_bindings.rs`)
 // =========================================================================
@@ -1167,26 +1143,6 @@ public machine semantic_bindings_by_consumer_into(
         true -> validate_bindings_slice_loop(inputs, product_target, has_exec_profile, exec_profile, 0u64, 0u64, 0u64, seen_roles_scratch, groups_out),
         false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 }
     }
-}
-
-public machine semantic_bindings_by_consumer(
-    inputs: @[SemanticBindingInput],
-    in_len: u64,
-    product_target: u32,
-    has_exec_profile: bool8,
-    exec_profile: u32,
-    seen_roles_scratch: @mutable [RoleKey; 16],
-    groups_out: @mutable [ConsumerGroup; 16]
-) -> BindingsValidationResult
-    requires in_len <= inputs.length {
-    semantic_bindings_by_consumer_into(
-        @inputs[0u64..in_len],
-        product_target,
-        has_exec_profile,
-        exec_profile,
-        @mutable seen_roles_scratch[..],
-        @mutable groups_out[..]
-    )
 }
 
 // Mirrors `candidate_semantic_binding_inputs` permission scoping:
