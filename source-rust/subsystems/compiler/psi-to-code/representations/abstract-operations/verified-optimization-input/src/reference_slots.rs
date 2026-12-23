@@ -296,16 +296,22 @@ fn type_may_contain_reference(types: &Types<'_>, structural_type: StructuralType
     types.index.find(structural_type).is_none() || types.index.contains_reference(structural_type)
 }
 
-fn function_reference_demand(function: &AbstractFunction, types: &Types<'_>) -> (bool, bool) {
-    let mut needs_observations = function
+fn function_reference_demand(
+    header: &AbstractFunction,
+    unit_function: &optimization_unit::PsiOptimizationFunction,
+    types: &Types<'_>,
+) -> (bool, bool) {
+    let mut needs_observations = header
         .structural_parameters
         .iter()
         .any(|parameter| type_may_contain_reference(types, parameter.structural_type))
-        || function
-            .block_structural_parameters()
+        || unit_function
+            .blocks
+            .iter()
+            .flat_map(|block| block.structural_parameters.iter())
             .any(|parameter| type_may_contain_reference(types, parameter.structural_type));
     let mut has_borrow_at = false;
-    for operation in function.operations() {
+    for operation in unit_function.operations() {
         if matches!(operation, AbstractOperation::BorrowAt { .. }) {
             has_borrow_at = true;
             needs_observations = true;
@@ -357,6 +363,11 @@ pub(super) fn catalog(
         .iter()
         .map(|function| (function.machine, function))
         .collect();
+    let unit_functions: FlatIdMap<_, _> = unit
+        .functions
+        .iter()
+        .map(|function| (function.machine, function))
+        .collect();
     let foreign = |boundary| {
         input
             .boundary_calls
@@ -369,7 +380,11 @@ pub(super) fn catalog(
     let mut observations_needed = FlatIdSet::new();
     let mut borrow_at_machines = FlatIdSet::new();
     for &function in functions.values() {
-        let (needs_observations, has_borrow_at) = function_reference_demand(function, types);
+        let Some(&unit_function) = unit_functions.get(&function.machine) else {
+            continue;
+        };
+        let (needs_observations, has_borrow_at) =
+            function_reference_demand(function, unit_function, types);
         if needs_observations {
             observations_needed.insert(function.machine);
         }
@@ -624,15 +639,15 @@ pub(super) fn catalog(
     let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, &graph);
     for machine in &graph {
         if borrow_at_machines.contains(&machine.id)
-            && let Some(function) = functions.get(&machine.id)
+            && let Some(unit_function) = unit_functions.get(&machine.id)
         {
-            for block in &function.blocks {
-                for (index, operation) in block.operations.iter().enumerate() {
+            for block in &unit_function.blocks {
+                for (index, node) in block.nodes.iter().enumerate() {
                     let AbstractOperation::BorrowAt {
                         psi_operation,
                         result,
                         ..
-                    } = operation
+                    } = &node.operation
                     else {
                         continue;
                     };
@@ -647,7 +662,7 @@ pub(super) fn catalog(
                             result.place,
                         );
                     let origins = analysis
-                        .symbolic_source_origins(machine.id, (block.block, next), &location)
+                        .symbolic_source_origins(machine.id, (block.id, next), &location)
                         .and_then(|origins| {
                             origins
                                 .into_iter()
@@ -683,7 +698,7 @@ pub(super) fn catalog(
                     result.structural_type,
                     &analysis.result_slots(machine.id)?,
                     |machine, operation| {
-                        functions
+                        unit_functions
                             .get(&machine)?
                             .operations()
                             .find(|candidate| candidate.psi_operation() == Some(operation))
