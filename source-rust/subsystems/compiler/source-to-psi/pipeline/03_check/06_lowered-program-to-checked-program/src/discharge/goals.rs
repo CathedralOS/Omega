@@ -755,11 +755,68 @@ fn proposition_present_in_bucket<Available: std::borrow::Borrow<Proposition>>(
 /// bucket-specific `Assumption(i)` vs `Axiom(j)` indices), so scalar-folded
 /// facts promoted from branch assumptions to operation-semantics axioms still
 /// reuse their Pass 1 verification or kernel seal.
+/// Checks whether `Equal(Value { id: a, scalar_type }, Boolean(b))` is directly
+/// entailed by a 1-hop value equality `a == c` (either orientation) plus
+/// `Equal(Value { id: c, scalar_type }, Boolean(b))` in `hypotheses.assumptions`.
+fn boolean_condition_entailed_by_alias(
+    target: &Proposition,
+    hypotheses: &Hypotheses<&Proposition>,
+) -> bool {
+    let Proposition::Equal(
+        semantic_vocabulary::ScalarTerm::Value {
+            id: target_id,
+            scalar_type: target_type,
+        },
+        semantic_vocabulary::ScalarTerm::Boolean(holds),
+    ) = target
+    else {
+        return false;
+    };
+    for &assumption in &hypotheses.assumptions {
+        let Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::Value {
+                id: left_id,
+                scalar_type: left_type,
+            },
+            semantic_vocabulary::ScalarTerm::Value {
+                id: right_id,
+                scalar_type: right_type,
+            },
+        ) = assumption
+        else {
+            continue;
+        };
+        if left_type != target_type || right_type != target_type {
+            continue;
+        }
+        let alias = if left_id == target_id {
+            *right_id
+        } else if right_id == target_id {
+            *left_id
+        } else {
+            continue;
+        };
+        let expected = Proposition::Equal(
+            semantic_vocabulary::ScalarTerm::Value {
+                id: alias,
+                scalar_type: *target_type,
+            },
+            semantic_vocabulary::ScalarTerm::Boolean(*holds),
+        );
+        if hypotheses.assumptions.contains(&&expected) {
+            return true;
+        }
+    }
+    false
+}
+
 fn all_propositions_admitted_in_hypotheses(
     knowledge: Option<&SharedKnowledgeIndex>,
     needed_propositions: &[Proposition],
     needed_hashes: &[u64],
     hypotheses: &Hypotheses<&Proposition>,
+    extra_axioms: &[Proposition],
+    allow_boolean_alias: bool,
     collect_retained: bool,
 ) -> Option<(Vec<Proposition>, Vec<Proposition>)> {
     if needed_propositions.is_empty() {
@@ -788,10 +845,13 @@ fn all_propositions_admitted_in_hypotheses(
             needed_hash,
             &hypotheses.axioms,
             &hypotheses.axiom_rows,
-        ) {
+        ) || extra_axioms.contains(needed)
+        {
             if collect_retained {
                 in_axioms.push(needed.clone());
             }
+        } else if allow_boolean_alias && boolean_condition_entailed_by_alias(needed, hypotheses) {
+            debug_assert!(!collect_retained);
         } else {
             return None;
         }
@@ -1256,13 +1316,22 @@ pub(crate) fn decide_indexed_with_arrivals(
                     &hint.used_assumptions,
                     &hint.used_assumption_hashes,
                     hypotheses,
+                    &[],
+                    !retain_verified,
                     retain_verified,
                 )?;
+            let goal_axioms = if hint.used_axioms.is_empty() {
+                std::borrow::Cow::Borrowed(&[][..])
+            } else {
+                formed_observation_axioms(goal, &[][..])
+            };
             let (more_assumptions, more_axioms) = all_propositions_admitted_in_hypotheses(
                 Some(knowledge),
                 &hint.used_axioms,
                 &hint.used_axiom_hashes,
                 hypotheses,
+                &goal_axioms,
+                false,
                 retain_verified,
             )?;
             if retain_verified && let Some(entry) = verified_arrivals.get(slot) {
@@ -1675,11 +1744,18 @@ pub(crate) fn decide_indexed_discharged(
              hypotheses: &Hypotheses<&Proposition>|
              -> Option<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
                 if let Some(maybe_seal) = reusable_verified_or_seal {
+                    let goal_axioms = if hint.used_axioms.is_empty() {
+                        std::borrow::Cow::Borrowed(&[][..])
+                    } else {
+                        formed_observation_axioms(&goal, &[][..])
+                    };
                     if all_propositions_admitted_in_hypotheses(
                         Some(knowledge),
                         &hint.used_assumptions,
                         &hint.used_assumption_hashes,
                         hypotheses,
+                        &[],
+                        true,
                         false,
                     )
                     .is_some()
@@ -1688,6 +1764,8 @@ pub(crate) fn decide_indexed_discharged(
                             &hint.used_axioms,
                             &hint.used_axiom_hashes,
                             hypotheses,
+                            &goal_axioms,
+                            false,
                             false,
                         )
                         .is_some()
