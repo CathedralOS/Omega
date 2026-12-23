@@ -1,6 +1,7 @@
 // A window is a view into the original elements. Its start and exclusive
 // stop are counts. Prove both inequalities before deriving a new extent.
 use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/projection_order.omg;
 use proofs/bounds/projection_bounds.omg as projection;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -128,7 +129,7 @@ public machine window(
         branches,
         positive,
         negative
-    );
+    ) || |projection_order|::at_most(program, history, stop_unwrapped as u32, instruction.arg_a, true, branches, positive, negative);
     let sum_delta: u32 = match stop_is_sum && start.local != 0u32 && start.delta == 0i128 {
         true ->
             match {
@@ -157,7 +158,17 @@ public machine window(
                 false -> difference
             };
             let maximum: u64 = (stop.range.maximum as u64) -| (start.range.minimum as u64);
-            match !ordered(relation) || minimum > maximum {
+            let proven: bool8 = ordered(relation) || |projection_order|::at_most(
+                program,
+                history,
+                instruction.arg_b,
+                stop_unwrapped as u32,
+                false,
+                branches,
+                positive,
+                negative
+            );
+            match !proven || minimum > maximum {
                 true -> |checks|::Interval { .. },
                 false -> |checks|::unsigned_interval(minimum, maximum)
             }
