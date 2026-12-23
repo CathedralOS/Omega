@@ -657,41 +657,63 @@ public machine compute_generic_brackets(
 
 // --- Spacing & punctuation glue rules (exact 1:1 with `printer.rs`) ---------
 
+// Flat 128-byte L1d token-spacing class table indexed by `kind` (for `< 128`).
+// Bits: 1=NO_SPACE_AFTER, 2=NO_SPACE_BEFORE, 4=CAN_GLUE_PREV,
+//       8=GT_GENERIC_GLUE, 16=GT_SHIFT_GLUE, 32=IS_PUNCT.
+const SPACE_CLASS: [u8; 128] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 36u8, 32u8, 32u8, 32u8, 32u8, 36u8, 32u8, 32u8, 32u8, 32u8,
+    32u8, 36u8, 32u8, 32u8, 32u8, 32u8, 36u8, 32u8, 32u8, 32u8, 32u8, 52u8, 32u8, 32u8, 32u8, 32u8, 36u8, 32u8, 36u8, 32u8, 32u8, 32u8, 38u8, 43u8, 47u8, 39u8,
+    35u8, 52u8, 32u8, 53u8, 32u8, 60u8, 32u8, 32u8, 33u8, 33u8, 36u8, 32u8, 52u8, 32u8, 33u8, 32u8, 42u8, 32u8, 32u8, 32u8, 33u8, 42u8, 41u8, 42u8, 42u8, 34u8,
+    33u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+machine token_space_class(
+    kind: u8
+) -> u8 {
+    match kind < 128u8 {
+        true -> SPACE_CLASS[kind as u64],
+        _ -> 0u8
+    }
+}
+
+machine check_punct_glue_byte(
+    source: @[u8],
+    prev_kind: u8,
+    cur_start: u64
+) -> bool8
+    requires cur_start < source.length {
+    let cur_byte: u8 = source[cur_start];
+    match prev_kind {
+        |stream|::FK_PLUS -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61,
+        |stream|::FK_MINUS -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 62 || cur_byte == 61,
+        |stream|::FK_STAR -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61,
+        |stream|::FK_SLASH -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61 || cur_byte == 47 || cur_byte == 42,
+        |stream|::FK_PERCENT -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61,
+        |stream|::FK_LT -> cur_byte == 60 || cur_byte == 61,
+        |stream|::FK_SHL -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33,
+        |stream|::FK_COLON -> cur_byte == 58,
+        |stream|::FK_DOT -> cur_byte == 46,
+        |stream|::FK_DOT2 -> cur_byte == 61,
+        |stream|::FK_EQ -> cur_byte == 61,
+        |stream|::FK_BANG -> cur_byte == 61,
+        |stream|::FK_GT -> cur_byte == 61,
+        |stream|::FK_AMP -> cur_byte == 38,
+        |stream|::FK_PIPE -> cur_byte == 124,
+        _ -> false
+    }
+}
+
 public machine would_glue_punctuation(
     source: @[u8],
     prev_tok: |stream|::CodeToken,
     cur_tok: |stream|::CodeToken
 ) -> bool8 {
-    transition |stream|::is_punct(prev_tok.kind) && |stream|::is_punct(cur_tok.kind) && cur_tok.len > 0 && (cur_tok.start as u64) < source.length {
-        true -> check_punct_glue(source, prev_tok.kind, cur_tok.start as u64),
+    let prev_cls: u8 = token_space_class(prev_tok.kind);
+    let cur_cls: u8 = token_space_class(cur_tok.kind);
+    transition (prev_cls & 4u8) != 0u8 && (cur_cls & 32u8) != 0u8 && cur_tok.len > 0 && (cur_tok.start as u64) < source.length {
+        true -> check_punct_glue_byte(source, prev_tok.kind, cur_tok.start as u64),
         _ -> false
-    }
-
-    machine check_punct_glue(
-        source: @[u8],
-        prev_kind: u8,
-        cur_start: u64
-    ) -> bool8
-        requires cur_start < source.length {
-        let cur_byte: u8 = source[cur_start];
-        match prev_kind {
-            |stream|::FK_PLUS -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61,
-            |stream|::FK_MINUS -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 62 || cur_byte == 61,
-            |stream|::FK_STAR -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61,
-            |stream|::FK_SLASH -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61 || cur_byte == 47 || cur_byte == 42,
-            |stream|::FK_PERCENT -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61,
-            |stream|::FK_LT -> cur_byte == 60 || cur_byte == 61,
-            |stream|::FK_SHL -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33,
-            |stream|::FK_COLON -> cur_byte == 58,
-            |stream|::FK_DOT -> cur_byte == 46,
-            |stream|::FK_DOT2 -> cur_byte == 61,
-            |stream|::FK_EQ -> cur_byte == 61,
-            |stream|::FK_BANG -> cur_byte == 61,
-            |stream|::FK_GT -> cur_byte == 61,
-            |stream|::FK_AMP -> cur_byte == 38,
-            |stream|::FK_PIPE -> cur_byte == 124,
-            _ -> false
-        }
     }
 }
 
@@ -718,43 +740,41 @@ public machine needs_space(
         cur_index: u64
     ) -> bool8
         requires prev_index < tokens.length, cur_index < tokens.length, prev_index < generic_close.length, cur_index < generic_close.length {
-        let prev: |stream|::CodeToken = tokens[prev_index];
-        let cur: |stream|::CodeToken = tokens[cur_index];
-        let prev_kind: u8 = prev.kind;
-        let cur_kind: u8 = cur.kind;
-        let touched: bool8 = (cur.flags & |stream|::FLAG_TOUCHED_PREV) != 0;
-        let prev_is_pipe_alias: bool8 = (prev.flags & |stream|::FLAG_PIPE_ALIAS) != 0;
-        let cur_is_pipe_alias: bool8 = (cur.flags & |stream|::FLAG_PIPE_ALIAS) != 0;
+        let prev_kind: u8 = tokens[prev_index].kind;
+        let cur_kind: u8 = tokens[cur_index].kind;
+        let prev_cls: u8 = token_space_class(prev_kind);
+        let cur_cls: u8 = token_space_class(cur_kind);
+        let prev_flags: u8 = tokens[prev_index].flags;
+        let cur_flags: u8 = tokens[cur_index].flags;
+        let touched: bool8 = (cur_flags & |stream|::FLAG_TOUCHED_PREV) != 0;
+        let prev_is_pipe_alias: bool8 = (prev_flags & |stream|::FLAG_PIPE_ALIAS) != 0;
+        let cur_is_pipe_alias: bool8 = (cur_flags & |stream|::FLAG_PIPE_ALIAS) != 0;
         let prev_is_generic: bool8 = generic_close[prev_index] != 0;
         let cur_is_generic: bool8 = generic_close[cur_index] != 0;
+        let cur_start: u64 = tokens[cur_index].start as u64;
+        let cur_len: u32 = tokens[cur_index].len;
         transition {
             // Preserve touching `>>`, `>>%`, `>>|`, `>>!`, `>>=` when not generic close.
-            touched && prev_kind == |stream|::FK_GT && !prev_is_generic && (cur_kind == |stream|::FK_GT || cur_kind == |stream|::FK_EQ || cur_kind == |stream|::FK_PERCENT || cur_kind == |stream|::FK_PIPE || cur_kind == |stream|::FK_BANG) ->
-                false,
+            touched && prev_kind == |stream|::FK_GT && !prev_is_generic && (cur_cls & 16u8) != 0u8 -> false,
             // Never glue two non-touching punctuation tokens into a longer lexeme/comment.
-            !touched && would_glue_punctuation(source, prev, cur) -> true,
+            !touched && (prev_cls & 4u8) != 0u8 && (cur_cls & 32u8) != 0u8 && cur_len > 0 && cur_start < source.length && check_punct_glue_byte(source, prev_kind, cur_start) ->
+                true,
             // Module-qualified paths `|alias|::Item`.
-            prev_is_pipe_alias && cur_is_pipe_alias -> false,
-            prev_is_pipe_alias && cur_kind == |stream|::FK_COLON2 -> false,
+            prev_is_pipe_alias && (cur_is_pipe_alias || cur_kind == |stream|::FK_COLON2) -> false,
             // Generic `<` and `>` glue tightly.
             prev_is_generic && prev_kind == |stream|::FK_LT -> false,
             cur_is_generic && (cur_kind == |stream|::FK_LT || cur_kind == |stream|::FK_GT) -> false,
-            prev_is_generic && prev_kind == |stream|::FK_GT && (cur_kind == |stream|::FK_LPAREN || cur_kind == |stream|::FK_COLON2 || cur_kind == |stream|::FK_DOT || cur_kind == |stream|::FK_COMMA || cur_kind == |stream|::FK_SEMI || cur_kind == |stream|::FK_RPAREN || cur_kind == |stream|::FK_RBRACKET || cur_kind == |stream|::FK_GT) ->
-                false,
+            prev_is_generic && prev_kind == |stream|::FK_GT && (cur_cls & 8u8) != 0u8 -> false,
             // `{ .. }` pattern wildcard keeps spaces around `..`.
             (prev_kind == |stream|::FK_LBRACE && cur_kind == |stream|::FK_DOT2) || (prev_kind == |stream|::FK_DOT2 && cur_kind == |stream|::FK_RBRACE) -> true,
-            // Never space after opening delimiters / prefix operators.
-            prev_kind == |stream|::FK_LPAREN || prev_kind == |stream|::FK_LBRACKET || prev_kind == |stream|::FK_DOT || prev_kind == |stream|::FK_DOT2 || prev_kind == |stream|::FK_DOT2_EQ || prev_kind == |stream|::FK_COLON2 || prev_kind == |stream|::FK_AT || prev_kind == |stream|::FK_DOLLAR || prev_kind == |stream|::FK_APOSTROPHE || prev_kind == |stream|::FK_TILDE || prev_kind == |stream|::FK_BANG ->
-                false,
-            // Never space before closing delimiters / postfix punctuation.
-            cur_kind == |stream|::FK_RPAREN || cur_kind == |stream|::FK_RBRACKET || cur_kind == |stream|::FK_COMMA || cur_kind == |stream|::FK_SEMI || cur_kind == |stream|::FK_COLON || cur_kind == |stream|::FK_COLON2 || cur_kind == |stream|::FK_DOT || cur_kind == |stream|::FK_DOT2 || cur_kind == |stream|::FK_DOT2_EQ || cur_kind == |stream|::FK_QUESTION ->
-                false,
+            // Never space after opening delimiters / prefix operators or before closing delimiters / postfix punctuation.
+            ((prev_cls & 1u8) | (cur_cls & 2u8)) != 0u8 -> false,
             // Unary `-` (except `as - Domain`).
             prev_kind == |stream|::FK_MINUS && is_unary_minus(source, tokens, prev_index) -> false,
             // Call `f(...)`, machine type `machine(...)`, postfix `)(`, `](`, `>(`.
-            cur_kind == |stream|::FK_LPAREN && glues_before_lparen(source, prev) -> false,
+            cur_kind == |stream|::FK_LPAREN && glues_before_lparen(source, @tokens[prev_index]) -> false,
             // Index `a[i]`, postfix `)[`, `][` (but space before `[copy]`/`[linear]`/`[erased]`/`[relevant]` and after `'lifetime`).
-            cur_kind == |stream|::FK_LBRACKET && glues_before_lbracket(source, tokens, token_count, prev, prev_index, cur_index) -> false,
+            cur_kind == |stream|::FK_LBRACKET && glues_before_lbracket(source, tokens, token_count, @tokens[prev_index], prev_index, cur_index) -> false,
             _ -> true
         }
     }
@@ -824,7 +844,7 @@ public machine needs_space(
 
     machine glues_before_lparen(
         source: @[u8],
-        prev: |stream|::CodeToken
+        prev: @|stream|::CodeToken
     ) -> bool8 {
         let prev_kind: u8 = prev.kind;
         match {
@@ -888,7 +908,7 @@ public machine needs_space(
         source: @[u8],
         tokens: @[|stream|::CodeToken],
         token_count: u64,
-        prev: |stream|::CodeToken,
+        prev: @|stream|::CodeToken,
         prev_index: u64,
         cur_index: u64
     ) -> bool8 {
@@ -1214,8 +1234,52 @@ public machine find_decl_body_or_semi(
     end: u64
 ) -> u64 {
     transition start < end {
-        true -> scan_decl_body_or_semi(tokens, delim_match, start, end, 0, 0, 0),
+        true -> scan_flat(tokens, delim_match, start, end),
         _ -> 0
+    }
+
+    machine scan_flat(
+        tokens: @[|stream|::CodeToken],
+        delim_match: @[u32],
+        token_index: u64,
+        end: u64
+    ) -> u64
+        requires token_index <= end
+        terminates by end - token_index {
+        transition token_index < end && token_index < tokens.length {
+            true -> {
+                let kind: u8 = tokens[token_index].kind;
+                transition {
+                    (kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI) && token_index < 4294967294u64 -> token_index + 1,
+                    kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET -> {
+                        let matched_end: u64 = find_matching_delim(delim_match, token_index, end);
+                        transition matched_end > token_index && matched_end <= end && end - matched_end < end - token_index {
+                            true -> scan_flat(tokens, delim_match, matched_end, end),
+                            _ ->
+                                scan_decl_body_or_semi(
+                                    tokens,
+                                    delim_match,
+                                    token_index + 1,
+                                    end,
+                                    match kind == |stream|::FK_LPAREN {
+                                        true -> 1,
+                                        _ -> 0
+                                    },
+                                    match kind == |stream|::FK_LBRACKET {
+                                        true -> 1,
+                                        _ -> 0
+                                    },
+                                    0
+                                )
+                        }
+                    },
+                    kind == |stream|::FK_RPAREN || kind == |stream|::FK_RBRACKET || kind == |stream|::FK_RBRACE ->
+                        scan_flat(tokens, delim_match, token_index + 1, end),
+                    _ -> scan_flat(tokens, delim_match, token_index + 1, end)
+                }
+            },
+            _ -> 0
+        }
     }
 
     machine scan_decl_body_or_semi(
@@ -1243,7 +1307,7 @@ public machine find_decl_body_or_semi(
                         };
                         transition {
                             matched_end > token_index && matched_end <= end && end - matched_end < end - token_index ->
-                                scan_decl_body_or_semi(tokens, delim_match, matched_end, end, 0, 0, 0),
+                                scan_flat(tokens, delim_match, matched_end, end),
                             kind == |stream|::FK_LPAREN ->
                                 scan_decl_body_or_semi(
                                     tokens,

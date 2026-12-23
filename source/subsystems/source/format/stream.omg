@@ -220,23 +220,18 @@ machine is_hex_digit(
     |identifiers|::is_digit(current_byte) || (current_byte >= 97 && current_byte <= 102) || (current_byte >= 65 && current_byte <= 70)
 }
 
-const WS_LUT: [u8; 256] = [
-    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+// 0=whitespace, 1='/', 2='"', 3=ident_start, 4=digit, 5='.', 6=other
+const FIRST_BYTE_CLASS: [u8; 256] = [
+    6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 0u8, 0u8, 6u8, 6u8, 0u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8,
+    6u8, 0u8, 6u8, 2u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 5u8, 1u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8, 6u8, 6u8, 6u8, 6u8,
+    6u8, 6u8, 6u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 6u8, 6u8,
+    6u8, 6u8, 3u8, 6u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 3u8, 6u8,
+    6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8,
+    6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8,
+    6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8,
+    6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8,
+    6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8, 6u8
 ];
-
-machine is_whitespace_byte(
-    current_byte: u8
-) -> bool8 {
-    WS_LUT[current_byte as u64] != 0u8
-}
 
 data ScanStep [copy] {
     next_pos: u64;
@@ -564,16 +559,10 @@ machine scan_whitespace(
     transition byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
-            transition is_whitespace_byte(current_byte) {
-                true ->
-                    scan_whitespace(
-                        source_bytes,
-                        byte_position + 1,
-                        match current_byte == 10 {
-                            true -> add_newline_capped(newline_count, 1),
-                            _ -> newline_count
-                        }
-                    ),
+            transition {
+                current_byte == 32u8 -> scan_whitespace(source_bytes, byte_position + 1, newline_count),
+                current_byte == 10u8 -> scan_whitespace(source_bytes, byte_position + 1, add_newline_capped(newline_count, 1)),
+                current_byte == 9u8 || current_byte == 13u8 -> scan_whitespace(source_bytes, byte_position + 1, newline_count),
                 _ -> WsScan { next_pos: byte_position, nl_count: newline_count }
             }
         },
@@ -700,39 +689,16 @@ public machine build_token_model(
     )
         requires byte_position < source_bytes.length {
         let first_byte: u8 = source_bytes[byte_position];
-        let has_second_byte: bool8 = byte_position + 1 < source_bytes.length;
-        let second_byte: u8 = match has_second_byte {
-            true -> peek_at(source_bytes, byte_position + 1),
-            _ -> 0
-        };
-        transition {
-            is_whitespace_byte(first_byte) -> {
+        let first_class: u8 = FIRST_BYTE_CLASS[first_byte as u64];
+        transition first_class {
+            0u8 -> {
                 let whitespace_scan: WsScan = scan_whitespace(source_bytes, byte_position, 0);
                 model_state.pos = whitespace_scan.next_pos;
                 model_state.nl_prev_code = add_newline_capped(model_state.nl_prev_code, whitespace_scan.nl_count);
                 model_state.nl_last_trivia = add_newline_capped(model_state.nl_last_trivia, whitespace_scan.nl_count);
                 model_state.saw_trivia = true;
             },
-            first_byte == 47 && second_byte == 47 && byte_position + 2 <= source_bytes.length -> {
-                let comment_end: u64 = scan_line_comment(source_bytes, byte_position + 2);
-                let stored_end: u64 = strip_trailing_cr(source_bytes, byte_position + 2, comment_end);
-                on_comment(tokens, comments, byte_position, stored_end, comment_end, COMMENT_LINE, model_state);
-            },
-            first_byte == 47 && second_byte == 42 && byte_position + 2 <= source_bytes.length -> {
-                let scan_step: ScanStep = scan_block_comment(source_bytes, byte_position, byte_position + 2, 1);
-                transition scan_step.ok {
-                    true -> on_comment(tokens, comments, byte_position, scan_step.next_pos, scan_step.next_pos, COMMENT_BLOCK, model_state),
-                    false -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
-                }
-            },
-            first_byte == 34 -> {
-                let scan_step: ScanStep = scan_string(source_bytes, byte_position, byte_position + 1);
-                transition scan_step.ok {
-                    true -> on_code_token(tokens, byte_position, scan_step.next_pos, FK_STRING, model_state),
-                    _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
-                }
-            },
-            |identifiers|::is_ident_start(first_byte) -> {
+            3u8 -> {
                 transition first_byte == 114 && is_raw_quote_start(source_bytes, byte_position + 1) {
                     true -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position),
                     _ -> {
@@ -742,7 +708,41 @@ public machine build_token_model(
                     }
                 }
             },
-            |identifiers|::is_digit(first_byte) || (first_byte == 46 && |identifiers|::is_digit(second_byte)) -> {
+            1u8 -> {
+                let second_byte: u8 = match byte_position + 1 < source_bytes.length {
+                    true -> peek_at(source_bytes, byte_position + 1),
+                    _ -> 0
+                };
+                transition {
+                    second_byte == 47 && byte_position + 2 <= source_bytes.length -> {
+                        let comment_end: u64 = scan_line_comment(source_bytes, byte_position + 2);
+                        let stored_end: u64 = strip_trailing_cr(source_bytes, byte_position + 2, comment_end);
+                        on_comment(tokens, comments, byte_position, stored_end, comment_end, COMMENT_LINE, model_state);
+                    },
+                    second_byte == 42 && byte_position + 2 <= source_bytes.length -> {
+                        let scan_step: ScanStep = scan_block_comment(source_bytes, byte_position, byte_position + 2, 1);
+                        transition scan_step.ok {
+                            true -> on_comment(tokens, comments, byte_position, scan_step.next_pos, scan_step.next_pos, COMMENT_BLOCK, model_state),
+                            false -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
+                        }
+                    },
+                    _ -> {
+                        let scan_step: ScanStep = scan_punctuation(source_bytes, byte_position, first_byte);
+                        transition scan_step.ok {
+                            true -> on_code_token(tokens, byte_position, scan_step.next_pos, scan_step.kind, model_state),
+                            _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
+                        }
+                    }
+                }
+            },
+            2u8 -> {
+                let scan_step: ScanStep = scan_string(source_bytes, byte_position, byte_position + 1);
+                transition scan_step.ok {
+                    true -> on_code_token(tokens, byte_position, scan_step.next_pos, FK_STRING, model_state),
+                    _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
+                }
+            },
+            4u8 -> {
                 let number: |numbers|::NumericSpan = |numbers|::scan_number(source_bytes, byte_position);
                 transition number.empty_digits || number.empty_exponent {
                     true -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position),
@@ -752,6 +752,34 @@ public machine build_token_model(
                             false -> FK_INT
                         };
                         on_code_token(tokens, byte_position, number.end_offset, kind, model_state);
+                    }
+                }
+            },
+            5u8 -> {
+                let second_byte: u8 = match byte_position + 1 < source_bytes.length {
+                    true -> peek_at(source_bytes, byte_position + 1),
+                    _ -> 0
+                };
+                transition |identifiers|::is_digit(second_byte) {
+                    true -> {
+                        let number: |numbers|::NumericSpan = |numbers|::scan_number(source_bytes, byte_position);
+                        transition number.empty_digits || number.empty_exponent {
+                            true -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position),
+                            false -> {
+                                let kind: u8 = match number.is_float {
+                                    true -> FK_FLOAT,
+                                    false -> FK_INT
+                                };
+                                on_code_token(tokens, byte_position, number.end_offset, kind, model_state);
+                            }
+                        }
+                    },
+                    _ -> {
+                        let scan_step: ScanStep = scan_punctuation(source_bytes, byte_position, first_byte);
+                        transition scan_step.ok {
+                            true -> on_code_token(tokens, byte_position, scan_step.next_pos, scan_step.kind, model_state),
+                            _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
+                        }
                     }
                 }
             },
