@@ -14,8 +14,6 @@ use {stage03_package_openings}/copy_history_and_invalidation.omg as pkg_open;
 use {stage03_package_openings}/reborrow_and_call_authority.omg as pkg_reborrow;
 use {stage03_package_escapes}/package_escapes.omg as pkg_esc;
 
-const WITNESS_TABLE_CAPACITY: u64 = 64u64;
-
 machine bump_metric_u32(
     current: u32
 ) -> u32 {
@@ -198,35 +196,7 @@ public machine validate_package_openings_and_reborrow(
 
 // Validates package witness bindings, branch merges, state opening envelopes, and
 // refuses reads/escapes of stale witness bindings via `package_escapes` using a
-// legacy 64-binding stack buffer. Fails closed with `TYPE_REFUSAL_PACKAGE_ESCAPE`.
-public machine validate_witness_bindings_and_escapes(
-    left_bindings: @[|pkg_esc|::WitnessBinding],
-    right_bindings: @[|pkg_esc|::WitnessBinding],
-    invalidate_after_merge: bool8,
-    queried_witness: |pkg_esc|::SymbolKey,
-    sorted_state_openings: @[|pkg_esc|::StateOpeningRow],
-    state_symbol: |pkg_esc|::SymbolKey,
-    span_start: u64,
-    span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool8 {
-    mutable merged: [|pkg_esc|::WitnessBinding; WITNESS_TABLE_CAPACITY];
-    validate_witness_bindings_and_escapes_into(
-        left_bindings,
-        right_bindings,
-        invalidate_after_merge,
-        queried_witness,
-        sorted_state_openings,
-        state_symbol,
-        span_start,
-        span_end,
-        @mutable merged[..],
-        typed
-    )
-}
-
-// Caller-owned merge-buffer variant of `validate_witness_bindings_and_escapes`,
-// lifting the 64-binding cap while failing closed with `TYPE_REFUSAL_PACKAGE_ESCAPE`
+// caller-owned `merged` buffer. Fails closed with `TYPE_REFUSAL_PACKAGE_ESCAPE`
 // when `merged` overflows.
 public machine validate_witness_bindings_and_escapes_into(
     left_bindings: @[|pkg_esc|::WitnessBinding],

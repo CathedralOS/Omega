@@ -110,22 +110,25 @@ public machine test_arithmetic_result_carrier_resolution()
         arithmetic_policy: |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING
     };
 
-    let wrapped: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier(
+    mutable visited: [bool8; 3];
+    let wrapped: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier_into(
         @type_nodes[..],
         @constraint_nodes[..],
         0u32,
-        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE
+        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE,
+        @mutable visited[..]
     );
     assert_equal_bool(wrapped.is_numeric_carrier, true);
     assert_equal_u32(wrapped.carrier_symbol, 42u32);
     assert_equal_u32(wrapped.effective_policy, |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING);
     assert_equal_bool(wrapped.should_wrap_base_carrier, true);
 
-    let cyclic: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier(
+    let cyclic: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier_into(
         @type_nodes[..],
         @constraint_nodes[..],
         2u32,
-        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_SATURATING
+        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_SATURATING,
+        @mutable visited[..]
     );
     assert_equal_bool(cyclic.is_numeric_carrier, false);
 }
@@ -778,16 +781,7 @@ public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins(
     assert_equal_u32(ok_res.effective_policy, |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_WRAPPING);
     assert_equal_bool(ok_res.should_wrap_base_carrier, true);
 
-    // Negative twin 1: legacy 8-entry wrapper refuses depth-20 chain.
-    let legacy_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |arithmetic_and_constraint_subjects|::resolve_arithmetic_result_carrier(
-        @type_nodes[..],
-        @constraint_nodes[..],
-        0u32,
-        |arithmetic_and_constraint_subjects|::ARITHMETIC_POLICY_NONE
-    );
-    assert_equal_bool(legacy_res.is_numeric_carrier, false);
-
-    // Negative twin 2: undersized 16-entry visited slice fails closed for 20 type nodes.
+    // Negative twin 1: undersized 16-entry visited slice fails closed for 20 type nodes.
     mutable visited_16: [bool8; 16];
     let short_res: |arithmetic_and_constraint_subjects|::ArithmeticCarrierResolution = |trle|::trl_resolve_arithmetic_result_carrier_into(
         @type_nodes[..],

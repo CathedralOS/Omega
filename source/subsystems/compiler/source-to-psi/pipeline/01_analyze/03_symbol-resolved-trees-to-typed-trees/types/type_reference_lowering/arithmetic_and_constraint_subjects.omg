@@ -120,8 +120,8 @@ machine scan_constraints_for_single_policy(
     }
 }
 
-// Unbounded O(D) counterpart to `resolve_arithmetic_result_carrier`, lifting
-// the legacy 8-wrapper depth cap and O(D^2) scan via caller-owned `visited`.
+// Peels single-policy Constrained wrappers down to a Named numeric carrier in O(D)
+// using caller-owned `visited` scratch.
 // Fails closed with `empty_arithmetic_resolution()` if `visited.length < type_nodes.length`.
 public machine resolve_arithmetic_result_carrier_into(
     type_nodes: @[ArithmeticTypeNode],
@@ -216,108 +216,6 @@ public machine resolve_arithmetic_result_carrier_into(
                                             next_policy,
                                             visited,
                                             rem_unvisited - 1u64
-                                        )
-                                }
-                            },
-                            _ -> empty_arithmetic_resolution()
-                        }
-                    }
-                }
-        }
-    }
-}
-
-// Peel single-policy Constrained wrappers down to a Named numeric carrier with
-// inline cycle detection and decide which arithmetic result wrappers must be retained.
-public machine resolve_arithmetic_result_carrier(
-    type_nodes: @[ArithmeticTypeNode],
-    constraint_nodes: @[ArithmeticConstraintNode],
-    root_type_node: u32,
-    cast_policy: u32
-) -> ArithmeticCarrierResolution {
-    mutable visited_nodes: [u32; 8];
-    peel_carrier(type_nodes, constraint_nodes, root_type_node, root_type_node, cast_policy, ARITHMETIC_POLICY_NONE, @mutable visited_nodes[..], 0u64)
-
-    machine slice_contains_u32(
-        entries: @[u32],
-        entry_count: u64,
-        target: u32,
-        entry_index: u64
-    ) -> bool8
-        requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index >= entry_count || entry_index >= entries.length {
-            true -> false,
-            false ->
-                match entries[entry_index] == target {
-                    true -> true,
-                    false -> slice_contains_u32(entries, entry_count, target, entry_index + 1u64)
-                }
-        }
-    }
-
-    machine peel_carrier(
-        type_nodes: @[ArithmeticTypeNode],
-        constraint_nodes: @[ArithmeticConstraintNode],
-        root_type_node: u32,
-        current_type_node: u32,
-        cast_policy: u32,
-        found_policy: u32,
-        visited_nodes: @mutable [u32],
-        visited_count: u64
-    ) -> ArithmeticCarrierResolution
-        requires visited_count <= visited_nodes.length
-        terminates by visited_nodes.length - visited_count {
-        let current_slot: u64 = current_type_node as u64;
-        transition current_slot >= type_nodes.length || visited_count >= visited_nodes.length {
-            true -> empty_arithmetic_resolution(),
-            false ->
-                match slice_contains_u32(@visited_nodes[..], visited_count, current_type_node, 0u64) {
-                    true -> empty_arithmetic_resolution(),
-                    false -> {
-                        visited_nodes[visited_count] = current_type_node;
-                        let node: ArithmeticTypeNode = type_nodes[current_slot];
-                        match node.node_kind {
-                            0u32 -> {
-                                let effective_policy: u32 = match cast_policy != ARITHMETIC_POLICY_NONE {
-                                    true -> cast_policy,
-                                    false ->
-                                        match found_policy != ARITHMETIC_POLICY_NONE {
-                                            true -> found_policy,
-                                            false -> ARITHMETIC_POLICY_EXACT
-                                        }
-                                };
-                                let wrap_original: bool8 = cast_policy != ARITHMETIC_POLICY_NONE && cast_policy != ARITHMETIC_POLICY_EXACT && found_policy == ARITHMETIC_POLICY_NONE
-                                    && root_type_node != current_type_node;
-                                let wrap_base: bool8 = effective_policy != ARITHMETIC_POLICY_EXACT;
-                                ArithmeticCarrierResolution {
-                                    is_numeric_carrier: true,
-                                    carrier_symbol: node.symbol_identifier,
-                                    base_type_node: current_type_node,
-                                    effective_policy: effective_policy,
-                                    should_wrap_original_reference: wrap_original,
-                                    should_wrap_base_carrier: wrap_base
-                                }
-                            },
-                            2u32 -> {
-                                let next_policy: u32 = scan_constraints_for_single_policy(
-                                    constraint_nodes,
-                                    node.constraint_start as u64,
-                                    node.constraint_count as u64,
-                                    found_policy
-                                );
-                                match next_policy == TYPE_REFERENCE_ABSENT {
-                                    true -> empty_arithmetic_resolution(),
-                                    false ->
-                                        peel_carrier(
-                                            type_nodes,
-                                            constraint_nodes,
-                                            root_type_node,
-                                            node.base_type_node,
-                                            cast_policy,
-                                            next_policy,
-                                            visited_nodes,
-                                            visited_count + 1u64
                                         )
                                 }
                             },
