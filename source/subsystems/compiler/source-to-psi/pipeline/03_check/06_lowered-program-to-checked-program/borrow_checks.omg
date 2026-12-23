@@ -961,6 +961,7 @@ machine finish_call_temporaries(
     active: u64,
     isolated: bool8,
     has_other_ref: bool8,
+    callee_preserves: bool8,
     peeled_values: @mutable [u32],
     peeled_count: u64,
     peeled_locals: @mutable [u32],
@@ -1022,6 +1023,7 @@ machine finish_call_temporaries(
                                         active,
                                         isolated,
                                         has_other_ref,
+                                        callee_preserves,
                                         peeled_values,
                                         peeled_count,
                                         peeled_locals,
@@ -1030,7 +1032,7 @@ machine finish_call_temporaries(
                                 !has_loan || active == 0 || active > workspace.loans.length || workspace.first_use[slot] != call_id || workspace.loans[active - 1].access != access ->
                                     none,
                                 _ -> {
-                                    let safe: bool8 = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
+                                    let safe: bool8 = access == |lowered_types|::REF_ACCESS_SHARED || callee_preserves || referent_is_value_storage(
                                         program,
                                         facts,
                                         |lowered_types|::type_data_a(@facts.pool, formal)
@@ -1072,6 +1074,7 @@ machine finish_call_temporaries(
                                                 next_active,
                                                 isolated && safe && base_peel.isolated,
                                                 has_other_ref,
+                                                callee_preserves,
                                                 peeled_values,
                                                 next_peeled,
                                                 peeled_locals,
@@ -1095,6 +1098,7 @@ machine finish_call_temporaries(
                                 active,
                                 isolated,
                                 has_other_ref,
+                                callee_preserves,
                                 peeled_values,
                                 peeled_count,
                                 peeled_locals,
@@ -1103,7 +1107,7 @@ machine finish_call_temporaries(
                         |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE -> {
                             let formal_access: u32 = |lowered_types|::type_data_b(@facts.pool, formal);
                             let ref_safe: bool8 = formal_access == |lowered_types|::REF_ACCESS_SHARED || (formal_access == |lowered_types|::REF_ACCESS_MUTABLE
-                                && referent_is_value_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, formal)));
+                                && (callee_preserves || referent_is_value_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, formal))));
                             let direct_call: bool8 = argument.op == |lpir|::OP_CALL && argument.imm_u64 > 0 && slot < workspace.first_use.length
                                 && workspace.first_use[slot] == call_id;
                             let local_origin: LocalCallOrigin = match !direct_call && argument.op == |lpir|::OP_LOAD_LOCAL {
@@ -1142,6 +1146,7 @@ machine finish_call_temporaries(
                                         peeled.next_active,
                                         isolated && ref_safe && peeled.isolated,
                                         has_other_ref,
+                                        callee_preserves,
                                         peeled_values,
                                         peeled_count + 1,
                                         peeled_locals,
@@ -1164,6 +1169,7 @@ machine finish_call_temporaries(
                                         peeled.next_active,
                                         isolated && ref_safe && peeled.isolated,
                                         has_other_ref,
+                                        callee_preserves,
                                         peeled_values,
                                         peeled_count + 2,
                                         peeled_locals,
@@ -1184,6 +1190,7 @@ machine finish_call_temporaries(
                                         active,
                                         isolated,
                                         true,
+                                        callee_preserves,
                                         peeled_values,
                                         peeled_count,
                                         peeled_locals,
@@ -1220,7 +1227,7 @@ machine finish_call_borrows(
         _ -> {
             mutable peeled_values: [u32; 32];
             mutable peeled_locals: [u32; 32];
-            let result: TemporaryLoansResult = finish_call_temporaries(
+            let direct_result: TemporaryLoansResult = finish_call_temporaries(
                 program,
                 facts,
                 workspace,
@@ -1232,11 +1239,38 @@ machine finish_call_borrows(
                 count,
                 true,
                 false,
+                false,
                 @mutable peeled_values[..],
                 0,
                 @mutable peeled_locals[..],
                 0
             );
+            let result: TemporaryLoansResult = match direct_result.released == 0u64 && call.op == |lpir|::OP_CALL && callee_preserves_stored_references(
+                    program,
+                    facts,
+                    call
+                ) {
+                true ->
+                    finish_call_temporaries(
+                        program,
+                        facts,
+                        workspace,
+                        call,
+                        call_id,
+                        block_idx,
+                        first_formal,
+                        call.imm_u64,
+                        count,
+                        true,
+                        false,
+                        true,
+                        @mutable peeled_values[..],
+                        0,
+                        @mutable peeled_locals[..],
+                        0
+                    ),
+                false -> direct_result
+            };
             match result.released > 0 && result.released <= count {
                 true -> {
                     retire_temporary_loans(workspace, states, true, result.released);
@@ -1416,6 +1450,297 @@ machine is_erased_record_field(
                 },
                 _ -> false
             }
+        }
+    }
+}
+
+const MAX_STORED_REF_WORKLIST: u64 = 512u64;
+
+data StoredRefScan [copy] {
+    ok: bool8;
+    tail: u64;
+}
+
+machine queue_contains_machine(
+    queue: @[u32],
+    tail: u64,
+    target: u32,
+    index: u64
+) -> bool8
+    requires index <= tail && tail <= queue.length
+    terminates by tail - index {
+    transition index >= tail {
+        true -> false,
+        false ->
+            match queue[index] == target {
+                true -> true,
+                false -> queue_contains_machine(queue, tail, target, index + 1u64)
+            }
+    }
+}
+
+machine arg_is_mutable_ref_carrier(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    arg_pos: u64
+) -> bool8 {
+    transition arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+        true -> true,
+        false -> {
+            let arg_id: u64 = program.args[arg_pos] as u64;
+            transition arg_id == 0u64 || arg_id >(program.inst_count as u64) || arg_id > program.insts.length {
+                true -> true,
+                false -> {
+                    let arg_ty: u32 = program.insts[arg_id - 1u64].type_id;
+                    !write_target_is_callee_local_value(program, facts, program.args[arg_pos], 8u64) && |lowered_types|::type_kind(@facts.pool, arg_ty) == |lowered_types|::TY_KIND_REFERENCE
+                        && |instruction_shapes|::reference_allows_write(facts, arg_ty) && !referent_is_value_storage(
+                        program,
+                        facts,
+                        |lowered_types|::type_data_a(@facts.pool, arg_ty)
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine call_passes_mutable_ref_carrier(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    call: |lpir|::LoweredInst,
+    offset: u64,
+    count: u64
+) -> bool8
+    requires offset <= count
+    terminates by count - offset {
+    transition offset >= count {
+        true -> false,
+        false ->
+            match arg_is_mutable_ref_carrier(program, facts, (call.arg_b as u64) +| offset) {
+                true -> true,
+                false -> call_passes_mutable_ref_carrier(program, facts, call, offset + 1u64, count)
+            }
+    }
+}
+
+machine enqueue_callee_machine(
+    program: @|lpir|::LoweredProgram,
+    queue: @mutable [u32; MAX_STORED_REF_WORKLIST],
+    tail: u64,
+    spec_id: u32
+) -> StoredRefScan
+    requires tail <= MAX_STORED_REF_WORKLIST
+    ensures result.tail <= MAX_STORED_REF_WORKLIST {
+    let sub_id: u32 = |lpir|::find_machine_by_spec(program, spec_id);
+    transition {
+        sub_id == 0u32 || sub_id > program.machine_count || (sub_id as u64) > program.machines.length -> StoredRefScan { ok: false, tail: tail },
+        queue_contains_machine(@queue[..], tail, sub_id, 0u64) -> StoredRefScan { ok: true, tail: tail },
+        tail >= MAX_STORED_REF_WORKLIST -> StoredRefScan { ok: false, tail: tail },
+        _ -> {
+            queue[tail] = sub_id;
+            StoredRefScan { ok: true, tail: tail + 1u64 }
+        }
+    }
+}
+
+machine store_local_preserves_stored_refs(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    row: |lpir|::LoweredInst
+) -> bool8 {
+    let lslot: u64 = (row.arg_a as u64) -| 1u64;
+    transition row.arg_a == 0u32 || lslot >= program.locals.length {
+        true -> false,
+        false -> {
+            let local_ty: u32 = program.locals[lslot].type_id;
+            let is_deref_write: bool8 = |lowered_types|::type_kind(@facts.pool, local_ty) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(
+                facts,
+                local_ty
+            ) && row.type_id == |lowered_types|::type_data_a(@facts.pool, local_ty);
+            !is_deref_write || |value_storage|::reference_free(program, facts, row.type_id)
+        }
+    }
+}
+
+machine write_target_is_callee_local_value(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    target_val: u32,
+    depth: u64
+) -> bool8
+    terminates by depth {
+    let id: u64 = target_val as u64;
+    transition depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        true -> false,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[id - 1u64];
+            transition {
+                row.op == |lpir|::OP_LOAD_LOCAL -> {
+                    let lslot: u64 = (row.arg_a as u64) -| 1u64;
+                    row.arg_a > 0u32 && lslot < program.locals.length && !program.locals[lslot].is_param && |lowered_types|::type_kind(
+                        @facts.pool,
+                        program.locals[lslot].type_id
+                    ) != |lowered_types|::TY_KIND_REFERENCE
+                },
+                (row.op == |lpir|::OP_FIELD_READ || row.op == |lpir|::OP_INDEX_READ) && |lowered_types|::type_kind(@facts.pool, row.type_id) != |lowered_types|::TY_KIND_REFERENCE ->
+                    write_target_is_callee_local_value(program, facts, row.arg_a, depth - 1u64),
+                (row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_COLLECTION_WINDOW) && row.arg_a > 0u32 && (row.arg_a as u64) <= program.insts.length && |lowered_types|::type_kind(@facts.pool, program.insts[(row.arg_a as u64) - 1u64].type_id) != |lowered_types|::TY_KIND_REFERENCE ->
+                    write_target_is_callee_local_value(program, facts, row.arg_a, depth - 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine inst_preserves_stored_references(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    row: |lpir|::LoweredInst,
+    queue: @mutable [u32; MAX_STORED_REF_WORKLIST],
+    tail: u64
+) -> StoredRefScan
+    requires tail <= MAX_STORED_REF_WORKLIST
+    ensures result.tail <= MAX_STORED_REF_WORKLIST {
+    transition {
+        row.op == |lpir|::OP_FIELD_WRITE -> {
+            let rhs: u64 = row.arg_b as u64;
+            let ok: bool8 = write_target_is_callee_local_value(program, facts, row.arg_a, 8u64) || (rhs > 0u64 && rhs <= (program.inst_count as u64)
+                && rhs <= program.insts.length && |value_storage|::reference_free(program, facts, program.insts[rhs - 1u64].type_id));
+            StoredRefScan { ok: ok, tail: tail }
+        },
+        row.op == |lpir|::OP_INDEX_WRITE -> {
+            let rhs: u64 = row.imm_u64;
+            let ok: bool8 = write_target_is_callee_local_value(program, facts, row.arg_a, 8u64) || (rhs > 0u64 && rhs <= (program.inst_count as u64)
+                && rhs <= program.insts.length && |value_storage|::reference_free(program, facts, program.insts[rhs - 1u64].type_id));
+            StoredRefScan { ok: ok, tail: tail }
+        },
+        row.op == |lpir|::OP_STORE_LOCAL -> StoredRefScan {
+                ok: store_local_preserves_stored_refs(program, facts, row),
+                tail: tail
+            },
+        row.op == |lpir|::OP_AUTHORED_ASSEMBLY -> StoredRefScan { ok: false, tail: tail },
+        row.op == |lpir|::OP_BOUNDARY_CALL || row.op == |lpir|::OP_INDIRECT_CALL ->
+            StoredRefScan {
+                ok: !call_passes_mutable_ref_carrier(program, facts, row, 0u64, row.imm_u64),
+                tail: tail
+            },
+        row.op == |lpir|::OP_CALL && call_passes_mutable_ref_carrier(program, facts, row, 0u64, row.imm_u64) ->
+            enqueue_callee_machine(program, queue, tail, row.arg_a),
+        _ -> StoredRefScan { ok: true, tail: tail }
+    }
+}
+
+machine scan_block_stored_references(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    queue: @mutable [u32; MAX_STORED_REF_WORKLIST],
+    inst_idx: u64,
+    inst_limit: u64,
+    state: StoredRefScan
+) -> StoredRefScan
+    requires inst_idx <= inst_limit && inst_limit <= program.insts.length && state.tail <= MAX_STORED_REF_WORKLIST
+    ensures result.tail <= MAX_STORED_REF_WORKLIST
+    terminates by inst_limit - inst_idx {
+    transition !state.ok || inst_idx >= inst_limit {
+        true -> state,
+        false -> {
+            let next: StoredRefScan = inst_preserves_stored_references(program, facts, program.insts[inst_idx], queue, state.tail);
+            scan_block_stored_references(program, facts, queue, inst_idx + 1u64, inst_limit, next)
+        }
+    }
+}
+
+machine scan_machine_stored_references(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    queue: @mutable [u32; MAX_STORED_REF_WORKLIST],
+    block_idx: u64,
+    block_limit: u64,
+    state: StoredRefScan
+) -> StoredRefScan
+    requires block_idx <= block_limit && block_limit <= program.
+    blocks.length && state.tail <= MAX_STORED_REF_WORKLIST
+    ensures result.tail <= MAX_STORED_REF_WORKLIST
+    terminates by block_limit - block_idx {
+    transition !state.ok || block_idx >= block_limit {
+        true -> state,
+        false -> {
+            let blk: |lpir|::LoweredBlock = program.blocks[block_idx];
+            let istart: u64 = blk.inst_start as u64;
+            let ilimit: u64 = istart +| (blk.inst_count as u64);
+            let next: StoredRefScan = match istart <= ilimit && ilimit <= program.insts.length {
+                true -> scan_block_stored_references(program, facts, queue, istart, ilimit, state),
+                false -> StoredRefScan { ok: false, tail: state.tail }
+            };
+            scan_machine_stored_references(program, facts, queue, block_idx + 1u64, block_limit, next)
+        }
+    }
+}
+
+machine scan_single_queued_machine(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    queue: @mutable [u32; MAX_STORED_REF_WORKLIST],
+    m_id: u32,
+    tail: u64
+) -> StoredRefScan
+    requires tail <= MAX_STORED_REF_WORKLIST
+    ensures result.tail <= MAX_STORED_REF_WORKLIST {
+    let mslot: u64 = (m_id as u64) -| 1u64;
+    transition m_id == 0u32 || mslot >= program.machines.length {
+        true -> StoredRefScan { ok: false, tail: tail },
+        false -> {
+            let m: |lpir|::LoweredMachine = program.machines[mslot];
+            let bstart: u64 = m.block_start as u64;
+            let blimit: u64 = bstart +| (m.block_count as u64);
+            transition bstart <= blimit && blimit <= program.blocks.length {
+                false -> StoredRefScan { ok: false, tail: tail },
+                true -> scan_machine_stored_references(program, facts, queue, bstart, blimit, StoredRefScan { ok: true, tail: tail })
+            }
+        }
+    }
+}
+
+machine walk_stored_ref_queue(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    queue: @mutable [u32; MAX_STORED_REF_WORKLIST],
+    head: u64,
+    tail: u64,
+    fuel: u64
+) -> bool8
+    requires head <= tail && tail <= MAX_STORED_REF_WORKLIST
+    terminates by fuel {
+    transition {
+        head >= tail -> true,
+        fuel == 0u64 -> false,
+        _ -> {
+            let res: StoredRefScan = scan_single_queued_machine(program, facts, queue, queue[head], tail);
+            transition res.ok && head + 1u64 <= res.tail {
+                true -> walk_stored_ref_queue(program, facts, queue, head + 1u64, res.tail, fuel - 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Prove that `call` and every transitive callee receiving a writable reference
+// to a reference-carrying aggregate never write any reference-carrying value
+// into caller storage (nor pass such storage to a boundary/indirect call or
+// authored assembly). When true, temporary call loans cannot escape through
+// `@mutable` parameters such as `@mutable PageSlabs<'pages>`.
+machine callee_preserves_stored_references(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    call: |lpir|::LoweredInst
+) -> bool8 {
+    let cid: u32 = |lpir|::find_machine_by_spec(program, call.arg_a);
+    transition cid == 0u32 || cid > program.machine_count || (cid as u64) > program.machines.length {
+        true -> false,
+        false -> {
+            mutable queue: [u32; MAX_STORED_REF_WORKLIST];
+            queue[0] = cid;
+            walk_stored_ref_queue(program, facts, @mutable queue, 0u64, 1u64, MAX_STORED_REF_WORKLIST)
         }
     }
 }
