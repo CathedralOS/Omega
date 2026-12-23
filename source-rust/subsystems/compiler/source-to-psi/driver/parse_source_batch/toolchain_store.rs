@@ -6,7 +6,7 @@ use crate::driver::core_store;
 use record_storage::RecordLimits;
 #[cfg(test)]
 use source_files::SourceOrigin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 // @Volatile: bump when `RetainedParseSummary` or `ParsedUnit` wire layout changes.
 const PARSE_MAGIC: &[u8; 8] = b"OMGPSE04";
@@ -22,10 +22,77 @@ struct RetainedParseSlot {
     unit: Arc<RetainedSourceParse>,
 }
 
-static RETAINED_PARSES: Mutex<Vec<RetainedParseSlot>> = Mutex::new(Vec::new());
+static RETAINED_PARSES: RwLock<Vec<RetainedParseSlot>> = RwLock::new(Vec::new());
+
+struct PendingParseWrites {
+    in_flight: Mutex<usize>,
+    drained: Condvar,
+}
+
+impl PendingParseWrites {
+    fn new() -> Self {
+        Self {
+            in_flight: Mutex::new(0),
+            drained: Condvar::new(),
+        }
+    }
+
+    fn begin(&self) {
+        let mut guard = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard += 1;
+    }
+
+    fn finish(&self) {
+        let mut guard = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = guard.saturating_sub(1);
+        if *guard == 0 {
+            self.drained.notify_all();
+        }
+    }
+
+    fn flush(&self) {
+        let mut guard = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *guard > 0 {
+            guard = self
+                .drained
+                .wait(guard)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+}
+
+static PENDING_PARSE_WRITES: OnceLock<PendingParseWrites> = OnceLock::new();
+
+fn pending_parse_writes() -> &'static PendingParseWrites {
+    PENDING_PARSE_WRITES.get_or_init(PendingParseWrites::new)
+}
+
+struct PendingParseWriteGuard;
+
+impl Drop for PendingParseWriteGuard {
+    fn drop(&mut self) {
+        pending_parse_writes().finish();
+    }
+}
+
+fn flush_pending_parse_writes() {
+    if let Some(pending) = PENDING_PARSE_WRITES.get() {
+        pending.flush();
+    }
+}
 
 pub(crate) fn clear_in_process_parses() {
-    if let Ok(mut entries) = RETAINED_PARSES.lock() {
+    flush_pending_parse_writes();
+    if let Ok(mut entries) = RETAINED_PARSES.write() {
         *entries = Vec::new();
     }
 }
@@ -143,7 +210,7 @@ pub(super) fn load_retained_parses(
     }
 
     // Keep misses in request order. A poisoned lock leaves every request for disk.
-    if let Ok(entries) = RETAINED_PARSES.lock() {
+    if let Ok(entries) = RETAINED_PARSES.read() {
         disk_needed.retain(|request| {
             if let Some(unit) =
                 lookup_retained_parse(&entries, request.memory_key(), request.source)
@@ -171,12 +238,40 @@ pub(super) fn load_retained_parses(
     if loaded.is_empty() {
         return;
     }
-    let mut cache = RETAINED_PARSES.lock().ok();
+    let mut retained = RETAINED_PARSES.write().ok();
     for (slot, entry) in loaded {
-        if let Some(entries) = &mut cache {
+        if let Some(entries) = &mut retained {
             insert_retained_parse_sorted(entries, entry.key, &entry.unit);
         }
         units[slot] = Some(entry.unit);
+    }
+}
+
+fn persist_retained_parses(
+    backend: &'static dyn core_store::CoreArtifactBackend,
+    pending: Vec<([u8; 32], [u8; 32], Arc<RetainedSourceParse>)>,
+) {
+    let batch: Vec<(String, Vec<u8>)> = if pending.len() > 1 && worker_budget::current_workers() > 1
+    {
+        use worker_budget::prelude::*;
+        pending
+            .par_iter()
+            .filter_map(|(key, digest, unit)| {
+                let bytes = encode_parse_entry(unit, *digest)?;
+                Some((core_store::format_hex_digest(key), bytes))
+            })
+            .collect()
+    } else {
+        pending
+            .iter()
+            .filter_map(|(key, digest, unit)| {
+                let bytes = encode_parse_entry(unit, *digest)?;
+                Some((core_store::format_hex_digest(key), bytes))
+            })
+            .collect()
+    };
+    if !batch.is_empty() {
+        backend.write_entries("parses", &batch);
     }
 }
 
@@ -184,7 +279,7 @@ pub(super) fn store_retained_parses(
     requests: &[ParseRequest<'_>],
     units: &[Option<Arc<RetainedSourceParse>>],
 ) {
-    if let Ok(mut guard) = RETAINED_PARSES.lock() {
+    if let Ok(mut guard) = RETAINED_PARSES.write() {
         for request in requests {
             if let Some(unit) = &units[request.slot] {
                 insert_retained_parse_sorted(&mut guard, *request.memory_key(), unit);
@@ -194,16 +289,31 @@ pub(super) fn store_retained_parses(
     let Some(backend) = core_store::backend() else {
         return;
     };
-    let mut batch = Vec::with_capacity(requests.len());
+    if !backend.is_writable() {
+        return;
+    }
+    let mut pending = Vec::with_capacity(requests.len());
     for request in requests {
-        if let (Some(key), Some(unit)) = (request.key, &units[request.slot])
-            && let Some(bytes) = encode_parse_entry(unit, request.digest)
-        {
-            batch.push((core_store::format_hex_digest(&key), bytes));
+        if let (Some(key), Some(unit)) = (request.key, &units[request.slot]) {
+            pending.push((key, request.digest, Arc::clone(unit)));
         }
     }
-    if !batch.is_empty() {
-        backend.write_entries("parses", &batch);
+    if pending.is_empty() {
+        return;
+    }
+    if worker_budget::on_budget_worker() && worker_budget::current_workers() > 1 {
+        pending_parse_writes().begin();
+        let spawned = std::thread::Builder::new()
+            .name("omega-parse-persist".to_owned())
+            .spawn(move || {
+                let _guard = PendingParseWriteGuard;
+                persist_retained_parses(backend, pending);
+            });
+        if spawned.is_err() {
+            pending_parse_writes().finish();
+        }
+    } else {
+        persist_retained_parses(backend, pending);
     }
 }
 
@@ -431,5 +541,75 @@ mod tests {
         let deferred = decode_parse_entry(&tampered_syntax, &request)
             .expect("summary still valid before syntax materialization");
         assert!(deferred.parsed_unit().is_err());
+    }
+
+    #[test]
+    fn pending_parse_writes_barrier_waits_for_background_workers() {
+        let tracker = PendingParseWrites::new();
+        let completed = std::sync::atomic::AtomicBool::new(false);
+        tracker.begin();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                completed.store(true, std::sync::atomic::Ordering::Release);
+                tracker.finish();
+            });
+            tracker.flush();
+            assert!(completed.load(std::sync::atomic::Ordering::Acquire));
+        });
+    }
+
+    #[test]
+    fn parallel_eager_adoption_decodes_encoded_retained_parses_identically() {
+        let budget = worker_budget::ExecutionBudget::with_workers(4).unwrap();
+        let texts: Vec<Arc<str>> = (0..16)
+            .map(|index| Arc::from(format!("data Unit{index} {{ value: u64 }}")))
+            .collect();
+        let encoded_units: Vec<Option<Arc<RetainedSourceParse>>> = texts
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let parsed = parse_sample(text);
+                let request = ParseRequest::new(index, text);
+                let bytes = encode_parse_entry(&parsed, request.digest).expect("encode");
+                let decoded = decode_parse_entry(&bytes, &request).expect("decode");
+                assert!(!decoded.is_decoded());
+                Some(Arc::new(decoded))
+            })
+            .collect();
+        let make_loaded = || -> LoadedSources {
+            texts
+                .iter()
+                .enumerate()
+                .map(|(index, text)| LoadedSource {
+                    source_id: SourceId(index),
+                    path: std::path::PathBuf::from(format!("core/unit_{index}.omg")),
+                    source: Arc::clone(text),
+                    origin: Some(SourceOrigin::Toolchain),
+                    scope: DependencyScope::Product,
+                })
+                .collect()
+        };
+        let mut expected = crate::SourceSyntax::default();
+        SourceInput(make_loaded())
+            .append(
+                &mut expected,
+                &mut artifacts::compile_timings::CompileTimings::default(),
+            )
+            .unwrap();
+        let mut actual = crate::SourceSyntax::default();
+        budget.run(|| {
+            SourceInput(make_loaded())
+                .append_reusing_arcs_eager(
+                    Arc::make_mut(&mut actual.trees),
+                    &mut artifacts::compile_timings::CompileTimings::default(),
+                    encoded_units,
+                )
+                .unwrap()
+        });
+        assert_eq!(
+            actual.trees.root_item_count(),
+            expected.trees.root_item_count()
+        );
     }
 }

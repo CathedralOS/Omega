@@ -393,4 +393,35 @@ mod tests {
         drop(root_dir);
         std::fs::remove_dir_all(root).expect("remove fixture");
     }
+
+    #[test]
+    fn budget_worker_capture_matches_serial_when_pool_exceeds_capture_cap() {
+        let root = crate::source_acquisition::test_support::temp_root("capped-budget-capture");
+        for dir_index in 0..10 {
+            let dir = root.join(format!("pkg_{dir_index}/nested"));
+            std::fs::create_dir_all(&dir).expect("create nested dirs");
+            for file_index in 0..6 {
+                std::fs::write(
+                    dir.join(format!("unit_{file_index}.omg")),
+                    format!(
+                        "data Item_{dir_index}_{file_index} {{ value: u64 }}
+"
+                    ),
+                )
+                .expect("write fixture file");
+            }
+        }
+        let limits = LocalSourceLimits::default();
+        let serial_budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
+        let wide_budget = worker_budget::ExecutionBudget::with_workers(8).unwrap();
+        let serial = serial_budget
+            .run(|| capture_local_source(&root, limits, SourceTreePolicy::LocalPackage))
+            .expect("serial capture");
+        let wide = wide_budget
+            .run(|| capture_local_source(&root, limits, SourceTreePolicy::LocalPackage))
+            .expect("wide budget capture");
+        assert_eq!(serial.normalized, wide.normalized);
+        assert_eq!(serial.entries.len(), wide.entries.len());
+        std::fs::remove_dir_all(root).expect("remove fixture");
+    }
 }

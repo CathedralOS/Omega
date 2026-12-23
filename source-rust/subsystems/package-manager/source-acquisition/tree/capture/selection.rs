@@ -11,9 +11,10 @@ use crate::source_acquisition::selection::{
 use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
 use super::traversal::{
-    CapturedDirectoryObservation, CapturedMemberObservation, CapturedTreeObservations,
-    OpenDirectoryHandles, WorkQueue, canonical_relative_path_bytes, capture_worker_count,
-    excluded_from_capture, open_verified_child, push_entry, read_and_validate_symlink_target,
+    BoundedBudgetStack, BudgetHelperGuard, CapturedDirectoryObservation, CapturedMemberObservation,
+    CapturedTreeObservations, MAX_CAPTURE_WORKERS, OpenDirectoryHandles, WorkQueue,
+    canonical_relative_path_bytes, capture_worker_count, excluded_from_capture,
+    open_verified_child, push_entry, read_and_validate_symlink_target,
 };
 use super::traversal_observations::{SourceEntry, SourceEntryKind, SourceTreePolicy};
 use crate::source_acquisition::SourceResolveError;
@@ -160,6 +161,7 @@ struct ChildWork {
 
 enum CaptureTask {
     Directory(ActiveDirectory),
+    Child(ChildWork),
     LeafBatch(Vec<ChildWork>),
 }
 
@@ -479,8 +481,8 @@ pub(super) fn capture_members(
         if !leaves.is_empty() {
             push_leaf_batches(leaves, &mut initial_tasks);
         }
-        if !child_dirs.is_empty() {
-            push_leaf_batches(child_dirs, &mut initial_tasks);
+        for child_dir in child_dirs {
+            initial_tasks.push(CaptureTask::Child(child_dir));
         }
     } else {
         has_nested_dirs = !initial_dirs.is_empty();
@@ -502,6 +504,9 @@ pub(super) fn capture_members(
         let failed = AtomicBool::new(false);
         let errors: Mutex<Vec<SourceResolveError>> = Mutex::new(Vec::new());
         let collected: Mutex<Vec<WorkerOutput>> = Mutex::new(Vec::new());
+        let worker_limit = MAX_CAPTURE_WORKERS.min(worker_budget::current_workers());
+        let initial_len = initial_tasks.len();
+        let stack = BoundedBudgetStack::new(initial_tasks, worker_limit);
         let context = BudgetCaptureContext {
             root_directory,
             root,
@@ -511,17 +516,19 @@ pub(super) fn capture_members(
             failed: &failed,
             errors: &errors,
             collected: &collected,
+            stack: &stack,
         };
         worker_budget::scope(|scope| {
-            let Some(first) = initial_tasks.pop() else {
-                return;
-            };
-            for sibling in initial_tasks {
-                scope.spawn(|inner_scope| {
-                    run_budget_capture(inner_scope, sibling, &context);
+            let helpers = stack.claim_helpers(initial_len.saturating_sub(1));
+            for _ in 0..helpers {
+                let guard = BudgetHelperGuard(context.stack);
+                let context_ref = &context;
+                scope.spawn(move |inner_scope| {
+                    let _guard = guard;
+                    run_budget_capture(inner_scope, context_ref);
                 });
             }
-            run_budget_capture(scope, first, &context);
+            run_budget_capture(scope, &context);
         });
         let mut errors = errors.into_inner().expect("error lock poisoned");
         if !errors.is_empty() {
@@ -614,17 +621,18 @@ struct BudgetCaptureContext<'a> {
     failed: &'a AtomicBool,
     errors: &'a Mutex<Vec<SourceResolveError>>,
     collected: &'a Mutex<Vec<WorkerOutput>>,
+    stack: &'a BoundedBudgetStack<CaptureTask>,
 }
 
 fn run_budget_capture<'scope>(
     scope: &worker_budget::Scope<'scope>,
-    mut task: CaptureTask,
     context: &'scope BudgetCaptureContext<'scope>,
 ) {
     let mut scratch = Vec::new();
     let mut output = WorkerOutput::default();
     let mut spawned = Vec::new();
-    loop {
+    let mut current_task = context.stack.pop();
+    while let Some(task) = current_task.take() {
         if context.failed.load(Ordering::Relaxed) {
             break;
         }
@@ -643,6 +651,7 @@ fn run_budget_capture<'scope>(
             true,
         ) {
             context.failed.store(true, Ordering::Relaxed);
+            context.stack.clear();
             context
                 .errors
                 .lock()
@@ -650,15 +659,21 @@ fn run_budget_capture<'scope>(
                 .push(error);
             return;
         }
-        let Some(next) = spawned.pop() else {
-            break;
-        };
-        for sibling in spawned.drain(..) {
-            scope.spawn(move |inner_scope| {
-                run_budget_capture(inner_scope, sibling, context);
-            });
+        current_task = spawned.pop();
+        if !spawned.is_empty() {
+            let queued = context.stack.push_many(spawned.drain(..));
+            let helpers = context.stack.claim_helpers(queued);
+            for _ in 0..helpers {
+                let guard = BudgetHelperGuard(context.stack);
+                scope.spawn(move |inner_scope| {
+                    let _guard = guard;
+                    run_budget_capture(inner_scope, context);
+                });
+            }
         }
-        task = next;
+        if current_task.is_none() {
+            current_task = context.stack.pop();
+        }
     }
     if !output.entries.is_empty() || !output.directories.is_empty() || !output.members.is_empty() {
         context
@@ -820,6 +835,17 @@ fn run_capture_task(
             }
             Ok(())
         }
+        CaptureTask::Child(item) => process_child(
+            item,
+            root_directory,
+            root,
+            limits,
+            policy,
+            budget,
+            sink,
+            scratch,
+            output,
+        ),
         CaptureTask::LeafBatch(items) => {
             for item in items {
                 process_child(

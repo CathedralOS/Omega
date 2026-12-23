@@ -215,7 +215,6 @@ pub(crate) fn read_capability_file_observed(
         });
     }
     let remaining = reserve_budget(metadata.len())?;
-    use super::capture::FileBytes;
     let is_omega_source = display_path.extension().is_some_and(|ext| ext == "omg");
     let retained = reads.and_then(|reads| reads.lookup_file(display_path, &metadata));
     let missing = retained.is_none();
@@ -230,25 +229,16 @@ pub(crate) fn read_capability_file_observed(
         if chunk.is_empty() {
             chunk.resize(FILE_READ_BUFFER_BYTES, 0);
         }
-        let bytes =
-            read_opened_file_bounded(&mut file, &metadata, display_path, remaining, limit, chunk)?;
-        record_source_file_read("tree_capture", display_path, bytes.len() as u64);
-        if reads.is_some() {
-            let digest = std::sync::Arc::new(std::sync::OnceLock::new());
-            if is_omega_source && let Ok(text) = std::str::from_utf8(&bytes) {
-                FileBytes::Text {
-                    text: text.into(),
-                    digest,
-                }
-            } else {
-                FileBytes::Shared {
-                    bytes: bytes.into(),
-                    digest,
-                }
-            }
-        } else {
-            FileBytes::Owned(bytes)
-        }
+        read_opened_file_bytes(
+            &mut file,
+            &metadata,
+            display_path,
+            remaining,
+            limit,
+            chunk,
+            reads.is_some(),
+            is_omega_source,
+        )?
     };
     // Resolve the closing metadata through the retained parent handle rather than
     // `display_path` so a concurrent parent rename cannot redirect this check.
@@ -269,6 +259,7 @@ pub(crate) fn read_capability_file_observed(
     Ok((metadata, bytes, executable))
 }
 
+#[cfg(test)]
 fn read_opened_file_bounded(
     file: &mut platform_custody::capability::fs::File,
     metadata: &platform_custody::capability::fs::Metadata,
@@ -277,21 +268,142 @@ fn read_opened_file_bounded(
     limit: u64,
     chunk: &mut [u8],
 ) -> Result<Vec<u8>, SourceResolveError> {
+    let bytes = read_opened_file_bytes(
+        file,
+        metadata,
+        display_path,
+        remaining,
+        limit,
+        chunk,
+        false,
+        false,
+    )?;
+    Ok(bytes.to_vec())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_opened_file_bytes(
+    file: &mut platform_custody::capability::fs::File,
+    metadata: &platform_custody::capability::fs::Metadata,
+    display_path: &Path,
+    remaining: u64,
+    limit: u64,
+    chunk: &mut [u8],
+    share_payload: bool,
+    is_omega_source: bool,
+) -> Result<super::capture::FileBytes, SourceResolveError> {
+    use super::capture::FileBytes;
     if !metadata.is_file() {
         return Err(SourceResolveError::UnsupportedFileType {
             path: display_path.to_path_buf(),
         });
     }
-    if metadata.len() > remaining {
+    let expected_len = metadata.len();
+    if expected_len > remaining {
         return Err(SourceResolveError::TooManyBytes { limit });
     }
-
     let initial_capacity =
-        usize::try_from(metadata.len()).map_err(|_| SourceResolveError::TooManyBytes { limit })?;
+        usize::try_from(expected_len).map_err(|_| SourceResolveError::TooManyBytes { limit })?;
+
+    if initial_capacity < chunk.len() {
+        let first_count = loop {
+            match file.read(chunk) {
+                Ok(count) => break count,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(io_error(display_path, error)),
+            }
+        };
+        if (first_count as u64) > remaining {
+            return Err(SourceResolveError::TooManyBytes { limit });
+        }
+        if first_count > initial_capacity && first_count < chunk.len() {
+            return Err(local_source_changed(display_path));
+        }
+        if first_count == initial_capacity {
+            let completed = file.metadata().at(display_path)?;
+            require_unchanged_source_file(metadata, &completed, display_path)?;
+            let slice = &chunk[..first_count];
+            record_source_file_read("tree_capture", display_path, first_count as u64);
+            return Ok(if share_payload {
+                let digest = std::sync::Arc::new(std::sync::OnceLock::new());
+                if is_omega_source && let Ok(text) = std::str::from_utf8(slice) {
+                    FileBytes::Text {
+                        text: text.into(),
+                        digest,
+                    }
+                } else {
+                    FileBytes::Shared {
+                        bytes: slice.into(),
+                        digest,
+                    }
+                }
+            } else {
+                FileBytes::Owned(slice.to_vec())
+            });
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(initial_capacity)
+            .map_err(|_| SourceResolveError::TooManyBytes { limit })?;
+        bytes.extend_from_slice(&chunk[..first_count]);
+        let bytes =
+            finish_bounded_read(file, metadata, display_path, remaining, limit, chunk, bytes)?;
+        return Ok(package_read_bytes(
+            display_path,
+            bytes,
+            share_payload,
+            is_omega_source,
+        ));
+    }
+
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(initial_capacity)
         .map_err(|_| SourceResolveError::TooManyBytes { limit })?;
+    let bytes = finish_bounded_read(file, metadata, display_path, remaining, limit, chunk, bytes)?;
+    Ok(package_read_bytes(
+        display_path,
+        bytes,
+        share_payload,
+        is_omega_source,
+    ))
+}
+
+fn package_read_bytes(
+    display_path: &Path,
+    bytes: Vec<u8>,
+    share_payload: bool,
+    is_omega_source: bool,
+) -> super::capture::FileBytes {
+    use super::capture::FileBytes;
+    record_source_file_read("tree_capture", display_path, bytes.len() as u64);
+    if share_payload {
+        let digest = std::sync::Arc::new(std::sync::OnceLock::new());
+        if is_omega_source && let Ok(text) = std::str::from_utf8(&bytes) {
+            FileBytes::Text {
+                text: text.into(),
+                digest,
+            }
+        } else {
+            FileBytes::Shared {
+                bytes: bytes.into(),
+                digest,
+            }
+        }
+    } else {
+        FileBytes::Owned(bytes)
+    }
+}
+
+fn finish_bounded_read(
+    file: &mut platform_custody::capability::fs::File,
+    metadata: &platform_custody::capability::fs::Metadata,
+    display_path: &Path,
+    remaining: u64,
+    limit: u64,
+    chunk: &mut [u8],
+    mut bytes: Vec<u8>,
+) -> Result<Vec<u8>, SourceResolveError> {
     loop {
         let count = match file.read(chunk) {
             Ok(count) => count,

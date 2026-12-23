@@ -282,9 +282,25 @@ impl SourceSyntax {
             .iter_mut()
             .map(|unit| (unit.source_id, std::mem::take(&mut unit.root_items)))
             .collect();
-        for (source_id, handles) in &relocated {
-            if let Some(file) = self.files.iter_mut().find(|file| file.id == *source_id) {
-                file.items.handles = handles.clone();
+        if relocated.len() <= 4 {
+            for (source_id, handles) in &relocated {
+                if let Some(file) = self.files.iter_mut().find(|file| file.id == *source_id) {
+                    file.items.handles = handles.clone();
+                }
+            }
+        } else {
+            let mut relocated_order: Vec<(usize, usize)> = relocated
+                .iter()
+                .enumerate()
+                .map(|(index, (source_id, _))| (source_id.0, index))
+                .collect();
+            if !relocated_order.is_sorted_by_key(|&(id, _)| id) {
+                relocated_order.sort_unstable_by_key(|&(id, _)| id);
+            }
+            for file in &mut self.files {
+                if let Ok(found) = relocated_order.binary_search_by_key(&file.id.0, |&(id, _)| id) {
+                    file.items.handles = relocated[relocated_order[found].1].1.clone();
+                }
             }
         }
         Ok(relocated)
@@ -299,10 +315,21 @@ impl SourceSyntax {
         if self.deferred.is_empty() {
             return Ok(());
         }
-        let relocated = self.materialize_all_deferred(timings)?;
-        for (source_id, handles) in relocated {
-            if let Some((_, items)) = source_items.iter_mut().find(|(id, _)| *id == source_id) {
-                items.handles = handles;
+        let mut relocated = self.materialize_all_deferred(timings)?;
+        if relocated.len() <= 4 {
+            for (source_id, handles) in relocated {
+                if let Some((_, items)) = source_items.iter_mut().find(|(id, _)| *id == source_id) {
+                    items.handles = handles;
+                }
+            }
+        } else {
+            if !relocated.is_sorted_by_key(|(id, _)| id.0) {
+                relocated.sort_unstable_by_key(|(id, _)| id.0);
+            }
+            for (source_id, items) in source_items.iter_mut() {
+                if let Ok(found) = relocated.binary_search_by_key(&source_id.0, |(id, _)| id.0) {
+                    items.handles = std::mem::take(&mut relocated[found].1);
+                }
             }
         }
         self.canonicalize_tree_roots(files, source_items)
@@ -964,6 +991,10 @@ impl RetainedSourceParse {
             free_machines,
             declares_operator_family,
         })
+    }
+
+    pub(crate) fn is_decoded(&self) -> bool {
+        self.decoded.get().is_some()
     }
 
     pub(crate) fn parsed_unit(&self) -> Result<&syntax_trees::ParsedUnit, String> {

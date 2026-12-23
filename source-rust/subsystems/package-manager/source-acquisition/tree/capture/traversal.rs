@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use platform_custody::capability::fs::Dir as CapabilityDirectory;
@@ -21,22 +21,96 @@ use crate::source_acquisition::tree::filesystem::{IoResultAt, io_error, open_cap
 /// against host file-descriptor limits while still avoiding per-file root walks.
 pub(super) const MAX_OPEN_DIRECTORIES: usize = 256;
 
-/// Cap parallel OS filesystem workers. On Windows, kernel file-object creation
-/// peaks around 4 threads and regresses past 6-8 threads due to contention.
+/// Cap parallel filesystem workers. On Windows (NT file-object creation) and
+/// macOS (APFS VFS inode locks), throughput peaks at 4 workers and regresses
+/// past 4 threads due to kernel lock contention.
+#[cfg(any(windows, target_os = "macos"))]
+pub(super) const MAX_CAPTURE_WORKERS: usize = 4;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(super) const MAX_CAPTURE_WORKERS: usize = 8;
+
 pub(super) fn capture_worker_count(work_items: usize) -> usize {
     if work_items < 2 || worker_budget::on_budget_worker() {
         return 1;
     }
-    #[cfg(windows)]
-    const MAX_WORKERS: usize = 4;
-    #[cfg(not(windows))]
-    const MAX_WORKERS: usize = 8;
-
     std::thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(1)
-        .clamp(1, MAX_WORKERS)
+        .clamp(1, MAX_CAPTURE_WORKERS)
         .min(work_items)
+}
+
+/// Non-blocking work stack shared by up to `worker_limit` `worker_budget::scope`
+/// workers. Workers never block on a condvar; if the stack drains, a helper
+/// exits and decrements `active_workers`, and any worker pushing fresh tasks
+/// spawns replacements up to `worker_limit`.
+pub(super) struct BoundedBudgetStack<T> {
+    items: Mutex<Vec<T>>,
+    active_workers: AtomicUsize,
+    worker_limit: usize,
+}
+
+impl<T> BoundedBudgetStack<T> {
+    pub(super) fn new(initial: Vec<T>, worker_limit: usize) -> Self {
+        Self {
+            items: Mutex::new(initial),
+            active_workers: AtomicUsize::new(1),
+            worker_limit: worker_limit.max(1),
+        }
+    }
+
+    pub(super) fn pop(&self) -> Option<T> {
+        self.items
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pop()
+    }
+
+    pub(super) fn push_many(&self, incoming: impl IntoIterator<Item = T>) -> usize {
+        let mut guard = self
+            .items
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.extend(incoming);
+        guard.len()
+    }
+
+    pub(super) fn clear(&self) {
+        self.items
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+
+    pub(super) fn claim_helpers(&self, queued_items: usize) -> usize {
+        let mut claimed = 0;
+        while claimed < queued_items {
+            let current = self.active_workers.load(Ordering::Relaxed);
+            if current >= self.worker_limit {
+                break;
+            }
+            if self
+                .active_workers
+                .compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+            {
+                claimed += 1;
+            }
+        }
+        claimed
+    }
+
+    pub(super) fn release_worker(&self) {
+        self.active_workers.fetch_sub(1, Ordering::Release);
+    }
+}
+
+pub(super) struct BudgetHelperGuard<'a, T>(pub(super) &'a BoundedBudgetStack<T>);
+
+impl<T> Drop for BudgetHelperGuard<'_, T> {
+    fn drop(&mut self) {
+        self.0.release_worker();
+    }
 }
 
 /// Shared dynamic work stack for single-scope parallel tree traversal.
@@ -542,16 +616,23 @@ pub(super) fn verify_captured_tree(
     if use_budget_scope {
         let failed = AtomicBool::new(false);
         let errors: Mutex<Vec<SourceResolveError>> = Mutex::new(Vec::new());
+        let worker_limit = MAX_CAPTURE_WORKERS.min(worker_budget::current_workers());
+        let initial_len = initial_tasks.len();
+        let stack = BoundedBudgetStack::new(initial_tasks, worker_limit);
         worker_budget::scope(|scope| {
-            let Some(first) = initial_tasks.pop() else {
-                return;
-            };
-            for sibling in initial_tasks {
-                scope.spawn(|inner_scope| {
-                    run_budget_verify(inner_scope, sibling, &context, &failed, &errors);
+            let helpers = stack.claim_helpers(initial_len.saturating_sub(1));
+            for _ in 0..helpers {
+                let guard = BudgetHelperGuard(&stack);
+                let stack_ref = &stack;
+                let context_ref = &context;
+                let failed_ref = &failed;
+                let errors_ref = &errors;
+                scope.spawn(move |inner_scope| {
+                    let _guard = guard;
+                    run_budget_verify(inner_scope, stack_ref, context_ref, failed_ref, errors_ref);
                 });
             }
-            run_budget_verify(scope, first, &context, &failed, &errors);
+            run_budget_verify(scope, &stack, &context, &failed, &errors);
         });
         let mut errors = errors.into_inner().expect("error lock poisoned");
         if !errors.is_empty() {
@@ -612,13 +693,14 @@ struct VerifyContext<'a, 'b> {
 
 fn run_budget_verify<'scope, 'a: 'scope, 'b: 'scope>(
     scope: &worker_budget::Scope<'scope>,
-    mut task: VerifyTask<'a, 'b>,
+    stack: &'scope BoundedBudgetStack<VerifyTask<'a, 'b>>,
     context: &'scope VerifyContext<'a, 'b>,
     failed: &'scope AtomicBool,
     errors: &'scope Mutex<Vec<SourceResolveError>>,
 ) {
     let mut spawned = Vec::new();
-    loop {
+    let mut current_task = stack.pop();
+    while let Some(task) = current_task.take() {
         if failed.load(Ordering::Relaxed) {
             return;
         }
@@ -626,18 +708,25 @@ fn run_budget_verify<'scope, 'a: 'scope, 'b: 'scope>(
         let mut sink = VerifySink::Local(&mut spawned);
         if let Err(error) = process_verify_task(task, &mut sink, context) {
             failed.store(true, Ordering::Relaxed);
+            stack.clear();
             errors.lock().expect("error lock poisoned").push(error);
             return;
         }
-        let Some(next) = spawned.pop() else {
-            return;
-        };
-        for sibling in spawned.drain(..) {
-            scope.spawn(move |inner_scope| {
-                run_budget_verify(inner_scope, sibling, context, failed, errors);
-            });
+        current_task = spawned.pop();
+        if !spawned.is_empty() {
+            let queued = stack.push_many(spawned.drain(..));
+            let helpers = stack.claim_helpers(queued);
+            for _ in 0..helpers {
+                let guard = BudgetHelperGuard(stack);
+                scope.spawn(move |inner_scope| {
+                    let _guard = guard;
+                    run_budget_verify(inner_scope, stack, context, failed, errors);
+                });
+            }
         }
-        task = next;
+        if current_task.is_none() {
+            current_task = stack.pop();
+        }
     }
 }
 
