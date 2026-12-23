@@ -9,6 +9,7 @@ const CORRELATED_VALUE_LIMIT: i128 = 1000000000000000000000000i128;
 data ScalarBranchFact [copy] {
     valid: bool8;
     local: u32;
+    ssa_value: u32;
     op: u8;
     value: i128;
 }
@@ -69,6 +70,7 @@ machine extract_scalar_branch_fact(
                     ScalarBranchFact {
                         valid: true,
                         local: branch.left.local,
+                        ssa_value: branch.left_value,
                         op: op,
                         value: branch.right.range.minimum
                     },
@@ -76,6 +78,23 @@ machine extract_scalar_branch_fact(
                     ScalarBranchFact {
                         valid: true,
                         local: branch.right.local,
+                        ssa_value: branch.right_value,
+                        op: swap_scalar_cmp(op),
+                        value: branch.left.range.minimum
+                    },
+                branch.left.local == 0u32 && branch.left_value != 0u32 && branch.left.delta == 0i128 && right_const ->
+                    ScalarBranchFact {
+                        valid: true,
+                        local: 0u32,
+                        ssa_value: branch.left_value,
+                        op: op,
+                        value: branch.right.range.minimum
+                    },
+                branch.right.local == 0u32 && branch.right_value != 0u32 && branch.right.delta == 0i128 && left_const ->
+                    ScalarBranchFact {
+                        valid: true,
+                        local: 0u32,
+                        ssa_value: branch.right_value,
                         op: swap_scalar_cmp(op),
                         value: branch.left.range.minimum
                     },
@@ -114,20 +133,51 @@ machine upper_contradicts_lower(
     }
 }
 
+machine same_immutable_value(
+    program: @|lpir|::LoweredProgram,
+    first_val: u32,
+    second_val: u32,
+    depth: u64
+) -> bool8
+    terminates by depth {
+    let a: u64 = first_val as u64;
+    let b: u64 = second_val as u64;
+    transition {
+        first_val == 0u32 || second_val == 0u32 -> false,
+        first_val == second_val -> true,
+        depth == 0u64 || a >(program.inst_count as u64) || a > program.insts.length || b >(program.inst_count as u64) || b > program.insts.length -> false,
+        _ -> {
+            let la: u32 = |branch_bounds|::stable_local(program, first_val);
+            let lb: u32 = |branch_bounds|::stable_local(program, second_val);
+            let ia: |lpir|::LoweredInst = program.insts[a - 1u64];
+            let ib: |lpir|::LoweredInst = program.insts[b - 1u64];
+            transition {
+                la != 0u32 && la == lb -> true,
+                ia.op == |lpir|::OP_FIELD_READ && ib.op == |lpir|::OP_FIELD_READ && ia.arg_b == ib.arg_b && ia.imm_u64 == ib.imm_u64 ->
+                    same_immutable_value(program, ia.arg_a, ib.arg_a, depth - 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
 machine branches_contradict(
+    program: @|lpir|::LoweredProgram,
     first: |branch_bounds|::Branch,
     first_pos: bool8,
     second: |branch_bounds|::Branch,
     second_pos: bool8
 ) -> bool8 {
     transition {
-        first.op == |lpir|::OP_CASE_TEST && second.op == |lpir|::OP_CASE_TEST && first.case_subject != 0u32 && first.case_subject == second.case_subject ->
+        first.op == |lpir|::OP_CASE_TEST && second.op == |lpir|::OP_CASE_TEST && first.case_subject != 0u32 && same_immutable_value(program, first.case_subject, second.case_subject, 4u64) ->
             (first.variant == second.variant && first_pos != second_pos) || (first_pos && second_pos && first.variant != second.variant),
         _ -> {
             let fa: ScalarBranchFact = extract_scalar_branch_fact(first, first_pos);
             let fb: ScalarBranchFact = extract_scalar_branch_fact(second, second_pos);
+            let same_subject: bool8 = fa.valid && fb.valid && ((fa.local != 0u32 && fa.local == fb.local) || (fa.local == 0u32 && fb.local == 0u32
+                && same_immutable_value(program, fa.ssa_value, fb.ssa_value, 4u64)));
             match {
-                !fa.valid || !fb.valid || fa.local == 0u32 || fa.local != fb.local -> false,
+                !same_subject -> false,
                 fa.op == |lpir|::OP_EQ -> eq_contradicts_fact(fa.value, fb),
                 fb.op == |lpir|::OP_EQ -> eq_contradicts_fact(fb.value, fa),
                 fa.op == |lpir|::OP_NE || fb.op == |lpir|::OP_NE -> false,
@@ -138,6 +188,7 @@ machine branches_contradict(
 }
 
 machine edge_contradicts_branch(
+    program: @|lpir|::LoweredProgram,
     pred_pos: @|branch_bounds|::BlockSet,
     pred_neg: @|branch_bounds|::BlockSet,
     target: |branch_bounds|::Branch,
@@ -152,13 +203,11 @@ machine edge_contradicts_branch(
         true -> false,
         false -> {
             let branch: |branch_bounds|::Branch = workspace.branches[slot];
-            let conflict: bool8 = (|branch_bounds|::has_block(pred_pos, slot) && branches_contradict(branch, true, target, target_pos)) || (|branch_bounds|::has_block(
-                pred_neg,
-                slot
-            ) && branches_contradict(branch, false, target, target_pos));
+            let conflict: bool8 = (|branch_bounds|::has_block(pred_pos, slot) && branches_contradict(program, branch, true, target, target_pos))
+                || (|branch_bounds|::has_block(pred_neg, slot) && branches_contradict(program, branch, false, target, target_pos));
             transition conflict {
                 true -> true,
-                false -> edge_contradicts_branch(pred_pos, pred_neg, target, target_pos, workspace, slot + 1u64, limit)
+                false -> edge_contradicts_branch(program, pred_pos, pred_neg, target, target_pos, workspace, slot + 1u64, limit)
             }
         }
     }
@@ -189,6 +238,7 @@ machine find_correlated_join(
 }
 
 machine intersect_feasible_grandparents(
+    program: @|lpir|::LoweredProgram,
     edge_index: u64,
     pred_end: u64,
     join_dest: u64,
@@ -225,7 +275,7 @@ machine intersect_feasible_grandparents(
                         true -> raw_limit,
                         false -> workspace.branches.length
                     };
-                    let infeasible: bool8 = edge_contradicts_branch(@gp_pos, @gp_neg, target, target_pos, workspace, 0u64, limit);
+                    let infeasible: bool8 = edge_contradicts_branch(program, @gp_pos, @gp_neg, target, target_pos, workspace, 0u64, limit);
                     let next_state: CorrelatedFacts = match infeasible {
                         true -> CorrelatedFacts {
                                 ok: state.ok,
@@ -253,7 +303,7 @@ machine intersect_feasible_grandparents(
                                     }
                             }
                     };
-                    intersect_feasible_grandparents(edge_index + 1u64, pred_end, join_dest, target, target_pos, next_state, workspace)
+                    intersect_feasible_grandparents(program, edge_index + 1u64, pred_end, join_dest, target, target_pos, next_state, workspace)
                 }
             }
         }
@@ -303,6 +353,7 @@ machine include_branch_chain(
 }
 
 machine apply_correlated_join(
+    program: @|lpir|::LoweredProgram,
     block_local_slot: u64,
     join_slot: u64,
     mid_branch: |branch_bounds|::Branch,
@@ -317,7 +368,7 @@ machine apply_correlated_join(
         true -> common,
         false -> {
             let seed: CorrelatedFacts = CorrelatedFacts { ok: true, .. };
-            let reduced: CorrelatedFacts = intersect_feasible_grandparents(j_begin, j_end, join_slot + 1u64, mid_branch, is_pos, seed, workspace);
+            let reduced: CorrelatedFacts = intersect_feasible_grandparents(program, j_begin, j_end, join_slot + 1u64, mid_branch, is_pos, seed, workspace);
             transition !reduced.ok || !reduced.pruned || !reduced.has_live {
                 true -> common,
                 false -> {
@@ -340,6 +391,7 @@ machine apply_correlated_join(
 }
 
 machine refine_correlated_dominators(
+    program: @|lpir|::LoweredProgram,
     block_local_slot: u64,
     entry_local_slot: u64,
     begin: u64,
@@ -366,7 +418,7 @@ machine refine_correlated_dominators(
                             let join_slot: u64 = find_correlated_join(mid, entry_local_slot, workspace, 4u64);
                             transition join_slot >= |check_workspace|::MAX_MACHINE_BLOCKS {
                                 true -> common,
-                                false -> apply_correlated_join(block_local_slot, join_slot, mid_branch, is_pos, common, workspace)
+                                false -> apply_correlated_join(program, block_local_slot, join_slot, mid_branch, is_pos, common, workspace)
                             }
                         }
                     }
@@ -472,6 +524,7 @@ machine narrow_correlated_locals(
 }
 
 machine compute_block_dominators(
+    program: @|lpir|::LoweredProgram,
     block_local_slot: u64,
     entry_local_slot: u64,
     workspace: @|check_workspace|::MachineCheckWorkspace
@@ -483,7 +536,7 @@ machine compute_block_dominators(
         true -> intersect_predecessors(begin, end, block_local_slot + 1u64, false, |check_workspace|::Dominators { .. }, workspace),
         false -> |check_workspace|::Dominators { .. }
     };
-    let common: |check_workspace|::Dominators = refine_correlated_dominators(block_local_slot, entry_local_slot, begin, end, base, workspace);
+    let common: |check_workspace|::Dominators = refine_correlated_dominators(program, block_local_slot, entry_local_slot, begin, end, base, workspace);
     |check_workspace|::Dominators {
         blocks: |branch_bounds|::include(common.blocks, block_local_slot),
         positive: common.positive,
