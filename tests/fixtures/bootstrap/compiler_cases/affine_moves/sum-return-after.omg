@@ -1,0 +1,29 @@
+data Reply {
+    case Empty;
+    case Done(value: u8);
+}
+
+machine read(
+    reply: Reply
+) -> u8 {
+    transition reply {
+        Reply::Done { value } -> value,
+        _ -> 0
+    }
+}
+
+machine answer(
+) -> Reply {
+    let item: Reply = Reply::Done { value: 42 };
+    let x: u8 = read(item);
+    item
+}
+
+machine main(
+) -> u8 {
+    let result: Reply = answer();
+    transition result {
+        Reply::Done { value } -> value,
+        _ -> 0
+    }
+}

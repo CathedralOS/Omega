@@ -239,7 +239,7 @@ machine OmegaScalarCompiler::inhabited_sum(@mutable self, kind: i32) -> i32 {
     }
 }
 
-// A terminal case transition may observe an affine local without copying it.
+// A terminal case transition may observe an owned input or local without copying it.
 // Ordinary by-value reads still require copy. Only the selected case's copy
 // payload is captured for the outgoing target.
 machine OmegaScalarCompiler::check_case_subject(
@@ -268,8 +268,9 @@ machine OmegaScalarCompiler::check_case_subject(
         }
     }
     machine local() {
-        transition (self.place_types[subject] == kind) && (self.place_roots[subject] >= 262144) &&
-            (self.place_roots[subject] < 278528) && (self.place_fields[subject] < 0) {
+        let root: i32 = self.place_roots[subject];
+        transition (self.place_types[subject] == kind) && (root >= 0) && (root < 278528) &&
+            (self.place_indirect[subject] == 0) && (self.place_fields[subject] < 0) {
             true -> available()
             _ -> value()
         }

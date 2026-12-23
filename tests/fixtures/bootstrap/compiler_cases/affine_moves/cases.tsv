@@ -46,3 +46,12 @@ field-loan	refuse	1
 borrow-mut	refuse	1
 projection-reuse	refuse	2
 projection-parent	refuse	2
+sum-tail	exit	42
+sum-explicit	exit	42
+sum-forward	exit	42
+sum-nested	exit	42
+sum-repeat	refuse	2
+sum-match-after	refuse	2
+sum-borrow	refuse	2
+sum-copy-repeat	exit	42
+sum-return-after	refuse	2
