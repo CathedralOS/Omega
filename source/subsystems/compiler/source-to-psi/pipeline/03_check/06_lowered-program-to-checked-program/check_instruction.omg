@@ -2031,6 +2031,7 @@ machine check_instruction(
                                                 callee,
                                                 callee_slot,
                                                 inst,
+                                                workspace,
                                                 verdict
                                             );
                                             let range_from_lower_param: |cverdict|::Interval = |result_checks|::call_result_lower_param_range(

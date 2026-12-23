@@ -691,8 +691,9 @@ public data EnsuresFieldBound [copy] {
     // Field offsets after the array index (e.g. `.code` in `result.items[0].code`).
     suffix_offsets: [u32; 8];
     suffix_depth: u64;
-    // Nonzero immutable parameter local ID for `== param`; 0 for constant bound.
+    // Nonzero immutable parameter local ID for `== param` or `<= param[.length]`; 0 for constant bound.
     value_param: u32;
+    value_param_is_length: bool8;
     lower: bool8;
     upper: bool8;
     strict: bool8;
@@ -869,6 +870,7 @@ public data LoweredProgram {
     guarantees: [ScalarGuarantee; MAX_LOWERED_MACHINES];
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
     result_upper_param: [u32; MAX_LOWERED_MACHINES];
+    result_upper_param_is_length: [bool8; MAX_LOWERED_MACHINES];
     result_lower_bounds: [ResultLowerBound; MAX_RESULT_LOWER_BOUNDS];
     result_lower_bound_count: u64;
     deref_ensures: [DerefPostcondition; MAX_LOWERED_MACHINES];
@@ -1431,6 +1433,7 @@ machine clear_result_upper_param(
     program: @mutable LoweredProgram
 ) {
     program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+    program.result_upper_param_is_length = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
 }
 
 machine clear_deref_ensures(
@@ -1669,6 +1672,7 @@ machine clear_machine_prefix(
             program.guarantees[machine_index] = ScalarGuarantee::Absent;
             program.result_ranges[machine_index] = EntryRange::Unrestricted;
             program.result_upper_param[machine_index] = 0u32;
+            program.result_upper_param_is_length[machine_index] = false;
             program.deref_ensures[machine_index] = DerefPostcondition { param_local: 0u32, range: EntryRange::Unrestricted };
             program.callback_symbols[machine_index] = 0u32;
             program.impossible_return[machine_index] = false;

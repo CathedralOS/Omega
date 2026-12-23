@@ -7346,6 +7346,150 @@ public machine test_result_lower_bound_lowering_twins()
     require_ok(program.residual_ensures[0] && program.result_lower_bound_count == 0u64);
 }
 
+public machine test_slice_length_result_upper_bound_lowering_twins()
+    satisfies ResultLowerBoundLowerTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable clauses: |machines|::ClausePage;
+
+    let fn_sym: u32 = 1u32;
+    let buf_sym: u32 = 2u32;
+    let other_sym: u32 = 3u32;
+    resolved.symbol_count = 3u32;
+    resolved.scalar_guarantee_owner[0] = fn_sym;
+    resolved.scalar_guarantee_owner[1] = fn_sym;
+
+    let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let mut_slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u8, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    require_ok(slice_u8 != 0u32 && mut_slice_u8 != 0u32);
+
+    // 0 = result, 1 = buf, 2 = buf.length, 3 = (result <= buf.length),
+    // 4 = (buf.length >= result), 5 = other, 6 = other.length, 7 = (result <= other.length).
+    tables.expressions.count = 8u64;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Member {
+        value: |exprs|::TableMemberExpression { receiver: make_handle(1), .. }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::LessOrEqual,
+            left: make_handle(0),
+            right: make_handle(2),
+            ..
+        }
+    };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::GreaterOrEqual,
+            left: make_handle(2),
+            right: make_handle(0),
+            ..
+        }
+    };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Member {
+        value: |exprs|::TableMemberExpression { receiver: make_handle(5), .. }
+    };
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::LessOrEqual,
+            left: make_handle(0),
+            right: make_handle(6),
+            ..
+        }
+    };
+
+    resolved.result_owner[0] = fn_sym;
+    resolved.expr_syms[1] = buf_sym;
+    resolved.expr_syms[5] = other_sym;
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = mut_slice_u8;
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    typed.expr_types[3] = |tside|::TYPE_BOOL;
+    typed.expr_types[4] = |tside|::TYPE_BOOL;
+    typed.expr_types[5] = mut_slice_u8;
+    typed.expr_types[6] = |tside|::TYPE_U64;
+    typed.expr_types[7] = |tside|::TYPE_BOOL;
+
+    clauses.fact_count = 3u32;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(3) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(4) };
+    clauses.facts[2] = |machines|::ProofFact::Expression { value: make_handle(7) };
+    typed.fact_values[0] = make_handle(3);
+    typed.fact_values[1] = make_handle(4);
+    typed.fact_values[2] = make_handle(7);
+
+    // Positive twin 1: `ensures result <= buf.length` lowers cleanly on a `@mutable [u8]` param.
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let p_buf: u32 = |lpir|::append_local(@mutable program, buf_sym, mut_slice_u8, true, true);
+    let p_other: u32 = |lpir|::append_local(@mutable program, other_sym, mut_slice_u8, true, true);
+    require_ok(p_buf == 1u32 && p_other == 2u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: fn_sym,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        return_type: |tside|::TYPE_U64,
+        ..
+    };
+    program.machine_count = 1u32;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(0, 1),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(!program.residual_ensures[0] && program.result_upper_param[0] == p_buf && program.result_upper_param_is_length[0]);
+
+    // Positive twin 2: reversed `ensures buf.length >= result` lowers identically.
+    program.residual_ensures[0] = false;
+    program.result_upper_param[0] = 0u32;
+    program.result_upper_param_is_length[0] = false;
+    program.guarantees[0] = |lpir|::ScalarGuarantee::Absent;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(1, 1),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(!program.residual_ensures[0] && program.result_upper_param[0] == p_buf && program.result_upper_param_is_length[0]);
+
+    // Negative twin: conflicting second slice-length upper bound fails closed (`residual_ensures = true`).
+    program.residual_ensures[0] = false;
+    program.result_upper_param[0] = 0u32;
+    program.result_upper_param_is_length[0] = false;
+    program.guarantees[0] = |lpir|::ScalarGuarantee::Absent;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(1, 2),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(program.residual_ensures[0]);
+}
+
 public trait ConstStringLowerTests {
     machine run()
         crashes? Trap;

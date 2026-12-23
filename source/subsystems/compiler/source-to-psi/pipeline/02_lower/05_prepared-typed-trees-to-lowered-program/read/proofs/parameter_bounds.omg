@@ -1303,14 +1303,25 @@ machine retain_result_upper_param(
     let res_slot: u64 = (res_handle.arena_index as u64) -| 1u64;
     let is_res: bool8 = res_handle.arena_index > 0u32 && res_handle.generation == generation && res_slot < resolved.result_owner.length && res_slot < typed.expr_types.length
         && typed.expr_types[res_slot] == carrier && resolved.result_owner[res_slot] != 0u32 && resolved.result_owner[res_slot] == target.sym_id;
-    let param_local: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, param_handle, program);
+    let direct_local: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, param_handle, program);
+    let length_local: u32 = match direct_local == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
+        true -> find_slice_length_param(tables, resolved, typed, target, generation, param_handle, program),
+        false -> |ir|::LOCAL_NONE
+    };
+    let is_length: bool8 = direct_local == |ir|::LOCAL_NONE && length_local != |ir|::LOCAL_NONE;
+    let param_local: u32 = match is_length {
+        true -> length_local,
+        false -> direct_local
+    };
     transition {
-        (!direct && !reversed) || owner >= program.result_upper_param.length -> false,
+        (!direct && !reversed) || owner >= program.result_upper_param.length || owner >= program.result_upper_param_is_length.length -> false,
         |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
         !is_res || param_local == |ir|::LOCAL_NONE -> false,
-        program.result_upper_param[owner] != 0u32 && program.result_upper_param[owner] != param_local -> false,
+        program.result_upper_param[owner] != 0u32 && (program.result_upper_param[owner] != param_local || program.result_upper_param_is_length[owner] != is_length) ->
+            false,
         _ -> {
             program.result_upper_param[owner] = param_local;
+            program.result_upper_param_is_length[owner] = is_length;
             true
         }
     }
@@ -1338,9 +1349,39 @@ machine retain_result_upper_param(
                 let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[index - 1]);
                 let id: u64 = local as u64;
                 transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
-                        && program.locals[id - 1].type_id == carrier {
+                        && !program.locals[id - 1].is_mutable && program.locals[id - 1].type_id == carrier {
                     true -> local,
                     false -> |ir|::LOCAL_NONE
+                }
+            }
+        }
+    }
+
+    machine find_slice_length_param(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        generation: u32,
+        handle: |rel|::PageHandle,
+        program: @|ir|::LoweredProgram
+    ) -> u32 {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> |ir|::LOCAL_NONE,
+            _ -> {
+                let recv: u64 = length_receiver(tables, typed, index - 1, false);
+                transition recv == 0 || recv > resolved.expr_syms.length || recv > typed.expr_types.length {
+                    true -> |ir|::LOCAL_NONE,
+                    false -> {
+                        let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[recv - 1]);
+                        let id: u64 = local as u64;
+                        transition id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
+                                && program.locals[id - 1].type_id == typed.expr_types[recv - 1] {
+                            true -> local,
+                            false -> |ir|::LOCAL_NONE
+                        }
+                    }
                 }
             }
         }
@@ -5327,6 +5368,8 @@ machine compound(
         !test.valid || comparison == 0 || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length || !(target in Target::Machine) -> false,
         // A field below a scalar parameter is an assumption only in requires.
         // The same shape on result must be proved at every normal exit.
+        ordered && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && typed.expr_types[upper_slot] == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && typed.member_fields[lower_slot] != 0 && upper_slot < tables.expressions.nodes.length && tables.expressions.nodes[upper_slot] in |exprs|::ExpressionNode::Member && (match target { Target::Machine { postcondition,.. } -> postcondition, _ -> false }) ->
+            retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, program),
         ordered && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && typed.expr_types[upper_slot] == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && typed.member_fields[lower_slot] != 0 && upper_slot < tables.expressions.nodes.length && tables.expressions.nodes[upper_slot] in |exprs|::ExpressionNode::Name -> {
             transition target {
                 Target::Machine { postcondition,.. } if postcondition ->
@@ -6272,22 +6315,38 @@ machine retain_ensures_field_bound_param(
         Target::Machine { machine_index, postcondition } -> {
             transition !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || variable >= typed.expr_types.length
                     || input >= tables.expressions.nodes.length || input >= resolved.expr_syms.length || input >= resolved.result_owner.length
-                    || resolved.result_owner[input] != 0u32 || !(tables.expressions.nodes[input] in |exprs|::ExpressionNode::Name) {
+                    || resolved.result_owner[input] != 0u32 {
                 true -> false,
                 false -> {
                     let row: |ir|::LoweredMachine = program.machines[machine_index];
-                    let param_local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[input]);
+                    let is_name: bool8 = tables.expressions.nodes[input] in |exprs|::ExpressionNode::Name;
+                    let recv: u64 = match !is_name && upper && !lower && typed.expr_types[variable] == |tside|::TYPE_U64 {
+                        true -> length_receiver(tables, typed, input, false),
+                        false -> 0u64
+                    };
+                    let is_length: bool8 = !is_name && recv > 0u64 && recv <= resolved.expr_syms.length && recv <= typed.expr_types.length;
+                    let param_local: u32 = match {
+                        is_name -> |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[input]),
+                        is_length -> |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[recv - 1u64]),
+                        _ -> |ir|::LOCAL_NONE
+                    };
                     let pid: u64 = param_local as u64;
-                    transition pid == 0u64 || pid > program.locals.length || pid >(program.local_count as u64) || !program.locals[pid - 1u64].is_param
-                            || program.locals[pid - 1u64].is_mutable || program.locals[pid - 1u64].type_id != typed.expr_types[variable] || |tside|::type_kind(
-                            @typed.pool,
-                            typed.expr_types[variable]
-                        ) != |tside|::TY_KIND_INT {
+                    let valid_param: bool8 = pid > 0u64 && pid <= program.locals.length && pid <= (program.local_count as u64) && program.locals[pid - 1u64].is_param
+                        && match is_length {
+                        true -> recv > 0u64 && program.locals[pid - 1u64].type_id == typed.expr_types[recv - 1u64],
+                        false ->
+                            !program.locals[pid - 1u64].is_mutable && program.locals[pid - 1u64].type_id == typed.expr_types[variable] && |tside|::type_kind(
+                                @typed.pool,
+                                typed.expr_types[variable]
+                            ) == |tside|::TY_KIND_INT
+                    };
+                    transition !valid_param {
                         true -> false,
                         false -> {
                             mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
                                 owner: machine_index,
                                 value_param: param_local,
+                                value_param_is_length: is_length,
                                 lower: lower,
                                 upper: upper,
                                 ..
