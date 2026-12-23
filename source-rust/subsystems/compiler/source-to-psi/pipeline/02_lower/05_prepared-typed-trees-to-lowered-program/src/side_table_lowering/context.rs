@@ -1054,16 +1054,7 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) generic_access_domains: Vec<(u32, Vec<CanonicalGenericArg>, String, Vec<String>)>,
     pub(super) content_projectors: Vec<(SymbolId, SymbolId, &'a Machine)>,
     pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
-    pub(super) nominal_source_owners: std::cell::RefCell<
-        FlatFnvMap<
-            u32,
-            (
-                Option<semantic_vocabulary::PackageKeyIdentity>,
-                String,
-                String,
-            ),
-        >,
-    >,
+    nominal_source_owners: FlatFnvMap<usize, super::declarations::NominalSourceOwner>,
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
     pub(super) access_lifecycles: Vec<crate::read::access_views::ReadAccessLifecycle>,
     /// Flat FNV-1a lookup from `Item::Const` name to unique `ItemHandle` (`None` = ambiguous).
@@ -1412,7 +1403,7 @@ impl<'a> SideTableContext<'a> {
             generic_access_domains: Vec::new(),
             content_projectors: Vec::new(),
             sources: None,
-            nominal_source_owners: std::cell::RefCell::new(FlatFnvMap::default()),
+            nominal_source_owners: FlatFnvMap::default(),
             views: Vec::new(),
             access_lifecycles: Vec::new(),
             const_items: FlatStrFnvMap::new(),
@@ -1498,35 +1489,16 @@ impl<'a> SideTableContext<'a> {
         name: &str,
         machine: MachineId,
     ) -> Checked<super::declarations::NominalSource> {
-        let missing = || {
-            refuse(
-                machine,
-                Construct::Machine,
-                Unserved::Type("missing nominal declaration source owner"),
-            )
-        };
-        let sources = self.sources.ok_or_else(missing)?;
-        if let Some((package, owner, filename)) =
-            self.nominal_source_owners.borrow().get(source.0 as u32)
-        {
-            return Ok(super::declarations::NominalSource {
-                crypto_round: None,
-                package: *package,
-                owner: owner.clone(),
-                path: format!("{filename}::{name}"),
-            });
-        }
-        let (package, owner, filename) =
-            super::declarations::resolve_nominal_source_owner(sources, source, machine)?;
         self.nominal_source_owners
-            .borrow_mut()
-            .insert(source.0 as u32, (package, owner.clone(), filename.clone()));
-        Ok(super::declarations::NominalSource {
-            crypto_round: None,
-            package,
-            owner,
-            path: format!("{filename}::{name}"),
-        })
+            .get(source.0)
+            .map(|owner| owner.declaration(name))
+            .ok_or_else(|| {
+                refuse(
+                    machine,
+                    Construct::Machine,
+                    Unserved::Type("missing nominal declaration source owner"),
+                )
+            })
     }
 
     pub(super) fn bind_contract_sources(
@@ -1534,7 +1506,17 @@ impl<'a> SideTableContext<'a> {
         sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     ) {
         self.sources = sources;
-        self.nominal_source_owners.borrow_mut().clear();
+        // Only the selected source map supplies nominal owners. A source
+        // without a usable owner is diagnosed at the requesting declaration.
+        self.nominal_source_owners.clear();
+        if let Some(sources) = sources {
+            for file in sources.selected_files() {
+                if let Some(owner) = super::declarations::NominalSourceOwner::resolve(sources, file)
+                {
+                    self.nominal_source_owners.insert(file.source_id.0, owner);
+                }
+            }
+        }
         for &item in &self.syntax.roots.items {
             if let Item::Machine(machine) = self.syntax.items.item(item)
                 && super::contracts::content::is_projection(self, machine)

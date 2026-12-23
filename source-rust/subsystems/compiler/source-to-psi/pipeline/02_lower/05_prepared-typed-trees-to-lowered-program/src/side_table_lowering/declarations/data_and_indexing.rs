@@ -363,81 +363,70 @@ impl NominalSource {
     }
 }
 
-pub(in crate::side_table_lowering) fn resolve_nominal_source_owner(
-    sources: &source_symbol_table::source_inputs::SourceMap,
-    source: source_text::SourceId,
-    machine: MachineId,
-) -> Checked<(
-    Option<semantic_vocabulary::PackageKeyIdentity>,
-    String,
-    String,
-)> {
-    use application_identity::type_identity::{encoding::byte_atom, vocabulary::OwnerForm};
-    let missing = || {
-        refuse(
-            machine,
-            Construct::Machine,
-            Unserved::Type("missing nominal declaration source owner"),
-        )
-    };
-    let file = sources.get(source).ok_or_else(missing)?;
-    let package = match file.package_identity {
-        None if !file.origin.is_toolchain() => Some(
-            semantic_vocabulary::PackageKeyIdentity::from_digest(
-                sources.content_digest(source).ok_or_else(missing)?,
-            )
-            .ok_or_else(missing)?,
-        ),
-        other => other,
-    };
-    let (owner, filename) = match package {
-        Some(key) => (
-            byte_atom(OwnerForm::Package, &key.digest()),
-            file.logical_filename().map_err(|_| missing())?,
-        ),
-        None => {
-            // Virtual toolchain entries are their own roots. Their canonical
-            // consumed path still names the unit even when strip_prefix
-            // would leave an empty filename.
-            let unit = source_admission::source_identity::consumed_source_unit_with_digest(
-                file,
-                false,
-                sources.content_digest(source).ok_or_else(missing)?,
-            )
-            .map_err(|_| missing())?;
-            let digest = sources
-                .toolchain_source_identity_digest(source)
-                .map_err(|_| missing())?;
-            (
-                byte_atom(OwnerForm::ToolchainSource, &digest),
-                unit.relative_path().join("/"),
-            )
-        }
-    };
-    Ok((package, owner, filename))
+pub(in crate::side_table_lowering) struct NominalSourceOwner {
+    package: Option<semantic_vocabulary::PackageKeyIdentity>,
+    owner: String,
+    filename: String,
 }
 
-pub(in crate::side_table_lowering) fn nominal_source(
-    sources: &source_symbol_table::source_inputs::SourceMap,
-    source: source_text::SourceId,
-    name: &str,
-    machine: MachineId,
-) -> Checked<NominalSource> {
-    let (package, owner, filename) = resolve_nominal_source_owner(sources, source, machine)?;
-    let path = format!("{filename}::{name}");
-    Ok(NominalSource {
-        crypto_round: None,
-        package,
-        owner,
-        path,
-    })
+impl NominalSourceOwner {
+    pub(in crate::side_table_lowering) fn resolve(
+        sources: &source_symbol_table::source_inputs::SourceMap,
+        file: &source_admission::SourceFile,
+    ) -> Option<Self> {
+        use application_identity::type_identity::{encoding::byte_atom, vocabulary::OwnerForm};
+        let source = file.source_id;
+        let package = match file.package_identity {
+            None if !file.origin.is_toolchain() => {
+                Some(semantic_vocabulary::PackageKeyIdentity::from_digest(
+                    sources.content_digest(source)?,
+                )?)
+            }
+            other => other,
+        };
+        let (owner, filename) = match package {
+            Some(key) => (
+                byte_atom(OwnerForm::Package, &key.digest()),
+                file.logical_filename().ok()?,
+            ),
+            None => {
+                // Virtual toolchain entries are their own roots. Their canonical
+                // consumed path still names the unit even when strip_prefix
+                // would leave an empty filename.
+                let unit = source_admission::source_identity::consumed_source_unit_with_digest(
+                    file,
+                    false,
+                    sources.content_digest(source)?,
+                )
+                .ok()?;
+                let digest = sources.toolchain_source_identity_digest(source).ok()?;
+                (
+                    byte_atom(OwnerForm::ToolchainSource, &digest),
+                    unit.relative_path().join("/"),
+                )
+            }
+        };
+        Some(Self {
+            package,
+            owner,
+            filename,
+        })
+    }
+
+    pub(in crate::side_table_lowering) fn declaration(&self, name: &str) -> NominalSource {
+        NominalSource {
+            crypto_round: None,
+            package: self.package,
+            owner: self.owner.clone(),
+            path: format!("{}::{name}", self.filename),
+        }
+    }
 }
 
 /// Retain the declaring source of a nominal cleanup. A standalone file has no
 /// admitted package graph, so use its own captured revision and logical path.
 pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
     context: &mut SideTableContext<'_>,
-    sources: &source_symbol_table::source_inputs::SourceMap,
     machine: MachineId,
 ) -> Checked<()> {
     for &handle in &context.syntax.roots.items {
@@ -454,16 +443,8 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
             continue;
         }
         let source = definition.name.source_span().source_id;
-        let nominal = if context.sources.is_some() {
-            context.nominal_source(source, definition.name.as_str(context.syntax), machine)
-        } else {
-            nominal_source(
-                sources,
-                source,
-                definition.name.as_str(context.syntax),
-                machine,
-            )
-        };
+        let nominal =
+            context.nominal_source(source, definition.name.as_str(context.syntax), machine);
         let identity = match nominal {
             Ok(nominal) => nominal.identity(None),
             Err(error) if definition.access_policy.is_some() => return Err(error),

@@ -61,8 +61,7 @@ pub(super) use self::boundary_methods::{
     register_boundary_trait_method, register_boundary_trait_method_with_owner, written_lifetimes,
 };
 pub(super) use self::data_and_indexing::{
-    NominalSource, needs_static_arguments, nominal_source, qualify_cleanup_owners,
-    resolve_nominal_source_owner,
+    NominalSource, NominalSourceOwner, needs_static_arguments, qualify_cleanup_owners,
 };
 pub(super) use self::reachability::operator_supplier;
 pub(super) use self::signatures::{
