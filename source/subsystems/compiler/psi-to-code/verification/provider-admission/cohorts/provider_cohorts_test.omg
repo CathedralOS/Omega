@@ -1,7 +1,6 @@
 use model/cohort_model.omg as co;
 use checks/helpers.omg as hl;
 use checks/placements.omg as pl;
-use cohorts.omg as entry;
 
 public trait ProviderCohortsTests {
     machine run()
@@ -186,8 +185,9 @@ public machine test_prepared_helper_cohort_validation()
     |hl|::sort_helpers_by_site(@mutable helpers[..]);
 
     mutable answers: [|hl|::HelperAnswer; 4];
-    let count: u64 = |hl|::checked_helpers(@helpers[..], @scopes[..], @entries[..], @mutable answers[..]);
-    require_true(count == 3u64);
+    mutable scratch: [|hl|::EntryKey; 0];
+    let result: |hl|::CheckedHelpers = |hl|::checked_helpers(@helpers[..], @scopes[..], @entries[..], @mutable scratch[..], @mutable answers[..]);
+    require_true(ready(result, 3u64));
 
     let site1: |co|::OperationSite = |co|::OperationSite { machine_id: 10u64, operation_id: 1u64 };
     let site2: |co|::OperationSite = |co|::OperationSite { machine_id: 10u64, operation_id: 2u64 };
@@ -252,23 +252,32 @@ public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
     let mixed_sites: [|co|::AdmittedInstalledInterruptHelper; 2] = [h1, h2];
     let unsorted_helpers: [|co|::AdmittedInstalledInterruptHelper; 2] = [h2, h1];
 
-    // Unknown helper kind is refused in validate_helper_group and require_answer.
-    require_true(|hl|::validate_helper_group(@single[..], 9u8, @sorted_scopes[..], @sorted_entries[..]) == |hl|::HELPER_ERR_INSTALL_NOT_HELPER);
+    mutable scratch: [|hl|::EntryKey; 0];
+    mutable answers: [|hl|::HelperAnswer; 2];
+    mutable group: [|co|::AdmittedInstalledInterruptHelper; 2] = [h1, h2];
+    group[1u64].operation_id = h1.operation_id;
+    group[1u64].kind = |co|::INTERRUPT_OP_BEGIN_COMPLETION;
+    require_true(ready(|hl|::checked_helpers(@group[..], @sorted_scopes[..], @sorted_entries[..], @mutable scratch[..], @mutable answers[..]), 1u64));
+    require_true(answers[0u64].status == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
+    group[0u64].kind = 9u8;
+    require_true(ready(|hl|::checked_helpers(@group[..1u64], @sorted_scopes[..], @sorted_entries[..], @mutable scratch[..], @mutable answers[..]), 1u64));
+    require_true(answers[0u64].status == |hl|::HELPER_ERR_INSTALL_NOT_HELPER);
 
-    // Mixed OperationSite group is refused.
-    require_true(|hl|::validate_helper_group(@mixed_sites[..], |co|::INTERRUPT_OP_CONTEXT, @sorted_scopes[..], @sorted_entries[..]) == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
+    require_true(ready(|hl|::checked_helpers(@mixed_sites[..], @sorted_scopes[..], @sorted_entries[..], @mutable scratch[..], @mutable answers[..]), 2u64));
+    require_true(answers[0u64].status == |hl|::HELPER_OK && answers[1u64].status == |hl|::HELPER_OK);
 
-    // Unsorted scopes or entries fail closed.
-    require_true(|hl|::validate_helper_group(@single[..], |co|::INTERRUPT_OP_CONTEXT, @unsorted_scopes[..], @sorted_entries[..]) == |hl|::HELPER_ERR_BAD_SCOPE_COUNT);
-    require_true(|hl|::validate_helper_group(@single[..], |co|::INTERRUPT_OP_CONTEXT, @sorted_scopes[..], @unsorted_entries[..]) == |hl|::HELPER_ERR_BAD_ENTRY_COUNT);
+    require_true(ready(|hl|::checked_helpers(@single[..], @unsorted_scopes[..], @sorted_entries[..], @mutable scratch[..], @mutable answers[..]), 1u64));
+    require_true(answers[0u64].status == |hl|::HELPER_ERR_BAD_SCOPE_COUNT);
+    require_true(ready(|hl|::checked_helpers(@single[..], @sorted_scopes[..], @unsorted_entries[..], @mutable scratch[..], @mutable answers[..]), 1u64));
+    require_true(answers[0u64].status == |hl|::HELPER_ERR_BAD_ENTRY_COUNT);
 
-    // Unsorted helpers or insufficient out buffer fails atomically (returns 0 without mutating out).
+    // A preparation failure leaves every previously written answer intact.
     let sentinel_site: |co|::OperationSite = |co|::OperationSite { machine_id: 777u64, operation_id: 888u64 };
     let sentinel: |hl|::HelperAnswer = |hl|::HelperAnswer { site: sentinel_site, kind: 0u8, status: 99u8 };
     mutable small_out: [|hl|::HelperAnswer; 1] = [sentinel];
-    require_true(|hl|::checked_helpers(@unsorted_helpers[..], @sorted_scopes[..], @sorted_entries[..], @mutable small_out[..]) == 0u64);
+    require_true(|hl|::checked_helpers(@unsorted_helpers[..], @sorted_scopes[..], @sorted_entries[..], @mutable scratch[..], @mutable small_out[..]) in |hl|::CheckedHelpers::Unordered);
     require_true(small_out[0u64].status == 99u8);
-    require_true(|hl|::checked_helpers(@mixed_sites[..], @sorted_scopes[..], @sorted_entries[..], @mutable small_out[..]) == 0u64);
+    require_true(|hl|::checked_helpers(@mixed_sites[..], @sorted_scopes[..], @sorted_entries[..], @mutable scratch[..], @mutable small_out[..]) in |hl|::CheckedHelpers::Capacity);
     require_true(small_out[0u64].status == 99u8);
 
     // require_answer rejects unknown kinds and unsorted answers.
@@ -290,16 +299,31 @@ public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
     require_true(|hl|::require_answer(@unsorted_answers[..], s1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
 }
 
-public machine test_wired_all_provider_cohorts_entrypoints()
+machine ready(
+    result: |hl|::CheckedHelpers,
+    expected: u64
+) -> bool8 {
+    match result {
+        |hl|::CheckedHelpers::Ready { count } -> count == expected,
+        _ -> false
+    }
+}
+
+public machine test_empty_cohort_has_no_answers()
     satisfies ProviderCohortsTests::run
     crashes? Trap {
     let s1: |co|::OperationSite = |co|::OperationSite { machine_id: 1u64, operation_id: 2u64 };
-    require_true(|entry|::provider_cohorts_site_eq(s1, s1));
+    let helpers: [|co|::AdmittedInstalledInterruptHelper; 0] = [];
+    let scopes: [|co|::AdmittedInstalledInterruptScopeView; 0] = [];
+    let entries: [|co|::AdmittedInstalledInterruptEntryView; 0] = [];
+    mutable scratch: [|hl|::EntryKey; 0];
+    mutable out: [|hl|::HelperAnswer; 0];
+    require_true(ready(|hl|::checked_helpers(@helpers[..], @scopes[..], @entries[..], @mutable scratch[..], @mutable out[..]), 0u64));
 
     let no_answers: [|hl|::HelperAnswer; 0] = [];
-    require_true(|entry|::provider_cohorts_require_answer(@no_answers[..], s1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
+    require_true(|hl|::require_answer(@no_answers[..], s1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
 
-    let dest: |pl|::PrivateCallbackDestinationApplication = |entry|::provider_cohorts_dest_app_direct(99u64);
+    let dest: |pl|::PrivateCallbackDestinationApplication = |pl|::dest_app_direct(99u64);
     require_true(dest.kind == |pl|::DEST_APP_DIRECT && dest.application_hash == 99u64);
 }
 
@@ -405,7 +429,7 @@ machine check_48_answers_ok(
     }
 }
 
-public machine test_heapsort_and_checked_helpers_into_48()
+public machine test_grouped_and_distinct_helper_sites_48()
     satisfies ProviderCohortsTests::run
     crashes? Trap {
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
@@ -426,77 +450,32 @@ public machine test_heapsort_and_checked_helpers_into_48()
 
     mutable answers_48: [|hl|::HelperAnswer; 48];
     mutable empty_scratch: [|hl|::EntryKey; 0];
-    let n_sites: u64 = |entry|::provider_cohorts_checked_helpers_into(
-        @site_helpers[..],
-        @scopes[..],
-        @entries[..],
-        @mutable empty_scratch[..],
-        @mutable answers_48[..]
-    );
-    require_true(n_sites == 48u64);
+    let n_sites: |hl|::CheckedHelpers = |hl|::checked_helpers(@site_helpers[..], @scopes[..], @entries[..], @mutable empty_scratch[..], @mutable answers_48[..]);
+    require_true(ready(n_sites, 48u64));
     require_true(check_48_answers_ok(@answers_48[..], 0u64));
 
     // Single group of 48 strictly-ascending roots succeeds with zero scratch.
     mutable group_helpers: [|co|::AdmittedInstalledInterruptHelper; 48];
     fill_48_single_site_helpers(@mutable group_helpers[..], false, 0u64);
     mutable one_answer: [|hl|::HelperAnswer; 1];
-    let n_asc: u64 = |entry|::provider_cohorts_checked_helpers_into(
-        @group_helpers[..],
-        @scopes[..],
-        @entries[..],
-        @mutable empty_scratch[..],
-        @mutable one_answer[..]
-    );
-    require_true(n_asc == 1u64 && one_answer[0u64].status == |hl|::HELPER_OK);
+    let n_asc: |hl|::CheckedHelpers = |hl|::checked_helpers(@group_helpers[..], @scopes[..], @entries[..], @mutable empty_scratch[..], @mutable one_answer[..]);
+    require_true(ready(n_asc, 1u64) && one_answer[0u64].status == |hl|::HELPER_OK);
 
     // Single group of 48 reversed roots: undersized 47-slot scratch fails atomically without mutating out.
     fill_48_single_site_helpers(@mutable group_helpers[..], true, 0u64);
     mutable scratch_47: [|hl|::EntryKey; 47];
     mutable scratch_48: [|hl|::EntryKey; 48];
     one_answer[0u64].status = 99u8;
-    let n_short: u64 = |entry|::provider_cohorts_checked_helpers_into(
-        @group_helpers[..],
-        @scopes[..],
-        @entries[..],
-        @mutable scratch_47[..],
-        @mutable one_answer[..]
-    );
-    require_true(n_short == 0u64 && one_answer[0u64].status == 99u8);
-    require_true(|entry|::provider_cohorts_validate_helper_group_into(
-        @group_helpers[..],
-        |co|::INTERRUPT_OP_CONTEXT,
-        @scopes[..],
-        @entries[..],
-        @mutable scratch_47[..]
-    ) == |hl|::HELPER_ERR_CAPACITY);
+    let n_short: |hl|::CheckedHelpers = |hl|::checked_helpers(@group_helpers[..], @scopes[..], @entries[..], @mutable scratch_47[..], @mutable one_answer[..]);
+    require_true(n_short in |hl|::CheckedHelpers::Capacity && one_answer[0u64].status == 99u8);
 
-    // Exact 48-slot scratch validates all 48 reversed roots in O(G log G).
-    require_true(|entry|::provider_cohorts_validate_helper_group_into(
-        @group_helpers[..],
-        |co|::INTERRUPT_OP_CONTEXT,
-        @scopes[..],
-        @entries[..],
-        @mutable scratch_48[..]
-    ) == |hl|::HELPER_OK);
-    let n_rev: u64 = |entry|::provider_cohorts_checked_helpers_into(
-        @group_helpers[..],
-        @scopes[..],
-        @entries[..],
-        @mutable scratch_48[..],
-        @mutable one_answer[..]
-    );
-    require_true(n_rev == 1u64 && one_answer[0u64].status == |hl|::HELPER_OK);
+    let n_rev: |hl|::CheckedHelpers = |hl|::checked_helpers(@group_helpers[..], @scopes[..], @entries[..], @mutable scratch_48[..], @mutable one_answer[..]);
+    require_true(ready(n_rev, 1u64) && one_answer[0u64].status == |hl|::HELPER_OK);
 
     // Duplicate root in the 48 reversed helpers is caught after sorting root_scratch.
     group_helpers[30u64].installation_machine = group_helpers[5u64].installation_machine;
     group_helpers[30u64].installation_operation = group_helpers[5u64].installation_operation;
     group_helpers[30u64].callback_application = group_helpers[5u64].callback_application;
-    let n_dup: u64 = |entry|::provider_cohorts_checked_helpers_into(
-        @group_helpers[..],
-        @scopes[..],
-        @entries[..],
-        @mutable scratch_48[..],
-        @mutable one_answer[..]
-    );
-    require_true(n_dup == 1u64 && one_answer[0u64].status == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
+    let n_dup: |hl|::CheckedHelpers = |hl|::checked_helpers(@group_helpers[..], @scopes[..], @entries[..], @mutable scratch_48[..], @mutable one_answer[..]);
+    require_true(ready(n_dup, 1u64) && one_answer[0u64].status == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
 }
