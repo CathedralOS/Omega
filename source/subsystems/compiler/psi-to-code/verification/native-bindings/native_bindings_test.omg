@@ -2,6 +2,7 @@
 // boundary uniqueness, contract admission flags, result erasure, and
 // function-pointer field resolution.
 
+use {backend_target}/target_profile.omg as native_target;
 use bindings.omg as bd;
 use function_field.omg as ff;
 use function_field_provenance.omg as ffp;
@@ -104,7 +105,7 @@ machine digests_eq(
 public machine test_unknown_supplier_refuses_entire_digest()
     satisfies NativeBindingsTests::run
     crashes? Trap {
-    mutable rows: [|bd|::RetainedBindingDigestRow; 1];
+    mutable rows: [|bd|::RetainedNativeBinding; 1];
     let suppliers: [|bd|::EntryTableSupplier; 3] = [
         |bd|::EntryTableSupplier {
             kind: |bd|::SUPPLIER_PHYSICAL_ENTRY,
@@ -127,7 +128,7 @@ public machine test_unknown_supplier_refuses_entire_digest()
 public machine test_bindings_digest_and_admission()
     satisfies NativeBindingsTests::run
     crashes? Trap {
-    let rows: [|bd|::RetainedBindingDigestRow; 1] = [|bd|::RetainedBindingDigestRow { boundary_id: 7, receipt_digest: d32(1u8), schema_digest: d32(2u8) }];
+    let rows: [|bd|::RetainedNativeBinding; 1] = [|bd|::RetainedNativeBinding { boundary_id: 7, receipt_digest: d32(1u8), schema_digest: d32(2u8),.. }];
     let sup_a: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11, boundary_id: 7 }];
     let sup_b: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_FOREIGN_EXPORT, machine_id: 11, boundary_id: 0 }];
     let sup_bad: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: 99u8, machine_id: 11, boundary_id: 0 }];
@@ -139,7 +140,7 @@ public machine test_bindings_digest_and_admission()
     require_true(digests_eq(@r1.digest, @r1_again.digest));
     require_true(!digests_eq(@r1.digest, @r2.digest));
 
-    mutable batch: [|bd|::RetainedBindingDigestRow; 3] = [rows[0], rows[0], rows[0]];
+    mutable batch: [|bd|::RetainedNativeBinding; 3] = [rows[0], rows[0], rows[0]];
     batch[1].boundary_id = 1;
     batch[2].boundary_id = 9;
     mutable unused: [u64; 0];
@@ -271,38 +272,56 @@ public machine test_native_calling_realization_and_opaque_roster()
     crashes? Trap {
     // 1. Calling application gates: dispatch_only_formal requires function_field binding;
     // retained calling apps must match commitment and promise; callback binders must be closed.
-    let retained_apps: [|bd|::RetainedCallingAppEntry; 1] = [|bd|::RetainedCallingAppEntry { requirement_hash: 77u64, abi_hash: 10u64, report_fingerprint: 20u64, commitment_hash: 30u64, promise_hash: 40u64 }];
-    let good_call: |bd|::CallingApplicationCheck = |bd|::CallingApplicationCheck {
-        abi_matches: true,
-        target_matches: true,
+    let target: |native_target|::NativeTarget = |native_target|::target_linux_x64();
+    let row: |bd|::RetainedNativeBinding = |bd|::RetainedNativeBinding {
+        requirement_id: 77,
+        abi_id: 10,
+        receipt_digest: d32(1),
+        contract: d32(2),
+        calling_count: 1,
+        binding: |bd|::EvaluatedNativeBinding::FunctionField { formal: 2, byte_offset: 8, table_operand: 1 },
+        ..
+    };
+    let retained_apps: [|bd|::RetainedCallingAppEntry; 1] = [|bd|::RetainedCallingAppEntry { requirement_id: 77, abi_id: 10, report_fingerprint: 20, commitment: d32(30), promise: d32(40) }];
+    let good_call: |bd|::CallingApplication = |bd|::CallingApplication {
+        target: target,
+        entry: retained_apps[0],
         has_dispatch_only_formal: true,
-        is_function_field_binding: true,
-        requirement_hash: 77u64,
-        abi_hash: 10u64,
-        report_fingerprint: 20u64,
-        commitment_hash: 30u64,
-        promise_hash: 40u64,
+        dispatch_only_formal: 2,
         telescope_matches: true,
         expected_binder_count: 1u64,
         callback_context_closed: true,
         actual_binder_count: 1u64,
         binders_match: true,
-        callback_materialization_count: 1u64,
-        commitments_complete: true
+        callback_materialization_count: 1u64
     };
-    require_true(|bd|::validate_native_calling_gates(good_call, @retained_apps[..]) == |bd|::CALL_OK);
-
-    mutable bad_disp: |bd|::CallingApplicationCheck = good_call;
-    bad_disp.is_function_field_binding = false;
-    require_true(|bd|::validate_native_calling_gates(bad_disp, @retained_apps[..]) == |bd|::CALL_ERR_ABI_TARGET_DISPATCH);
-
-    mutable bad_prom: |bd|::CallingApplicationCheck = good_call;
-    bad_prom.promise_hash = 99u64;
-    require_true(|bd|::validate_native_calling_gates(bad_prom, @retained_apps[..]) == |bd|::CALL_ERR_RETAINED_CALLING_MISMATCH);
-
-    mutable open_cb: |bd|::CallingApplicationCheck = good_call;
+    let accepted: |bd|::CallingResult = |bd|::validate_native_calling(row, target, good_call, @retained_apps[..]);
+    require_true(accepted.status == |bd|::CALL_OK && accepted.execution.valid && accepted.execution.receipt[0] == 1 && accepted.execution.contract[0] == 2
+        && accepted.execution.calling[0] == 30);
+    mutable bad_disp: |bd|::RetainedNativeBinding = row;
+    bad_disp.binding = |bd|::EvaluatedNativeBinding::Import { locator: 4 };
+    require_true(|bd|::validate_native_calling(bad_disp, target, good_call, @retained_apps[..]).status == |bd|::CALL_ERR_ABI_TARGET_DISPATCH);
+    require_true(|bd|::validate_native_calling(row, |native_target|::target_linux_arm64(), good_call, @retained_apps[..]).status == |bd|::CALL_ERR_ABI_TARGET_DISPATCH);
+    mutable missing: |bd|::RetainedNativeBinding = row;
+    missing.contract = d32(0);
+    require_true(|bd|::validate_native_calling(missing, target, good_call, @retained_apps[..]).status == |bd|::CALL_ERR_INCOMPLETE_COMMITMENT);
+    mutable changed_call: |bd|::CallingApplication = good_call;
+    changed_call.entry.promise[31] = 99;
+    require_true(|bd|::validate_native_calling(row, target, changed_call, @retained_apps[..]).status == |bd|::CALL_ERR_RETAINED_CALLING_MISMATCH);
+    changed_call = good_call;
+    changed_call.entry.commitment[31] = 99;
+    require_true(|bd|::validate_native_calling(row, target, changed_call, @retained_apps[..]).status == |bd|::CALL_ERR_RETAINED_CALLING_MISMATCH);
+    mutable beyond: |bd|::RetainedNativeBinding = row;
+    beyond.calling_start = 1;
+    require_true(|bd|::validate_native_calling(beyond, target, good_call, @retained_apps[..]).status == |bd|::CALL_ERR_RETAINED_CALLING_MISMATCH);
+    mutable unrelated: |bd|::RetainedCallingAppEntry = retained_apps[0];
+    unrelated.requirement_id = 80;
+    unrelated.promise[31] = 90;
+    let mixed: [|bd|::RetainedCallingAppEntry; 2] = [unrelated, retained_apps[0]];
+    require_true(|bd|::validate_native_calling(beyond, target, good_call, @mixed[..]).status == |bd|::CALL_OK);
+    mutable open_cb: |bd|::CallingApplication = good_call;
     open_cb.callback_context_closed = false;
-    require_true(|bd|::validate_native_calling_gates(open_cb, @retained_apps[..]) == |bd|::CALL_ERR_CALLBACK_BINDERS);
+    require_true(|bd|::validate_native_calling(row, target, open_cb, @retained_apps[..]).status == |bd|::CALL_ERR_CALLBACK_BINDERS);
 
     // 2. Realization checks across Import, FunctionField, and Syscall mechanisms.
     let good_ff: |bd|::BindingRealizationCheck = |bd|::BindingRealizationCheck {
@@ -1541,8 +1560,8 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     satisfies NativeBindingsTests::run
     crashes? Trap {
     // 1. check_unique_boundaries: 48 ascending (0 scratch), 48 reversed (48 vs 47 scratch), dup.
-    mutable asc_ids: [|bd|::RetainedBindingDigestRow; 48];
-    mutable rev_ids: [|bd|::RetainedBindingDigestRow; 48];
+    mutable asc_ids: [|bd|::RetainedNativeBinding; 48];
+    mutable rev_ids: [|bd|::RetainedNativeBinding; 48];
     fill_ids_48(@mutable asc_ids[..], false, 0u64);
     fill_ids_48(@mutable rev_ids[..], true, 0u64);
     mutable empty_u64: [u64; 0];
@@ -1603,7 +1622,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     require_true(|bd|::validate_opaque_applications_roster(@dup_act_sorted[..], @dup_act_sorted[..], @mutable empty_rows[..], @mutable marks[..]) == |bd|::OPAQUE_ERR_DUP_OR_UNMATCHED);
 
     machine fill_ids_48(
-        out: @mutable [|bd|::RetainedBindingDigestRow],
+        out: @mutable [|bd|::RetainedNativeBinding],
         reversed: bool8,
         i: u64
     )

@@ -3,6 +3,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.rs`
 // and `result_erasure.rs` 1:1.
 
+use {backend_target}/target_profile.omg as native_target;
+use {target_vocabulary}/calling/boundary.omg;
 use {wire}/hashes/digest_encoder.omg as de;
 
 public const SUPPLIER_PHYSICAL_ENTRY: u8 = 1;
@@ -20,10 +22,23 @@ public const ADMIT_OMITTED_RESULT_NOT_UNIT: u8 = 8;
 public const ADMIT_SIGNATURE_MISSING: u8 = 9;
 public const ADMIT_RESULT_TYPE_INVALID: u8 = 10;
 
-public data RetainedBindingDigestRow [copy] {
+public data RetainedNativeBinding [copy] {
     boundary_id: u64;
     receipt_digest: [u8; 32];
     schema_digest: [u8; 32];
+    // Local positions in the admitted requirement and ABI tables.
+    requirement_id: u64;
+    abi_id: u64;
+    contract: [u8; 32];
+    calling_start: u64;
+    calling_count: u64;
+    binding: EvaluatedNativeBinding;
+}
+
+public data EvaluatedNativeBinding [copy] {
+    case Import(locator: u64);
+    case FunctionField(formal: u32, byte_offset: u32, table_operand: u32);
+    case Syscall(number: u64);
 }
 
 public data EntryTableSupplier [copy] {
@@ -101,7 +116,7 @@ public data BindingsDigestResult [copy] {
 // Mirrors `RetainedNativeBindings::identity_digest` byte-for-byte.
 // Fails closed if any supplier carries an unknown kind tag.
 public machine identity_digest(
-    rows: @[RetainedBindingDigestRow],
+    rows: @[RetainedNativeBinding],
     suppliers: @[EntryTableSupplier]
 ) -> BindingsDigestResult {
     mutable zero: [u8; 32];
@@ -118,14 +133,14 @@ public machine identity_digest(
 
     machine hash_rows(
         e: @mutable |de|::DomainDigestEncoder,
-        rs: @[RetainedBindingDigestRow],
+        rs: @[RetainedNativeBinding],
         i: u64
     )
         requires i <= rs.length
         terminates by rs.length - i {
         transition i < rs.length {
             true -> {
-                let r: RetainedBindingDigestRow = rs[i];
+                let r: RetainedNativeBinding = rs[i];
                 |de|::dde_u64(e, r.boundary_id);
                 |de|::dde_raw(e, @r.receipt_digest[..]);
                 |de|::dde_raw(e, @r.schema_digest[..]);
@@ -172,7 +187,7 @@ public const BOUNDARY_UNIQUE_DUPLICATE: u8 = 1u8;
 public const BOUNDARY_UNIQUE_CAPACITY: u8 = 2u8;
 
 machine boundary_ordered(
-    ids: @[RetainedBindingDigestRow],
+    ids: @[RetainedNativeBinding],
     boundary_index: u64
 ) -> bool8
     requires ids.length >= 1u64 && boundary_index >= 1u64 && boundary_index <= ids.length
@@ -188,7 +203,7 @@ machine boundary_ordered(
 }
 
 machine unique_small_batch(
-    ids: @[RetainedBindingDigestRow],
+    ids: @[RetainedNativeBinding],
     outer_index: u64
 ) -> bool8
     requires outer_index <= ids.length
@@ -203,7 +218,7 @@ machine unique_small_batch(
     }
 
     machine has_dup(
-        xs: @[RetainedBindingDigestRow],
+        xs: @[RetainedNativeBinding],
         val: u64,
         scan_index: u64
     ) -> bool8
@@ -221,7 +236,7 @@ machine unique_small_batch(
 }
 
 machine copy_boundaries(
-    src: @[RetainedBindingDigestRow],
+    src: @[RetainedNativeBinding],
     dst: @mutable [u64],
     i: u64,
     n: u64
@@ -342,7 +357,7 @@ machine u64_sorted_has_dup(
 
 // Inspect the same rows that contribute to the native Build binding digest.
 public machine check_unique_boundaries(
-    rows: @[RetainedBindingDigestRow],
+    rows: @[RetainedNativeBinding],
     scratch: @mutable [u64]
 ) -> u8 {
     let n: u64 = rows.length;
@@ -425,30 +440,29 @@ public const VALUE_CLASS_FLOAT: u8 = 1u8;
 public const VALUE_CLASS_REFERENCE: u8 = 2u8;
 
 public data RetainedCallingAppEntry [copy] {
-    requirement_hash: u64;
-    abi_hash: u64;
+    requirement_id: u64;
+    abi_id: u64;
     report_fingerprint: u64;
-    commitment_hash: u64;
-    promise_hash: u64;
+    commitment: [u8; 32];
+    promise: [u8; 32];
 }
 
-public data CallingApplicationCheck [copy] {
-    abi_matches: bool8;
-    target_matches: bool8;
+public data CallingApplication [copy] {
+    entry: RetainedCallingAppEntry;
+    target: |native_target|::NativeTarget;
     has_dispatch_only_formal: bool8;
-    is_function_field_binding: bool8;
-    requirement_hash: u64;
-    abi_hash: u64;
-    report_fingerprint: u64;
-    commitment_hash: u64;
-    promise_hash: u64;
+    dispatch_only_formal: u32;
     telescope_matches: bool8;
     expected_binder_count: u64;
     callback_context_closed: bool8;
     actual_binder_count: u64;
     binders_match: bool8;
     callback_materialization_count: u64;
-    commitments_complete: bool8;
+}
+
+public data CallingResult [copy] {
+    status: u8;
+    execution: |boundary|::NativeBindingExecution;
 }
 
 public data BindingRealizationCheck [copy] {
@@ -476,54 +490,66 @@ public data OpaqueCustodyRow [copy] {
     checked_semantic_copy: bool8;
 }
 
-// Mirrors `bindings.rs::validate_native_calling`.
-public machine validate_native_calling_gates(
-    c: CallingApplicationCheck,
-    retained_apps: @[RetainedCallingAppEntry]
-) -> u8 {
-    match !c.abi_matches || !c.target_matches || (c.has_dispatch_only_formal && !c.is_function_field_binding) {
-        true -> CALL_ERR_ABI_TARGET_DISPATCH,
-        false ->
-            match !check_retained_apps(c, retained_apps, 0u64) {
-                true -> CALL_ERR_RETAINED_CALLING_MISMATCH,
-                false ->
-                    match !c.telescope_matches {
-                        true -> CALL_ERR_TELESCOPE_MISMATCH,
-                        false ->
-                            match c.expected_binder_count > 0u64 && (!c.callback_context_closed || c.actual_binder_count != c.expected_binder_count
-                                    || !c.binders_match || c.callback_materialization_count != c.expected_binder_count) {
-                                true -> CALL_ERR_CALLBACK_BINDERS,
-                                false ->
-                                    match !c.commitments_complete {
-                                        true -> CALL_ERR_INCOMPLETE_COMMITMENT,
-                                        false -> CALL_OK
-                                    }
-                            }
-                    }
+// The receipt, checked contract and installed plan are the three inputs
+// to NativeBindingExecution in bindings.rs::validate_native_calling.
+public machine validate_native_calling(
+    row: RetainedNativeBinding,
+    target: |native_target|::NativeTarget,
+    app: CallingApplication,
+    retained: @[RetainedCallingAppEntry]
+) -> CallingResult {
+    let field: bool8 = match row.binding {
+        EvaluatedNativeBinding::FunctionField { .. } -> true,
+        EvaluatedNativeBinding::Import { .. } -> false,
+        EvaluatedNativeBinding::Syscall { .. } -> false
+    };
+    let entry: RetainedCallingAppEntry = app.entry;
+    transition {
+        entry.abi_id != row.abi_id || entry.requirement_id != row.requirement_id || !|native_target|::native_target_eq(app.target, target) || (app.has_dispatch_only_formal && !field) ->
+            CallingResult { status: CALL_ERR_ABI_TARGET_DISPATCH, .. },
+        !matches_schema(row, entry, retained) -> CallingResult { status: CALL_ERR_RETAINED_CALLING_MISMATCH, .. },
+        !app.telescope_matches -> CallingResult { status: CALL_ERR_TELESCOPE_MISMATCH, .. },
+        app.expected_binder_count > 0 && (!app.callback_context_closed || app.actual_binder_count != app.expected_binder_count || !app.binders_match || app.callback_materialization_count != app.expected_binder_count) ->
+            CallingResult { status: CALL_ERR_CALLBACK_BINDERS, .. },
+        _ -> {
+            let execution: |boundary|::NativeBindingExecution = |boundary|::native_binding_execution_new(row.receipt_digest, row.contract, entry.commitment);
+            transition execution.valid {
+                true -> CallingResult { status: CALL_OK, execution: execution },
+                false -> CallingResult { status: CALL_ERR_INCOMPLETE_COMMITMENT, .. }
             }
+        }
+    }
+
+    machine matches_schema(
+        binding: RetainedNativeBinding,
+        entry: RetainedCallingAppEntry,
+        apps: @[RetainedCallingAppEntry]
+    ) -> bool8 {
+        let start: u64 = binding.calling_start;
+        transition start <= apps.length && binding.calling_count <= apps.length - start {
+            false -> false,
+            true -> check_retained_apps(entry, @apps[start..start + binding.calling_count], 0)
+        }
     }
 
     machine check_retained_apps(
-        c: CallingApplicationCheck,
+        entry: RetainedCallingAppEntry,
         apps: @[RetainedCallingAppEntry],
         i: u64
     ) -> bool8
         requires i <= apps.length
         terminates by apps.length - i {
         transition i < apps.length {
+            false -> true,
             true -> {
                 let r: RetainedCallingAppEntry = apps[i];
-                match r.requirement_hash == c.requirement_hash {
-                    true ->
-                        match r.abi_hash == c.abi_hash && r.report_fingerprint == c.report_fingerprint && r.commitment_hash == c.commitment_hash
-                                && r.promise_hash == c.promise_hash {
-                            false -> false,
-                            true -> check_retained_apps(c, apps, i + 1u64)
-                        },
-                    false -> check_retained_apps(c, apps, i + 1u64)
+                let same: bool8 = r.requirement_id != entry.requirement_id || (r.abi_id == entry.abi_id && r.report_fingerprint == entry.report_fingerprint
+                    && compare_digest(@r.commitment, @entry.commitment) == 0 && compare_digest(@r.promise, @entry.promise) == 0);
+                transition same {
+                    false -> false,
+                    true -> check_retained_apps(entry, apps, i + 1)
                 }
-            },
-            false -> true
+            }
         }
     }
 }

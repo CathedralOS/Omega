@@ -684,6 +684,26 @@ machine reads_view_contract(
     }
 }
 
+// Native binding admission shares the execution and caller-stack vocabulary
+// with target operations. The representation of target operations stays private.
+machine reads_native_binding_contract(
+    consumer: @[u8],
+    input: @[u8],
+    tail: @[u8],
+    has_imported: bool8,
+    imported: @[u8]
+) -> bool8
+    reaches none {
+    |byte_buffers|::slice_equal(consumer, "psi-to-code/verification/native-bindings") && |byte_buffers|::slice_equal(
+        input,
+        "psi-to-code/representations/target-operations/target-vocabulary"
+    ) && (!has_imported || |byte_buffers|::slice_equal(tail, "/bindings.omg") || |byte_buffers|::slice_equal(tail, "/realization.omg")) && reads_one(
+        has_imported,
+        imported,
+        "calling/boundary.omg"
+    )
+}
+
 machine permits_compiler_pair_part_one(
     consumer: @[u8],
     input: @[u8],
@@ -706,28 +726,27 @@ machine permits_compiler_pair_part_one(
         consumer,
         "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/loans"
     ) && (!has_imported || |byte_buffers|::slice_equal(tail, "/loans_verification.omg") || |byte_buffers|::slice_equal(tail, "/loans_verification_test.omg"));
-    reads_provider_contract(consumer, input, tail, has_imported, imported) || reads_view_contract(consumer, input, tail, has_imported, imported)
-        || (verifies_loans && ((|byte_buffers|::slice_equal(input, "psi/types/structural/queries") && reads_two(
-        has_imported,
-        imported,
-        "fields.omg",
-        "queries.omg"
-    )) || (|byte_buffers|::slice_equal(input, "psi/semantics/supply/module-analyses") && reads_two(
-        has_imported,
-        imported,
-        "machine_slots.omg",
-        "module_analyses.omg"
-    )))) || permits_facade_installed_entry(consumer, input, has_imported, imported) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(
+    reads_native_binding_contract(consumer, input, tail, has_imported, imported) || reads_provider_contract(consumer, input, tail, has_imported, imported)
+        || reads_view_contract(consumer, input, tail, has_imported, imported) || (verifies_loans && ((|byte_buffers|::slice_equal(
         input,
-        "source-to-psi"
-    ) && (reads_from(owner, file, has_imported, imported, "/rewrite.omg", "source_to_psi_envelope.omg") || reads_from(
+        "psi/types/structural/queries"
+    ) && reads_two(has_imported, imported, "fields.omg", "queries.omg")) || (|byte_buffers|::slice_equal(input, "psi/semantics/supply/module-analyses")
+        && reads_two(has_imported, imported, "machine_slots.omg", "module_analyses.omg")))) || permits_facade_installed_entry(
+        consumer,
+        input,
+        has_imported,
+        imported
+    ) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(input, "source-to-psi") && (reads_from(
         owner,
         file,
         has_imported,
         imported,
         "/rewrite.omg",
-        "driver/source_batch/rewrite/analysis.omg"
-    ))) || (|byte_buffers|::slice_equal(consumer, "source-to-psi") && |byte_buffers|::slice_equal(input, "psi/identities/applications") && (reads_from(
+        "source_to_psi_envelope.omg"
+    ) || reads_from(owner, file, has_imported, imported, "/rewrite.omg", "driver/source_batch/rewrite/analysis.omg"))) || (|byte_buffers|::slice_equal(
+        consumer,
+        "source-to-psi"
+    ) && |byte_buffers|::slice_equal(input, "psi/identities/applications") && (reads_from(
         owner,
         file,
         has_imported,
