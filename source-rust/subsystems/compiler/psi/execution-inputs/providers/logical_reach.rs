@@ -151,6 +151,62 @@ impl<'a, 'm> BoundaryCallReach<'a, 'm> {
         }
     }
 
+    fn reach_calls_only(
+        &self,
+        entry: MachineId,
+    ) -> Result<terminal_semantics::callable_values::ReachedBoundaryCalls, Diagnostic> {
+        let module = self.analyses.module();
+        let values = self
+            .values
+            .get_or_init(|| self.analyses.bound_callable_values(self.implementations))
+            .as_ref()
+            .map_err(|error| defect(error.clone()))?;
+        let mut reached = match self.callbacks {
+            Some(callbacks) => {
+                terminal_semantics::callable_values::boundary_call_reach_in_with_callbacks(
+                    module, values, entry, callbacks,
+                )
+            }
+            None => {
+                terminal_semantics::callable_values::boundary_call_reach_in(module, values, entry)
+            }
+        }
+        .map_err(defect)?;
+        if reached.boundaries.len() > 1 {
+            if !reached.boundaries.is_sorted() {
+                reached.boundaries.sort_unstable();
+            }
+            reached.boundaries.dedup();
+        }
+        if reached.reached_machines.len() > 1 {
+            if !reached.reached_machines.is_sorted() {
+                reached.reached_machines.sort_unstable();
+            }
+            reached.reached_machines.dedup();
+        }
+        Ok(reached)
+    }
+
+    fn scalar_roots_for(
+        &self,
+        roots: &[MachineId],
+        target: Option<&str>,
+    ) -> Result<Vec<semantic_vocabulary::TargetMachineCallable>, Diagnostic> {
+        let implementations = self.implementations;
+        let graph = self
+            .graph
+            .get_or_init(|| {
+                self.analyses.calls().with_boundary_calls(
+                    implementations
+                        .iter()
+                        .map(|row| (row.boundary, row.machine)),
+                )
+            })
+            .as_ref()
+            .map_err(|error| defect(error.clone()))?;
+        graph.scalar_evaluation_roots(roots, target).map_err(defect)
+    }
+
     pub fn reach(
         &self,
         entry: MachineId,
@@ -462,24 +518,34 @@ fn close_roots_with_analyses(
     let callbacks = analyses
         .ok()
         .and_then(|_| terminal_semantics::callable_values::callback_roots(module).ok());
+    // Defer whole-module `scalar_evaluation_roots` until the callable/provider
+    // binding fixpoint stabilizes. Both operators are monotone over the same
+    // finite `(bindings, reached)` lattice, so chaotic iteration converges to
+    // the exact same least fixpoint while avoiding redundant `StorageTypeGraph`
+    // and callable-closure scans on every intermediate provider wave.
+    let mut extra_scalar_roots: Vec<MachineId> = Vec::new();
+    let mut extra_scalar_boundaries: Vec<BoundaryMachineId> = Vec::new();
+    let mut walked_roots: Vec<MachineId> = Vec::new();
     loop {
         let reach = analyses
             .map(|analyses| {
                 BoundaryCallReach::with_callbacks(analyses, &bindings, callbacks.as_ref())
             })
             .map_err(|error| vec![defect(error.clone())]);
-        let reach_from = |entry| {
+        let reach_calls = |entry| {
             reach
                 .as_ref()
                 .map_err(Clone::clone)?
-                .reach(entry, Some(target))
+                .reach_calls_only(entry)
                 .map_err(|error| vec![error])
         };
         reached.clear();
         invoked_machines.clear();
+        walked_roots.clear();
         for &root in entry_roots {
             if !invoked_machines.contains(root) {
-                let sub = reach_from(root)?;
+                walked_roots.push(root);
+                let sub = reach_calls(root)?;
                 reached.extend(sub.boundaries);
                 if !sub.reached_machines.is_empty() {
                     invoked_machines.mark_all(&sub.reached_machines);
@@ -522,7 +588,8 @@ fn close_roots_with_analyses(
             }
             for (_, binding) in selected_bindings {
                 if !invoked_machines.contains(binding.machine) {
-                    let sub = reach_from(binding.machine)?;
+                    walked_roots.push(binding.machine);
+                    let sub = reach_calls(binding.machine)?;
                     reached.extend(sub.boundaries);
                     if !sub.reached_machines.is_empty() {
                         invoked_machines.mark_all(&sub.reached_machines);
@@ -530,6 +597,17 @@ fn close_roots_with_analyses(
                 }
             }
         }
+        for &root in &extra_scalar_roots {
+            if !invoked_machines.contains(root) {
+                walked_roots.push(root);
+                let sub = reach_calls(root)?;
+                reached.extend(sub.boundaries);
+                if !sub.reached_machines.is_empty() {
+                    invoked_machines.mark_all(&sub.reached_machines);
+                }
+            }
+        }
+        reached.extend(extra_scalar_boundaries.iter().copied());
         reached.extend(selected_requirements.iter().copied());
         if reached.len() > 1 {
             if !reached.is_sorted() {
@@ -632,6 +710,53 @@ fn close_roots_with_analyses(
             ]);
         }
         if next == bindings {
+            if !walked_roots.is_empty() {
+                let scalar_roots = reach
+                    .as_ref()
+                    .map_err(Clone::clone)?
+                    .scalar_roots_for(&walked_roots, Some(target))
+                    .map_err(|error| vec![error])?;
+                let bindings_sorted =
+                    bindings.len() > 16 && bindings.is_sorted_by_key(|row| row.boundary);
+                let mut discovered_scalar = false;
+                for root in scalar_roots {
+                    match root {
+                        semantic_vocabulary::TargetMachineCallable::Machine(machine) => {
+                            if !invoked_machines.contains(machine)
+                                && !extra_scalar_roots.contains(&machine)
+                            {
+                                extra_scalar_roots.push(machine);
+                                discovered_scalar = true;
+                            }
+                        }
+                        semantic_vocabulary::TargetMachineCallable::Boundary(boundary) => {
+                            if !sorted_contains_boundary(&reached, boundary) {
+                                extra_scalar_boundaries.push(boundary);
+                                discovered_scalar = true;
+                            }
+                            if let Some(row) =
+                                lookup_implementation_boundary(&bindings, bindings_sorted, boundary)
+                                && !invoked_machines.contains(row.machine)
+                                && !extra_scalar_roots.contains(&row.machine)
+                            {
+                                extra_scalar_roots.push(row.machine);
+                                discovered_scalar = true;
+                            }
+                        }
+                    }
+                }
+                if discovered_scalar {
+                    if extra_scalar_boundaries.len() > 1 {
+                        extra_scalar_boundaries.sort_unstable();
+                        extra_scalar_boundaries.dedup();
+                    }
+                    if extra_scalar_roots.len() > 1 {
+                        extra_scalar_roots.sort_unstable();
+                        extra_scalar_roots.dedup();
+                    }
+                    continue;
+                }
+            }
             return Ok(ClosedLogicalProviderReach {
                 entry: entry_roots.first().copied(),
                 selected_requirements: selected_requirements.to_vec(),
