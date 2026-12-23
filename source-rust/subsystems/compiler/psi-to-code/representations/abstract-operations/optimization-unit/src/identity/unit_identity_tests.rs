@@ -79,6 +79,7 @@ fn unit() -> PsiOptimizationUnit {
         runtime_evidence: None,
         functions: crate::OptimizationFunctions {
             rows: Vec::new(),
+            row_digests: Box::new([]),
             digest: crate::identity::unit_encoding::function_digest(&[]),
         },
     }

@@ -17,7 +17,7 @@ use super::{
 
 // @Volatile: Bump the `.vN` suffix whenever `encode_unit` or any sub-encoder
 // changes field order, tags, or included inputs so cached receipts never collide.
-const UNIT_IDENTITY_DOMAIN: &[u8] = b"omega.psi-optimization-unit-content.v64\0";
+const UNIT_IDENTITY_DOMAIN: &[u8] = b"omega.psi-optimization-unit-content.v65\0";
 pub fn recompute_psi_optimization_unit_identity(
     unit: &PsiOptimizationUnit,
 ) -> OptimizationUnitIdentity {
@@ -250,45 +250,26 @@ fn encode_accepted_fact(bytes: &mut CanonicalBytes, fact: &AcceptedObligationFac
     }
 }
 
-pub(crate) fn function_digest(functions: &[abstract_operations::AbstractFunction]) -> [u8; 32] {
-    const DOMAIN: &[u8] = b"omega.abstract-functions.v1\0";
-    let workers = worker_budget::current_workers();
-    if workers <= 1 || functions.len() < 16 {
-        return CanonicalBytes::digest(DOMAIN, |bytes| {
-            bytes.slice(functions, encode_function);
-        });
-    }
-    use worker_budget::prelude::*;
-    // Partition into fine-grained contiguous slices so work stealing balances
-    // large functions while preserving exact canonical byte order on merge.
-    let chunk_size = functions.len().div_ceil(workers * 8).clamp(1, 64);
-    let encoded_chunks: Vec<Vec<u8>> = functions
-        .par_chunks(chunk_size)
-        .map(|chunk| {
-            let estimated_bytes = chunk
-                .iter()
-                .map(|function| {
-                    function
-                        .blocks
-                        .iter()
-                        .map(|block| block.operations.len() * 64 + 64)
-                        .sum::<usize>()
-                        + 128
-                })
-                .sum::<usize>();
-            let mut bytes = CanonicalBytes::Collect(Vec::with_capacity(estimated_bytes));
-            for function in chunk {
-                encode_function(&mut bytes, function);
-            }
-            bytes.finish()
-        })
-        .collect();
-    let mut encoder = wire::digest_encoder::DomainDigestEncoder::new(DOMAIN);
-    encoder.len(functions.len());
-    for chunk_bytes in &encoded_chunks {
-        encoder.raw(chunk_bytes);
+pub(crate) fn function_row_digest(function: &abstract_operations::AbstractFunction) -> [u8; 32] {
+    CanonicalBytes::digest(b"omega.abstract-function-row.v1\0", |bytes| {
+        encode_function(bytes, function);
+    })
+}
+
+pub(crate) fn combine_function_digests(row_digests: &[[u8; 32]]) -> [u8; 32] {
+    let mut encoder =
+        wire::digest_encoder::DomainDigestEncoder::new(b"omega.abstract-functions.v2\0");
+    encoder.len(row_digests.len());
+    for digest in row_digests {
+        encoder.raw(digest);
     }
     encoder.finish()
+}
+
+#[cfg(test)]
+pub(crate) fn function_digest(functions: &[abstract_operations::AbstractFunction]) -> [u8; 32] {
+    let row_digests: Vec<[u8; 32]> = functions.iter().map(function_row_digest).collect();
+    combine_function_digests(&row_digests)
 }
 
 fn encode_parameter(
