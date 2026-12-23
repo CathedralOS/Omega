@@ -1,0 +1,17 @@
+data Reply [copy] {
+    case Empty;
+    case Done(value: u8);
+}
+
+machine consume(
+    a: Reply,
+    b: Reply
+) -> u8 {
+    42
+}
+
+machine main(
+) -> u8 {
+    let item: Reply = Reply::Done { value: 42 };
+    consume(item, item)
+}

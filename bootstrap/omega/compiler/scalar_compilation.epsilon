@@ -2698,8 +2698,7 @@ machine OmegaScalarCompiler::check_value(
     machine joined_match_value(row: OmegaExpressionSyntax) {
         let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
         transition (before > 0) && (expected > 0) && (expected != 2) &&
-            ((self.type_copy(source, expected) == 1) || (self.affine_record(expected) == 1) ||
-             (self.affine_discardable_sum(expected) == 1)) && (self.type_size(source, expected) > 0) {
+            ((self.type_copy(source, expected) == 1) || (self.affine_value(expected) == 1)) && (self.type_size(source, expected) > 0) {
             true -> joined_match_prev(row, self.parser.statements[base + before - 1], self.parser.statements[base + before])
             _ -> unsupported(row.payload3)
         }
@@ -6139,7 +6138,7 @@ machine OmegaScalarCompiler::check_signatures(@mutable self, source: @[u8], owne
     machine checked_carrier(index: i32, offset: i32, slot: i32, kind: i32) {
         self.parameter_types[slot] = kind;
         transition ((kind > 0) && (kind != 2) && (kind < 4000000) &&
-            ((self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1))) ||
+            ((self.type_copy(source, kind) == 1) || (self.affine_value(kind) == 1))) ||
             (self.reference_target(kind) > 0) || (omega_slice_element(kind) > 0) {
             true -> allocate_parameter(index, offset, slot, kind)
             _ -> unsupported(self.parser.machine_parameters[self.parameter_syntax_row(slot)].name.start)
@@ -7280,8 +7279,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine discard_type(index: i32, state_index: i32, offset: i32, expression: i32, kind: i32) {
-        transition (kind > 0) && ((self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1) ||
-            (self.affine_discardable_sum(kind) == 1)) {
+        transition (kind > 0) && ((self.type_copy(source, kind) == 1) || (self.affine_value(kind) == 1)) {
             true -> check_statement_value(index, state_index, offset, expression, kind)
             _ -> incomplete(4, self.diagnostic_offset)
         }
@@ -12805,17 +12803,17 @@ machine OmegaScalarCompiler::emit_quoted_bytes_array(@mutable self, expression: 
     }
 }
 
-// A completed, sized affine record can be created directly in a value
-// destination. This grants no permission to read an owned place twice.
-// Linear declarations and opaque storage cannot supply this layout.
-machine OmegaScalarCompiler::affine_record(@mutable self, kind: i32) -> i32 {
+// A complete, sized affine value can move to another owner. This
+// grants no permission to copy it. The applied layout table contains
+// records only. Sum layouts come from concrete declarations.
+machine OmegaScalarCompiler::affine_value(@mutable self, kind: i32) -> i32 {
     transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
-        true -> record(kind - 1000000)
+        true -> layout(kind - 1000000)
         _ -> 0
     }
-    machine record(slot: i32) {
+    machine layout(slot: i32) {
         transition (self.has_known_layout(slot) == 1) && (self.data_sizes[slot] > 0) &&
-            (self.parser.data_items[slot].case_count == 0) {
+            ((slot < self.parser.data_count) || (self.parser.data_items[slot].case_count == 0)) {
             true -> property(slot)
             _ -> 0
         }
@@ -12828,23 +12826,17 @@ machine OmegaScalarCompiler::affine_record(@mutable self, kind: i32) -> i32 {
     }
 }
 
-machine OmegaScalarCompiler::affine_discardable_sum(@mutable self, kind: i32) -> i32 {
-    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count) {
-        true -> sum(kind - 1000000)
+machine OmegaScalarCompiler::affine_record(@mutable self, kind: i32) -> i32 {
+    transition self.affine_value(kind) {
+        1 -> self.parser.data_items[kind - 1000000].case_count == 0
         _ -> 0
     }
-    machine sum(slot: i32) {
-        transition (self.has_known_layout(slot) == 1) && (self.data_sizes[slot] > 0) &&
-            (self.parser.data_items[slot].case_count > 0) {
-            true -> property(slot)
-            _ -> 0
-        }
-    }
-    machine property(slot: i32) {
-        transition self.parser.data_items[slot].multiplicity {
-            OmegaDataMultiplicity::Affine -> 1
-            _ -> 0
-        }
+}
+
+machine OmegaScalarCompiler::affine_discardable_sum(@mutable self, kind: i32) -> i32 {
+    transition self.affine_value(kind) {
+        1 -> self.parser.data_items[kind - 1000000].case_count > 0
+        _ -> 0
     }
 }
 

@@ -73,11 +73,11 @@ machine OmegaScalarCompiler::return_origin(@mutable self, state: i32) -> OmegaVi
     }
 }
 
-// Inputs and final results can receive a whole owned record. In a continuing
+// Inputs and final results can receive a whole owned value. In a continuing
 // activation a by-value transfer retires its source for all subsequent accesses.
 machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], owner: i32,
     state: i32, before: i32, expression: i32, expected: i32, terminal: i32) -> i32 {
-    transition (expression >= 0) && (self.affine_record(expected) == 1) {
+    transition (expression >= 0) && (self.affine_value(expected) == 1) {
         true -> owned_move_candidate(self.parser.expressions[expression])
         _ -> ordinary()
     }
@@ -100,7 +100,14 @@ machine OmegaScalarCompiler::check_owned_value(@mutable self, source: @[u8], own
             _ -> ordinary()
         }
     }
+    // Qualified paths such as Reply::Empty construct values directly.
     machine owned_move_place(row: OmegaExpressionSyntax) {
+        transition (row.payload2 == 0) && (row.payload3 <= 1) {
+            true -> transfer(row)
+            _ -> ordinary()
+        }
+    }
+    machine transfer(row: OmegaExpressionSyntax) {
         transition self.check_place_syntax(source, state, before, expression, 0, row) {
             1 -> owned_move_check()
             _ -> 0
