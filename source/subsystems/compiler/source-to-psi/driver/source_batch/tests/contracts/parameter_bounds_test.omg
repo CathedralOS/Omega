@@ -2463,3 +2463,51 @@ public machine test_result_equations_bind_call_arguments_in_order()
         @mutable workspace
     );
 }
+
+public machine test_preserved_input_fields()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let refused: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+    expect(
+        "data Row [copy] { pos: u64; count: u64; error: u64; } machine amend(value: Row, code: u64) -> Row ensures result.pos == value.pos && result.count == value.count { mutable edited: Row = value; edited.error = code; edited } machine step(a: Row, b: Row, n: u64, s: @[u8]) -> Row requires a.pos <= n && a.count <= s.length ensures result.pos <= n && result.count <= s.length { amend(a, n) }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { pos: u64; count: u64; error: u64; } machine amend(value: Row, code: u64) -> Row ensures result.pos == value.pos && result.count == value.count { mutable edited: Row = value; edited.error = code; edited } machine step(a: Row, b: Row, n: u64, s: @[u8]) -> Row requires a.pos <= n && a.count <= s.length ensures result.pos <= n && result.count <= s.length { amend(b, n) }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { pos: u64; count: u64; error: u64; } machine amend(value: Row, code: u64) -> Row ensures result.pos == value.pos && result.count == value.count { mutable edited: Row = value; edited.error = code; edited } machine step(a: Row, b: Row, n: u64, s: @[u8]) -> Row requires a.pos <= n && a.pos <= s.length ensures result.pos <= n && result.count <= s.length { amend(a, n) }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { pos: u64; count: u64; error: u64; } machine amend(value: Row, code: u64) -> Row ensures result.pos == value.pos && result.count == value.count { mutable edited: Row = value; edited.pos = code; edited }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { pos: u64; count: u64; error: u64; } machine amend(value: Row, code: u64) -> Row ensures result.pos == value.pos && result.count == value.count { mutable edited: Row = value; edited.count = code; edited.error = code; edited }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { pos: u64; count: u64; error: u64; } machine swap(r: Row) -> Row ensures result.pos == r.count { Row { pos: r.count, count: r.pos, error: r.error } } machine step(r: Row, n: u64) -> Row requires r.count <= n ensures result.pos <= n { swap(r) }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { pos: u64; count: u64; error: u64; } machine swap(r: Row) -> Row ensures result.pos == r.count { Row { pos: r.count, count: r.pos, error: r.error } } machine step(r: Row, n: u64) -> Row requires r.pos <= n ensures result.pos <= n { swap(r) }",
+        refused,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { pos: u64; count: u64; error: u64; } machine amend(value: Row, code: u64) -> Row ensures result.pos == value.pos && result.count == value.count { mutable edited: Row = value; edited = Row { pos: code, count: code, error: code }; edited }",
+        refused,
+        @mutable workspace
+    );
+}

@@ -1,6 +1,7 @@
 // Prove result.field <= parameter on each normal path. A match may
 // choose either the record constructor or the value of the field.
 // Inspect each incoming value before the join loses its branch facts.
+use result_fields.omg;
 use call_preconditions.omg as preconditions;
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/parameter_order.omg as order;
@@ -111,7 +112,7 @@ machine visit(
                                 false -> false
                             }
                         },
-                        inst.op == |ir|::OP_CALL -> visit_call_record(program, facts, workspace, verdict, goal, item, inst, pending, slot, count, remaining),
+                        inst.op == |ir|::OP_CALL -> visit_call_record(program, facts, workspace, verdict, goal, item, id, inst, pending, slot, count, remaining),
                         inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM -> {
                             transition |records|::input_bound(program, facts, id as u32, goal) {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
@@ -184,6 +185,40 @@ machine ordered_fields(
     }
 }
 
+// Substitute the actual input projection of a checked field equation.
+// The source field can have a different ordinal from the returned field.
+machine preserved_input(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    goal: |ir|::EnsuresFieldBound,
+    callee: u64,
+    call_id: u64,
+    call: |ir|::LoweredInst,
+    index: u64
+) -> bool8
+    requires callee < program.machines.length && index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
+    terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+    transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
+        true -> false,
+        false -> {
+            let row: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+            let matched: bool8 = match row.owner == callee && row.position == goal.prefix_offsets[0] && row.source_has_field {
+                false -> false,
+                true -> {
+                    let arg: u32 = |result_fields|::parameter_argument(program, program.machines[callee], call, call_id, row.parameter);
+                    mutable source: |ir|::EnsuresFieldBound = goal;
+                    source.prefix_offsets[0] = row.source_position;
+                    arg != 0 && |records|::input_bound(program, facts, arg, source)
+                }
+            };
+            transition matched {
+                true -> true,
+                false -> preserved_input(program, facts, goal, callee, call_id, call, index + 1)
+            }
+        }
+    }
+}
+
 machine visit_call_record(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -191,6 +226,7 @@ machine visit_call_record(
     verdict: @|checks|::CheckedProgramVerdict,
     goal: |ir|::EnsuresFieldBound,
     item: Value,
+    call_id: u64,
     call_inst: |ir|::LoweredInst,
     pending: @mutable [Value],
     slot: u64,
@@ -208,9 +244,11 @@ machine visit_call_record(
         true -> false,
         false -> {
             let callee: |ir|::LoweredMachine = program.machines[cid - 1u64];
-            transition callee.return_type != call_inst.type_id {
-                true -> false,
-                false -> scan_callee_bounds(program, facts, workspace, verdict, goal, item, cid - 1u64, call_inst, pending, slot, count, remaining, 0u64, limit)
+            transition {
+                callee.return_type != call_inst.type_id -> false,
+                preserved_input(program, facts, goal, cid - 1, call_id, call_inst, 0) ->
+                    visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                _ -> scan_callee_bounds(program, facts, workspace, verdict, goal, item, cid - 1u64, call_inst, pending, slot, count, remaining, 0u64, limit)
             }
         }
     }
