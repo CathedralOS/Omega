@@ -532,13 +532,30 @@ fn decrement_target(
     }
 }
 
+impl TypePreparationArenas {
+    fn is_empty(&self) -> bool {
+        self.alias_header_references.is_empty()
+            && self.type_alias_applications.is_empty()
+            && self.supplied_operand_owners.is_empty()
+            && self.pending_const_arguments.is_empty()
+            && self.const_argument_normalizations.is_empty()
+            && self.const_argument_origins.is_empty()
+            && self.const_argument_builtin_operators.is_empty()
+            && self.generic_application_origins.is_empty()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct TypePreparation {
-    arenas: TypePreparationArenas,
+    first_generation: u32,
+    current_generation: u32,
+    arenas: Option<Box<TypePreparationArenas>>, // Lazily allocated; `None` throughout Stage 01 parsing.
     index: Option<Arc<TypePreparationIndex>>, // Lazily allocated; `None` when no preparation rows exist.
 }
 
-pub(super) struct TypePreparationAppendCheckpoint(TypePreparationArenasAppendCheckpoint);
+pub(super) struct TypePreparationAppendCheckpoint(
+    Option<Box<TypePreparationArenasAppendCheckpoint>>,
+);
 
 impl crate::SyntaxEquivalent for TypePreparation {
     fn same_syntax(
@@ -547,8 +564,16 @@ impl crate::SyntaxEquivalent for TypePreparation {
         left_text: &crate::SyntaxTextOwner,
         right_text: &crate::SyntaxTextOwner,
     ) -> bool {
-        self.arenas
-            .same_syntax(&other.arenas, left_text, right_text)
+        if self.first_generation != other.first_generation
+            || self.current_generation != other.current_generation
+        {
+            return false;
+        }
+        match (&self.arenas, &other.arenas) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.same_syntax(right, left_text, right_text),
+            (Some(arenas), None) | (None, Some(arenas)) => arenas.is_empty(),
+        }
     }
 }
 
@@ -557,20 +582,67 @@ impl record_storage::Record for TypePreparation {
         &self,
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        self.arenas.write(output)
+        output.record(|output| {
+            self.first_generation.write(output)?;
+            self.current_generation.write(output)?;
+            self.arenas.write(output)
+        })
     }
 
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
-        let arenas = TypePreparationArenas::read(input)?;
-        let rebuilt = TypePreparationIndex::rebuild(&arenas);
-        let index = (!rebuilt.is_empty()).then(|| Arc::new(rebuilt));
-        Ok(Self { arenas, index })
+        input.record(|input| {
+            let first_generation = u32::read(input)?;
+            let current_generation = u32::read(input)?;
+            if first_generation == 0 || current_generation < first_generation {
+                return Err(input.error("type preparation has invalid page generations"));
+            }
+            let arenas = Option::<Box<TypePreparationArenas>>::read(input)?;
+            let index = arenas.as_deref().and_then(|arenas| {
+                let rebuilt = TypePreparationIndex::rebuild(arenas);
+                (!rebuilt.is_empty()).then(|| Arc::new(rebuilt))
+            });
+            Ok(Self {
+                first_generation,
+                current_generation,
+                arenas,
+                index,
+            })
+        })
     }
 }
 
 impl TypePreparation {
+    #[inline]
+    fn arenas_ref(&self) -> Option<&TypePreparationArenas> {
+        self.arenas.as_deref()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn materialize_arenas(&mut self) -> &mut TypePreparationArenas {
+        let first = self.first_generation;
+        let current = self.current_generation;
+        self.arenas.get_or_insert_with(|| {
+            let mut arenas = Box::new(TypePreparationArenas::new_with_generation(first));
+            if current > first {
+                arenas.begin_page(current);
+            }
+            arenas
+        })
+    }
+
+    #[inline]
+    fn arenas_mut(&mut self) -> &mut TypePreparationArenas {
+        if self.arenas.is_none() {
+            return self.materialize_arenas();
+        }
+        self.arenas
+            .as_deref_mut()
+            .expect("materialized type preparation arenas")
+    }
+
     #[inline]
     fn index_ref(&self) -> Option<&TypePreparationIndex> {
         self.index.as_deref()
@@ -586,37 +658,92 @@ impl TypePreparation {
 
     #[inline]
     fn arenas_and_index_mut(&mut self) -> (&mut TypePreparationArenas, &mut TypePreparationIndex) {
+        if self.arenas.is_none() {
+            let _ = self.materialize_arenas();
+        }
+        let arenas = self
+            .arenas
+            .as_deref_mut()
+            .expect("materialized type preparation arenas");
         let arc = self
             .index
             .get_or_insert_with(|| Arc::new(TypePreparationIndex::default()));
-        (&mut self.arenas, Arc::make_mut(arc))
+        (arenas, Arc::make_mut(arc))
     }
 
+    #[inline]
     pub(crate) fn append_checkpoint(&self) -> TypePreparationAppendCheckpoint {
-        TypePreparationAppendCheckpoint(self.arenas.append_checkpoint())
+        TypePreparationAppendCheckpoint(
+            self.arenas
+                .as_deref()
+                .map(|arenas| Box::new(arenas.append_checkpoint())),
+        )
     }
 
+    #[inline]
     pub(crate) fn rewind_appended(&mut self, checkpoint: TypePreparationAppendCheckpoint) {
-        self.arenas.rewind_appended(checkpoint.0);
-        if self.index.is_some() {
-            let rebuilt = TypePreparationIndex::rebuild(&self.arenas);
-            self.index = (!rebuilt.is_empty()).then(|| Arc::new(rebuilt));
+        match checkpoint.0 {
+            Some(cp) => {
+                let arenas = self
+                    .arenas
+                    .as_deref_mut()
+                    .expect("type preparation checkpoint requires materialized arenas");
+                arenas.rewind_appended(*cp);
+                if self.index.is_some() {
+                    let rebuilt = TypePreparationIndex::rebuild(arenas);
+                    self.index = (!rebuilt.is_empty()).then(|| Arc::new(rebuilt));
+                }
+            }
+            None => {
+                if let Some(arenas) = self.arenas.as_deref_mut() {
+                    if self.current_generation == self.first_generation {
+                        arenas.reset_retain_capacity_with_generation(self.first_generation);
+                    } else {
+                        let mut fresh =
+                            TypePreparationArenas::new_with_generation(self.first_generation);
+                        fresh.begin_page(self.current_generation);
+                        *arenas = fresh;
+                    }
+                    self.index = None;
+                }
+            }
         }
     }
 
     pub(crate) fn share_pages(&mut self) {
-        self.arenas.share_pages();
+        if let Some(arenas) = self.arenas.as_deref_mut() {
+            arenas.share_pages();
+        }
     }
 
+    #[inline]
     pub(crate) fn new_with_generation(generation: u32) -> Self {
+        assert!(
+            generation != 0,
+            "type preparation generation must be nonzero"
+        );
         Self {
-            arenas: TypePreparationArenas::new_with_generation(generation),
+            first_generation: generation,
+            current_generation: generation,
+            arenas: None,
             index: None,
         }
     }
 
     pub(crate) fn adopt(&mut self, other: Self) {
-        self.arenas.adopt(other.arenas);
+        let other_current = other.current_generation;
+        let other_first = other.first_generation;
+        match (&mut self.arenas, other.arenas) {
+            (None, None) => {}
+            (Some(left), Some(right)) => left.adopt(*right),
+            (None, Some(right)) => {
+                self.materialize_arenas().adopt(*right);
+            }
+            (Some(left), None) => {
+                left.adopt(TypePreparationArenas::new_with_generation(other_first));
+            }
+        }
+        self.current_generation = self.current_generation.max(other_current);
         let Some(other_index) = other.index else {
             return;
         };
@@ -635,19 +762,49 @@ impl TypePreparation {
     }
 
     pub(crate) fn begin_page(&mut self, generation: u32) {
-        self.arenas.begin_page(generation);
+        assert!(
+            generation != 0,
+            "type preparation generation must be nonzero"
+        );
+        assert!(
+            generation > self.first_generation,
+            "type preparation extension must exceed first generation"
+        );
+        if let Some(arenas) = self.arenas.as_deref_mut() {
+            arenas.begin_page(generation);
+        }
+        self.current_generation = generation;
     }
 
     pub(crate) fn relocate_page(
         &mut self,
         relocation: &crate::PageRelocation,
     ) -> Result<(), &'static str> {
-        self.arenas.relocate_page(relocation)?;
-        if self.index.is_some() {
-            let rebuilt = TypePreparationIndex::rebuild(&self.arenas);
-            self.index = (!rebuilt.is_empty()).then(|| Arc::new(rebuilt));
+        if let Some(arenas) = self.arenas.as_deref_mut() {
+            arenas.relocate_page(relocation)?;
+            if self.index.is_some() {
+                let rebuilt = TypePreparationIndex::rebuild(arenas);
+                self.index = (!rebuilt.is_empty()).then(|| Arc::new(rebuilt));
+            }
+        } else if self.current_generation != self.first_generation {
+            return Err("only a single-page arena set can move generation");
         }
+        self.first_generation = relocation.generation;
+        self.current_generation = relocation.generation;
         Ok(())
+    }
+
+    pub(crate) fn reset_retain_capacity_with_generation(&mut self, generation: u32) {
+        assert!(
+            generation != 0,
+            "type preparation generation must be nonzero"
+        );
+        self.first_generation = generation;
+        self.current_generation = generation;
+        if let Some(arenas) = self.arenas.as_deref_mut() {
+            arenas.reset_retain_capacity_with_generation(generation);
+        }
+        self.index = None;
     }
 }
 
@@ -793,14 +950,9 @@ impl ApplicationOriginKind {
 impl TypeReferenceTable {
     pub fn retain_alias_header_reference(&mut self, reference: TypeReferenceHandle) {
         if !self.is_alias_header_reference(reference) {
-            self.preparation
-                .arenas
-                .alias_header_references
-                .insert(reference);
-            self.preparation
-                .index_mut()
-                .alias_header_references
-                .insert(reference);
+            let (arenas, index) = self.preparation.arenas_and_index_mut();
+            arenas.alias_header_references.insert(reference);
+            index.alias_header_references.insert(reference);
         }
     }
 
@@ -814,13 +966,19 @@ impl TypeReferenceTable {
         &self,
         reference: TypeReferenceHandle,
     ) -> impl Iterator<Item = &TypeAliasApplicationOrigin> {
+        let arenas = self.preparation.arenas_ref();
         self.preparation
             .index_ref()
             .and_then(|index| index.type_alias_applications.get(&reference))
             .map(InlineHandleBucket::as_slice)
             .unwrap_or(&[])
             .iter()
-            .map(|&handle| self.preparation.arenas.type_alias_applications.get(handle))
+            .map(move |&handle| {
+                arenas
+                    .expect("indexed type alias applications require arenas")
+                    .type_alias_applications
+                    .get(handle)
+            })
     }
 
     pub fn retain_type_alias_application(&mut self, origin: TypeAliasApplicationOrigin) {
@@ -835,12 +993,8 @@ impl TypeReferenceTable {
         {
             let instance = origin.instance;
             let application = origin.application;
-            let handle = self
-                .preparation
-                .arenas
-                .type_alias_applications
-                .insert(origin);
-            let index = self.preparation.index_mut();
+            let (arenas, index) = self.preparation.arenas_and_index_mut();
+            let handle = arenas.type_alias_applications.insert(origin);
             push_into_bucket_map(&mut index.type_alias_applications, instance, handle);
             increment_target(&mut index.type_alias_application_targets, application);
         }
@@ -857,7 +1011,12 @@ impl TypeReferenceTable {
         else {
             return Ok(ItemHandle::invalid());
         };
-        let row = self.preparation.arenas.supplied_operand_owners.get(handle);
+        let row = self
+            .preparation
+            .arenas_ref()
+            .expect("indexed supplied operand owner requires arenas")
+            .supplied_operand_owners
+            .get(handle);
         if row.declaration.is_valid() {
             Ok(row.declaration)
         } else {
@@ -878,7 +1037,7 @@ impl TypeReferenceTable {
             {
                 let row = self
                     .preparation
-                    .arenas
+                    .arenas_mut()
                     .supplied_operand_owners
                     .get_mut(handle);
                 if row.declaration != declaration {
@@ -886,18 +1045,12 @@ impl TypeReferenceTable {
                 }
                 return;
             }
-            let handle =
-                self.preparation
-                    .arenas
-                    .supplied_operand_owners
-                    .insert(SuppliedOperandOwner {
-                        operand,
-                        declaration,
-                    });
-            self.preparation
-                .index_mut()
-                .supplied_operand_owners
-                .insert(operand, handle);
+            let (arenas, index) = self.preparation.arenas_and_index_mut();
+            let handle = arenas.supplied_operand_owners.insert(SuppliedOperandOwner {
+                operand,
+                declaration,
+            });
+            index.supplied_operand_owners.insert(operand, handle);
         }
     }
 
@@ -922,28 +1075,24 @@ impl TypeReferenceTable {
             .and_then(|index| index.supplied_operand_owners.get(&operand))
         {
             self.preparation
-                .arenas
+                .arenas_mut()
                 .supplied_operand_owners
                 .get_mut(handle)
                 .declaration = ItemHandle::invalid();
             return;
         }
-        let handle = self
-            .preparation
-            .arenas
-            .supplied_operand_owners
-            .insert(SuppliedOperandOwner {
-                operand,
-                declaration: ItemHandle::invalid(),
-            });
-        self.preparation
-            .index_mut()
-            .supplied_operand_owners
-            .insert(operand, handle);
+        let (arenas, index) = self.preparation.arenas_and_index_mut();
+        let handle = arenas.supplied_operand_owners.insert(SuppliedOperandOwner {
+            operand,
+            declaration: ItemHandle::invalid(),
+        });
+        index.supplied_operand_owners.insert(operand, handle);
     }
 
     pub(crate) fn supplied_operand_owner_frontier(&self) -> usize {
-        self.preparation.arenas.supplied_operand_owners.len()
+        self.preparation
+            .arenas_ref()
+            .map_or(0, |arenas| arenas.supplied_operand_owners.len())
     }
 
     pub(crate) fn remap_supplied_operand_owners(
@@ -951,23 +1100,20 @@ impl TypeReferenceTable {
         frontier: usize,
         declarations: &[(ItemHandle, ItemHandle)],
     ) {
-        if self.preparation.arenas.supplied_operand_owners.len() <= frontier {
+        let Some(arenas) = self.preparation.arenas.as_deref_mut() else {
+            return;
+        };
+        if arenas.supplied_operand_owners.len() <= frontier {
             return;
         }
-        let rows = self
-            .preparation
-            .arenas
+        let rows = arenas
             .supplied_operand_owners
             .iter()
             .skip(frontier)
             .map(|(handle, _)| handle)
             .collect::<Vec<_>>();
         for handle in rows {
-            let row = self
-                .preparation
-                .arenas
-                .supplied_operand_owners
-                .get_mut(handle);
+            let row = arenas.supplied_operand_owners.get_mut(handle);
             row.declaration = declarations
                 .iter()
                 .find(|(source, _)| *source == row.declaration)
@@ -985,12 +1131,10 @@ impl TypeReferenceTable {
             .pending_const_arguments(position)
             .any(|pending| pending == original)
         {
-            let handle = self
-                .preparation
-                .arenas
+            let (arenas, index) = self.preparation.arenas_and_index_mut();
+            let handle = arenas
                 .pending_const_arguments
                 .insert(PendingConstArgument { position, original });
-            let index = self.preparation.index_mut();
             push_into_bucket_map(&mut index.pending_const_arguments, position, handle);
         }
     }
@@ -999,14 +1143,18 @@ impl TypeReferenceTable {
         &self,
         position: TypeReferenceHandle,
     ) -> impl Iterator<Item = TypeReferenceHandle> + '_ {
+        let arenas = self.preparation.arenas_ref();
         self.preparation
             .index_ref()
             .and_then(|index| index.pending_const_arguments.get(&position))
             .map(InlineHandleBucket::as_slice)
             .unwrap_or(&[])
             .iter()
-            .filter_map(|&handle| {
-                let pending = self.preparation.arenas.pending_const_arguments.get(handle);
+            .filter_map(move |&handle| {
+                let pending = arenas
+                    .expect("indexed pending const arguments require arenas")
+                    .pending_const_arguments
+                    .get(handle);
                 pending.original.is_valid().then_some(pending.original)
             })
     }
@@ -1023,7 +1171,8 @@ impl TypeReferenceTable {
         Some(
             &self
                 .preparation
-                .arenas
+                .arenas_ref()
+                .expect("indexed const argument normalization requires arenas")
                 .const_argument_normalizations
                 .get(handle)
                 .normalization,
@@ -1034,10 +1183,11 @@ impl TypeReferenceTable {
         &self,
         selections: HandleSpan<ConstArgumentOrigin>,
     ) -> &[ConstArgumentOrigin] {
-        self.preparation
-            .arenas
-            .const_argument_origins
-            .span_or_empty(selections)
+        match self.preparation.arenas_ref() {
+            Some(arenas) => arenas.const_argument_origins.span_or_empty(selections),
+            None if selections.is_empty() => &[],
+            None => panic!("const argument origins span unresolved in empty preparation table"),
+        }
     }
 
     pub fn retain_const_argument_normalization(
@@ -1050,35 +1200,26 @@ impl TypeReferenceTable {
     ) {
         assert!(argument.is_valid());
         assert!(self.const_argument_normalization(argument).is_none());
-        let selections = self
-            .preparation
-            .arenas
-            .const_argument_origins
-            .insert_many(origins);
-        let builtin_operators = self
-            .preparation
-            .arenas
+        let (arenas, index) = self.preparation.arenas_and_index_mut();
+        let selections = arenas.const_argument_origins.insert_many(origins);
+        let builtin_operators = arenas
             .const_argument_builtin_operators
             .insert_many(builtin_operators);
-        let handle = self
-            .preparation
-            .arenas
-            .const_argument_normalizations
-            .insert(RetainedConstArgumentNormalization {
-                argument,
-                normalization: ConstArgumentNormalization {
-                    authored_expression: ExpressionHandle::invalid(),
-                    materialized_expression: ExpressionHandle::invalid(),
-                    reference,
-                    canonical_result_encoding,
-                    selections,
-                    builtin_operators,
-                },
-            });
-        self.preparation
-            .index_mut()
-            .const_argument_normalizations
-            .insert(argument, handle);
+        let handle =
+            arenas
+                .const_argument_normalizations
+                .insert(RetainedConstArgumentNormalization {
+                    argument,
+                    normalization: ConstArgumentNormalization {
+                        authored_expression: ExpressionHandle::invalid(),
+                        materialized_expression: ExpressionHandle::invalid(),
+                        reference,
+                        canonical_result_encoding,
+                        selections,
+                        builtin_operators,
+                    },
+                });
+        index.const_argument_normalizations.insert(argument, handle);
     }
 
     pub fn retain_const_argument_expression(
@@ -1093,7 +1234,7 @@ impl TypeReferenceTable {
             .expect("structural expression belongs to a retained normalization");
         let normalization = &mut self
             .preparation
-            .arenas
+            .arenas_mut()
             .const_argument_normalizations
             .get_mut(handle)
             .normalization;
@@ -1113,7 +1254,7 @@ impl TypeReferenceTable {
             .expect("materialized value belongs to a retained normalization");
         let normalization = &mut self
             .preparation
-            .arenas
+            .arenas_mut()
             .const_argument_normalizations
             .get_mut(handle)
             .normalization;
@@ -1125,10 +1266,15 @@ impl TypeReferenceTable {
         &self,
         operators: HandleSpan<source_text::SourceSpan>,
     ) -> &[source_text::SourceSpan] {
-        self.preparation
-            .arenas
-            .const_argument_builtin_operators
-            .span_or_empty(operators)
+        match self.preparation.arenas_ref() {
+            Some(arenas) => arenas
+                .const_argument_builtin_operators
+                .span_or_empty(operators),
+            None if operators.is_empty() => &[],
+            None => panic!(
+                "const argument builtin operators span unresolved in empty preparation table"
+            ),
+        }
     }
 
     pub fn generic_application_origin(&self, instance: TypeReferenceHandle) -> TypeReferenceHandle {
@@ -1158,7 +1304,8 @@ impl TypeReferenceTable {
         let handle = pair[kind.slot()];
         if handle.is_valid() {
             self.preparation
-                .arenas
+                .arenas_ref()
+                .expect("indexed generic application origin requires arenas")
                 .generic_application_origins
                 .get(handle)
                 .application
@@ -1195,16 +1342,14 @@ impl TypeReferenceTable {
     ) {
         assert!(instance.is_valid() && application.is_valid() && instance != application);
         assert!(!self.application_origin(instance, kind).is_valid());
-        let handle =
-            self.preparation
-                .arenas
-                .generic_application_origins
-                .insert(GenericApplicationOrigin {
-                    kind,
-                    instance,
-                    application,
-                });
-        let index = self.preparation.index_mut();
+        let (arenas, index) = self.preparation.arenas_and_index_mut();
+        let handle = arenas
+            .generic_application_origins
+            .insert(GenericApplicationOrigin {
+                kind,
+                instance,
+                application,
+            });
         let entry = index
             .generic_application_origins
             .get_or_insert_with(instance, || [Handle::invalid(), Handle::invalid()]);
@@ -1276,15 +1421,16 @@ impl TypeReferenceTable {
             .iter()
             .copied()
             .find(|&handle| {
-                let row = self.preparation.arenas.type_alias_applications.get(handle);
+                let row = self
+                    .preparation
+                    .arenas_ref()
+                    .expect("indexed type alias application requires arenas")
+                    .type_alias_applications
+                    .get(handle);
                 row.declaration == declaration && row.application == original.application
             })?;
-        self.preparation
-            .arenas
-            .type_alias_applications
-            .get_mut(row)
-            .application = application;
-        let index = self.preparation.index_mut();
+        let (arenas, index) = self.preparation.arenas_and_index_mut();
+        arenas.type_alias_applications.get_mut(row).application = application;
         decrement_target(
             &mut index.type_alias_application_targets,
             original.application,
@@ -1317,7 +1463,8 @@ impl TypeReferenceTable {
                 .and_then(|index| index.supplied_operand_owners.get(&source))
                 .map(|&handle| {
                     self.preparation
-                        .arenas
+                        .arenas_ref()
+                        .expect("indexed supplied operand owner requires arenas")
                         .supplied_operand_owners
                         .get(handle)
                         .clone()
@@ -1348,7 +1495,8 @@ impl TypeReferenceTable {
                     if handle.is_valid() {
                         source_rows[slot] = Some(
                             self.preparation
-                                .arenas
+                                .arenas_ref()
+                                .expect("indexed generic application origin requires arenas")
                                 .generic_application_origins
                                 .get(handle)
                                 .clone(),
@@ -1393,7 +1541,8 @@ impl TypeReferenceTable {
                 .and_then(|index| index.const_argument_normalizations.get(&source))
                 .map(|&handle| {
                     self.preparation
-                        .arenas
+                        .arenas_ref()
+                        .expect("indexed const argument normalization requires arenas")
                         .const_argument_normalizations
                         .get(handle)
                         .clone()
@@ -1424,7 +1573,8 @@ impl TypeReferenceTable {
                 .iter()
                 .map(|&handle| {
                     self.preparation
-                        .arenas
+                        .arenas_ref()
+                        .expect("indexed pending const arguments require arenas")
                         .pending_const_arguments
                         .get(handle)
                         .clone()
@@ -1461,7 +1611,8 @@ impl TypeReferenceTable {
                 .iter()
                 .map(|&handle| {
                     self.preparation
-                        .arenas
+                        .arenas_ref()
+                        .expect("indexed type alias applications require arenas")
                         .type_alias_applications
                         .get(handle)
                         .clone()

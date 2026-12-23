@@ -47,6 +47,7 @@ impl TypeReferenceTable {
         self.type_reference_handles.reserve(source_bytes / 160);
     }
 
+    #[inline]
     pub fn insert(&mut self, type_reference: TypeReferenceNode) -> TypeReferenceHandle {
         self.type_references.insert(type_reference)
     }
@@ -105,14 +106,17 @@ impl TypeReferenceTable {
             .collect()
     }
 
+    #[inline]
     pub fn insert_named(&mut self, name: Identifier) -> TypeReferenceHandle {
         self.insert(TypeReferenceNode::Named(name))
     }
 
+    #[inline]
     pub fn insert_unit(&mut self) -> TypeReferenceHandle {
         self.insert(TypeReferenceNode::Unit)
     }
 
+    #[inline]
     pub fn insert_reference(
         &mut self,
         referee: TypeReferenceHandle,
@@ -125,6 +129,7 @@ impl TypeReferenceTable {
         })
     }
 
+    #[inline]
     pub fn insert_reference_with_lifetime(
         &mut self,
         referee: TypeReferenceHandle,
@@ -138,6 +143,7 @@ impl TypeReferenceTable {
         })
     }
 
+    #[inline]
     pub fn insert_constrained(
         &mut self,
         base_type: TypeReferenceHandle,
@@ -149,6 +155,7 @@ impl TypeReferenceTable {
         })
     }
 
+    #[inline]
     pub fn insert_fixed_array(
         &mut self,
         element_type: TypeReferenceHandle,
@@ -160,6 +167,7 @@ impl TypeReferenceTable {
         })
     }
 
+    #[inline]
     pub fn insert_slice(&mut self, element_type: TypeReferenceHandle) -> TypeReferenceHandle {
         self.insert(TypeReferenceNode::Slice { element_type })
     }
@@ -177,6 +185,7 @@ impl TypeReferenceTable {
         })
     }
 
+    #[inline]
     pub fn insert_type_reference_handles(
         &mut self,
         type_references: impl IntoIterator<Item = TypeReferenceHandle>,
@@ -184,6 +193,7 @@ impl TypeReferenceTable {
         self.type_reference_handles.insert_many(type_references)
     }
 
+    #[inline]
     pub fn append_type_reference_handle(
         &mut self,
         type_reference: TypeReferenceHandle,

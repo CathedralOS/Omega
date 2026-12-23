@@ -304,14 +304,16 @@ impl ExpressionTable {
     }
 
     pub(crate) fn reserve_for_source_bytes(&mut self, source_bytes: usize) {
-        // The 90th percentile in source/ is one expression per 14 bytes.
+        // The 90th percentile in source/ is one expression per 14 bytes and one
+        // path identifier per ~32 bytes.
         let expressions = source_bytes / 14;
         self.expressions.reserve(expressions);
         self.source_spans.reserve(expressions);
         self.expression_handles.reserve(source_bytes / 40);
-        self.identifier_path_members.reserve(source_bytes / 48);
+        self.identifier_path_members.reserve(source_bytes / 32);
     }
 
+    #[inline]
     pub fn insert(&mut self, expression: ExpressionNode) -> ExpressionHandle {
         let handle = self.expressions.insert(expression);
         // `source_spans` runs in lockstep with `expressions` so `source_span_handle`
@@ -327,14 +329,13 @@ impl ExpressionTable {
         *self.source_spans.get(source_span_handle(handle))
     }
 
+    #[inline]
     pub fn set_source_span(&mut self, handle: ExpressionHandle, source_span: SourceSpan) {
-        let span_handle = source_span_handle(handle);
-        if *self.source_spans.get(span_handle) == source_span {
-            return;
-        }
-        *self.source_spans.get_mut(span_handle) = source_span;
+        self.source_spans
+            .set_if_changed(source_span_handle(handle), source_span);
     }
 
+    #[inline]
     pub fn append_expression_handle(
         &mut self,
         expression: ExpressionHandle,
@@ -342,6 +343,7 @@ impl ExpressionTable {
         self.expression_handles.append(expression)
     }
 
+    #[inline]
     pub fn insert_expression_handles(
         &mut self,
         expressions: impl IntoIterator<Item = ExpressionHandle>,
@@ -416,10 +418,12 @@ impl ExpressionTable {
         self.identifier_path_members.span_or_empty(span)
     }
 
+    #[inline]
     pub fn append_identifier_path_member(&mut self, member: Identifier) -> Handle<Identifier> {
         self.identifier_path_members.append(member)
     }
 
+    #[inline]
     pub fn append_identifier_path_member_to_span(
         &mut self,
         span: &mut HandleSpan<Identifier>,
@@ -476,6 +480,7 @@ impl ExpressionTable {
         self.struct_fields.span_or_empty(span)
     }
 
+    #[inline]
     pub fn identifier_path_members(&self, span: HandleSpan<Identifier>) -> &[Identifier] {
         self.identifier_path_members.span_or_empty(span)
     }

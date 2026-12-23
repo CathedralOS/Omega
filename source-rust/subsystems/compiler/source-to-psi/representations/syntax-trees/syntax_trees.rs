@@ -110,6 +110,7 @@ pub struct SyntaxAppendCheckpoint {
 }
 
 impl SyntaxTrees {
+    #[inline]
     pub fn append_checkpoint(&self) -> SyntaxAppendCheckpoint {
         SyntaxAppendCheckpoint {
             items: self.items.append_checkpoint(),
@@ -122,6 +123,7 @@ impl SyntaxTrees {
         }
     }
 
+    #[inline]
     pub fn rewind_appended(&mut self, checkpoint: SyntaxAppendCheckpoint) {
         self.items.rewind_appended(checkpoint.items);
         self.expressions.rewind_appended(checkpoint.expressions);
@@ -134,6 +136,21 @@ impl SyntaxTrees {
         self.roots
             .constant_extent_probes
             .truncate(checkpoint.constant_extent_probes);
+    }
+
+    /// Clears all syntax arenas and roots while retaining their backing `Vec`
+    /// capacities for parsing another file without reallocating pages.
+    pub fn reset_retain_capacity(&mut self, source_id: SourceId) {
+        self.reset_retain_capacity_with_generation(source_id, 1);
+    }
+
+    /// Clears all syntax arenas and roots while retaining their backing `Vec`
+    /// capacities and resetting the active page to `generation`.
+    pub fn reset_retain_capacity_with_generation(&mut self, source_id: SourceId, generation: u32) {
+        self.source_id = source_id;
+        self.roots.clear_retain_capacity();
+        self.tables
+            .reset_retain_capacity_with_generation(generation);
     }
 
     pub fn share_pages(&mut self) {
@@ -168,6 +185,7 @@ impl SyntaxTrees {
         self.expressions.expression(handle).display_name(self)
     }
 
+    #[inline]
     pub fn push_root_item(&mut self, item: Item) -> ItemHandle {
         let handle = self.items.append_item(item);
         self.roots.items.push(handle);
@@ -365,6 +383,17 @@ impl SyntaxTreeTables {
         self.type_references.adopt(other.type_references);
     }
 
+    fn reset_retain_capacity_with_generation(&mut self, generation: u32) {
+        self.text.clear_retain_capacity();
+        self.items.reset_retain_capacity_with_generation(generation);
+        self.expressions
+            .reset_retain_capacity_with_generation(generation);
+        self.statements
+            .reset_retain_capacity_with_generation(generation);
+        self.type_references
+            .reset_retain_capacity_with_generation(generation);
+    }
+
     fn begin_page(&mut self, generation: u32) {
         self.items.begin_page(generation);
         self.expressions.begin_page(generation);
@@ -400,6 +429,12 @@ impl SyntaxTreeRoots {
             constant_extent_probes: Vec::new(),
             mathematical_definitions: Vec::new(),
         }
+    }
+
+    fn clear_retain_capacity(&mut self) {
+        self.items.clear();
+        self.constant_extent_probes.clear();
+        self.mathematical_definitions.clear();
     }
 }
 

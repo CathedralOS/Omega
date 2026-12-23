@@ -24,6 +24,7 @@ macro_rules! paged_roster {
         }
 
         impl $table {
+            #[inline]
             pub(crate) fn append_checkpoint(&self) -> $checkpoint {
                 $checkpoint {
                     $( $field: self.$field.frontier(), )*
@@ -31,6 +32,7 @@ macro_rules! paged_roster {
                 }
             }
 
+            #[inline]
             pub(crate) fn rewind_appended(&mut self, checkpoint: $checkpoint) {
                 $( self.$field.rewind_appended(checkpoint.$field); )*
                 $( self.$nested.rewind_appended(checkpoint.$nested); )*
@@ -41,11 +43,17 @@ macro_rules! paged_roster {
                 $( self.$nested.share_pages(); )*
             }
 
+            #[inline]
             pub(crate) fn new_with_generation(generation: u32) -> Self {
                 Self {
                     $( $field: arena::PagedArenaSet::with_generation(generation), )*
                     $( $nested: <$nested_ty>::new_with_generation(generation), )*
                 }
+            }
+
+            pub(crate) fn reset_retain_capacity_with_generation(&mut self, generation: u32) {
+                $( self.$field.reset_retain_capacity_with_generation(generation); )*
+                $( self.$nested.reset_retain_capacity_with_generation(generation); )*
             }
 
             pub(crate) fn adopt(&mut self, other: Self) {

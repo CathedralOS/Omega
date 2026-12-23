@@ -45,6 +45,7 @@ paged_roster! {
 
 impl StatementTable {
     /// The statements of one block value, in authored order.
+    #[inline]
     pub fn insert_block_statements(
         &mut self,
         statements: impl IntoIterator<Item = StatementHandle>,
@@ -116,6 +117,7 @@ impl StatementTable {
         self.block_statements.reserve(statements);
     }
 
+    #[inline]
     pub fn insert(&mut self, statement: StatementNode) -> StatementHandle {
         self.statements.append(statement)
     }
@@ -174,6 +176,7 @@ impl StatementTable {
         self.assembly.expressions(span)
     }
 
+    #[inline]
     pub fn append_expression_handle(
         &mut self,
         expression: ExpressionHandle,
@@ -181,6 +184,7 @@ impl StatementTable {
         self.expression_handles.append(expression)
     }
 
+    #[inline]
     pub fn insert_expression_handles(
         &mut self,
         expressions: impl IntoIterator<Item = ExpressionHandle>,
