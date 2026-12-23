@@ -1,16 +1,9 @@
 // Infer the assembly register footprint by combining the sorted sets of
 // entry bindings, explicit writes and instruction catalog effects.
 
-public const ASM_MAX_CLOBBERS: u64 = 64u64;
-
 public data RegSlice [copy] {
     start: u32;
     len: u32;
-}
-
-public data ClobberSet [copy] {
-    regs: [RegSlice; 64];
-    len: u64;
 }
 
 machine cs_bytes_cmp(
@@ -68,13 +61,6 @@ machine cs_cmp_reg(
         true -> cs_bytes_cmp(pool, sa, sa + la, pool, sb, sb + lb),
         _ -> 0i8
     }
-}
-
-public machine clobber_reset(
-    set: @mutable ClobberSet
-)
-    reaches none {
-    set.len = 0u64;
 }
 
 public data ClobberInsertResult [copy] {
@@ -323,85 +309,5 @@ public machine clobber_union_slices(
     match lhs_len <= lhs.length && rhs_len <= rhs.length && lhs_len <= 4611686018427387903u64 && rhs_len <= 4611686018427387903u64 {
         true -> cs_merge_unique_loop(out, lhs, 0u64, lhs_len, rhs, 0u64, rhs_len, 0u64, lhs_len + rhs_len, pool),
         false -> ClobberUnionResult { ok: false, len: 0u64 }
-    }
-}
-
-// Insert a register name into the sorted set.
-// Returns `true` if newly inserted, `false` if already present or full.
-public machine clobber_insert(
-    set: @mutable ClobberSet,
-    pool: @[u8],
-    reg: RegSlice
-) -> bool8
-    reaches none {
-    let len: u64 = set.len;
-    transition len <= ASM_MAX_CLOBBERS {
-        true -> {
-            let res: ClobberInsertResult = clobber_insert_slice(@mutable set.regs[..], len, pool, reg);
-            set.len = res.new_len;
-            res.inserted
-        },
-        false -> false
-    }
-}
-
-machine cs_copy_regs_loop(
-    dst: @mutable [RegSlice],
-    src: @[RegSlice],
-    idx: u64,
-    len: u64
-)
-    requires len <= dst.length && len <= src.length && idx <= len
-    reaches none
-    terminates by len - idx {
-    transition idx < len {
-        true -> {
-            dst[idx] = src[idx];
-            cs_copy_regs_loop(dst, src, idx + 1u64, len)
-        },
-        false -> {}
-    }
-}
-
-machine cs_union_loop(
-    dst: @mutable ClobberSet,
-    src: @ClobberSet,
-    pool: @[u8],
-    i: u64,
-    len: u64
-)
-    requires len <= ASM_MAX_CLOBBERS && i <= len
-    reaches none
-    terminates by len - i {
-    transition i < len {
-        true -> {
-            _ = clobber_insert(dst, pool, src.regs[i]);
-            cs_union_loop(dst, src, pool, i + 1u64, len)
-        },
-        _ -> {}
-    }
-}
-
-public machine clobber_union_from(
-    dst: @mutable ClobberSet,
-    src: @ClobberSet,
-    pool: @[u8]
-)
-    reaches none {
-    let dst_len: u64 = dst.len;
-    let src_len: u64 = src.len;
-    transition dst_len <= ASM_MAX_CLOBBERS && src_len <= ASM_MAX_CLOBBERS {
-        true -> {
-            mutable merged: [RegSlice; 64] = zero_value::<[RegSlice; 64]>();
-            let res: ClobberUnionResult = clobber_union_slices(@mutable merged[..], @dst.regs[..], dst_len, @src.regs[..], src_len, pool);
-            match res.ok {
-                true -> {
-                    cs_copy_regs_loop(@mutable dst.regs[..], @merged[..], 0u64, res.len);
-                    dst.len = res.len;
-                },
-                false -> cs_union_loop(dst, src, pool, 0u64, src_len)
-            }
-        },
-        false -> {}
     }
 }

@@ -1,21 +1,12 @@
 // Spelled non-standard integer carrier scanner and deduplicator, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/names/spelled_integers.rs`.
 
-public const SI_MAX_CARRIERS: u64 = 32u64;
-public const SI_MAX_NAME_BYTES: u64 = 64u64;
-
 public const SIGN_UNSIGNED: u8 = 0u8;
 public const SIGN_SIGNED: u8 = 1u8;
 
 public data FixedIntCarrier [copy] {
     sign: u8;
     bits: u64;
-}
-
-public data SpelledIntegers {
-    carrier_len: u64;
-    carriers: [FixedIntCarrier; 32];
-    family_heads: bool8;
 }
 
 public machine carrier_eq(
@@ -38,13 +29,6 @@ public machine carrier_has_fixed_roster_slot(
     bits: u64
 ) -> bool8 {
     bits == 8u64 || bits == 16u64 || bits == 32u64 || bits == 64u64 || bits == 128u64
-}
-
-public machine si_init(
-    si: @mutable SpelledIntegers
-) {
-    si.carrier_len = 0u64;
-    si.family_heads = false;
 }
 
 machine parse_decimal_bits(
@@ -273,26 +257,4 @@ public machine si_record_name_slice(
             }
         }
     }
-}
-
-// Records one spelled identifier (`buf[0..len]`):
-// - fast-exits if first byte is neither `'u'` (117) nor `'i'` (105),
-// - marks `family_heads = true` for bare `"u"` or `"i"`,
-// - parses non-standard positive decimal widths (e.g. `u13`, `i257`) while ignoring fixed-slot widths.
-public machine si_record_name(
-    si: @mutable SpelledIntegers,
-    buf: @[u8],
-    len: u64
-) {
-    let capped: u64 = match len <= SI_MAX_NAME_BYTES {
-        true -> len,
-        false -> SI_MAX_NAME_BYTES
-    };
-    let cur_len: u64 = match si.carrier_len <= SI_MAX_CARRIERS {
-        true -> si.carrier_len,
-        false -> SI_MAX_CARRIERS
-    };
-    let res: SpelledIntRecordResult = si_record_name_slice(@mutable si.carriers[..], cur_len, si.family_heads, buf, capped);
-    si.carrier_len = res.new_len;
-    si.family_heads = res.family_heads;
 }

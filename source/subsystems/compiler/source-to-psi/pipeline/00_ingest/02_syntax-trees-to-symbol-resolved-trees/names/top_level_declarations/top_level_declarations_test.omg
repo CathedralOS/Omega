@@ -298,25 +298,35 @@ public machine test_generic_data_origin_in_place_binding()
 }
 
 machine insert_template_subjects_reverse_step(
-    table: @mutable |declaration_child_matching|::TemplateSubjectTable,
+    state: |declaration_child_matching|::TemplateSubjectsSliceState,
+    rows: @mutable [|declaration_child_matching|::TemplateSubjectRow],
+    slots: @mutable [u64],
     remaining: u64
-)
+) -> |declaration_child_matching|::TemplateSubjectsSliceState
     requires remaining <= 40u64
     terminates by remaining
     crashes? Trap {
     transition remaining == 0u64 {
-        true -> {},
+        true -> state,
         false -> {
             let item_index: u64 = remaining - 1u64;
-            let ok: bool8 = |declaration_child_matching|::template_subjects_insert(table, item_index, (item_index + 10u64) as u32);
-            assert_equal_bool(ok, true);
-            insert_template_subjects_reverse_step(table, item_index)
+            let res: |declaration_child_matching|::TemplateSubjectsInsertResult = |declaration_child_matching|::template_subjects_insert_slices(
+                state,
+                rows,
+                slots,
+                item_index,
+                (item_index + 10u64) as u32
+            );
+            assert_equal_bool(res.ok, true);
+            insert_template_subjects_reverse_step(res.state, rows, slots, item_index)
         }
     }
 }
 
 machine verify_template_subjects_step(
-    table: @|declaration_child_matching|::TemplateSubjectTable,
+    state: |declaration_child_matching|::TemplateSubjectsSliceState,
+    rows: @[|declaration_child_matching|::TemplateSubjectRow],
+    slots: @[u64],
     item_index: u64,
     limit: u64
 )
@@ -331,8 +341,8 @@ machine verify_template_subjects_step(
                 true -> 777u32,
                 false -> (item_index + 10u64) as u32
             };
-            assert_equal_u32(|declaration_child_matching|::template_subjects_get(table, item_index), expected);
-            verify_template_subjects_step(table, item_index + 1u64, limit)
+            assert_equal_u32(|declaration_child_matching|::template_subjects_get_slices(state, rows, slots, item_index), expected);
+            verify_template_subjects_step(state, rows, slots, item_index + 1u64, limit)
         }
     }
 }
@@ -341,13 +351,29 @@ machine verify_template_subjects_step(
 public machine test_template_subjects_open_table_promotion()
     satisfies Stage02TopLevelDeclarationsTests::run
     crashes? Trap {
-    mutable table: |declaration_child_matching|::TemplateSubjectTable;
-    |declaration_child_matching|::template_subjects_init(@mutable table);
-    insert_template_subjects_reverse_step(@mutable table, 32u64);
-    assert_equal_bool(table.using_open_slots, true);
-    assert_equal_bool(|declaration_child_matching|::template_subjects_insert(@mutable table, 7u64, 777u32), true);
-    verify_template_subjects_step(@table, 0u64, 32u64);
-    assert_equal_u32(|declaration_child_matching|::template_subjects_get(@table, 999u64), |declaration_child_matching|::DECLARATION_ABSENT);
+    mutable rows: [|declaration_child_matching|::TemplateSubjectRow; 64];
+    mutable slots: [u64; 128];
+    let init_state: |declaration_child_matching|::TemplateSubjectsSliceState = |declaration_child_matching|::template_subjects_slice_init();
+    let filled: |declaration_child_matching|::TemplateSubjectsSliceState = insert_template_subjects_reverse_step(
+        init_state,
+        @mutable rows[..],
+        @mutable slots[..],
+        32u64
+    );
+    assert_equal_bool(filled.using_open_slots, true);
+    let updated: |declaration_child_matching|::TemplateSubjectsInsertResult = |declaration_child_matching|::template_subjects_insert_slices(
+        filled,
+        @mutable rows[..],
+        @mutable slots[..],
+        7u64,
+        777u32
+    );
+    assert_equal_bool(updated.ok, true);
+    verify_template_subjects_step(updated.state, @rows[..], @slots[..], 0u64, 32u64);
+    assert_equal_u32(
+        |declaration_child_matching|::template_subjects_get_slices(updated.state, @rows[..], @slots[..], 999u64),
+        |declaration_child_matching|::DECLARATION_ABSENT
+    );
 }
 
 public machine test_wired_top_level_declarations_entrypoints()

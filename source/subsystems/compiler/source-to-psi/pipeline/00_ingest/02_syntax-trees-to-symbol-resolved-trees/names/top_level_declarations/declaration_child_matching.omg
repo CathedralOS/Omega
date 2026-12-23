@@ -136,21 +136,12 @@ public machine validate_trait_refinement_edge(
 // 1:1 mirror of Stage 02 `names/declarations/top_level/data.rs::TemplateSubjects`:
 // hash-prefiltered inline-16-to-open-addressed template name -> subject table.
 public const TEMPLATE_SUBJECTS_INLINE_LIMIT: u64 = 16u64;
-public const TEMPLATE_SUBJECTS_MAX_ROWS: u64 = 64u64;
-public const TEMPLATE_SUBJECTS_SLOT_COUNT: u64 = 128u64;
 const TEMPLATE_SUBJECTS_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data TemplateSubjectRow [copy] {
     name_hash: u64;
     name_id: u64;
     subject_symbol: u32;
-}
-
-public data TemplateSubjectTable {
-    row_count: u64;
-    using_open_slots: bool8;
-    rows: [TemplateSubjectRow; 64];
-    slots: [u64; 128];
 }
 
 public data TemplateSubjectsSliceState [copy] {
@@ -166,13 +157,6 @@ public data TemplateSubjectsInsertResult [copy] {
 public machine template_subjects_slice_init(
 ) -> TemplateSubjectsSliceState {
     TemplateSubjectsSliceState { row_count: 0u64, using_open_slots: false }
-}
-
-public machine template_subjects_init(
-    table: @mutable TemplateSubjectTable
-) {
-    table.row_count = 0u64;
-    table.using_open_slots = false;
 }
 
 machine template_subject_hash(
@@ -428,41 +412,6 @@ public machine template_subjects_insert_slices(
                         }
                     }
             }
-        }
-    }
-}
-
-public machine template_subjects_get(
-    table: @TemplateSubjectTable,
-    name_id: u64
-) -> u32 {
-    let clamped_count: u64 = match table.row_count <= TEMPLATE_SUBJECTS_MAX_ROWS {
-        true -> table.row_count,
-        false -> TEMPLATE_SUBJECTS_MAX_ROWS
-    };
-    let state: TemplateSubjectsSliceState = TemplateSubjectsSliceState {
-        row_count: clamped_count,
-        using_open_slots: table.using_open_slots
-    };
-    template_subjects_get_slices(state, @table.rows[..], @table.slots[..], name_id)
-}
-
-public machine template_subjects_insert(
-    table: @mutable TemplateSubjectTable,
-    name_id: u64,
-    subject_symbol: u32
-) -> bool8 {
-    let state: TemplateSubjectsSliceState = TemplateSubjectsSliceState {
-        row_count: table.row_count,
-        using_open_slots: table.using_open_slots
-    };
-    let res: TemplateSubjectsInsertResult = template_subjects_insert_slices(state, @mutable table.rows[..], @mutable table.slots[..], name_id, subject_symbol);
-    match res.ok {
-        false -> false,
-        true -> {
-            table.row_count = res.state.row_count;
-            table.using_open_slots = res.state.using_open_slots;
-            true
         }
     }
 }
