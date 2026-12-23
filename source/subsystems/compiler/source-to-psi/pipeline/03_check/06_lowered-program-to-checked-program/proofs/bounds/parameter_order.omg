@@ -181,6 +181,7 @@ machine promised(
 // of this machine can carry the proof along another entry edge.
 data Limit [copy] {
     case Parameter(local: u32, length: bool8);
+    case Constant(maximum: u64);
     case Any;
 }
 
@@ -210,6 +211,32 @@ machine at_most(
     negative: @|branches|::BlockSet
 ) -> bool8 {
     ordered(program, machine_id, |types|::TYPE_U64, value, Limit::Parameter { local: local, length: length }, false, edges, positive, negative)
+}
+
+// Each bit still denotes the original scalar or collection length. A
+// strict edge to any such endpoint proves the index below this capacity.
+machine bounded_parameters(
+    program: @|ir|::LoweredProgram,
+    query: Query,
+    limit: u64,
+    index: u64,
+    mask: u64
+) -> u64
+    requires index <= query.count && query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first
+    terminates by query.count - index {
+    transition index == query.count {
+        true -> mask,
+        false -> {
+            let slot: u64 = query.first + index;
+            let local: u32 = (slot + 1) as u32;
+            let current: u64 = match program.locals[slot].entry_range {
+                |ir|::EntryRange::Bounded { minimum, maximum } if minimum >= 0 && minimum <= maximum && maximum <= limit as i128 ->
+                    bit(program, query, local, false) | bit(program, query, local, true),
+                _ -> 0
+            };
+            bounded_parameters(program, query, limit, index + 1, mask | current)
+        }
+    }
 }
 
 machine ordered(
@@ -243,6 +270,7 @@ machine ordered(
                 true -> {
                     let mask: u64 = match target {
                         Limit::Parameter { local, length } -> bit(program, query, local, length),
+                        Limit::Constant { maximum } -> bounded_parameters(program, query, maximum, 0, 0),
                         Limit::Any -> 18446744073709551615u64
                     };
                     // A machine can establish the order entirely in its body,
