@@ -83,14 +83,6 @@ public const PROOF_KIND_MATH_RELATION: u8 = 5u8;
 public const PROOF_KIND_MATH_COMPOSED: u8 = 6u8;
 public const PROOF_KIND_DIRECT_CARRIER: u8 = 7u8;
 
-// Bounded flat-table limits for zero-allocation proving and guaranteed termination.
-public const MAX_TERM_NODES: u64 = 128u64;
-public const MAX_VALUE_SLOTS: u64 = 64u64;
-public const MAX_BOUND_FACTS: u64 = 128u64;
-public const MAX_RELAX_PASSES: u64 = 32u64;
-public const MAX_EXPR_DEPTH: u64 = 32u64;
-public const MAX_WORK_STEPS: u64 = 512u64;
-
 // Exact signed 128-bit sign-magnitude integer covering `[-(2^128 - 1), +(2^128 - 1)]`.
 // Canonical zero invariant: `high_word == 0 && low_word == 0 => !negative`.
 public data ExactInteger [copy] {
@@ -2190,17 +2182,6 @@ public machine term_mentions_node_slice(
     }
 }
 
-public machine term_mentions_node(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    root_term: u64,
-    subject_term: u64
-) -> bool8
-    requires node_count <= nodes.length {
-    mutable stack: [u64; 64];
-    term_mentions_node_slice(nodes, node_count, root_term, subject_term, @mutable stack[..], MAX_WORK_STEPS)
-}
-
 // Mirrors `bounds.rs::below_compound_can_reach`: checks whether `subject_term` is
 // reachable purely through computational `ExactAdd` branches under `root_term`.
 machine below_compound_step(
@@ -2268,17 +2249,6 @@ public machine below_compound_can_reach_slice(
             below_compound_step(nodes, node_count, subject_term, stack, 1u64, max_steps)
         }
     }
-}
-
-public machine below_compound_can_reach(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    root_term: u64,
-    subject_term: u64
-) -> bool8
-    requires node_count <= nodes.length {
-    mutable stack: [u64; 64];
-    below_compound_can_reach_slice(nodes, node_count, root_term, subject_term, @mutable stack[..], MAX_WORK_STEPS)
 }
 
 // Mirrors `bounds.rs::direct_order_bound_match`: matches a direct relation between `subject_term`
@@ -2660,22 +2630,6 @@ public machine evaluate_closed_term_slice(
     }
 }
 
-public machine evaluate_closed_term(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    target_term: u64
-) -> ExactIntegerResult
-    requires node_count <= nodes.length {
-    match node_count <= 128u64 && target_term < node_count {
-        false -> exact_fail(),
-        true -> {
-            mutable closed_valid: [bool8; 128];
-            mutable closed_values: [ExactInteger; 128];
-            evaluate_closed_term_slice(nodes, node_count, target_term, @mutable closed_valid[..], @mutable closed_values[..], MAX_EXPR_DEPTH)
-        }
-    }
-}
-
 // Mirrors `prove.rs::exact_constant_offset`: when `term` is built from `subject` by
 // exact fixed-carrier additions and subtractions with closed constant offsets,
 // returns `term - subject` using O(1) lookups into precomputed closed terms.
@@ -2809,37 +2763,6 @@ public machine exact_constant_offset_slice(
                         @closed_values[..],
                         exact_zero(),
                         max_depth
-                    )
-                }
-            }
-    }
-}
-
-public machine exact_constant_offset(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    term_id: u64,
-    subject_term: u64,
-    carrier: IntegerCarrierSpec
-) -> ConstantOffsetResult
-    requires node_count <= nodes.length {
-    match terms_structurally_equal(nodes, node_count, term_id, subject_term) {
-        true -> ConstantOffsetResult { found: true, offset: exact_zero() },
-        false ->
-            match node_count <= 128u64 {
-                false -> ConstantOffsetResult { found: false, offset: exact_zero() },
-                true -> {
-                    mutable closed_valid: [bool8; 128];
-                    mutable closed_values: [ExactInteger; 128];
-                    exact_constant_offset_slice(
-                        nodes,
-                        node_count,
-                        term_id,
-                        subject_term,
-                        carrier,
-                        @mutable closed_valid[..],
-                        @mutable closed_values[..],
-                        MAX_EXPR_DEPTH
                     )
                 }
             }
@@ -3127,19 +3050,6 @@ public machine isolate_math_offset_slice(
             isolate_math_offset_step(nodes, node_count, subject_term, stack, 1u64, steps, max_steps)
         }
     }
-}
-
-// 1:1 port of `mathematical_bounds.rs::offset_from` including `Embed(ExactAdd/ExactSub)` unfolding.
-public machine isolate_math_offset(
-    nodes: @mutable [ArithTermNode],
-    node_count: u64,
-    term_id: u64,
-    subject_term: u64
-) -> MathOffsetResult
-    requires node_count <= nodes.length {
-    mutable stack: [MathOffsetFrame; 32];
-    mutable steps: [MathOffsetStep; 32];
-    isolate_math_offset_slice(nodes, node_count, term_id, subject_term, @mutable stack[..], @mutable steps[..], MAX_WORK_STEPS)
 }
 
 // Mirrors `mathematical_bounds.rs::image_satisfies`:
@@ -3479,27 +3389,6 @@ public machine evaluate_term_interval_slice(
     }
 }
 
-// Evaluates the tight interval of `target_term` using current value bounds (covers
-// `landed_expression_bound`, `arithmetic_image`, `shift_image`, `bitwise_bound`,
-// `direct_policy_or_divide_bound`, `cast_bound`, and `value_image`).
-public machine evaluate_term_interval(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
-    target_term: u64
-) -> ExactInterval
-    requires node_count <= nodes.length
-    requires slot_count <= slots.length {
-    match node_count <= 128u64 && target_term < node_count {
-        false -> interval_empty(),
-        true -> {
-            mutable evaluated: [ExactInterval; 128];
-            evaluate_term_interval_slice(nodes, node_count, slots, slot_count, target_term, @mutable evaluated[..], MAX_EXPR_DEPTH)
-        }
-    }
-}
-
 // Unbounded slice entry for `bounds.rs::bound_from_arithmetic_image`.
 public machine bound_from_arithmetic_image_slice(
     nodes: @[ArithTermNode],
@@ -3531,28 +3420,6 @@ public machine bound_from_arithmetic_image_slice(
                     }
                 }
             }
-        }
-    }
-}
-
-// Mirrors `bounds.rs::bound_from_arithmetic_image`:
-// evaluates the mathematical image interval of `term_id` and narrows the requested
-// endpoint (`DIRECTION_UPPER` or `DIRECTION_LOWER`) back to `term_id`'s carrier.
-public machine bound_from_arithmetic_image(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
-    term_id: u64,
-    direction: u8
-) -> ExactIntegerResult
-    requires node_count <= nodes.length
-    requires slot_count <= slots.length {
-    match node_count <= 128u64 && term_id < node_count {
-        false -> exact_fail(),
-        true -> {
-            mutable evaluated: [ExactInterval; 128];
-            bound_from_arithmetic_image_slice(nodes, node_count, slots, slot_count, term_id, direction, @mutable evaluated[..], MAX_EXPR_DEPTH)
         }
     }
 }
@@ -4580,41 +4447,6 @@ public machine settle_value_bounds_slice(
     }
 }
 
-// Fixed-point bound solver mirroring `bounds.rs::search` + `prewarm_deep_bounds`:
-// settles all value slots iteratively without deep call-stack recursion, preserving
-// cycle safety on cyclic relations (`a <= b`, `b <= a`).
-public machine settle_value_bounds(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    facts: @[BoundFact],
-    fact_count: u64,
-    slots: @mutable [ValueBoundSlot],
-    slot_count: u64
-)
-    requires node_count <= nodes.length
-    requires fact_count <= facts.length
-    requires slot_count <= slots.length {
-    mutable evaluated: [ExactInterval; 128];
-    mutable closed_valid: [bool8; 128];
-    mutable closed_values: [ExactInteger; 128];
-    mutable work_stack: [u64; 64];
-    settle_value_bounds_slice(
-        nodes,
-        node_count,
-        facts,
-        fact_count,
-        slots,
-        slot_count,
-        @mutable evaluated[..],
-        @mutable closed_valid[..],
-        @mutable closed_values[..],
-        @mutable work_stack[..],
-        MAX_EXPR_DEPTH,
-        MAX_RELAX_PASSES,
-        MAX_WORK_STEPS
-    );
-}
-
 // ============================================================================
 // Section 7: Mathematical Image & Order Prover (`arithmetic_images.rs`, `mathematical_bounds.rs`)
 // ============================================================================
@@ -4796,46 +4628,6 @@ public machine prove_correlated_subtract_slice(
     }
 }
 
-// 1:1 port of `arithmetic_images.rs::correlated_subtract`:
-// Proves `0 <= minuend - subtrahend` from `subtrahend <= minuend` even when
-// separate operand intervals overlap (`a_lo < b_hi`).
-public machine prove_correlated_subtract(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
-    facts: @[BoundFact],
-    fact_count: u64,
-    left_term: u64,
-    right_term: u64
-) -> ImageProofResult
-    requires node_count <= nodes.length
-    requires slot_count <= slots.length
-    requires fact_count <= facts.length {
-    match node_count <= 128u64 {
-        false -> proof_not_found(),
-        true -> {
-            mutable evaluated: [ExactInterval; 128];
-            mutable closed_valid: [bool8; 128];
-            mutable closed_values: [ExactInteger; 128];
-            prove_correlated_subtract_slice(
-                nodes,
-                node_count,
-                slots,
-                slot_count,
-                facts,
-                fact_count,
-                left_term,
-                right_term,
-                @mutable evaluated[..],
-                @mutable closed_valid[..],
-                @mutable closed_values[..],
-                MAX_EXPR_DEPTH
-            )
-        }
-    }
-}
-
 machine prove_mathematical_offset_order_precomputed(
     nodes: @[ArithTermNode],
     node_count: u64,
@@ -4904,28 +4696,6 @@ public machine prove_mathematical_offset_order_slice(
         true -> {
             precompute_term_intervals_slice(nodes, node_count, slots, slot_count, evaluated, max_expr_depth);
             prove_mathematical_offset_order_precomputed(nodes, node_count, @evaluated[..], left_term, right_term)
-        }
-    }
-}
-
-// 1:1 port of `mathematical_bounds.rs::mathematical_offset_order`:
-// - `base <= base + offset` (or `offset + base`) when `0 <= offset`
-// - `base + offset <= base` (or `offset + base <= base`) when `offset <= 0`
-public machine prove_mathematical_offset_order(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
-    left_term: u64,
-    right_term: u64
-) -> ImageProofResult
-    requires node_count <= nodes.length
-    requires slot_count <= slots.length {
-    match node_count <= 128u64 {
-        false -> proof_not_found(),
-        true -> {
-            mutable evaluated: [ExactInterval; 128];
-            prove_mathematical_offset_order_slice(nodes, node_count, slots, slot_count, left_term, right_term, @mutable evaluated[..], MAX_EXPR_DEPTH)
         }
     }
 }
@@ -5101,39 +4871,6 @@ public machine prove_remaining_capacity_image_slice(
         true -> {
             precompute_term_intervals_slice(nodes, node_count, slots, slot_count, evaluated, max_expr_depth);
             prove_remaining_capacity_image_precomputed(nodes, node_count, @evaluated[..], facts, fact_count, sum_term, limit_term)
-        }
-    }
-}
-
-public machine prove_remaining_capacity_image(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
-    facts: @[BoundFact],
-    fact_count: u64,
-    sum_term: u64,
-    limit_term: u64
-) -> ImageProofResult
-    requires node_count <= nodes.length
-    requires slot_count <= slots.length
-    requires fact_count <= facts.length {
-    match node_count <= 128u64 {
-        false -> proof_not_found(),
-        true -> {
-            mutable evaluated: [ExactInterval; 128];
-            prove_remaining_capacity_image_slice(
-                nodes,
-                node_count,
-                slots,
-                slot_count,
-                facts,
-                fact_count,
-                sum_term,
-                limit_term,
-                @mutable evaluated[..],
-                MAX_EXPR_DEPTH
-            )
         }
     }
 }
@@ -5375,41 +5112,6 @@ public machine prove_mathematical_composed_image_slice(
     }
 }
 
-public machine prove_mathematical_composed_image(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
-    facts: @[BoundFact],
-    fact_count: u64,
-    sum_term: u64,
-    limit_term: u64,
-    direction: u8
-) -> ImageProofResult
-    requires node_count <= nodes.length
-    requires slot_count <= slots.length
-    requires fact_count <= facts.length {
-    match node_count <= 128u64 {
-        false -> proof_not_found(),
-        true -> {
-            mutable evaluated: [ExactInterval; 128];
-            prove_mathematical_composed_image_slice(
-                nodes,
-                node_count,
-                slots,
-                slot_count,
-                facts,
-                fact_count,
-                sum_term,
-                limit_term,
-                direction,
-                @mutable evaluated[..],
-                MAX_EXPR_DEPTH
-            )
-        }
-    }
-}
-
 // Unbounded unified entry mirroring `arithmetic_images.rs::arithmetic_interval` +
 // `translation.rs::arithmetic`: precomputes term intervals once over caller-owned
 // scratch slices and reuses them across all five proof strategies in O(1) lookup time.
@@ -5537,63 +5239,6 @@ public machine prove_arithmetic_interval_slice(
                                     }
                                 }
                             }
-                        }
-                    }
-            }
-    }
-}
-
-// Unified entry mirroring `arithmetic_images.rs::arithmetic_interval` + `translation.rs::arithmetic`:
-// proves `left_term <= right_term` via:
-// 1. Direct fact or closed/interval image landing (`left_iv.upper <= right_iv.lower`),
-// 2. Correlated subtract (`0 <= a - b` from `b <= a`),
-// 3. Remaining capacity (`origin + offset <= end` from `offset <= end - origin`),
-// 4. Mathematical offset order (`base <= base + offset` from `0 <= offset`),
-// 5. Mathematical composed sum image (`base + requested <= limit` from `base + capacity <= limit` and `requested <= capacity`).
-public machine prove_arithmetic_interval(
-    nodes: @[ArithTermNode],
-    node_count: u64,
-    slots: @[ValueBoundSlot],
-    slot_count: u64,
-    facts: @[BoundFact],
-    fact_count: u64,
-    left_term: u64,
-    right_term: u64
-) -> ImageProofResult
-    requires node_count <= nodes.length
-    requires slot_count <= slots.length
-    requires fact_count <= facts.length {
-    match left_term < node_count && right_term < node_count {
-        false -> proof_not_found(),
-        true ->
-            match fact_proves_order_step(nodes, node_count, facts, fact_count, left_term, right_term, false, 0u64) {
-                true -> ImageProofResult {
-                        proved: true,
-                        proof_kind: PROOF_KIND_MATH_RELATION,
-                        endpoint_valid: false,
-                        endpoint: exact_zero()
-                    },
-                false ->
-                    match node_count <= 128u64 {
-                        false -> proof_not_found(),
-                        true -> {
-                            mutable evaluated: [ExactInterval; 128];
-                            mutable closed_valid: [bool8; 128];
-                            mutable closed_values: [ExactInteger; 128];
-                            prove_arithmetic_interval_slice(
-                                nodes,
-                                node_count,
-                                slots,
-                                slot_count,
-                                facts,
-                                fact_count,
-                                left_term,
-                                right_term,
-                                @mutable evaluated[..],
-                                @mutable closed_valid[..],
-                                @mutable closed_values[..],
-                                MAX_EXPR_DEPTH
-                            )
                         }
                     }
             }
