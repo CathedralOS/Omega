@@ -329,7 +329,10 @@ machine loop_rpo_blocks(
                             );
                             |ssa|::narrow_correlated_locals(program, local_start as u64, local_count as u64, block_local_slot, workspace, states);
                             match block_local_slot != entry_local_slot {
-                                true -> |local_states|::tighten_immutable_param_comparisons(program, facts, machine_idx, states),
+                                true -> {
+                                    |local_states|::tighten_immutable_param_comparisons(program, facts, machine_idx, states);
+                                    |local_states|::tighten_immutable_dominator_branches(program, facts, block_local_slot, workspace, states);
+                                },
                                 false -> {}
                             };
                             |ssa|::record_block_join_history(block_local_slot, workspace);

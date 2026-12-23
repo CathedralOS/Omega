@@ -310,6 +310,179 @@ machine tighten_immutable_param_comparisons(
     }
 }
 
+machine tighten_immutable_dominator_branches(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    block_local_slot: u64,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    states: @mutable |check_workspace|::LocalStateTable
+) {
+    transition block_local_slot < workspace.dominators.length {
+        false -> {},
+        true -> {
+            let pos_lim: u64 = workspace.dominators[block_local_slot].positive.limit;
+            let neg_lim: u64 = workspace.dominators[block_local_slot].negative.limit;
+            let raw_lim: u64 = match pos_lim > neg_lim {
+                true -> pos_lim,
+                false -> neg_lim
+            };
+            let limit: u64 = match raw_lim <= workspace.branches.length {
+                true -> raw_lim,
+                false -> workspace.branches.length
+            };
+            passes(program, facts, block_local_slot, limit, 4u64, workspace, states);
+        }
+    }
+
+    machine passes(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        block_local_slot: u64,
+        limit: u64,
+        remaining: u64,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        states: @mutable |check_workspace|::LocalStateTable
+    )
+        requires block_local_slot < workspace.dominators.length && limit <= workspace.branches.length
+        terminates by remaining {
+        transition remaining == 0u64 || limit == 0u64 {
+            true -> {},
+            false -> {
+                let changed: bool8 = scan(program, facts, block_local_slot, limit, 0u64, false, workspace, states);
+                transition changed {
+                    true -> passes(program, facts, block_local_slot, limit, remaining - 1u64, workspace, states),
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        block_local_slot: u64,
+        limit: u64,
+        slot: u64,
+        changed: bool8,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        states: @mutable |check_workspace|::LocalStateTable
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && slot <= limit && limit <= workspace.branches.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> changed,
+            false -> {
+                let yes: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].negative, slot);
+                let step_changed: bool8 = match yes != no {
+                    true -> apply_branch(program, facts, workspace.branches[slot], yes, states),
+                    false -> false
+                };
+                scan(program, facts, block_local_slot, limit, slot + 1u64, changed || step_changed, workspace, states)
+            }
+        }
+    }
+
+    machine apply_branch(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        edge: |branch_bounds|::Branch,
+        yes: bool8,
+        states: @mutable |check_workspace|::LocalStateTable
+    ) -> bool8 {
+        let left_slot: u64 = edge.left.local as u64;
+        let right_slot: u64 = edge.right.local as u64;
+        let shape_ok: bool8 = edge.left_collection == 0u32 && edge.right_collection == 0u32 && left_slot > 0u64 && right_slot > 0u64 && left_slot != right_slot
+            && left_slot <= program.locals.length && right_slot <= program.locals.length && left_slot <= states.ranges.length && right_slot <= states.ranges.length
+            && edge.left.delta == 0i128 && edge.right.delta == 0i128 && edge.left.float_kind == 0u8 && edge.right.float_kind == 0u8;
+        transition shape_ok {
+            false -> false,
+            true -> {
+                let left_idx: u64 = left_slot - 1u64;
+                let right_idx: u64 = right_slot - 1u64;
+                let left_ty: u32 = |branch_bounds|::unwrap_integer_carrier(facts, program.locals[left_idx].type_id);
+                let right_ty: u32 = |branch_bounds|::unwrap_integer_carrier(facts, program.locals[right_idx].type_id);
+                let width: u32 = |scalar_facts|::int_type_bit_width(facts, left_ty);
+                let signed: bool8 = |scalar_facts|::int_type_is_signed(facts, left_ty);
+                let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
+                let ready: bool8 = !program.locals[left_idx].is_mutable && !program.locals[right_idx].is_mutable && states.initialized[left_idx]
+                    && states.initialized[right_idx] && left_ty != |lowered_types|::TYPE_NONE && left_ty == right_ty && carrier.known && states.ranges[left_idx].known
+                    && states.ranges[right_idx].known;
+                transition ready {
+                    false -> false,
+                    true -> {
+                        let op: u8 = edge.op;
+                        match {
+                            (yes && op == |lpir|::OP_LT) || (!yes && op == |lpir|::OP_GE) -> tighten_order(carrier, left_idx, right_idx, true, false, states),
+                            (yes && op == |lpir|::OP_LE) || (!yes && op == |lpir|::OP_GT) -> tighten_order(carrier, left_idx, right_idx, false, false, states),
+                            (yes && op == |lpir|::OP_GT) || (!yes && op == |lpir|::OP_LE) -> tighten_order(carrier, right_idx, left_idx, true, false, states),
+                            (yes && op == |lpir|::OP_GE) || (!yes && op == |lpir|::OP_LT) -> tighten_order(carrier, right_idx, left_idx, false, false, states),
+                            (yes && op == |lpir|::OP_EQ) || (!yes && op == |lpir|::OP_NE) -> tighten_order(carrier, left_idx, right_idx, false, true, states),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine tighten_order(
+        carrier: |cverdict|::Interval,
+        lo_idx: u64,
+        hi_idx: u64,
+        is_lt: bool8,
+        is_eq: bool8,
+        states: @mutable |check_workspace|::LocalStateTable
+    ) -> bool8
+        requires lo_idx < states.ranges.length && hi_idx < states.ranges.length {
+        let lo_cur: |cverdict|::Interval = states.ranges[lo_idx];
+        let hi_cur: |cverdict|::Interval = states.ranges[hi_idx];
+        let lo_max_bound: i128 = match {
+            is_lt && hi_cur.maximum > carrier.minimum -> hi_cur.maximum -% 1i128,
+            is_lt -> carrier.minimum -% 1i128,
+            _ -> hi_cur.maximum
+        };
+        let lo_new_hi: i128 = match lo_max_bound < lo_cur.maximum {
+            true -> lo_max_bound,
+            false -> lo_cur.maximum
+        };
+        let lo_new_lo: i128 = match is_eq && hi_cur.minimum > lo_cur.minimum {
+            true -> hi_cur.minimum,
+            false -> lo_cur.minimum
+        };
+        let lo_changed: bool8 = lo_new_lo >= carrier.minimum && lo_new_lo <= lo_new_hi && lo_new_hi <= carrier.maximum && (lo_new_lo != lo_cur.minimum
+            || lo_new_hi != lo_cur.maximum);
+        match lo_changed {
+            true -> {
+                states.ranges[lo_idx] = |cverdict|::Interval { known: true, minimum: lo_new_lo, maximum: lo_new_hi };
+            },
+            false -> {}
+        };
+        let hi_min_bound: i128 = match {
+            is_lt && lo_cur.minimum < carrier.maximum -> lo_cur.minimum +% 1i128,
+            is_lt -> carrier.maximum +% 1i128,
+            _ -> lo_cur.minimum
+        };
+        let hi_new_lo: i128 = match hi_min_bound > hi_cur.minimum {
+            true -> hi_min_bound,
+            false -> hi_cur.minimum
+        };
+        let hi_new_hi: i128 = match is_eq && lo_cur.maximum < hi_cur.maximum {
+            true -> lo_cur.maximum,
+            false -> hi_cur.maximum
+        };
+        let hi_changed: bool8 = hi_new_lo >= carrier.minimum && hi_new_lo <= hi_new_hi && hi_new_hi <= carrier.maximum && (hi_new_lo != hi_cur.minimum
+            || hi_new_hi != hi_cur.maximum);
+        match hi_changed {
+            true -> {
+                states.ranges[hi_idx] = |cverdict|::Interval { known: true, minimum: hi_new_lo, maximum: hi_new_hi };
+            },
+            false -> {}
+        };
+        lo_changed || hi_changed
+    }
+}
+
 machine snapshot_block_exit_states(
     local_start: u64,
     local_count: u64,
