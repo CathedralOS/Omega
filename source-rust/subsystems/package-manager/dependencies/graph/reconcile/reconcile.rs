@@ -243,6 +243,60 @@ impl PendingSourceResolution {
         });
         self.owner.advance()
     }
+
+    /// Single-lookup variant of `complete` for callers supplying a custody from
+    /// an already-settled graph. Checks any existing acquired entry for exact
+    /// `(key, resolution)` agreement, records the custody once if absent using
+    /// `push` + `rotate_right(1)`, and returns `(reused, next_step)`.
+    pub(crate) fn complete_if_compatible<E>(
+        mut self,
+        dependency: PackageSourceCustody,
+        conflict_error: impl FnOnce() -> E,
+    ) -> Result<(bool, SourceClosureStep), PackageSourceClosureResolutionError<E>> {
+        if dependency.role() != BuildDeclarationKind::Package {
+            return Err(PackageSourceClosureResolutionError::InvalidDependencyRole {
+                requester: self.owner.requester.key().clone(),
+                purpose: self.purpose,
+                dependency_index: self.dependency_index,
+                selected: dependency.key().clone(),
+                role: dependency.role(),
+            });
+        }
+        let lineage = dependency.key().source_lineage();
+        let navigation = dependency.navigation();
+        let reused = match self.owner.traversal.lookup_acquired(lineage, navigation) {
+            Ok(position) => {
+                let slot = self.owner.traversal.acquired_indices_by_key[position] as usize;
+                let existing = &self.owner.traversal.acquired[slot];
+                if existing.resolution() != dependency.resolution()
+                    || existing.key() != dependency.key()
+                {
+                    return Err(self.fail(conflict_error()));
+                }
+                true
+            }
+            Err(insert_at) => {
+                let slot = u32::try_from(self.owner.traversal.acquired.len())
+                    .expect("acquired package count fits in u32");
+                self.owner.traversal.acquired.push(dependency.clone());
+                self.owner.traversal.acquired_indices_by_key.push(slot);
+                let tail_start = insert_at;
+                if tail_start + 1 < self.owner.traversal.acquired_indices_by_key.len() {
+                    self.owner.traversal.acquired_indices_by_key[tail_start..].rotate_right(1);
+                }
+                false
+            }
+        };
+        let alias = self.source().resolved_alias(dependency.key().name());
+        self.owner.selected.push(SelectedDependency {
+            purpose: self.purpose,
+            dependency_index: self.dependency_index,
+            custody: dependency,
+            alias,
+            depth: self.dependency_depth,
+        });
+        self.owner.advance().map(|step| (reused, step))
+    }
 }
 
 impl SourceClosureTraversal {

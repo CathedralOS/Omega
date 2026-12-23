@@ -221,23 +221,11 @@ impl PendingBuildSource {
         self,
         custody: crate::resolution::source::PackageSourceCustody,
     ) -> Result<(bool, ExecutedSourceResolution), String> {
-        let reused = if let Some(existing) = self
+        let (reused, next) = self
             .request
-            .acquired_source(custody.key().source_lineage(), custody.navigation())
-        {
-            if existing.resolution() != custody.resolution() || existing.key() != custody.key() {
-                return Err(self
-                    .request
-                    .fail("source requests select conflicting immutable content")
-                    .to_string());
-            }
-            true
-        } else {
-            false
-        };
-        let next = self
-            .request
-            .complete::<String>(custody)
+            .complete_if_compatible::<String>(custody, || {
+                "source requests select conflicting immutable content".to_owned()
+            })
             .map_err(|error| error.to_string())?;
         Ok((reused, ExecutedSourceResolution::from_step(next)))
     }
