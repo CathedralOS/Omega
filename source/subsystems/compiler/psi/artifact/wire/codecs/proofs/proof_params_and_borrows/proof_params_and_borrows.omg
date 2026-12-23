@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // 1:1 structurally total Omega port of Terminal Psi wire codecs for theorem
 // parameters/contracts, closed conformances, proof outputs, and borrow
 // restoration records.
@@ -119,19 +120,12 @@ public machine write_u32_le(
 ) -> WireCursor
     requires offset <= buf.length
     ensures result.offset <= buf.length {
-    match buf.length < 4u64 {
-        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-        _ ->
-            match offset > buf.length - 4u64 {
-                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-                _ -> {
-                    buf[offset] = (v & 255u32) as u8;
-                    buf[offset + 1u64] = ((v >> 8u32) & 255u32) as u8;
-                    buf[offset + 2u64] = ((v >> 16u32) & 255u32) as u8;
-                    buf[offset + 3u64] = ((v >> 24u32) & 255u32) as u8;
-                    WireCursor { code: OK, offset: offset + 4u64 }
-                }
-            }
+    match 4u64 <= buf.length - offset {
+        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        true -> {
+            |byte_obs|::store_u32_le(buf, offset, v);
+            WireCursor { code: OK, offset: offset + 4u64 }
+        }
     }
 }
 
@@ -142,21 +136,12 @@ public machine write_u64_le(
 ) -> WireCursor
     requires offset <= buf.length
     ensures result.offset <= buf.length {
-    match buf.length < 8u64 {
-        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-        _ ->
-            match offset > buf.length - 8u64 {
-                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-                _ -> {
-                    let lo: u32 = (v & 4294967295u64) as u32;
-                    let hi: u32 = ((v >> 32u64) & 4294967295u64) as u32;
-                    let c1: WireCursor = write_u32_le(buf, offset, lo);
-                    match c1.code != OK {
-                        true -> c1,
-                        _ -> write_u32_le(buf, c1.offset, hi)
-                    }
-                }
-            }
+    match 8u64 <= buf.length - offset {
+        false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        true -> {
+            |byte_obs|::store_u64_le(buf, offset, v);
+            WireCursor { code: OK, offset: offset + 8u64 }
+        }
     }
 }
 
@@ -195,18 +180,12 @@ public machine read_u32_le(
     requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len {
-    match len < 4u64 {
-        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
-        _ ->
-            match offset > len - 4u64 {
-                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
-                _ -> {
-                    let b0: u32 = buf[offset] as u32;
-                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
-                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
-                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
-                    ReadU32 { code: OK, offset: offset + 4u64, value: b0 | b1 | b2 | b3 }
-                }
+    match 4u64 <= len - offset {
+        false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+        true -> ReadU32 {
+                code: OK,
+                offset: offset + 4u64,
+                value: |byte_obs|::load_u32_le(buf, offset)
             }
     }
 }
@@ -219,20 +198,13 @@ public machine read_u64_le(
     requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len {
-    let r0: ReadU32 = read_u32_le(buf, len, offset);
-    match r0.code != OK {
-        true -> ReadU64 { code: r0.code, offset: r0.offset, value: 0u64 },
-        _ -> {
-            let r1: ReadU32 = read_u32_le(buf, len, r0.offset);
-            match r1.code != OK {
-                true -> ReadU64 { code: r1.code, offset: offset, value: 0u64 },
-                _ -> {
-                    let lo: u64 = r0.value as u64;
-                    let hi: u64 = (r1.value as u64) << 32u64;
-                    ReadU64 { code: OK, offset: r1.offset, value: lo | hi }
-                }
+    match 8u64 <= len - offset {
+        false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
+        true -> ReadU64 {
+                code: OK,
+                offset: offset + 8u64,
+                value: |byte_obs|::load_u64_le(buf, offset)
             }
-        }
     }
 }
 

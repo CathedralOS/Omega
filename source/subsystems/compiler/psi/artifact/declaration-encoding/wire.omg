@@ -6,6 +6,7 @@
 
 use {wire}/codec_bytes.omg as cb;
 use error.omg as err;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const MAX_CONTENT_IDENTITY_BYTES: u64 = 1048576u64;
 public const U32_MAX_U64: u64 = 4294967295u64;
@@ -132,11 +133,12 @@ public machine write_u32(
     buf: @mutable [u8],
     value: u32
 ) -> u8 {
-    let res: |cb|::WriteResult = |cb|::write_u32(buf, w.offset, value);
-    match res.ok {
+    let off: u64 = w.offset;
+    match off <= buf.length && 4u64 <= buf.length - off {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
-            w.offset = res.next_pos;
+            |byte_obs|::store_u32_le(buf, off, value);
+            w.offset = off + 4u64;
             |err|::CODEC_OK
         }
     }
@@ -156,10 +158,12 @@ public machine patch_u32(
     slot_offset: u64,
     value: u32
 ) -> u8 {
-    let res: |cb|::WriteResult = |cb|::write_u32(buf, slot_offset, value);
-    match res.ok {
+    match slot_offset <= buf.length && 4u64 <= buf.length - slot_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
-        true -> |err|::CODEC_OK
+        true -> {
+            |byte_obs|::store_u32_le(buf, slot_offset, value);
+            |err|::CODEC_OK
+        }
     }
 }
 
@@ -168,11 +172,12 @@ public machine write_u64(
     buf: @mutable [u8],
     value: u64
 ) -> u8 {
-    let res: |cb|::WriteResult = |cb|::write_u64(buf, w.offset, value);
-    match res.ok {
+    let off: u64 = w.offset;
+    match off <= buf.length && 8u64 <= buf.length - off {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
-            w.offset = res.next_pos;
+            |byte_obs|::store_u64_le(buf, off, value);
+            w.offset = off + 8u64;
             |err|::CODEC_OK
         }
     }
@@ -226,28 +231,20 @@ machine copy_bytes_loop(
     requires dst.length == src.length
     requires byte_index <= src.length
     terminates by src.length - byte_index {
-    transition src.length - byte_index >= 4u64 {
-        true -> {
-            let chunk_src: @[u8] = @src[byte_index..byte_index + 4u64];
-            let chunk_dst: @mutable [u8] = @mutable dst[byte_index..byte_index + 4u64];
-            chunk_dst[0u64] = chunk_src[0u64];
-            chunk_dst[1u64] = chunk_src[1u64];
-            chunk_dst[2u64] = chunk_src[2u64];
-            chunk_dst[3u64] = chunk_src[3u64];
+    transition {
+        src.length - byte_index >= 8u64 -> {
+            |byte_obs|::store_u64_le(dst, byte_index, |byte_obs|::load_u64_le(src, byte_index));
+            copy_bytes_loop(dst, src, byte_index + 8u64)
+        },
+        src.length - byte_index >= 4u64 -> {
+            |byte_obs|::store_u32_le(dst, byte_index, |byte_obs|::load_u32_le(src, byte_index));
             copy_bytes_loop(dst, src, byte_index + 4u64)
         },
-        _ -> {
-            transition byte_index < src.length {
-                true -> {
-                    dst[byte_index] = src[byte_index];
-                    copy_bytes_loop(dst, src, byte_index + 1u64)
-                },
-                _ -> done()
-            }
-        }
-    }
-
-    machine done() {
+        byte_index < src.length -> {
+            dst[byte_index] = src[byte_index];
+            copy_bytes_loop(dst, src, byte_index + 1u64)
+        },
+        _ -> {}
     }
 }
 
@@ -428,11 +425,10 @@ public machine read_u32(
     match off <= bytes.length && 4u64 <= bytes.length - off {
         false -> ReadU32Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u32 },
         true -> {
-            let s: @[u8] = @bytes[off..off + 4u64];
             r.offset = off + 4u64;
             ReadU32Result {
                 status: |err|::CODEC_OK,
-                value: |cb|::u32_from_le_bytes(s[0u64], s[1u64], s[2u64], s[3u64])
+                value: |byte_obs|::load_u32_le(bytes, off)
             }
         }
     }
@@ -446,11 +442,10 @@ public machine read_u64(
     match off <= bytes.length && 8u64 <= bytes.length - off {
         false -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
         true -> {
-            let s: @[u8] = @bytes[off..off + 8u64];
             r.offset = off + 8u64;
             ReadU64Result {
                 status: |err|::CODEC_OK,
-                value: |cb|::u64_from_le_bytes(s[0u64], s[1u64], s[2u64], s[3u64], s[4u64], s[5u64], s[6u64], s[7u64])
+                value: |byte_obs|::load_u64_le(bytes, off)
             }
         }
     }
@@ -532,14 +527,17 @@ public machine is_valid_utf8_slice(
     ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
-        transition bytes.length - byte_index >= 4u64 {
-            true -> {
-                let chunk: @[u8] = @bytes[byte_index..byte_index + 4u64];
-                transition (chunk[0u64] | chunk[1u64] | chunk[2u64] | chunk[3u64]) < 128u8 {
+        transition {
+            bytes.length - byte_index >= 8u64 ->
+                match (|byte_obs|::load_u64_le(bytes, byte_index) & 9259542123273814144u64) == 0u64 {
+                    true -> scan(bytes, byte_index + 8u64),
+                    false -> scan_single(bytes, byte_index)
+                },
+            bytes.length - byte_index >= 4u64 ->
+                match (|byte_obs|::load_u32_le(bytes, byte_index) & 2155905152u32) == 0u32 {
                     true -> scan(bytes, byte_index + 4u64),
-                    _ -> scan_single(bytes, byte_index)
-                }
-            },
+                    false -> scan_single(bytes, byte_index)
+                },
             _ -> scan_single(bytes, byte_index)
         }
     }

@@ -6,6 +6,7 @@
 use {psi_application_identity}/encoding.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 data Text {
     bytes: [u8; 2048];
@@ -98,12 +99,20 @@ public machine format_service_identity(
     )
         requires index <= source.length && destination.length == source.length
         terminates by source.length - index {
-        transition index < source.length {
-            true -> {
-                destination[index] = source[index];
-                copy_bytes(destination, source, index + 1)
+        transition {
+            source.length - index >= 8u64 -> {
+                |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+                copy_bytes(destination, source, index + 8u64)
             },
-            false -> {}
+            source.length - index >= 4u64 -> {
+                |byte_obs|::store_u32_le(destination, index, |byte_obs|::load_u32_le(source, index));
+                copy_bytes(destination, source, index + 4u64)
+            },
+            index < source.length -> {
+                destination[index] = source[index];
+                copy_bytes(destination, source, index + 1u64)
+            },
+            _ -> {}
         }
     }
 }

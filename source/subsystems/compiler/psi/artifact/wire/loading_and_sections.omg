@@ -8,6 +8,7 @@
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as de;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // ---- Loading work budgets (`loading.rs`) ----
 
@@ -115,38 +116,8 @@ public data TerminalPsiIdentity [copy] {
 public machine bytes32_zero(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
@@ -154,24 +125,13 @@ public machine bytes32_eq(
     a: [u8; 32],
     b: [u8; 32]
 ) -> bool8 {
-    eq_loop(@a[..], @b[..], 0u64)
-
-    machine eq_loop(
-        a: @[u8],
-        b: @[u8],
-        byte_index: u64
-    ) -> bool8
-        requires a.length == 32u64 && b.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
-            true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> eq_loop(a, b, byte_index + 1u64),
-                    _ -> false
-                },
-            _ -> true
-        }
-    }
+    |byte_obs|::load_u64_le(@a[..], 0u64) == |byte_obs|::load_u64_le(@b[..], 0u64) && |byte_obs|::load_u64_le(@a[..], 8u64) == |byte_obs|::load_u64_le(
+        @b[..],
+        8u64
+    ) && |byte_obs|::load_u64_le(@a[..], 16u64) == |byte_obs|::load_u64_le(@b[..], 16u64) && |byte_obs|::load_u64_le(@a[..], 24u64) == |byte_obs|::load_u64_le(
+        @b[..],
+        24u64
+    )
 }
 
 public machine terminal_psi_identity_eq(
@@ -186,48 +146,22 @@ machine copy_bytes32_into(
     src: @[u8]
 )
     requires dst.length == 32u64 && src.length == 32u64 {
-    copy_loop(dst, src, 0u64)
-
-    machine copy_loop(
-        dst: @mutable [u8],
-        src: @[u8],
-        byte_index: u64
-    )
-        requires dst.length == 32u64 && src.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
-            true -> {
-                dst[byte_index] = src[byte_index];
-                copy_loop(dst, src, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
+    |byte_obs|::store_u64_le(dst, 0u64, |byte_obs|::load_u64_le(src, 0u64));
+    |byte_obs|::store_u64_le(dst, 8u64, |byte_obs|::load_u64_le(src, 8u64));
+    |byte_obs|::store_u64_le(dst, 16u64, |byte_obs|::load_u64_le(src, 16u64));
+    |byte_obs|::store_u64_le(dst, 24u64, |byte_obs|::load_u64_le(src, 24u64));
 }
 
 public machine read_bytes32_from(
     src: @[u8]
 ) -> [u8; 32]
     requires src.length == 32u64 {
-    mutable out: [u8; 32] = bytes32_zero();
-    read_loop(src, @mutable out, 0u64);
+    mutable out: [u8; 32];
+    |byte_obs|::store_u64_le(@mutable out[..], 0u64, |byte_obs|::load_u64_le(src, 0u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 8u64, |byte_obs|::load_u64_le(src, 8u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 16u64, |byte_obs|::load_u64_le(src, 16u64));
+    |byte_obs|::store_u64_le(@mutable out[..], 24u64, |byte_obs|::load_u64_le(src, 24u64));
     out
-
-    machine read_loop(
-        src: @[u8],
-        out: @mutable [u8; 32],
-        byte_index: u64
-    )
-        requires src.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
-            true -> {
-                out[byte_index] = src[byte_index];
-                read_loop(src, out, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
 }
 
 // ---- Artifact Manifest (`sections/artifact_manifest.rs`) ----
