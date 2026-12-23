@@ -76,12 +76,7 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
         ))
     };
     let roots = syntax.root_item_handles();
-    let mut occurrences: Vec<_> = if roots.len() > 4096 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        roots.par_iter().filter_map(occurrence).collect()
-    } else {
-        roots.iter().filter_map(occurrence).collect()
-    };
+    let mut occurrences: Vec<_> = roots.iter().filter_map(occurrence).collect();
     occurrences.sort_unstable_by_key(|row| row.0);
     let mut rejoined = Vec::with_capacity(if defaults { 0 } else { retained.len() });
     for entry in retained {

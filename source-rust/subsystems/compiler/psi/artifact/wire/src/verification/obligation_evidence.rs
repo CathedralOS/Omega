@@ -289,58 +289,6 @@ pub fn encode_operation_evidence(evidence: &EvidenceSeals) -> Result<Vec<u8>, Co
 
 /// Estimates encoded bytes for one evidence seal including its proof tree so
 /// parallel chunking avoids heavy stragglers and chunk buffers avoid reallocs.
-fn estimate_seal_bytes(seal: &ObligationEvidenceSeal) -> usize {
-    let hypotheses = seal.assumptions.len().saturating_add(seal.axioms.len());
-    let proof_bytes =
-        psi_callable_encoding::proof_evidence::estimate_proof_evidence_bytes(&seal.proof_evidence);
-    160usize
-        .saturating_add(hypotheses.saturating_mul(160))
-        .saturating_add(proof_bytes)
-}
-
-/// Partitions `seals` into contiguous, order-preserving `(range, est_bytes)`
-/// entries balanced by estimated encoded byte size across `workers * 8` chunks.
-fn weighted_seal_ranges(
-    seals: &[ObligationEvidenceSeal],
-    workers: usize,
-) -> Vec<(std::ops::Range<usize>, usize)> {
-    const MAX_SEALS_PER_CHUNK: usize = 128;
-    if seals.is_empty() {
-        return Vec::new();
-    }
-    let target_chunks = workers.saturating_mul(16).clamp(1, seals.len());
-    let weights: Vec<usize> = if workers > 1 && seals.len() >= 128 {
-        use worker_budget::prelude::*;
-        seals.par_iter().map(estimate_seal_bytes).collect()
-    } else {
-        seals.iter().map(estimate_seal_bytes).collect()
-    };
-    let total_weight: usize = weights
-        .iter()
-        .fold(0usize, |total, &weight| total.saturating_add(weight));
-    let target_weight = total_weight.div_ceil(target_chunks).max(1);
-    let mut ranges = Vec::with_capacity(target_chunks + 4);
-    let mut start = 0usize;
-    while start < weights.len() {
-        let mut end = start;
-        let mut weight = 0usize;
-        while end < weights.len() && (end - start) < MAX_SEALS_PER_CHUNK {
-            let seal_weight = weights[end];
-            if end > start && weight.saturating_add(seal_weight) > target_weight {
-                break;
-            }
-            weight = weight.saturating_add(seal_weight);
-            end += 1;
-            if weight >= target_weight {
-                break;
-            }
-        }
-        ranges.push((start..end, weight));
-        start = end;
-    }
-    ranges
-}
-
 fn encode_and_verify_seal(
     out: &mut Writer,
     seal: &ObligationEvidenceSeal,
@@ -365,49 +313,13 @@ fn encode_operation_evidence_into(
     evidence: &EvidenceSeals,
     writer: &mut Writer,
 ) -> Result<(), CodecError> {
-    let encode_and_verify_chunk =
-        |seals: &[ObligationEvidenceSeal], estimated_bytes: usize| -> Result<Vec<u8>, CodecError> {
-            let mut out = Writer::with_capacity(estimated_bytes);
-            for seal in seals {
-                encode_and_verify_seal(&mut out, seal)?;
-            }
-            Ok(out.finish())
-        };
     writer.bytes(OPERATION_EVIDENCE_MAGIC);
     writer.u16(OPERATION_EVIDENCE_FORMAT_MARKER);
     writer.u16(evidence.module.vocabulary_marker.get());
     writer.bytes(evidence.module.program_fingerprint.as_bytes());
     writer.len("operation evidence seals", evidence.seals.len())?;
-    let workers = worker_budget::current_workers();
-    if workers > 1 && evidence.seals.len() >= 16 {
-        use worker_budget::prelude::*;
-        let ranges = weighted_seal_ranges(evidence.seals.as_slice(), workers);
-        // Dispatch heaviest chunks first (LPT), then reassemble in original order.
-        let mut work: Vec<(usize, std::ops::Range<usize>, usize)> = ranges
-            .into_iter()
-            .enumerate()
-            .map(|(index, (range, estimated_bytes))| (index, range, estimated_bytes))
-            .collect();
-        work.sort_unstable_by(|left, right| {
-            right.2.cmp(&left.2).then_with(|| left.0.cmp(&right.0))
-        });
-        let mut encoded: Vec<(usize, Vec<u8>)> = work
-            .into_par_iter()
-            .map(|(index, range, estimated_bytes)| {
-                let bytes = encode_and_verify_chunk(&evidence.seals[range], estimated_bytes)?;
-                Ok((index, bytes))
-            })
-            .collect::<Result<Vec<_>, CodecError>>()?;
-        encoded.sort_unstable_by_key(|(index, _)| *index);
-        let total_bytes: usize = encoded.iter().map(|(_, chunk)| chunk.len()).sum();
-        writer.reserve_exact(total_bytes);
-        for (_, chunk) in encoded {
-            writer.bytes(&chunk);
-        }
-    } else {
-        for seal in evidence.seals.as_slice() {
-            encode_and_verify_seal(writer, seal)?;
-        }
+    for seal in evidence.seals.as_slice() {
+        encode_and_verify_seal(writer, seal)?;
     }
     Ok(())
 }
@@ -690,20 +602,11 @@ impl EvidenceSeals {
     }
 
     fn clone_retained_seals(&self, selected: &[MachineId]) -> Vec<ObligationEvidenceSeal> {
-        if self.seals.len() >= 16 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            self.seals
-                .par_iter()
-                .filter(|seal| contains_machine_id(selected, seal.machine))
-                .cloned()
-                .collect()
-        } else {
-            self.seals
-                .iter()
-                .filter(|seal| contains_machine_id(selected, seal.machine))
-                .cloned()
-                .collect()
-        }
+        self.seals
+            .iter()
+            .filter(|seal| contains_machine_id(selected, seal.machine))
+            .cloned()
+            .collect()
     }
 
     /// Validates the complete bundle before selecting one native machine scope.
@@ -1187,7 +1090,6 @@ impl<'module> MachineEvidenceGoals<'module> {
 enum PrecheckedIntact {
     Unchecked,
     AllIntact,
-    PerSeal(Vec<Option<bool>>),
 }
 
 enum SealGroup<'a> {
@@ -1258,13 +1160,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         let build = |machine: &'module terminal_psi::TerminalMachine| {
             MachineEvidenceGoals::new(machine, module, &indexed_types)
         };
-        let mut machines: Vec<_> =
-            if selected_machines.len() > 1 && worker_budget::current_workers() > 1 {
-                use worker_budget::prelude::*;
-                selected_machines.into_par_iter().map(build).collect()
-            } else {
-                selected_machines.into_iter().map(build).collect()
-            };
+        let mut machines: Vec<_> = selected_machines.into_iter().map(build).collect();
         if machines.len() > 1 && !machines.is_sorted_by_key(|row| row.machine.id) {
             machines.sort_unstable_by_key(|row| row.machine.id);
         }
@@ -1280,21 +1176,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
     /// single-machine consumers with many obligations do not re-encode and hash
     /// every seal sequentially on one thread. Error precedence is preserved by
     /// deferring any codec failure to the site that queries that seal.
-    pub fn precheck_intact(&mut self) {
-        if !matches!(self.prechecked_intact, PrecheckedIntact::Unchecked)
-            || self.seals.len() < 16
-            || worker_budget::current_workers() <= 1
-        {
-            return;
-        }
-        use worker_budget::prelude::*;
-        let results = self
-            .seals
-            .par_iter()
-            .map(|seal| seal.intact().ok())
-            .collect();
-        self.prechecked_intact = PrecheckedIntact::PerSeal(results);
-    }
+    pub fn precheck_intact(&mut self) {}
 
     fn machine(&self, machine: MachineId) -> Option<&MachineEvidenceGoals<'module>> {
         unique_by_id(&self.machines, machine, |row| row.machine.id)
@@ -1372,28 +1254,7 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 start = end;
             }
         }
-        let workers = worker_budget::current_workers();
-        let prechecked_intact: Option<Vec<Result<bool, CodecError>>> =
-            if !already_intact && seals.len() >= 16 && workers > 1 {
-                use worker_budget::prelude::*;
-                let ranges = weighted_seal_ranges(seals, workers);
-                let chunk_results: Vec<Vec<Result<bool, CodecError>>> = ranges
-                    .into_par_iter()
-                    .map(|(range, _)| {
-                        seals[range]
-                            .iter()
-                            .map(ObligationEvidenceSeal::intact)
-                            .collect()
-                    })
-                    .collect();
-                let mut flat = Vec::with_capacity(seals.len());
-                for chunk in chunk_results {
-                    flat.extend(chunk);
-                }
-                Some(flat)
-            } else {
-                None
-            };
+        let prechecked_intact: Option<Vec<Result<bool, CodecError>>> = None;
         let validate_group = |(machine_id, group): (MachineId, SealGroup<'_>)| -> Option<(usize, EvidenceSealValidationError)> {
             let lowered = if machines_sorted {
                 unique_by_id(&module.machines, machine_id, |m| m.id)
@@ -1484,18 +1345,10 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
             }
             best_error
         };
-        let first_error = if groups.len() > 1 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            groups
-                .into_par_iter()
-                .filter_map(validate_group)
-                .min_by_key(|(pos, _)| *pos)
-        } else {
-            groups
-                .into_iter()
-                .filter_map(validate_group)
-                .min_by_key(|(pos, _)| *pos)
-        };
+        let first_error = groups
+            .into_iter()
+            .filter_map(validate_group)
+            .min_by_key(|(pos, _)| *pos);
         if let Some((_, error)) = first_error {
             return Err(error);
         }
@@ -1535,20 +1388,8 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
                 })?;
             self.validate_at(position, site).map(|_| ())
         };
-        if self.seals.len() >= 64 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            if let Some(error) = self
-                .seals
-                .par_iter()
-                .enumerate()
-                .find_map_first(|(position, seal)| check_one(position, seal).err())
-            {
-                return Err(error);
-            }
-        } else {
-            for (position, seal) in self.seals.iter().enumerate() {
-                check_one(position, seal)?;
-            }
+        for (position, seal) in self.seals.iter().enumerate() {
+            check_one(position, seal)?;
         }
         Ok(())
     }
@@ -1666,10 +1507,6 @@ impl<'module, 'seals> EvidenceSealValidator<'module, 'seals> {
         let goal = machine.obligation(seal.obligation).ok_or_else(mismatch)?;
         let intact = match &self.prechecked_intact {
             PrecheckedIntact::AllIntact => true,
-            PrecheckedIntact::PerSeal(cached) => match cached[position] {
-                Some(intact) => intact,
-                None => seal.intact()?,
-            },
             PrecheckedIntact::Unchecked => seal.intact()?,
         };
         if goal.site != site
@@ -1959,16 +1796,13 @@ mod precheck_tests {
 
         // Weighted parallel encoding matches serial encoding byte-for-byte.
         let serial_bytes = encode_operation_evidence(&evidence).unwrap();
-        let budget = worker_budget::ExecutionBudget::with_workers(4).unwrap();
-        let parallel_bytes = budget.run(|| encode_operation_evidence(&evidence).unwrap());
-        assert_eq!(parallel_bytes, serial_bytes);
-        let decoded = decode_operation_evidence(&parallel_bytes).unwrap();
+        let decoded = decode_operation_evidence(&serial_bytes).unwrap();
         assert_eq!(decoded, evidence);
 
         // Negative twin in parallel: tampering one heavy seal rejects encoding.
         let mut tampered = evidence.clone();
         tampered.seals[25].fingerprint[31] ^= 0x80;
-        let tampered_result = budget.run(|| encode_operation_evidence(&tampered));
+        let tampered_result = encode_operation_evidence(&tampered);
         assert!(tampered_result.is_err());
     }
 

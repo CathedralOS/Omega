@@ -56,29 +56,6 @@ impl ClosedSynchronization {
         let root = preparation_root(module);
         let inventory = HardwareInventory::inspect(module, Admission::Native);
         let same_root = root == module.entry;
-        let workers = worker_budget::current_workers();
-        if workers <= 1 || module.machines.len() < 16 {
-            let native = inventory.review(module, module.entry, Admission::Native);
-            let preparation = inventory.review(module, root, Admission::Preparation);
-            let mut result = Self::default();
-            visit(module, |machine, row| {
-                if row == SynchronizationRow::Other(0) {
-                    result.report.rows += 1;
-                    return;
-                }
-                result.report.observe(row.tag());
-                result.native = result.native.or_else(|| native(machine, row));
-                if same_root {
-                    result.preparation = result.preparation.or_else(|| preparation(machine, row));
-                }
-            });
-            if !same_root {
-                result.preparation = first_rejection(module, root, false, preparation);
-            }
-            return result;
-        }
-
-        use worker_budget::prelude::*;
         let caller = matches!(module.entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
         let transfer = std::sync::OnceLock::new();
         let get_transfer = || *transfer.get_or_init(|| caller || transfers::direct(module, &[]));
@@ -163,7 +140,7 @@ impl ClosedSynchronization {
             &mut observe_global,
         );
 
-        let ranges = weighted_sync_machine_ranges(&module.machines, workers);
+        let ranges = weighted_sync_machine_ranges(&module.machines, 1);
         let chunks: Vec<(
             usize,
             usize,
@@ -171,7 +148,7 @@ impl ClosedSynchronization {
             Option<(u64, u8)>,
             Option<(u64, u8)>,
         )> = ranges
-            .into_par_iter()
+            .into_iter()
             .map(|range| {
                 let mut rows = 0usize;
                 let mut obligations = 0usize;

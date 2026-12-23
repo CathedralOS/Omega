@@ -283,12 +283,8 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         }
-        if worker_budget::current_workers() > 1 && parallel_decl_machines.len() >= 64 {
-            self.type_machine_declarations_parallel(&parallel_decl_machines);
-        } else {
-            for (machine, symbol, item_slot) in parallel_decl_machines {
-                self.type_machine_declaration(machine, symbol, item_slot);
-            }
+        for (machine, symbol, item_slot) in parallel_decl_machines {
+            self.type_machine_declaration(machine, symbol, item_slot);
         }
         for (machine, symbol, item_slot) in serial_decl_machines {
             self.type_machine_declaration(machine, symbol, item_slot);

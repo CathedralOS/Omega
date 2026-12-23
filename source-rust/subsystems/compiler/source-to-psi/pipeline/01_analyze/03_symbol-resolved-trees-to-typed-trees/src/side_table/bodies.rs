@@ -173,182 +173,57 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn type_bodies(&mut self) {
         let mut operands = Vec::new();
         // Include contract operands that never receive an executable type.
-        let expr_count = self.dense_index.table_counts().expression_count;
-        if worker_budget::current_workers() > 1 && expr_count >= 16_384 {
-            let worker_count = worker_budget::current_workers();
-            let chunk_size = expr_count.div_ceil(worker_count).max(1);
-            let mut results: Vec<(
-                Vec<(u32, numeric_literals::FloatLiteral)>,
-                Vec<(SourceSpan, &'input str)>,
-            )> = (0..expr_count.div_ceil(chunk_size))
-                .map(|_| (Vec::new(), Vec::new()))
-                .collect();
-            let ast = self.ast;
-            let dense_index = self.dense_index;
-            let resolved = self.resolved;
-            let builtin_types = &resolved.builtin_types;
-            let is_selected_builtin = |selected: Option<SymbolId>| -> bool {
-                let Some(symbol) = selected else {
-                    return true;
-                };
-                let raw = symbol.raw();
-                !builtin_types.is_empty()
-                    && raw >= builtin_types[0].raw()
-                    && raw <= builtin_types[builtin_types.len() - 1].raw()
-                    && builtin_types
-                        .binary_search_by_key(&raw, |candidate| candidate.raw())
-                        .is_ok()
-            };
-            worker_budget::scope(|scope| {
-                for (chunk_idx, result_slot) in results.iter_mut().enumerate() {
-                    let start = chunk_idx * chunk_size;
-                    let end = (start + chunk_size).min(expr_count);
-                    scope.spawn(move |_| {
-                        let mut decimals = Vec::new();
-                        let mut chunk_operands = Vec::new();
-                        let mut arg_stack: Vec<&StaticMachineArgument> = Vec::new();
-                        for slot in start..end {
-                            let Some(handle) = dense_index.expressions.handle_at(slot) else {
-                                continue;
-                            };
-                            let node = ast.expressions.expression(handle);
-                            let arguments = match node {
-                                ExpressionNode::Float(spelling) => {
-                                    if let Some(literal) = spelling.literal(ast) {
-                                        decimals.push((slot as u32, literal));
-                                    }
-                                    &[]
-                                }
-                                ExpressionNode::Name {
-                                    members,
-                                    application,
-                                } => match application {
-                                    None => {
-                                        if let [name] =
-                                            ast.expressions.identifier_path_members(*members)
-                                        {
-                                            let spelling = name.as_str(ast);
-                                            if generics::is_builtin_type_spelling_candidate(
-                                                spelling,
-                                            ) && is_selected_builtin(
-                                                resolved.expression_symbol(dense_index, handle),
-                                            ) {
-                                                chunk_operands.push((name.source_span(), spelling));
-                                            }
-                                        }
-                                        &[]
-                                    }
-                                    Some(application) => &application.arguments[..],
-                                },
-                                ExpressionNode::Call(call) => &call.machine_arguments[..],
-                                ExpressionNode::Binary(_)
-                                | ExpressionNode::Unary(_)
-                                | ExpressionNode::Match(_)
-                                | ExpressionNode::Block(_)
-                                | ExpressionNode::SavedSubject(_)
-                                | ExpressionNode::ArrayLiteral(_)
-                                | ExpressionNode::Atomic(_)
-                                | ExpressionNode::Boolean(_)
-                                | ExpressionNode::Cast(_)
-                                | ExpressionNode::UndeterminedNaN(_)
-                                | ExpressionNode::Indexed(_)
-                                | ExpressionNode::Integer(_)
-                                | ExpressionNode::Membership(_)
-                                | ExpressionNode::Member(_)
-                                | ExpressionNode::Borrow(_)
-                                | ExpressionNode::Range(_)
-                                | ExpressionNode::RequirementBinding(_)
-                                | ExpressionNode::StructLiteral(_)
-                                | ExpressionNode::String(_)
-                                | ExpressionNode::TypeExpression(_)
-                                | ExpressionNode::ZeroValue(_) => &[],
-                            };
-                            if !arguments.is_empty() {
-                                arg_stack.extend(arguments.iter());
-                                while let Some(argument) = arg_stack.pop() {
-                                    if let Some(application) = &argument.application {
-                                        arg_stack.extend(application.arguments.iter());
-                                    } else if let [name] = argument.path.as_ref() {
-                                        let spelling = name.as_str(ast);
-                                        if generics::is_builtin_type_spelling_candidate(spelling)
-                                            && is_selected_builtin(
-                                                resolved
-                                                    .static_argument_symbol(dense_index, argument),
-                                            )
-                                        {
-                                            chunk_operands.push((name.source_span(), spelling));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        *result_slot = (decimals, chunk_operands);
-                    });
-                }
-            });
-            for (decimals, chunk_operands) in results {
-                for (slot, literal) in decimals {
-                    self.typed.record_decimal(slot, &literal);
-                }
-                for (span, spelling) in chunk_operands {
-                    if let Some(ty) = builtin_type_from_name(&mut self.typed.type_pool, spelling) {
-                        operands.push((span, ty));
+        for (slot, handle) in self.dense_index.expressions.handles() {
+            let node = self.ast.expressions.expression(handle);
+            let arguments = match node {
+                ExpressionNode::Float(spelling) => {
+                    if let Some(literal) = spelling.literal(self.ast) {
+                        self.typed.record_decimal(slot as u32, &literal);
                     }
+                    &[]
                 }
-            }
-        } else {
-            for (slot, handle) in self.dense_index.expressions.handles() {
-                let node = self.ast.expressions.expression(handle);
-                let arguments = match node {
-                    ExpressionNode::Float(spelling) => {
-                        if let Some(literal) = spelling.literal(self.ast) {
-                            self.typed.record_decimal(slot as u32, &literal);
+                ExpressionNode::Name {
+                    members,
+                    application,
+                } => match application {
+                    None => {
+                        if let [name] = self.ast.expressions.identifier_path_members(*members)
+                            && let Some(ty) = self.builtin_operand_type(
+                                name,
+                                self.resolved.expression_symbol(self.dense_index, handle),
+                            )
+                        {
+                            operands.push((name.source_span(), ty));
                         }
                         &[]
                     }
-                    ExpressionNode::Name {
-                        members,
-                        application,
-                    } => match application {
-                        None => {
-                            if let [name] = self.ast.expressions.identifier_path_members(*members)
-                                && let Some(ty) = self.builtin_operand_type(
-                                    name,
-                                    self.resolved.expression_symbol(self.dense_index, handle),
-                                )
-                            {
-                                operands.push((name.source_span(), ty));
-                            }
-                            &[]
-                        }
-                        Some(application) => &application.arguments[..],
-                    },
-                    ExpressionNode::Call(call) => &call.machine_arguments[..],
-                    ExpressionNode::Binary(_)
-                    | ExpressionNode::Unary(_)
-                    | ExpressionNode::Match(_)
-                    | ExpressionNode::Block(_)
-                    | ExpressionNode::SavedSubject(_)
-                    | ExpressionNode::ArrayLiteral(_)
-                    | ExpressionNode::Atomic(_)
-                    | ExpressionNode::Boolean(_)
-                    | ExpressionNode::Cast(_)
-                    | ExpressionNode::UndeterminedNaN(_)
-                    | ExpressionNode::Indexed(_)
-                    | ExpressionNode::Integer(_)
-                    | ExpressionNode::Membership(_)
-                    | ExpressionNode::Member(_)
-                    | ExpressionNode::Borrow(_)
-                    | ExpressionNode::Range(_)
-                    | ExpressionNode::RequirementBinding(_)
-                    | ExpressionNode::StructLiteral(_)
-                    | ExpressionNode::String(_)
-                    | ExpressionNode::TypeExpression(_)
-                    | ExpressionNode::ZeroValue(_) => &[],
-                };
-                if !arguments.is_empty() {
-                    self.collect_builtin_arguments(arguments, &mut operands);
-                }
+                    Some(application) => &application.arguments[..],
+                },
+                ExpressionNode::Call(call) => &call.machine_arguments[..],
+                ExpressionNode::Binary(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => &[],
+            };
+            if !arguments.is_empty() {
+                self.collect_builtin_arguments(arguments, &mut operands);
             }
         }
         self.typed.set_builtin_operands(operands);
@@ -359,10 +234,7 @@ impl<'input> SideTableTyper<'input> {
                 self.infer_constant(index);
             }
         }
-        let mut parallel_machines: Vec<(ItemHandle, &'input Machine, Option<SymbolId>)> =
-            Vec::new();
-        let use_parallel_machines =
-            worker_budget::current_workers() > 1 && self.ast.roots.items.len() >= 128;
+
         for &item_handle in &self.ast.roots.items {
             let symbol = self.resolved.item_symbol(self.dense_index, item_handle);
             match self.ast.items.item(item_handle) {
@@ -377,11 +249,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 Item::Machine(machine) => {
-                    if use_parallel_machines {
-                        parallel_machines.push((item_handle, machine, symbol));
-                    } else {
-                        self.type_machine_body(machine, symbol);
-                    }
+                    self.type_machine_body(machine, symbol);
                 }
                 Item::Conformance(conformance) => {
                     let conf_sym = symbol.map_or(0, SymbolId::raw);
@@ -779,88 +647,15 @@ impl<'input> SideTableTyper<'input> {
             self.local_bindings.truncate(saved_locals);
             self.active_generic_params.truncate(saved_generics);
         }
-        if !parallel_machines.is_empty() {
-            self.type_machine_bodies_parallel(&parallel_machines);
-        }
         // Proof-only type operands may have no executable use.
-        let tref_count = self.dense_index.type_references.len();
-        let workers = worker_budget::current_workers();
-        if workers > 1 && tref_count >= 1024 {
-            let chunk_count = workers.min(tref_count);
-            let base_chunk = tref_count / chunk_count;
-            let remainder = tref_count % chunk_count;
-            let mut ranges: Vec<std::ops::Range<usize>> = Vec::with_capacity(chunk_count);
-            let mut cursor = 0usize;
-            for chunk_index in 0..chunk_count {
-                let len = base_chunk + usize::from(chunk_index < remainder);
-                if len == 0 {
-                    continue;
-                }
-                ranges.push(cursor..cursor + len);
-                cursor += len;
-            }
-            let ast = self.ast;
-            let dense_index = self.dense_index;
-            let resolved = self.resolved;
-            let typed_ref = &self.typed;
-            let builtins = &resolved.builtin_types;
-            let mut results: Vec<Vec<(u32, &'input str)>> =
-                (0..ranges.len()).map(|_| Vec::new()).collect();
-            worker_budget::scope(|scope| {
-                for (range, slot_out) in ranges.iter().zip(results.iter_mut()) {
-                    scope.spawn(move |_| {
-                        for slot in range.clone() {
-                            if typed_ref.type_reference_type(slot as u32).is_some() {
-                                continue;
-                            }
-                            let Some(handle) = dense_index.type_references.handle_at(slot) else {
-                                continue;
-                            };
-                            let TypeReferenceNode::Named(name) =
-                                ast.type_references.type_reference(handle)
-                            else {
-                                continue;
-                            };
-                            let spelling = name.as_str(ast);
-                            if !generics::is_builtin_type_spelling_candidate(spelling) {
-                                continue;
-                            }
-                            if let Some(symbol) = resolved.type_symbol(dense_index, handle) {
-                                let raw = symbol.raw();
-                                if builtins.is_empty()
-                                    || raw < builtins[0].raw()
-                                    || raw > builtins[builtins.len() - 1].raw()
-                                    || builtins
-                                        .binary_search_by_key(&raw, |candidate| candidate.raw())
-                                        .is_err()
-                                {
-                                    continue;
-                                }
-                            }
-                            slot_out.push((slot as u32, spelling));
-                        }
-                    });
-                }
-            });
-            for chunk_hits in results {
-                for (slot, spelling) in chunk_hits {
-                    if let Some(ty) = builtin_type_from_name(&mut self.typed.type_pool, spelling) {
-                        self.typed.bind_type_reference_type(slot, ty);
-                    }
-                }
-            }
-        } else {
-            for (slot, handle) in self.dense_index.type_references.handles() {
-                if self.typed.type_reference_type(slot as u32).is_none()
-                    && let TypeReferenceNode::Named(name) =
-                        self.ast.type_references.type_reference(handle)
-                    && let Some(ty) = self.builtin_operand_type(
-                        name,
-                        self.resolved.type_symbol(self.dense_index, handle),
-                    )
-                {
-                    self.typed.bind_type_reference_type(slot as u32, ty);
-                }
+        for (slot, handle) in self.dense_index.type_references.handles() {
+            if self.typed.type_reference_type(slot as u32).is_none()
+                && let TypeReferenceNode::Named(name) =
+                    self.ast.type_references.type_reference(handle)
+                && let Some(ty) = self
+                    .builtin_operand_type(name, self.resolved.type_symbol(self.dense_index, handle))
+            {
+                self.typed.bind_type_reference_type(slot as u32, ty);
             }
         }
     }

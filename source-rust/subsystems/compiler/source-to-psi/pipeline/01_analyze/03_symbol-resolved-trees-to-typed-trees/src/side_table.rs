@@ -59,9 +59,9 @@ use syntax_trees::statement::{
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{
-    CoercionEntry, CoercionKind, FieldApplicationEntry, FixedArrayExtent, REFERENCE_ACCESS_MUTABLE,
-    REFERENCE_ACCESS_SHARED, TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable,
-    TypedSideTableCounts,
+    CoercionEntry, CoercionKind, DomainQualification, FieldApplicationEntry, FixedArrayExtent,
+    REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TraitMethodId, TypeId, TypeKind,
+    TypeRefusal, TypeRefusalKind, TypedSideTable, TypedSideTableCounts,
 };
 
 /// Shared by direct initializer checks and queries reached during Psi execution.
@@ -78,7 +78,6 @@ mod declarations;
 mod expressions;
 mod generics;
 mod member_lookup;
-mod parallel_bodies;
 mod refusals;
 mod retained_custody;
 mod statements;
@@ -383,7 +382,6 @@ fn empty_typer<'input>(
         dense_index,
         resolved,
         typed,
-        parallel_overlay: None,
         root_by_symbol: Vec::new(),
         deferred_body_symbol_set: DeclarationTable::default(),
         domains_by_source: DeclarationTable::default(),
@@ -950,7 +948,6 @@ struct SideTableTyper<'input> {
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
     typed: TypedSideTable,
-    parallel_overlay: Option<parallel_bodies::ParallelBodyOverlay<'input>>,
 
     // Nominal data, field, and variant indexes.
     data_names: FlatFnvMap<u32, &'input str>,
@@ -1170,34 +1167,153 @@ impl<'input> SideTableTyper<'input> {
             self.typed.sym_storage_usage.resize(slot + 1, 0);
         }
         let _ = self.typed.bind_symbol_type(slot as u32, type_id);
-        if let Some(overlay) = &mut self.parallel_overlay {
-            overlay
-                .writes
-                .append(parallel_bodies::BodyWrite::SymbolType {
-                    symbol_slot: slot as u32,
-                    type_id,
-                });
-        }
     }
 
     #[inline]
+    pub(super) fn write_expression_type(&mut self, slot: u32, type_id: TypeId) {
+        let _ = self.typed.bind_expression_type(slot, type_id);
+    }
+
+    #[inline]
+    pub(super) fn write_type_reference_type(&mut self, slot: u32, type_id: TypeId) {
+        let _ = self.typed.bind_type_reference_type(slot, type_id);
+    }
+
+    #[inline]
+    pub(super) fn write_local_type(&mut self, slot: u32, type_id: TypeId) {
+        let _ = self.typed.bind_local_type(slot, type_id);
+    }
+
+    #[inline]
+    pub(super) fn write_carrier_domain(&mut self, slot: u32, symbol: u32) {
+        self.typed.bind_carrier_domain(slot, symbol);
+    }
+
+    #[inline]
+    pub(super) fn write_coercion(&mut self, entry: CoercionEntry) {
+        self.typed.record_coercion(entry);
+    }
+
+    #[inline]
+    pub(super) fn write_member_field(&mut self, slot: u32, field_symbol: u32) {
+        self.typed.record_member_field(slot, field_symbol);
+    }
+
+    #[inline]
+    pub(super) fn write_field_application(&mut self, entry: FieldApplicationEntry) {
+        self.typed.record_field_application(entry);
+    }
+
+    #[inline]
+    pub(super) fn write_call_target(&mut self, slot: u32, target_symbol: u32) {
+        self.typed.record_call_target(slot, target_symbol);
+    }
+
+    #[inline]
+    pub(super) fn write_trait_method(&mut self, slot: u32, method: TraitMethodId) {
+        self.typed.record_trait_method(slot, method);
+    }
+
+    #[inline]
+    pub(super) fn write_binding_reference(&mut self, slot: u32, type_reference_slot: u32) {
+        self.typed
+            .record_binding_reference(slot, type_reference_slot);
+    }
+
+    #[inline]
+    pub(super) fn write_build_method(
+        &mut self,
+        slot: u32,
+        method: language_core::build_operations::BuildFacetMethod,
+    ) {
+        self.typed.record_build_method(slot, method);
+    }
+
+    #[inline]
+    pub(super) fn write_visitor(&mut self, binding: typed_trees::side_table::VisitorBinding) {
+        self.typed.record_visitors(binding);
+    }
+
+    #[inline]
+    pub(super) fn write_applied_call_argument(&mut self, slot: u32, ordinal: u32, type_id: TypeId) {
+        self.typed
+            .record_applied_call_argument(slot, ordinal, type_id);
+    }
+
+    #[inline]
+    pub(super) fn write_trait_default_call(
+        &mut self,
+        call: typed_trees::side_table::TraitDefaultCall,
+    ) {
+        self.typed.record_trait_default_call(call);
+    }
+
+    #[inline]
+    pub(super) fn write_domain_qualification(
+        &mut self,
+        slot: u32,
+        qualification: DomainQualification,
+    ) {
+        self.typed.qualifications.bind_domain(slot, qualification);
+    }
+
+    #[inline]
+    pub(super) fn read_expression_type(&self, slot: u32) -> Option<TypeId> {
+        self.typed.expression_type(slot)
+    }
+
+    #[inline]
+    pub(super) fn read_type_reference_type(&self, slot: u32) -> Option<TypeId> {
+        self.typed.type_reference_type(slot)
+    }
+
+    #[inline]
+    pub(super) fn read_call_target(&self, slot: u32) -> Option<u32> {
+        self.typed.call_target_for_expression(slot)
+    }
+
+    #[inline]
+    pub(super) fn read_projected_method(&self, member: u32) -> Option<TraitMethodId> {
+        self.typed.projected_method(member)
+    }
+
+    #[inline]
+    pub(super) fn read_binding_reference(&self, slot: u32) -> Option<u32> {
+        self.typed.binding_reference(slot)
+    }
+
+    #[inline]
+    pub(super) fn read_trait_method(&self, slot: u32) -> Option<TraitMethodId> {
+        self.typed.trait_method(slot)
+    }
+
+    #[inline]
+    pub(super) fn bump_typed_expressions(&mut self) {
+        self.typed.metrics.typed_expressions += 1;
+    }
+
+    #[inline]
+    pub(super) fn bump_lowered_type_refs(&mut self) {
+        self.typed.metrics.lowered_type_refs += 1;
+    }
+
+    #[inline]
+    pub(super) fn bump_local_bindings_indexed(&mut self) {
+        self.typed.metrics.local_bindings_indexed += 1;
+    }
+
+    #[inline]
+    pub(super) fn bump_borrow_checks(&mut self) {
+        self.typed.metrics.borrow_checks += 1;
+    }
+
     fn bind_item_type_recorded(&mut self, slot: u32, type_id: TypeId) {
         let _ = self.typed.bind_item_type(slot, type_id);
-        if let Some(overlay) = &mut self.parallel_overlay {
-            overlay
-                .writes
-                .append(parallel_bodies::BodyWrite::ItemType { slot, type_id });
-        }
     }
 
     #[inline]
     fn record_build_only_machine_recorded(&mut self, slot: u32) {
         self.typed.record_build_only_machine(slot);
-        if let Some(overlay) = &mut self.parallel_overlay {
-            overlay
-                .writes
-                .append(parallel_bodies::BodyWrite::BuildOnlyMachine { slot });
-        }
     }
 
     fn unwrap_layout_storage_value_type(&self, ty: TypeId) -> Option<TypeId> {

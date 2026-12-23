@@ -249,35 +249,14 @@ impl<'syntax> LayoutDemandShared<'syntax> {
         use typed_trees::side_table::TypeKind;
         let expr_len = typed.dense_index.expressions.len();
         let expr_words = expr_len.div_ceil(64);
-        let has_const_call_bits = if worker_budget::current_workers() > 1 && expr_words >= 64 {
-            use worker_budget::prelude::*;
-            (0..expr_words)
-                .into_par_iter()
-                .map(|word_index| {
-                    let base = word_index << 6;
-                    let limit = (base + 64).min(expr_len);
-                    let mut mask = 0u64;
-                    for slot in base..limit {
-                        if let Some(handle) = typed.dense_index.expressions.handle_at(slot)
-                            && expr_has_static_call_args(typed, handle)
-                        {
-                            mask |= 1u64 << (slot & 63);
-                        }
-                    }
-                    mask
-                })
-                .collect()
-        } else {
-            let mut bits = vec![0u64; expr_words];
-            for slot in 0..expr_len {
-                if let Some(handle) = typed.dense_index.expressions.handle_at(slot)
-                    && expr_has_static_call_args(typed, handle)
-                {
-                    bits[slot >> 6] |= 1u64 << (slot & 63);
-                }
+        let mut has_const_call_bits = vec![0u64; expr_words];
+        for slot in 0..expr_len {
+            if let Some(handle) = typed.dense_index.expressions.handle_at(slot)
+                && expr_has_static_call_args(typed, handle)
+            {
+                has_const_call_bits[slot >> 6] |= 1u64 << (slot & 63);
             }
-            bits
-        };
+        }
         let type_rows = &typed.typed.type_pool.rows;
         let mut non_trivial_type_bits = vec![0u64; type_rows.len().div_ceil(64)];
         for (slot, row) in type_rows.iter().enumerate() {

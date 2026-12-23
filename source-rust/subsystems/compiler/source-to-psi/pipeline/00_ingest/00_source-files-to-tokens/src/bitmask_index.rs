@@ -1,9 +1,6 @@
 // Builds the Stage 00 1-bit/byte `BitmaskTokenIndex` over 64-byte chunks and provides
 // the zero-allocation `BitmaskTokenCursor` that classifies token spans on demand.
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use source_text::Span;
 use tokens::{CompactTokenKind, TokenKind};
 
@@ -11,7 +8,7 @@ use crate::compact_prefixes::{
     SPECIAL_WIDE_FIRST, WIDE_DISPATCH, classify_ident_or_keyword_compact,
     classify_punct_pair_compact, is_punctuation_pair,
 };
-use crate::{ByteScanner, LexError, is_identifier_continue, resolve_thread_count, simd};
+use crate::{ByteScanner, LexError, is_identifier_continue, simd};
 
 /// Reusable scratch buffer for [`index_unit_bitmask_reusing`].
 #[derive(Default)]
@@ -342,6 +339,10 @@ pub(crate) fn scan_unit_bitmask_into(
 
 #[derive(Clone, Copy)]
 pub(super) enum NonTriviaScan {
+    #[cfg_attr(
+        all(target_arch = "aarch64", target_endian = "little", not(test)),
+        allow(dead_code)
+    )]
     SplitRadix,
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     Neon,
@@ -785,127 +786,31 @@ pub fn index_units_bitmask_parallel<'source>(
 /// Pass `threads == 0` to use `std::thread::available_parallelism()`.
 pub fn index_units_bitmask_parallel_reusing<'source>(
     sources: &[&'source str],
-    threads: usize,
+    _threads: usize,
     scratch: &mut ParallelBitmaskScratch,
 ) -> Result<Vec<BitmaskTokenIndex<'source>>, (usize, LexError)> {
     let count = sources.len();
     if count == 0 {
         return Ok(Vec::new());
     }
-
-    let requested = resolve_thread_count(threads, count);
-    let worker_count = if requested == 1 {
-        1
-    } else {
-        requested.min(rayon_core::current_num_threads())
-    };
     if scratch.slots.len() < count {
         scratch
             .slots
             .resize_with(count, BitmaskTokenScratch::default);
     }
-
-    if worker_count <= 1 {
-        let mut out = Vec::with_capacity(count);
-        for (source_index, &source) in sources.iter().enumerate() {
-            match index_unit_bitmask_reusing(source, &mut scratch.slots[source_index]) {
-                Ok(index) => out.push(index),
-                Err(err) => {
-                    for (index, slot) in out.into_iter().zip(&mut scratch.slots) {
-                        index.recycle(slot);
-                    }
-                    return Err((source_index, err));
+    let mut out = Vec::with_capacity(count);
+    for (source_index, &source) in sources.iter().enumerate() {
+        match index_unit_bitmask_reusing(source, &mut scratch.slots[source_index]) {
+            Ok(index) => out.push(index),
+            Err(err) => {
+                for (index, slot) in out.into_iter().zip(&mut scratch.slots) {
+                    index.recycle(slot);
                 }
+                return Err((source_index, err));
             }
         }
-        return Ok(out);
     }
-
-    // Claim about eight byte batches per worker so a worker that finishes early can
-    // take more files. A large file always forms a batch of at least one file.
-    let total_bytes: usize = sources.iter().map(|source| source.len().max(1)).sum();
-    let target_batch_byte_count = total_bytes.div_ceil(worker_count.saturating_mul(8));
-    let mut results = Vec::with_capacity(count);
-    results.resize_with(count, || None);
-    let remaining = Mutex::new((0, &mut scratch.slots[..count], results.as_mut_slice()));
-    let earliest_error_source_index = AtomicUsize::new(count);
-
-    // Batches are issued in input order. An error can stop later files while
-    // every in-flight file before it still gets a chance to report its error.
-    rayon_core::scope(|scope| {
-        for _ in 0..worker_count {
-            scope.spawn(|_| {
-                loop {
-                    let (first_source_index, slots, results) = {
-                        let mut remaining = remaining.lock().expect("bitmask work queue poisoned");
-                        let (first_source_index, slots, results) = &mut *remaining;
-                        if *first_source_index
-                            >= earliest_error_source_index.load(Ordering::Relaxed)
-                        {
-                            break;
-                        }
-
-                        let mut batch_byte_count = 0;
-                        let mut end_source_index = *first_source_index;
-                        for source in &sources[*first_source_index..] {
-                            batch_byte_count += source.len().max(1);
-                            end_source_index += 1;
-                            if batch_byte_count >= target_batch_byte_count {
-                                break;
-                            }
-                        }
-                        let batch_source_count = end_source_index - *first_source_index;
-                        let (batch_slots, remaining_slots) =
-                            std::mem::take(slots).split_at_mut(batch_source_count);
-                        let (batch_results, remaining_results) =
-                            std::mem::take(results).split_at_mut(batch_source_count);
-                        *slots = remaining_slots;
-                        *results = remaining_results;
-                        (
-                            std::mem::replace(first_source_index, end_source_index),
-                            batch_slots,
-                            batch_results,
-                        )
-                    };
-
-                    for (offset, (slot, result)) in slots.iter_mut().zip(results).enumerate() {
-                        let source_index = first_source_index + offset;
-                        if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        let scanned = index_unit_bitmask_reusing(sources[source_index], slot);
-                        if scanned.is_err() {
-                            earliest_error_source_index.fetch_min(source_index, Ordering::Relaxed);
-                        }
-                        *result = Some(scanned);
-                    }
-                }
-            });
-        }
-    });
-
-    let first_error_source_index = earliest_error_source_index.into_inner();
-    if first_error_source_index < count {
-        let error = results[first_error_source_index]
-            .take()
-            .unwrap()
-            .unwrap_err();
-        for (result, slot) in results.into_iter().zip(&mut scratch.slots) {
-            if let Some(Ok(index)) = result {
-                index.recycle(slot);
-            }
-        }
-        return Err((first_error_source_index, error));
-    }
-
-    Ok(results
-        .into_iter()
-        .map(|result| {
-            result
-                .expect("every source indexed")
-                .expect("checked for errors")
-        })
-        .collect())
+    Ok(out)
 }
 
 /// Emit one contiguous range per worker without storing a second work list.

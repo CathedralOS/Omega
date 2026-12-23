@@ -167,145 +167,19 @@ pub(crate) fn resolve_all_bodies(
         }
         set
     };
-    const PARALLEL_BODY_THRESHOLD: usize = 256;
-    let workers = worker_budget::current_workers();
-    let parallel_candidate =
-        root_items.len() >= PARALLEL_BODY_THRESHOLD && workers > 1 && sink.member_types.is_none();
-    let active_items: Vec<(ItemHandle, SymbolId)> = if parallel_candidate {
-        let mut active = Vec::with_capacity(root_items.len());
-        for &item_handle in root_items {
-            if !deferred_item_set.is_empty()
-                && deferred_item_set.contains_key(item_handle.arena_index())
-                && let Some(symbol) = sink.item_symbol(item_handle)
-            {
-                remaining_deferred.push((item_handle, symbol));
-                continue;
-            }
-            let source_id = item_source_id(ast, ast.root_item(item_handle));
-            let module_scope = symbols.ensure_source_module(source_id);
-            active.push((item_handle, module_scope));
-        }
-        active
-    } else {
-        Vec::new()
-    };
-    if active_items.len() >= PARALLEL_BODY_THRESHOLD {
-        let was_frozen = symbols.is_frozen();
-        let saved_builtins = symbols.freeze_for_parallel_bodies();
-        let transient_base = symbols.next_transient_symbol_index();
-        let base_parameter_symbols_len = 0usize;
-        let chunk_count = (workers.saturating_mul(2))
-            .clamp(2, 16)
-            .min(active_items.len());
-        let chunk_size = active_items.len().div_ceil(chunk_count);
-        let dense_index = sink.dense_index;
-        let base_side_table: &symbol_resolved_trees::side_table::ResolvedSideTable =
-            &*sink.side_table;
-        let base_symbols: &SideTableSymbolIndex = &*symbols;
-
-        use worker_budget::prelude::*;
-        type ChunkWrites = (Vec<(u32, u32)>, Vec<(u32, u32)>, Vec<(u32, u32)>);
-        let chunk_results: Vec<(
-            symbol_resolved_trees::side_table::ResolvedSideTable,
-            ChunkWrites,
-            usize,
-            Vec<SymbolId>,
-        )> = active_items
-            .par_chunks(chunk_size)
-            .map(|chunk_items| {
-                let mut local_symbols = base_symbols.clone();
-                local_symbols.set_transient_symbol_index(transient_base);
-                let mut local_side_table = base_side_table.fork_for_body_chunk();
-                let mut local_sink = ResolveSink {
-                    dense_index,
-                    side_table: &mut local_side_table,
-                    member_types: None,
-                    parallel_overlay: Some(super::ParallelBodyOverlay::with_capacity(
-                        base_side_table,
-                        chunk_items.len(),
-                    )),
-                    pending_expressions: Vec::new(),
-                    recursion_depth: 0,
-                    current_item: None,
-                };
-                for &(item_handle, module_scope) in chunk_items {
-                    if let Some(overlay) = &mut local_sink.parallel_overlay {
-                        overlay.begin_body();
-                    }
-                    local_symbols.begin_body_scope();
-                    resolve_item_body(
-                        ast,
-                        &mut local_sink,
-                        &mut local_symbols,
-                        module_scope,
-                        item_handle,
-                    );
-                    local_symbols.reset_body_scope();
-                }
-                let writes = local_sink
-                    .parallel_overlay
-                    .take()
-                    .expect("parallel chunk holds body overlay")
-                    .into_writes();
-                drop(local_sink);
-                let emitted = local_symbols
-                    .next_transient_symbol_index()
-                    .saturating_sub(transient_base);
-                let builtins = local_symbols.take_transient_builtin_types();
-                (local_side_table, writes, emitted, builtins)
-            })
-            .collect();
-
-        let mut transient_delta = 0usize;
-        let mut merged_builtins = Vec::new();
-        for (chunk_table, (expr_writes, type_writes, local_writes), emitted, builtins) in
-            chunk_results
+    for &item_handle in root_items {
+        if !deferred_item_set.is_empty()
+            && deferred_item_set.contains_key(item_handle.arena_index())
+            && let Some(symbol) = sink.item_symbol(item_handle)
         {
-            sink.side_table.merge_body_chunk(
-                chunk_table,
-                base_parameter_symbols_len,
-                &expr_writes,
-                &type_writes,
-                &local_writes,
-                transient_base,
-                transient_delta,
-            );
-            for builtin in builtins {
-                let slot = builtin.zero_based_index();
-                let remapped = if slot >= transient_base {
-                    SymbolId::from_zero_based(slot + transient_delta)
-                } else {
-                    builtin
-                };
-                merged_builtins.push(remapped);
-            }
-            transient_delta += emitted;
+            remaining_deferred.push((item_handle, symbol));
+            continue;
         }
-        symbols.adopt_parallel_body_transients(transient_base + transient_delta, merged_builtins);
-        if !was_frozen {
-            symbols.unfreeze_after_parallel_bodies(saved_builtins);
-        }
-    } else if parallel_candidate {
-        for (item_handle, module_scope) in active_items {
-            symbols.begin_body_scope();
-            resolve_item_body(ast, sink, symbols, module_scope, item_handle);
-            symbols.reset_body_scope();
-        }
-    } else {
-        for &item_handle in root_items {
-            if !deferred_item_set.is_empty()
-                && deferred_item_set.contains_key(item_handle.arena_index())
-                && let Some(symbol) = sink.item_symbol(item_handle)
-            {
-                remaining_deferred.push((item_handle, symbol));
-                continue;
-            }
-            let source_id = item_source_id(ast, ast.root_item(item_handle));
-            let module_scope = symbols.ensure_source_module(source_id);
-            symbols.begin_body_scope();
-            resolve_item_body(ast, sink, symbols, module_scope, item_handle);
-            symbols.reset_body_scope();
-        }
+        let source_id = item_source_id(ast, ast.root_item(item_handle));
+        let module_scope = symbols.ensure_source_module(source_id);
+        symbols.begin_body_scope();
+        resolve_item_body(ast, sink, symbols, module_scope, item_handle);
+        symbols.reset_body_scope();
     }
     while !remaining_deferred.is_empty() {
         let mut deferred_symbol_set: arena::FlatFnvMap<u32, ()> =
@@ -3057,32 +2931,13 @@ fn resolve_static_machine_argument(
                         })
                     })
                 };
-                if let Some(overlay) = &mut sink.parallel_overlay {
-                    overlay
-                        .find_matching_parameter_symbol(
-                            &sink.side_table.parameter_symbols,
-                            arg_span,
-                            matches_pinned_sym,
-                        )
-                        .or_else(|| {
-                            overlay
-                                .base_side_table
-                                .parameter_symbols
-                                .iter()
-                                .find(|&&(decl_span, param_sym)| {
-                                    decl_span == arg_span && matches_pinned_sym(param_sym)
-                                })
-                                .map(|&(_, param_sym)| param_sym)
-                        })
-                } else {
-                    sink.side_table
-                        .parameter_symbols
-                        .iter()
-                        .find(|&&(decl_span, param_sym)| {
-                            decl_span == arg_span && matches_pinned_sym(param_sym)
-                        })
-                        .map(|&(_, param_sym)| param_sym)
-                }
+                sink.side_table
+                    .parameter_symbols
+                    .iter()
+                    .find(|&&(decl_span, param_sym)| {
+                        decl_span == arg_span && matches_pinned_sym(param_sym)
+                    })
+                    .map(|&(_, param_sym)| param_sym)
             } else {
                 None
             };

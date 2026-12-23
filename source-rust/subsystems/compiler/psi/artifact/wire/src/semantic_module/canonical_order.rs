@@ -362,33 +362,8 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             return Err(noncanonical!("evidence package outputs by position"));
         }
     }
-    let workers = worker_budget::current_workers();
-    if workers > 1 && module.types.structural_types.len() >= 64 {
-        use worker_budget::prelude::*;
-        let chunk_size = (module.types.structural_types.len() / (workers * 4)).clamp(16, 256);
-        let chunk_errors: Vec<Option<CodecError>> = module
-            .types
-            .structural_types
-            .par_chunks(chunk_size)
-            .map(|chunk| {
-                let mut local_scratch = CanonicalOrderScratch::default();
-                for declaration in chunk {
-                    if let Err(error) =
-                        validate_structural_type_order(declaration, &mut local_scratch)
-                    {
-                        return Some(error);
-                    }
-                }
-                None
-            })
-            .collect();
-        if let Some(error) = chunk_errors.into_iter().flatten().next() {
-            return Err(error);
-        }
-    } else {
-        for declaration in &module.types.structural_types {
-            validate_structural_type_order(declaration, &mut scratch)?;
-        }
+    for declaration in &module.types.structural_types {
+        validate_structural_type_order(declaration, &mut scratch)?;
     }
     check_order!(
         module.types.structural_domains.iter().map(|d| d.id),
@@ -458,32 +433,8 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         module.interfaces.boundary_machines.iter().map(|d| d.id),
         "boundary machines by BoundaryMachineId"
     );
-    if workers > 1 && module.interfaces.boundary_machines.len() >= 64 {
-        use worker_budget::prelude::*;
-        let chunk_size = (module.interfaces.boundary_machines.len() / (workers * 4)).clamp(16, 256);
-        let chunk_errors: Vec<Option<CodecError>> = module
-            .interfaces
-            .boundary_machines
-            .par_chunks(chunk_size)
-            .map(|chunk| {
-                let mut local_scratch = CanonicalOrderScratch::default();
-                for declaration in chunk {
-                    if let Err(error) =
-                        validate_boundary_machine_order(declaration, &mut local_scratch)
-                    {
-                        return Some(error);
-                    }
-                }
-                None
-            })
-            .collect();
-        if let Some(error) = chunk_errors.into_iter().flatten().next() {
-            return Err(error);
-        }
-    } else {
-        for declaration in &module.interfaces.boundary_machines {
-            validate_boundary_machine_order(declaration, &mut scratch)?;
-        }
+    for declaration in &module.interfaces.boundary_machines {
+        validate_boundary_machine_order(declaration, &mut scratch)?;
     }
     check_order!(
         module
@@ -621,58 +572,15 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         module.execution.declaration_contracts.iter().map(|c| c.id),
         "declaration contracts by ContractId"
     );
-    if workers > 1 && module.execution.declaration_contracts.len() >= 64 {
-        use worker_budget::prelude::*;
-        let chunk_size =
-            (module.execution.declaration_contracts.len() / (workers * 4)).clamp(16, 256);
-        let chunk_errors: Vec<Option<CodecError>> = module
-            .execution
-            .declaration_contracts
-            .par_chunks(chunk_size)
-            .map(|chunk| {
-                let mut local_scratch = CanonicalOrderScratch::default();
-                for contract in chunk {
-                    if let Err(error) = validate_contract_order(contract, &mut local_scratch) {
-                        return Some(error);
-                    }
-                }
-                None
-            })
-            .collect();
-        if let Some(error) = chunk_errors.into_iter().flatten().next() {
-            return Err(error);
-        }
-    } else {
-        for contract in &module.execution.declaration_contracts {
-            validate_contract_order(contract, &mut scratch)?;
-        }
+    for contract in &module.execution.declaration_contracts {
+        validate_contract_order(contract, &mut scratch)?;
     }
     check_order!(
         module.machines.iter().map(|m| m.id),
         "machines by MachineId"
     );
-    if workers > 1 && module.machines.len() >= 16 {
-        use worker_budget::prelude::*;
-        let ranges = crate::module_wire::weighted_machine_ranges(&module.machines, workers);
-        let chunk_errors: Vec<Option<CodecError>> = ranges
-            .into_par_iter()
-            .map(|range| {
-                let mut local_scratch = CanonicalOrderScratch::default();
-                for machine in &module.machines[range] {
-                    if let Err(error) = validate_machine_order(machine, &mut local_scratch) {
-                        return Some(error);
-                    }
-                }
-                None
-            })
-            .collect();
-        if let Some(error) = chunk_errors.into_iter().flatten().next() {
-            return Err(error);
-        }
-    } else {
-        for machine in &module.machines {
-            validate_machine_order(machine, &mut scratch)?;
-        }
+    for machine in &module.machines {
+        validate_machine_order(machine, &mut scratch)?;
     }
     Ok(())
 }

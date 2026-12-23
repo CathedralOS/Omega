@@ -99,31 +99,9 @@ pub(crate) fn build_side_table_dependency_calls(
             }
         };
 
-    let machines = &elaboration.module.machines;
-    if worker_budget::current_workers() > 1 && machines.len() >= 128 {
-        use worker_budget::prelude::*;
-        let chunk_results: Vec<Vec<lowered_source_publication::SourceDependencyCallSummary>> =
-            machines
-                .par_chunks(128)
-                .map(|chunk| {
-                    let mut local = Vec::new();
-                    for machine in chunk {
-                        collect_machine(machine, &mut local);
-                    }
-                    local
-                })
-                .collect();
-        let total: usize = chunk_results.iter().map(Vec::len).sum();
-        let mut summaries = Vec::with_capacity(total);
-        for local in chunk_results {
-            summaries.extend(local);
-        }
-        summaries
-    } else {
-        let mut summaries = Vec::new();
-        for machine in machines {
-            collect_machine(machine, &mut summaries);
-        }
-        summaries
+    let mut summaries = Vec::new();
+    for machine in &elaboration.module.machines {
+        collect_machine(machine, &mut summaries);
     }
+    summaries
 }

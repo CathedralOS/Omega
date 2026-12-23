@@ -568,30 +568,8 @@ pub(crate) fn validate_structural_foundation(
                 "no-normal validation has incomplete declared type contracts",
             )
         })?;
-    let workers = worker_budget::current_workers();
-    if workers > 1 && module.machines.len() >= 16 {
-        use worker_budget::prelude::*;
-        let ranges = crate::module_wire::weighted_machine_ranges(&module.machines, workers);
-        let chunk_errors: Vec<Option<CodecError>> = ranges
-            .into_par_iter()
-            .map(|range| {
-                for machine in &module.machines[range] {
-                    if let Err(error) =
-                        machine_foundations::validate_machine(analyses, machine, &inhabitation)
-                    {
-                        return Some(error);
-                    }
-                }
-                None
-            })
-            .collect();
-        if let Some(error) = chunk_errors.into_iter().flatten().next() {
-            return Err(error);
-        }
-    } else {
-        for machine in &module.machines {
-            machine_foundations::validate_machine(analyses, machine, &inhabitation)?;
-        }
+    for machine in &module.machines {
+        machine_foundations::validate_machine(analyses, machine, &inhabitation)?;
     }
     terminal_semantics::content_transformations::verify_module(analyses)
         .map_err(CodecError::MalformedStructuralFoundation)?;
