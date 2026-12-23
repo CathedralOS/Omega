@@ -782,7 +782,10 @@ impl SourceStorage {
         let core_root = super::bundled_core_root()?;
         let mut storage = match package_inputs {
             Some(package_inputs) => {
-                package_inputs.validate_for_compilation(root_path, &core_root)?;
+                package_inputs.validate_for_compilation_canonical_toolchain(
+                    root_path,
+                    &super::bundled_core_root_canonical()?,
+                )?;
                 let root_package = package_inputs
                     .package_root(package_inputs.root())
                     .expect("validated package inputs retain their root")

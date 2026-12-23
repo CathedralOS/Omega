@@ -333,6 +333,8 @@ pub struct PackageCompilationSourceInputs {
     root_role: BuildDeclarationKind, // Declared role (application, library, etc.) of `root`.
     packages: Vec<(PackageKeyIdentity, PackageCompilationSourceRecord)>, // Sorted by `PackageKeyIdentity`; unique keys.
     source_root_index: SourceRootIndex, // Derived lookup accelerator; excluded from equality and serialization.
+    has_uncaptured_packages: bool, // Derived from `packages`; true iff any record lacks `captured_source`.
+    sorted_acquired_roots: Vec<PathBuf>, // Derived sorted acquired roots for O(depth * log P) disjointness checks.
     // Reachability is fixed before any target, grant, or handoff is selected.
     // Like the root index, it is derived again after decoding.
     dependency_instances: std::sync::OnceLock<Vec<(PackageKeyIdentity, DependencyPurpose)>>,
@@ -341,6 +343,9 @@ pub struct PackageCompilationSourceInputs {
 
 impl PartialEq for PackageCompilationSourceInputs {
     fn eq(&self, other: &Self) -> bool {
+        if std::ptr::eq(self, other) {
+            return true;
+        }
         self.filesystem == other.filesystem
             && self.root == other.root
             && self.root_role == other.root_role
@@ -360,12 +365,23 @@ impl PackageCompilationSourceInputs {
         dependency_acquisitions: Vec<PackageDependencyAcquisition>,
     ) -> Self {
         let source_root_index = SourceRootIndex::build(&packages);
+        let has_uncaptured_packages = packages
+            .iter()
+            .any(|(_, record)| record.captured_source.is_none());
+        let mut sorted_acquired_roots: Vec<PathBuf> = packages
+            .iter()
+            .map(|(_, record)| record.acquired_root().to_path_buf())
+            .collect();
+        sorted_acquired_roots.sort_unstable();
+        sorted_acquired_roots.dedup();
         Self {
             filesystem,
             root,
             root_role,
             packages,
             source_root_index,
+            has_uncaptured_packages,
+            sorted_acquired_roots,
             dependency_instances: Default::default(),
             dependency_acquisitions,
         }

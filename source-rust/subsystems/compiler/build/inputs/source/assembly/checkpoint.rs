@@ -687,9 +687,9 @@ impl ImmutableSourceParseCheckpoint {
             ]);
         }
         if let Some(package_inputs) = package_inputs {
-            package_inputs.validate_for_compilation(
+            package_inputs.validate_for_compilation_canonical_toolchain(
                 &self.root_path,
-                &crate::source::source_imports::bundled_core_root()?,
+                &crate::source::source_imports::bundled_core_root_canonical()?,
             )?;
         }
         Ok(())

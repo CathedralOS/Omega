@@ -394,14 +394,6 @@ impl PlannedProduct {
         {
             return Ok(handoff);
         }
-        let stage = timings.record_result(
-            artifacts::compile_timings::StageMeta::new(
-                "dependency handoff / select Product",
-                "PlannedProduct",
-                "ProductStage",
-            ),
-            || self.product_stage(&[profile]),
-        )?;
         let authors = self
             .query_authors
             .as_deref()
@@ -455,6 +447,14 @@ impl PlannedProduct {
             {
                 reused
             } else {
+                let stage = timings.record_result(
+                    artifacts::compile_timings::StageMeta::new(
+                        "dependency handoff / select Product",
+                        "PlannedProduct",
+                        "ProductStage",
+                    ),
+                    || self.product_stage(&[profile]),
+                )?;
                 let captured = source_compiler::PackageHandoffDeclarations::capture(
                     &stage.source(),
                     &build.native_formations,

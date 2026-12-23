@@ -361,32 +361,86 @@ impl PackageCompilationInputs {
         root_path: &Path,
         toolchain_root: &Path,
     ) -> Result<(), Vec<Diagnostic>> {
+        let canonical_toolchain = toolchain_root.canonicalize().map_err(|error| {
+            let mut diagnostics = self.collect_root_and_capture_diagnostics(root_path);
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "failed to canonicalize toolchain root {} before compilation: {error}",
+                    toolchain_root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+            );
+            diagnostics
+        })?;
+        self.validate_for_compilation_canonical_toolchain(root_path, &canonical_toolchain)
+    }
+
+    #[doc(hidden)]
+    pub fn validate_for_compilation_canonical_toolchain(
+        &self,
+        root_path: &Path,
+        canonical_toolchain: &Path,
+    ) -> Result<(), Vec<Diagnostic>> {
+        let mut diagnostics = self.collect_root_and_capture_diagnostics(root_path);
+        if self.acquired_roots_overlap(canonical_toolchain) {
+            for (identity, record) in &self.source.packages {
+                let root = record.acquired_root();
+                if root.starts_with(canonical_toolchain) || canonical_toolchain.starts_with(root) {
+                    diagnostics.push(
+                        Diagnostic::error(format!(
+                            "package identity {} source root {} overlaps toolchain root {}",
+                            display_identity(*identity),
+                            root.display(),
+                            canonical_toolchain.display()
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                        ),
+                    );
+                }
+            }
+        }
+
+        if diagnostics.is_empty() {
+            Ok(())
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    fn collect_root_and_capture_diagnostics(&self, root_path: &Path) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
         let filesystem = self.source_filesystem();
 
-        for (identity, record) in &self.source.packages {
-            if record.captured_source.is_some() {
-                continue;
-            }
-            let expected_root = &record.source_root;
-            match canonical_source_root(expected_root) {
-                Ok(actual_root) if actual_root == *expected_root => {}
-                Ok(actual_root) => diagnostics.push(
-                    Diagnostic::error(format!(
-                        "package source root {} changed identity before compilation (now {})",
-                        expected_root.display(),
-                        actual_root.display()
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
-                ),
-                Err(reason) => diagnostics.push(
-                    Diagnostic::error(format!(
-                        "package source root {} is no longer valid for identity {}: {reason}",
-                        expected_root.display(),
-                        display_identity(*identity)
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
-                ),
+        if self.source.has_uncaptured_packages {
+            for (identity, record) in &self.source.packages {
+                if record.captured_source.is_some() {
+                    continue;
+                }
+                let expected_root = &record.source_root;
+                match canonical_source_root(expected_root) {
+                    Ok(actual_root) if actual_root == *expected_root => {}
+                    Ok(actual_root) => diagnostics.push(
+                        Diagnostic::error(format!(
+                            "package source root {} changed identity before compilation (now {})",
+                            expected_root.display(),
+                            actual_root.display()
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                        ),
+                    ),
+                    Err(reason) => diagnostics.push(
+                        Diagnostic::error(format!(
+                            "package source root {} is no longer valid for identity {}: {reason}",
+                            expected_root.display(),
+                            display_identity(*identity)
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                        ),
+                    ),
+                }
             }
         }
         match filesystem.canonicalize(root_path) {
@@ -415,42 +469,27 @@ impl PackageCompilationInputs {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ),
         }
+        diagnostics
+    }
 
-        match toolchain_root.canonicalize() {
-            Ok(canonical_toolchain) => {
-                for (identity, record) in &self.source.packages {
-                    let root = record.acquired_root();
-                    if root.starts_with(&canonical_toolchain)
-                        || canonical_toolchain.starts_with(root)
-                    {
-                        diagnostics.push(
-                            Diagnostic::error(format!(
-                                "package identity {} source root {} overlaps toolchain root {}",
-                                display_identity(*identity),
-                                root.display(),
-                                canonical_toolchain.display()
-                            ))
-                            .with_refusal_kind(
-                                diagnostics::BuildRefusalKind::PackageConstructionInvalid,
-                            ),
-                        );
-                    }
-                }
+    fn acquired_roots_overlap(&self, target: &Path) -> bool {
+        let roots = &self.source.sorted_acquired_roots;
+        if roots.is_empty() {
+            return false;
+        }
+        // Any package root that is an ancestor of `target` equals one of `target.ancestors()`.
+        for ancestor in target.ancestors() {
+            if super::lookup_sorted_by(roots, |existing| existing.as_path().cmp(ancestor)).is_some()
+            {
+                return true;
             }
-            Err(error) => diagnostics.push(
-                Diagnostic::error(format!(
-                    "failed to canonicalize toolchain root {} before compilation: {error}",
-                    toolchain_root.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
-            ),
         }
-
-        if diagnostics.is_empty() {
-            Ok(())
-        } else {
-            Err(diagnostics)
-        }
+        // Any package root that is a descendant of `target` starts contiguously at the
+        // first sorted root `>= target`.
+        let start = roots.partition_point(|existing| existing.as_path() < target);
+        roots
+            .get(start)
+            .is_some_and(|candidate| candidate.starts_with(target))
     }
 }
 
@@ -887,5 +926,61 @@ mod tests {
                     diagnostics::BuildRefusalKind::PackageConstructionInvalid,
                 ))
         }));
+    }
+
+    #[test]
+    fn sorted_acquired_roots_overlap_matches_nested_ancestor_and_descendant_boundaries() {
+        let temp = TemporaryDirectory::create("sorted-root-overlap", false).unwrap();
+        let alpha = temp.path().join("alpha");
+        let beta = temp.path().join("beta");
+        let gamma_nested = temp.path().join("gamma").join("sub").join("pkg");
+        let disjoint = temp.path().join("gamma").join("other");
+        let alpha_child = alpha.join("nested_toolchain");
+        let gamma_parent = temp.path().join("gamma");
+        for dir in [&alpha, &beta, &gamma_nested, &disjoint, &alpha_child] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let entry = alpha.join("main.omg");
+        std::fs::write(&entry, "").unwrap();
+        let owner_a = PackageKeyIdentity::from_digest([11; 32]).unwrap();
+        let owner_b = PackageKeyIdentity::from_digest([12; 32]).unwrap();
+        let owner_c = PackageKeyIdentity::from_digest([13; 32]).unwrap();
+        let inputs = PackageCompilationInputs::new(
+            owner_a,
+            BuildDeclarationKind::Application,
+            vec![
+                PackageSourceBinding::new(owner_a, "alpha", alpha.clone()),
+                PackageSourceBinding::new(owner_b, "beta", beta.clone()),
+                PackageSourceBinding::new(owner_c, "gamma_pkg", gamma_nested.clone()),
+            ],
+            vec![
+                PackageDependencyBinding::for_purpose(
+                    owner_a,
+                    "beta",
+                    owner_b,
+                    DependencyPurpose::Product,
+                ),
+                PackageDependencyBinding::for_purpose(
+                    owner_a,
+                    "gamma_pkg",
+                    owner_c,
+                    DependencyPurpose::Product,
+                ),
+            ],
+        )
+        .unwrap();
+
+        inputs.validate_for_compilation(&entry, &disjoint).unwrap();
+        assert!(
+            inputs
+                .validate_for_compilation(&entry, &alpha_child)
+                .is_err()
+        );
+        assert!(
+            inputs
+                .validate_for_compilation(&entry, &gamma_parent)
+                .is_err()
+        );
+        assert!(inputs.validate_for_compilation(&entry, &beta).is_err());
     }
 }
