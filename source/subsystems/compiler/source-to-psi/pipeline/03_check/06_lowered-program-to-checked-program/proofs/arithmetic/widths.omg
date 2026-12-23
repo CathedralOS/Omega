@@ -251,18 +251,6 @@ public machine mentions_parameter_width_with_scratch(
     }
 }
 
-public machine mentions_parameter_width(
-    nodes: @[WidthTermNode],
-    len: u64,
-    root: u64,
-    binders: @[u64]
-) -> bool8
-    requires len <= nodes.length {
-    mutable stack: [u64; 64];
-    mutable visited: [bool8; 128];
-    mentions_parameter_width_with_scratch(nodes, len, root, binders, @mutable stack[..], @mutable visited[..])
-}
-
 machine is_leaf_node(
     nodes: @[WidthTermNode],
     len: u64,
@@ -321,20 +309,6 @@ public machine width_goal_covered_with_scratch(
         true -> true,
         false -> mentions_parameter_width_with_scratch(nodes, len, right, binders, stack, visited)
     };
-    let left_expr: WidthExprView = classify_width_expr(nodes, len, left);
-    let right_expr: WidthExprView = classify_width_expr(nodes, len, right);
-    mentions && (left_expr.kind != EXPR_NONE || right_expr.kind != EXPR_NONE)
-}
-
-public machine width_goal_covered(
-    nodes: @[WidthTermNode],
-    len: u64,
-    left: u64,
-    right: u64,
-    binders: @[u64]
-) -> bool8
-    requires len <= nodes.length {
-    let mentions: bool8 = mentions_parameter_width(nodes, len, left, binders) || mentions_parameter_width(nodes, len, right, binders);
     let left_expr: WidthExprView = classify_width_expr(nodes, len, left);
     let right_expr: WidthExprView = classify_width_expr(nodes, len, right);
     mentions && (left_expr.kind != EXPR_NONE || right_expr.kind != EXPR_NONE)
@@ -823,17 +797,4 @@ public machine isolate_offset_from_with_scratch(
             find_offset_step(nodes, len, subject, stack, 1u64, steps, visited, budget)
         }
     }
-}
-
-public machine isolate_offset_from(
-    nodes: @mutable [WidthTermNode],
-    len: u64,
-    term: u64,
-    subject: u64
-) -> OffsetIsolationResult
-    requires len <= nodes.length {
-    mutable stack: [FindOffsetFrame; 32];
-    mutable steps: [OffsetStep; 32];
-    mutable visited: [bool8; 128];
-    isolate_offset_from_with_scratch(nodes, len, term, subject, @mutable stack[..], @mutable steps[..], @mutable visited[..])
 }
