@@ -176,6 +176,11 @@ public data CanonicalPsiPublishWorkspace {
     dirty_type_count: u64;
     dirty_join_place_count: u64;
     block_byte_values_dirty: bool8;
+    diagnostic_step: u8;
+    diagnostic_code: u8;
+    diagnostic_machine: u64;
+    diagnostic_inst: u64;
+    diagnostic_op: u8;
 }
 
 public machine default_portable_publication_custody(
@@ -836,6 +841,11 @@ machine publish_selected(
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             workspace.published_native_binding_count = 0u64;
                                             workspace.published_native_bytes_used = 0u64;
+                                            workspace.diagnostic_step = 0u8;
+                                            workspace.diagnostic_code = 0u8;
+                                            workspace.diagnostic_machine = 0u64;
+                                            workspace.diagnostic_inst = 0u64;
+                                            workspace.diagnostic_op = 0u8;
                                             |boundary_calls|::reset(
                                                 @mutable workspace.boundaries,
                                                 custody.package_key,
@@ -857,21 +867,46 @@ machine publish_selected(
                                             };
                                             let boundary_count: u64 = workspace.input.boundary_machine_count;
                                             transition {
-                                                translate_error != CANONICAL_PUB_OK ->
-                                                    failed_custody_result(refusal_status(translate_error, workspace.input.exhausted), 0, 0),
-                                                boundary_count > workspace.boundaries.applications.length -> failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0),
-                                                !|boundary_calls|::publish_reach(program, resolved, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
-                                                    failed_custody_result(refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted), 0, 0),
-                                                !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) ->
-                                                    failed_custody_result(refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted), 0, 0),
-                                                !|native_bindings|::collect_published_native_bindings(program, typed, @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) ->
-                                                    failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0),
-                                                purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && boundary_count != 0 && !|canonical_publish|::retain_direct_boundary_sources(@mutable workspace.input) ->
-                                                    failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0),
-                                                boundary_count != 0 && !|publication_checks|::allows_requirements(purpose, workspace, custody.requested_target_id) ->
-                                                    failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
-                                                receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) ->
-                                                    failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
+                                                translate_error != CANONICAL_PUB_OK -> {
+                                                    workspace.diagnostic_step = 1u8;
+                                                    workspace.diagnostic_code = refusal_status(translate_error, workspace.input.exhausted);
+                                                    failed_custody_result(workspace.diagnostic_code, 0, 0)
+                                                },
+                                                boundary_count > workspace.boundaries.applications.length -> {
+                                                    workspace.diagnostic_step = 2u8;
+                                                    workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
+                                                    failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0)
+                                                },
+                                                !|boundary_calls|::publish_reach(program, resolved, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) -> {
+                                                    workspace.diagnostic_step = 3u8;
+                                                    workspace.diagnostic_code = refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted);
+                                                    failed_custody_result(workspace.diagnostic_code, 0, 0)
+                                                },
+                                                !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) -> {
+                                                    workspace.diagnostic_step = 4u8;
+                                                    workspace.diagnostic_code = refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted);
+                                                    failed_custody_result(workspace.diagnostic_code, 0, 0)
+                                                },
+                                                !|native_bindings|::collect_published_native_bindings(program, typed, @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) -> {
+                                                    workspace.diagnostic_step = 5u8;
+                                                    workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
+                                                    failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0)
+                                                },
+                                                purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && boundary_count != 0 && !|canonical_publish|::retain_direct_boundary_sources(@mutable workspace.input) -> {
+                                                    workspace.diagnostic_step = 6u8;
+                                                    workspace.diagnostic_code = CANONICAL_PUB_ENCODE_FAILED;
+                                                    failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0)
+                                                },
+                                                boundary_count != 0 && !|publication_checks|::allows_requirements(purpose, workspace, custody.requested_target_id) -> {
+                                                    workspace.diagnostic_step = 7u8;
+                                                    workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+                                                    failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0)
+                                                },
+                                                receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) -> {
+                                                    workspace.diagnostic_step = 8u8;
+                                                    workspace.diagnostic_code = CANONICAL_PUB_INVALID_ENTRY;
+                                                    failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0)
+                                                },
                                                 _ -> {
                                                     seal_publication(custody, purpose, entry_id, machine_count, workspace, output)
                                                 }
@@ -903,7 +938,11 @@ machine seal_publication(
         output
     );
     transition !published.ok || published.written == 0u64 || published.written > output.length {
-        true -> failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
+        true -> {
+            workspace.diagnostic_step = 9u8;
+            workspace.diagnostic_code = CANONICAL_PUB_ENCODE_FAILED;
+            failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count)
+        },
         false -> {
             let expected: |closed_module|::TerminalPsiIdentity = |closed_module|::TerminalPsiIdentity {
                 vocabulary_marker: VOCABULARY_MARKER_V4,
@@ -920,7 +959,11 @@ machine seal_publication(
                     workspace.input.interfaces.provider_count,
                     @mutable workspace.reopen
                 ) {
-                |report|::ReopenedPublication::Refused -> failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
+                |report|::ReopenedPublication::Refused -> {
+                    workspace.diagnostic_step = 10u8;
+                    workspace.diagnostic_code = CANONICAL_PUB_ENCODE_FAILED;
+                    failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count)
+                },
                 |report|::ReopenedPublication::Checked { module } -> {
                     transition |publication_checks|::owns_publication(custody.selections, @module) {
                         false -> failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, entry_id, machine_count),

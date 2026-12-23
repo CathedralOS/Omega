@@ -24,6 +24,11 @@ public data InspectionArtifact [copy] {
     written: u64;
     fingerprint: [u8; 32];
     optimizations: [u8; 32];
+    diagnostic_step: u8;
+    diagnostic_code: u8;
+    diagnostic_machine: u64;
+    diagnostic_inst: u64;
+    diagnostic_op: u8;
 }
 
 public machine bound_request(
@@ -65,14 +70,23 @@ public machine publish_for_inspection(
     // full selection identity, which excludes the module fingerprint.
     let effective: |choices|::OptimizationSelections = |choices|::opt_selections_empty();
     transition published.result.ok && published.optimization_mask == |choices|::opt_selections_psi_mask(effective) {
-        false -> InspectionArtifact { .. },
+        false ->
+            InspectionArtifact {
+                diagnostic_step: workspace.publication.diagnostic_step,
+                diagnostic_code: workspace.publication.diagnostic_code,
+                diagnostic_machine: workspace.publication.diagnostic_machine,
+                diagnostic_inst: workspace.publication.diagnostic_inst,
+                diagnostic_op: workspace.publication.diagnostic_op,
+                ..
+            },
         true -> {
             mutable encoder: |digest|::DomainDigestEncoder;
             InspectionArtifact {
                 ok: true,
                 written: published.result.written,
                 fingerprint: published.fingerprint,
-                optimizations: |choices|::opt_selections_identity(@mutable encoder, effective)
+                optimizations: |choices|::opt_selections_identity(@mutable encoder, effective),
+                ..
             }
         }
     }

@@ -4071,6 +4071,22 @@ machine publish_and_analyze_checked(
     transition artifact_length > 0u64 {
         false -> {
             |diagnostics|::report_error("could not publish source program to checked Psi", req.verbose);
+            match req.verbose {
+                true -> {
+                    |err|::ErrorConsole::write("  stage07 detail: step=");
+                    write_err_u64(published.diagnostic_step as u64);
+                    |err|::ErrorConsole::write(" code=");
+                    write_err_u64(published.diagnostic_code as u64);
+                    |err|::ErrorConsole::write(" machine=");
+                    write_err_u64(published.diagnostic_machine);
+                    |err|::ErrorConsole::write(" inst=");
+                    write_err_u64(published.diagnostic_inst);
+                    |err|::ErrorConsole::write(" op=");
+                    write_err_u64(published.diagnostic_op as u64);
+                    |err|::ErrorConsole::write_line("");
+                },
+                false -> {}
+            };
             1i32
         },
         true -> {

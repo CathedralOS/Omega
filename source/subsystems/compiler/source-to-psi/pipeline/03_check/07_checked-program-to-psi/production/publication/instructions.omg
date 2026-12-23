@@ -126,6 +126,8 @@ machine emit_block_ops(
                 },
                 _ -> original
             };
+            workspace.diagnostic_inst = inst_slot +| 1u64;
+            workspace.diagnostic_op = instruction.op;
             let opcode: u8 = instruction.op;
             let safety: u8 = |evidence|::safety_operation(instruction);
             let trapping: u8 = match instruction.imm_u64 == 3 {
@@ -730,12 +732,13 @@ machine emit_block_ops(
                         false -> state.next_value_id
                     };
                     let output: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: value, scalar_type: carrier };
-                    // A boundary-issued loan has a fresh backing root. It may
-                    // serve several consumers before this block releases it.
-                    let registration: bool8 = result_shape.referent != 0 && opcode == |lowered_ir|::OP_BOUNDARY_CALL;
                     // A final call can transfer its reference carrier directly to the
                     // return edge. Only an intermediate consumer needs a projection.
-                    let forwarded: bool8 = opcode == |lowered_ir|::OP_CALL && offset + 1 == inst_count && state.forwarded_return as u64 == inst_slot + 1;
+                    let forwarded: bool8 = (opcode == |lowered_ir|::OP_CALL || opcode == |lowered_ir|::OP_BOUNDARY_CALL) && offset + 1 == inst_count
+                        && state.forwarded_return as u64 == inst_slot + 1;
+                    // A boundary-issued loan has a fresh backing root. It may
+                    // serve several consumers before this block releases it.
+                    let registration: bool8 = result_shape.referent != 0 && opcode == |lowered_ir|::OP_BOUNDARY_CALL && !forwarded;
                     let borrowed: bool8 = result_shape.referent != 0 && !registration && !forwarded;
                     let unsupported: bool8 = (!unit && !|storage|::value_scalar(carrier)) || (borrowed && (opcode != |lowered_ir|::OP_CALL || !|crash_routes|::has_loan_consumer(
                         typed,
