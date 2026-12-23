@@ -903,7 +903,7 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
     require_ok(dup_receipt.error == |ar|::REVIEW_ERR_DUPLICATE_REQUIREMENT_LEAF);
 }
 
-public machine test_wired_authority_subpackages_admission_and_refusals(
+public machine test_authority_review_inputs_and_refusals(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
@@ -933,77 +933,47 @@ public machine test_wired_authority_subpackages_admission_and_refusals(
     ];
     let posix_pairs: [|auth_ext|::PosixCallPair; 1] = [|auth_ext|::PosixCallPair { machine_id: 5u64, block_id: 0u64, selected_site: 1u64, original_site: 1u64, selected_structural_count: 0u64, original_structural_count: 0u64, args_admitted: 1u64 }];
 
-    let base_req: |ah|::AuthorityAdmissionRequest = |ah|::AuthorityAdmissionRequest {
-        root_origin: |ar|::origin_checked_intrinsic(5u64, 1u64),
-        boundary_id: 10u64,
+    require_ok(|ar|::origin_is_checked_root(|ar|::origin_checked_intrinsic(5u64, 1u64)));
+    require_ok(|auth_perm|::validate_package_permission_custody(@perms_ok[..]) == |auth_perm|::PERM_OK);
+    require_ok(|auth_perm|::validate_package_permission_custody(@perms_dup[..]) != |auth_perm|::PERM_OK);
+    let boundary: |auth_ctx|::LookupResult = |auth_ctx|::lookup_boundary(@review_ctx, 10u64);
+    let mechanism: |auth_ctx|::LookupResult = |auth_ctx|::lookup_mechanism(@review_ctx, 10u64);
+    require_ok(boundary.found && boundary.value == 777u64 && boundary.extra == 1u64);
+    require_ok(mechanism.found && mechanism.value == 900u64 && mechanism.extra == |auth_ctx|::MECH_SYSCALL);
+    require_ok(!|auth_ctx|::lookup_boundary(@review_ctx, 99u64).found);
+    require_ok(!|auth_ctx|::lookup_mechanism(@review_ctx, 99u64).found);
+    rc_input.mechanisms[1u64] = rc_input.mechanisms[0u64];
+    rc_input.mechanism_count = 2u64;
+    let failed: |auth_ctx|::ReviewContext = |auth_ctx|::build_review_context(@rc_input);
+    require_ok(failed.status == |auth_ctx|::RC_ERR_DUPLICATE_MECHANISM);
+    require_ok(!|auth_ctx|::lookup_mechanism(@failed, 10u64).found);
+
+    let policy: |auth_policy|::TerminalAuthorityPolicy = |auth_policy|::current_terminal_authority_policy();
+    mutable exit: |auth_policy|::MechanismIdentity = |auth_policy|::MechanismIdentity {
+        kind: |auth_policy|::MECH_COMPILER_INTRINSIC,
         intrinsic_family: |auth_policy|::INTRINSIC_HOSTED_EXIT,
-        check_linux_syscall: true,
-        is_arm64: false,
-        linux_syscall_number: 60u32,
-        check_posix_mechanism: true,
-        posix_plan_psi: 42u64,
-        posix_artifact_psi: 42u64,
-        posix_manifest_id: 100u64,
-        posix_entry_id: 200u64,
-        isolated_target: 1u64,
-        isolated_finite_input: 1u64,
-        isolated_private_fs: 0u64,
-        isolated_interrupt_scope_count: 0u64,
-        uses_port_write: true,
-        target_arch: |auth_review|::ARCH_X86_64
+        ..
     };
+    let classified: |auth_policy|::ClassificationResult = |auth_policy|::classify_mechanism(@policy, exit);
+    require_ok(classified.status == |auth_policy|::POLICY_OK && classified.disposition_mask == |auth_policy|::AUTH_PROCESS_TERMINATION);
+    exit.intrinsic_family = 5u64;
+    require_ok(|auth_policy|::classify_mechanism(@policy, exit).status == |auth_policy|::ERR_UNCLASSIFIED);
 
-    // Positive: all 7 authority subpackages admit cleanly.
-    let ok_verdict: |ah|::AuthorityAdmissionVerdict = |ah|::admit_terminal_authority_closure(base_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64);
-    require_ok(ok_verdict.status == |ah|::AUTH_ADMIT_OK && ok_verdict.root_is_checked && ok_verdict.permission_status == |auth_perm|::PERM_OK
-        && ok_verdict.intrinsic_classes == |auth_policy|::AUTH_PROCESS_TERMINATION && ok_verdict.syscall_classes == |auth_host|::CLASS_PROCESS_TERMINATION
-        && ok_verdict.isolated_grant_mask == |auth_iso|::CLASS_CAPTURED_INPUT);
-
-    // Negative 1: duplicate permission custody refused (`AUTH_ADMIT_ERR_PERMISSION_CUSTODY`).
-    let bad_perm: |ah|::AuthorityAdmissionVerdict = |ah|::admit_terminal_authority_closure(base_req, @perms_dup[..], @review_ctx, @posix_pairs[..], 1u64);
-    require_ok(bad_perm.status == |ah|::AUTH_ADMIT_ERR_PERMISSION_CUSTODY);
-
-    // Negative 2: missing boundary or non-OK ReviewContext refused (`AUTH_ADMIT_ERR_REVIEW_CONTEXT`).
-    mutable missing_bnd_req: |ah|::AuthorityAdmissionRequest = base_req;
-    missing_bnd_req.boundary_id = 99u64;
-    require_ok(|ah|::admit_terminal_authority_closure(missing_bnd_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_CONTEXT);
-    mutable failed_ctx: |auth_ctx|::ReviewContext = review_ctx;
-    failed_ctx.status = |auth_ctx|::RC_ERR_DUPLICATE_MECHANISM;
-    require_ok(|ah|::admit_terminal_authority_closure(base_req, @perms_ok[..], @failed_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_CONTEXT);
-
-    // Negative 3: uncommitted intrinsic family refused (`AUTH_ADMIT_ERR_POLICY_MECHANISM`).
-    mutable bad_policy_req: |ah|::AuthorityAdmissionRequest = base_req;
-    bad_policy_req.intrinsic_family = 5u64;
-    require_ok(|ah|::admit_terminal_authority_closure(bad_policy_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_POLICY_MECHANISM);
-
-    // Negative 4: unknown Linux direct syscall refused (`AUTH_ADMIT_ERR_HOST_SYSCALL`).
-    mutable bad_syscall_req: |ah|::AuthorityAdmissionRequest = base_req;
-    bad_syscall_req.linux_syscall_number = 999u32;
-    require_ok(|ah|::admit_terminal_authority_closure(bad_syscall_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_HOST_SYSCALL);
-
-    // Negative 5: mismatched POSIX plan/artifact Psi identity refused (`AUTH_ADMIT_ERR_POSIX_MECHANISM`).
-    mutable bad_posix_req: |ah|::AuthorityAdmissionRequest = base_req;
-    bad_posix_req.posix_artifact_psi = 43u64;
-    require_ok(|ah|::admit_terminal_authority_closure(bad_posix_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_POSIX_MECHANISM);
-
-    // Negative 6: malformed isolated execution private_fs, finite_input, or unknown target refused (`AUTH_ADMIT_ERR_ISOLATED_GRANT`).
-    mutable bad_iso_req: |ah|::AuthorityAdmissionRequest = base_req;
-    bad_iso_req.isolated_private_fs = 2u64;
-    require_ok(|ah|::admit_terminal_authority_closure(bad_iso_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_ISOLATED_GRANT);
-    mutable bad_iso_target_req: |ah|::AuthorityAdmissionRequest = base_req;
-    bad_iso_target_req.isolated_target = 0u64;
-    require_ok(|ah|::admit_terminal_authority_closure(bad_iso_target_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_ISOLATED_GRANT);
-    mutable bad_iso_input_req: |ah|::AuthorityAdmissionRequest = base_req;
-    bad_iso_input_req.isolated_finite_input = 2u64;
-    require_ok(|ah|::admit_terminal_authority_closure(bad_iso_input_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_ISOLATED_GRANT);
-
-    // Negative 7: isolated execution with non-zero interrupt scopes or port write on non-x86_64 refused (`AUTH_ADMIT_ERR_REVIEW_POLICY`).
-    mutable bad_scope_req: |ah|::AuthorityAdmissionRequest = base_req;
-    bad_scope_req.isolated_interrupt_scope_count = 1u64;
-    require_ok(|ah|::admit_terminal_authority_closure(bad_scope_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_POLICY);
-    mutable bad_port_req: |ah|::AuthorityAdmissionRequest = base_req;
-    bad_port_req.target_arch = |auth_review|::ARCH_AARCH64;
-    require_ok(|ah|::admit_terminal_authority_closure(bad_port_req, @perms_ok[..], @review_ctx, @posix_pairs[..], 1u64).status == |ah|::AUTH_ADMIT_ERR_REVIEW_POLICY);
+    let syscall: |auth_host|::AuthorityLookup = |auth_host|::classify_linux_direct_syscall(false, 60u32);
+    require_ok(syscall.known && syscall.classes == |auth_host|::CLASS_PROCESS_TERMINATION);
+    require_ok(!|auth_host|::classify_linux_direct_syscall(false, 999u32).known);
+    let posix: |auth_ext|::PosixCheckResult = |auth_ext|::verify_posix_checked_mechanism(42, 42, 1, 1, 1, 0, 100, 200, 10, @posix_pairs[..], 1);
+    require_ok(posix.status == |auth_ext|::EM_OK);
+    require_ok(|auth_ext|::verify_posix_checked_mechanism(42, 43, 1, 1, 1, 0, 100, 200, 10, @posix_pairs[..], 1).status != |auth_ext|::EM_OK);
+    let grant: |auth_iso|::IsolatedExecutionGrant = |auth_iso|::captured_process_grant(1, 1, 0);
+    require_ok(grant.classes_mask == |auth_iso|::CLASS_CAPTURED_INPUT && grant.private_filesystem == 0);
+    require_ok(|auth_iso|::captured_process_grant(1, 1, 2).private_filesystem > 1);
+    require_ok(|auth_iso|::captured_process_grant(0, 1, 0).private_filesystem > 1);
+    require_ok(|auth_iso|::captured_process_grant(1, 2, 0).private_filesystem > 1);
+    require_ok(|auth_review|::check_isolated_interrupt_scopes(0));
+    require_ok(!|auth_review|::check_isolated_interrupt_scopes(1));
+    require_ok(|auth_review|::validate_port_write_target(|auth_review|::ARCH_X86_64));
+    require_ok(!|auth_review|::validate_port_write_target(|auth_review|::ARCH_AARCH64));
 }
 
 public machine test_wired_bindings_and_installation_subpackages(

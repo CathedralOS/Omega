@@ -176,73 +176,38 @@ public data HostCohortResult [copy] {
 // classification.rs: closed inventory and compiler-intrinsic classification
 // =========================================================================
 
-public machine is_committed_policy_mechanism(
-    family: u64
-) -> bool8 {
-    let is_legacy_committed: bool8 = family >= INTRINSIC_STATIC_INTERRUPT_INSTALL && family <= INTRINSIC_FLOAT_BINARY_OR_NEG && family != 5 && family != INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM;
-    let is_core_or_alpha_committed: bool8 = family >= INTRINSIC_ALPHA_CONSOLE_READ_BYTE && family <= INTRINSIC_CORE_EACH;
-    is_legacy_committed || is_core_or_alpha_committed
-}
-
-public machine is_committed_policy_mechanism_opcode(
-    family: u64,
-    opcode: u64
-) -> bool8 {
+// Classify the exact operation. Only Resident and Each carry an opcode.
+// A mechanism with no authority still has to be recognized.
+machine classify_compiler_intrinsic(
+    mechanism: MechanismIdentity
+) -> ClassificationResult {
+    let family: u64 = mechanism.intrinsic_family;
+    let opcode: u64 = mechanism.intrinsic_opcode;
+    let refused: ClassificationResult = ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE };
     transition {
-        family == INTRINSIC_CORE_RESIDENT -> opcode <= CORE_RESIDENT_OP_MAX,
-        family == INTRINSIC_CORE_EACH -> opcode <= CORE_EACH_OP_MAX,
-        is_committed_policy_mechanism(family) -> opcode == 0,
-        _ -> false
-    }
-}
-
-public machine classify_compiler_intrinsic(
-    family: u64
-) -> u64 {
-    transition {
+        family == INTRINSIC_CORE_RESIDENT && opcode <= CORE_RESIDENT_OP_MAX -> classified(AUTH_NONE),
+        family == INTRINSIC_CORE_EACH && opcode <= CORE_EACH_OP_MAX -> classified(AUTH_NONE),
+        opcode != 0 -> refused,
         family == INTRINSIC_STATIC_INTERRUPT_INSTALL || family == INTRINSIC_TASK_OR_SEGMENT_CONTROL || family == INTRINSIC_BUILTIN_MACHINE_ONLY ->
-            AUTH_MACHINE_CONTROL,
-        family == INTRINSIC_BUILTIN_INTERRUPT_ONLY -> AUTH_INTERRUPT_CONTROL,
-        family == INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT -> AUTH_MACHINE_CONTROL | AUTH_INTERRUPT_CONTROL,
-        family == INTRINSIC_BUILTIN_PORT_IO -> AUTH_PORT_IO,
-        family == INTRINSIC_HOSTED_EXIT -> AUTH_PROCESS_TERMINATION,
-        family == INTRINSIC_HOSTED_WRITE_BYTE || family == INTRINSIC_ALPHA_CONSOLE_WRITE_BYTE -> AUTH_PROCESS_OUTPUT,
-        family == INTRINSIC_ALPHA_CONSOLE_READ_BYTE -> AUTH_PROCESS_INPUT,
-        _ -> AUTH_NONE
+            classified(AUTH_MACHINE_CONTROL),
+        family == INTRINSIC_BUILTIN_INTERRUPT_ONLY -> classified(AUTH_INTERRUPT_CONTROL),
+        family == INTRINSIC_BUILTIN_MACHINE_AND_INTERRUPT -> classified(AUTH_MACHINE_CONTROL | AUTH_INTERRUPT_CONTROL),
+        family == INTRINSIC_BUILTIN_PORT_IO -> classified(AUTH_PORT_IO),
+        family == INTRINSIC_HOSTED_EXIT -> classified(AUTH_PROCESS_TERMINATION),
+        family == INTRINSIC_HOSTED_WRITE_BYTE || family == INTRINSIC_ALPHA_CONSOLE_WRITE_BYTE -> classified(AUTH_PROCESS_OUTPUT),
+        family == INTRINSIC_ALPHA_CONSOLE_READ_BYTE -> classified(AUTH_PROCESS_INPUT),
+        family == INTRINSIC_STATIC_INTERRUPT_OTHER || family == INTRINSIC_PURE_STORAGE_OR_ACTIVATION || family == INTRINSIC_BUILTIN_PURE || family == INTRINSIC_FLOAT_BINARY_OR_NEG || family == INTRINSIC_CORE_RESIDENT_PINNED_FIELD_MUT ->
+            classified(AUTH_NONE),
+        (family == INTRINSIC_PARAM_INT_CMP || family == INTRINSIC_PARAM_FLOAT_CONV) && mechanism.signature_valid == 1 -> classified(AUTH_NONE),
+        family == INTRINSIC_PARAM_ACCESSOR_SCALAR && mechanism.impl_contract_nonzero == 1 && mechanism.authority_commitment_nonzero == 1 ->
+            classified(AUTH_NONE),
+        _ -> refused
     }
-}
 
-public machine classify_committed_intrinsic_with_opcode(
-    family: u64,
-    opcode: u64
-) -> ClassificationResult {
-    match is_committed_policy_mechanism_opcode(family, opcode) {
-        true -> ClassificationResult {
-                status: POLICY_OK,
-                disposition_mask: classify_compiler_intrinsic(family)
-            },
-        false -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
-    }
-}
-
-machine classify_parameterized_intrinsic(
-    m: MechanismIdentity
-) -> ClassificationResult {
-    match m.intrinsic_family == INTRINSIC_PARAM_INT_CMP || m.intrinsic_family == INTRINSIC_PARAM_FLOAT_CONV {
-        true ->
-            match m.signature_valid == 1 {
-                true -> ClassificationResult { status: POLICY_OK, disposition_mask: AUTH_NONE },
-                _ -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
-            },
-        _ ->
-            match m.intrinsic_family == INTRINSIC_PARAM_ACCESSOR_SCALAR {
-                true ->
-                    match m.impl_contract_nonzero == 1 && m.authority_commitment_nonzero == 1 {
-                        true -> ClassificationResult { status: POLICY_OK, disposition_mask: AUTH_NONE },
-                        _ -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
-                    },
-                _ -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
-            }
+    machine classified(
+        classes: u64
+    ) -> ClassificationResult {
+        ClassificationResult { status: POLICY_OK, disposition_mask: classes }
     }
 }
 
@@ -340,7 +305,7 @@ machine is_sorted_by_key(
                 true -> is_sorted_by_key(rows, n, i + 1),
                 _ -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -605,13 +570,7 @@ public machine classify_mechanism_verified_slice(
         true -> ClassificationResult { status: policy_status, disposition_mask: AUTH_NONE },
         _ ->
             match m.kind == MECH_COMPILER_INTRINSIC {
-                true -> {
-                    let param: ClassificationResult = classify_parameterized_intrinsic(m);
-                    match param.status == POLICY_OK {
-                        true -> param,
-                        _ -> classify_committed_intrinsic_with_opcode(m.intrinsic_family, m.intrinsic_opcode)
-                    }
-                },
+                true -> classify_compiler_intrinsic(m),
                 _ ->
                     match m.kind < MECH_NORMALIZED_FOREIGN || m.kind > MECH_CHECKED_PHYSICAL {
                         true -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE },
@@ -859,7 +818,7 @@ machine rev_order_is_sorted(
                 true -> false,
                 _ -> rev_order_is_sorted(arr, i + 1, n)
             },
-        _ -> true
+        false -> true
     }
 }
 
