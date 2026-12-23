@@ -54,6 +54,9 @@ use {stage05_statements_and_transitions}/statements.omg as s5_stmt;
 use {stage05_lower_conditions_content_joins}/conditions.omg as s5_cond;
 
 public const WORKLIST_CAP: u64 = 512u64;
+const OPERAND_PROBE_CAP: u64 = 128u64;
+const OPERAND_PROBE_MASK: u64 = 127u64;
+const OPERAND_PROBE_MAX_LOAD: u64 = 64u64;
 // Pending depth and total work are independent. A flat body can visit
 // the whole page with a shallow stack. Budget expansion and completion
 // for each expression, statement visits and the materialized output
@@ -174,6 +177,8 @@ public data ExprValueMap {
     binding_count: u64;
     bindings: [PredicateBinding; WORKLIST_CAP];
     operands: [FieldOperand; |exprs|::STRUCT_FIELD_CAPACITY];
+    operand_epoch: u32;
+    operand_probe: [ExpressionValue; OPERAND_PROBE_CAP];
     // This belongs to the root machine and outlives its instances.
     nested: MachineLowerStack;
 }
@@ -466,6 +471,117 @@ machine operand_value(
         index == operands.length -> |lpir|::VALUE_NONE,
         operands[index].symbol == symbol -> operands[index].value,
         _ -> operand_value(operands, symbol, index + 1)
+    }
+}
+
+machine clear_operand_probe(
+    probe: @mutable [ExpressionValue; OPERAND_PROBE_CAP]
+) {
+    clear_loop(probe, 0u64)
+
+    machine clear_loop(
+        probe: @mutable [ExpressionValue; OPERAND_PROBE_CAP],
+        index: u64
+    )
+        requires index <= OPERAND_PROBE_CAP
+        terminates by OPERAND_PROBE_CAP - index {
+        transition index < OPERAND_PROBE_CAP {
+            false -> {},
+            true -> {
+                probe[index] = ExpressionValue { epoch: 0u32, value: 0u32 };
+                clear_loop(probe, index + 1u64)
+            }
+        }
+    }
+}
+
+machine begin_operand_probe(
+    values: @mutable ExprValueMap
+) {
+    match values.operand_epoch < 4294967295u32 {
+        true -> {
+            values.operand_epoch = values.operand_epoch + 1u32;
+        },
+        false -> {
+            clear_operand_probe(@mutable values.operand_probe);
+            values.operand_epoch = 1u32;
+        }
+    };
+}
+
+machine operand_bucket(
+    symbol: u32
+) -> u64
+    ensures result < OPERAND_PROBE_CAP {
+    let mixed: u64 = (symbol as u64) *% 2654435761u64;
+    (mixed >> 16u64) & OPERAND_PROBE_MASK
+}
+
+machine operand_probe_lookup(
+    probe: @[ExpressionValue; OPERAND_PROBE_CAP],
+    epoch: u32,
+    operands: @[FieldOperand],
+    symbol: u32
+) -> u32 {
+    scan(probe, epoch, operands, symbol, operand_bucket(symbol), 0u64)
+
+    machine scan(
+        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
+        epoch: u32,
+        operands: @[FieldOperand],
+        symbol: u32,
+        bucket: u64,
+        steps: u64
+    ) -> u32
+        requires bucket < OPERAND_PROBE_CAP && steps <= OPERAND_PROBE_CAP
+        terminates by OPERAND_PROBE_CAP - steps {
+        transition steps == OPERAND_PROBE_CAP {
+            true -> |lpir|::VALUE_NONE,
+            false -> {
+                let entry: ExpressionValue = probe[bucket];
+                transition entry.epoch != epoch {
+                    true -> |lpir|::VALUE_NONE,
+                    false -> {
+                        let slot: u64 = entry.value as u64;
+                        transition slot < operands.length && operands[slot].symbol == symbol {
+                            true -> operands[slot].value,
+                            false -> scan(probe, epoch, operands, symbol, (bucket + 1u64) & OPERAND_PROBE_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine operand_probe_insert(
+    probe: @mutable [ExpressionValue; OPERAND_PROBE_CAP],
+    epoch: u32,
+    symbol: u32,
+    slot: u32
+) {
+    put(probe, epoch, slot, operand_bucket(symbol), 0u64)
+
+    machine put(
+        probe: @mutable [ExpressionValue; OPERAND_PROBE_CAP],
+        epoch: u32,
+        slot: u32,
+        bucket: u64,
+        steps: u64
+    )
+        requires bucket < OPERAND_PROBE_CAP && steps <= OPERAND_PROBE_CAP
+        terminates by OPERAND_PROBE_CAP - steps {
+        transition steps == OPERAND_PROBE_CAP {
+            true -> {},
+            false -> {
+                transition probe[bucket].epoch != epoch {
+                    true -> {
+                        probe[bucket] = ExpressionValue { epoch: epoch, value: slot };
+                    },
+                    false -> put(probe, epoch, slot, (bucket + 1u64) & OPERAND_PROBE_MASK, steps + 1u64)
+                }
+            }
+        }
     }
 }
 
@@ -1394,13 +1510,32 @@ machine emit_literal(
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lpir|::VALUE_NONE
         },
-        !collect(source, tables, resolved, typed, prepared, program, owner, values, base, 0, count) -> {
+        count <= OPERAND_PROBE_MAX_LOAD && !collect_indexed(source, tables, resolved, typed, prepared, program, owner, values, base, 0, count) -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
+            |lpir|::VALUE_NONE
+        },
+        count > OPERAND_PROBE_MAX_LOAD && !collect(source, tables, resolved, typed, prepared, program, owner, values, base, 0, count) -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lpir|::VALUE_NONE
         },
         _ -> {
             let start: u32 = program.arg_count;
-            emit(tables, resolved, typed, block, owner, variant, zero_omitted, @values.operands[..count], 0, limit, program);
+            emit(
+                tables,
+                resolved,
+                typed,
+                block,
+                owner,
+                variant,
+                zero_omitted,
+                @values.operands[..count],
+                count <= OPERAND_PROBE_MAX_LOAD,
+                values.operand_epoch,
+                @values.operand_probe,
+                0,
+                limit,
+                program
+            );
             let end: u32 = program.arg_count;
             transition |lpir|::is_ok(program) && end >= start {
                 false -> |lpir|::VALUE_NONE,
@@ -1409,6 +1544,71 @@ machine emit_literal(
                     transition variant {
                         true -> |lpir|::append_inst(program, block, |lpir|::OP_CASE_INIT, type_id, start, arity, owner as u64),
                         false -> |lpir|::append_inst(program, block, |lpir|::OP_STRUCT_INIT, type_id, start, arity, 0)
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_indexed(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        program: @mutable |lpir|::LoweredProgram,
+        owner: u32,
+        values: @mutable ExprValueMap,
+        base: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+            && count <= OPERAND_PROBE_MAX_LOAD
+            && base <= tables.expressions.fields.length
+            && count <= tables.expressions.fields.length - base {
+        begin_operand_probe(values);
+        collect_indexed_loop(source, tables, resolved, typed, prepared, program, owner, values, base, offset, count)
+    }
+
+    machine collect_indexed_loop(
+        source: @|spelling_pool|::StringPool,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        program: @mutable |lpir|::LoweredProgram,
+        owner: u32,
+        values: @mutable ExprValueMap,
+        base: u64,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+            && count <= OPERAND_PROBE_MAX_LOAD
+            && base <= tables.expressions.fields.length
+            && count <= tables.expressions.fields.length - base
+        terminates by count - offset {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
+                let name: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, init.name);
+                let field: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_FIELD);
+                let child: u32 = match field == 0 && operation_record(resolved, owner) {
+                    true -> |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_STATE),
+                    false -> field
+                };
+                let value: u32 = get_expr_val(values, init.value);
+                transition {
+                    child == 0 || (child as u64) > |rside|::MAX_SYMBOLS || value == |lpir|::VALUE_NONE || offset >= |exprs|::STRUCT_FIELD_CAPACITY -> false,
+                    operand_probe_lookup(@values.operand_probe, values.operand_epoch, @values.operands[..offset], child) != |lpir|::VALUE_NONE || !valid_binding(resolved, typed, child, init.value) ->
+                        false,
+                    _ -> {
+                        _ = land_integer_destination(tables, typed, prepared, init.value, value, get_sym_type(typed, child), program);
+                        values.operands[offset] = FieldOperand { symbol: child, value: value };
+                        operand_probe_insert(@mutable values.operand_probe, values.operand_epoch, child, offset as u32);
+                        collect_indexed_loop(source, tables, resolved, typed, prepared, program, owner, values, base, offset + 1, count)
                     }
                 }
             }
@@ -1485,6 +1685,9 @@ machine emit_literal(
         variant: bool8,
         zero_omitted: bool8,
         operands: @[FieldOperand],
+        use_probe: bool8,
+        probe_epoch: u32,
+        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
         slot: u64,
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
@@ -1501,12 +1704,15 @@ machine emit_literal(
                     variant,
                     zero_omitted,
                     operands,
+                    use_probe,
+                    probe_epoch,
+                    probe,
                     |rside|::first_child_symbol(resolved, owner),
                     limit,
                     limit,
                     program
                 ),
-            false -> emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, limit, program)
+            false -> emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_epoch, probe, slot, limit, program)
         }
     }
 
@@ -1519,11 +1725,17 @@ machine emit_literal(
         variant: bool8,
         zero_omitted: bool8,
         operands: @[FieldOperand],
+        use_probe: bool8,
+        probe_epoch: u32,
+        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
         slot: u64,
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot < |rside|::MAX_SYMBOLS {
-        let supplied: u32 = operand_value(operands, (slot + 1) as u32, 0);
+        let supplied: u32 = match use_probe {
+            true -> operand_probe_lookup(probe, probe_epoch, operands, (slot + 1) as u32),
+            false -> operand_value(operands, (slot + 1) as u32, 0)
+        };
         let operand: u32 = match {
             supplied != |lpir|::VALUE_NONE -> supplied,
             zero_omitted -> omitted_field(tables, resolved, typed, block, owner, variant, slot, program),
@@ -1546,6 +1758,9 @@ machine emit_literal(
         variant: bool8,
         zero_omitted: bool8,
         operands: @[FieldOperand],
+        use_probe: bool8,
+        probe_epoch: u32,
+        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
         symbol: u32,
         remaining: u64,
         limit: u64,
@@ -1558,7 +1773,7 @@ machine emit_literal(
             true -> {
                 let slot: u64 = (symbol - 1) as u64;
                 match slot < limit && record_member(resolved, owner, slot) {
-                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, program),
+                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_epoch, probe, slot, program),
                     false -> {}
                 };
                 walk_children(
@@ -1570,6 +1785,9 @@ machine emit_literal(
                     variant,
                     zero_omitted,
                     operands,
+                    use_probe,
+                    probe_epoch,
+                    probe,
                     |rside|::next_sibling_symbol(resolved, symbol),
                     remaining - 1,
                     limit,
@@ -1588,6 +1806,9 @@ machine emit_literal(
         variant: bool8,
         zero_omitted: bool8,
         operands: @[FieldOperand],
+        use_probe: bool8,
+        probe_epoch: u32,
+        probe: @[ExpressionValue; OPERAND_PROBE_CAP],
         slot: u64,
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
@@ -1598,10 +1819,10 @@ machine emit_literal(
             false -> {},
             true -> {
                 match record_member(resolved, owner, slot) {
-                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot, program),
+                    true -> emit_field(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_epoch, probe, slot, program),
                     false -> {}
                 };
-                emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot + 1, limit, program)
+                emit_scan(tables, resolved, typed, block, owner, variant, zero_omitted, operands, use_probe, probe_epoch, probe, slot + 1, limit, program)
             }
         }
     }
@@ -5860,6 +6081,7 @@ machine lower_single_machine(
     declaration: |machines|::Machine,
     machine_sym: u32,
     val_map: @mutable ExprValueMap,
+    work_stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 ) {
     let count: u64 = prepared.specs.count as u64;
@@ -5873,7 +6095,25 @@ machine lower_single_machine(
         declaration.bodyless || declaration.boundary ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY, declaration.span.span.start, declaration.span.span.end, machine_sym),
         count > |pside|::MAX_SPECS -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
-        _ -> emit_instances(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, 0, count, val_map, program)
+        _ ->
+            emit_instances(
+                core,
+                source,
+                decoded,
+                tables,
+                resolved,
+                typed,
+                prepared,
+                parameters,
+                clauses,
+                declaration,
+                machine_sym,
+                0,
+                count,
+                val_map,
+                work_stack,
+                program
+            )
     }
 
     machine emit_instances(
@@ -5891,6 +6131,7 @@ machine lower_single_machine(
         slot: u64,
         count: u64,
         val_map: @mutable ExprValueMap,
+        work_stack: @mutable LowerWorkStack,
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= count && count <= |pside|::MAX_SPECS
@@ -5924,6 +6165,7 @@ machine lower_single_machine(
                                     machine_sym,
                                     (slot + 1) as u32,
                                     val_map,
+                                    work_stack,
                                     program
                                 )
                         };
@@ -5945,6 +6187,7 @@ machine lower_single_machine(
                     slot + 1,
                     count,
                     val_map,
+                    work_stack,
                     program
                 )
             }
@@ -6247,6 +6490,7 @@ machine lower_instance(
     machine_sym: u32,
     spec_id: u32,
     val_map: @mutable ExprValueMap,
+    work_stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 ) {
     begin_instance(val_map, spec_id);
@@ -6313,11 +6557,10 @@ machine lower_instance(
                         program
                     );
 
-                    // Lower statements into flat SSA instructions.
-                    mutable stack: LowerWorkStack;
-                    stack.initializer = |lpir|::LOCAL_NONE;
-                    stack.len = 0u64;
-                    stack.machine_result = ret_ty;
+                    // Reuse caller-owned work stack instead of probing 45 KiB per instance.
+                    work_stack.initializer = |lpir|::LOCAL_NONE;
+                    work_stack.len = 0u64;
+                    work_stack.machine_result = ret_ty;
 
                     // If the final statement is an expression statement, emit TERM_RETURN for it.
                     let stmts: |rel|::PageHandleSpan = declaration.statements;
@@ -6335,7 +6578,7 @@ machine lower_instance(
                                                     let lstmt: |flow|::StatementNode = tables.statements.statements[lslot];
                                                     match lstmt {
                                                         |flow|::StatementNode::Expression { expression } ->
-                                                            push_work(@mutable stack, WORK_RETURN_EXPR, expression, stmts.count, program),
+                                                            push_work(work_stack, WORK_RETURN_EXPR, expression, stmts.count, program),
                                                         _ -> {}
                                                     };
                                                 },
@@ -6351,7 +6594,7 @@ machine lower_instance(
                         false -> {}
                     };
 
-                    push_span(@mutable stack, SPAN_STATEMENTS, stmts, tables.statements.handles.length, program);
+                    push_span(work_stack, SPAN_STATEMENTS, stmts, tables.statements.handles.length, program);
                     let final_block: u32 = drain_lower_worklist(
                         source,
                         decoded,
@@ -6361,7 +6604,7 @@ machine lower_instance(
                         prepared,
                         entry_block,
                         local_start,
-                        @mutable stack,
+                        work_stack,
                         val_map,
                         program,
                         WORKLIST_FUEL
@@ -6744,11 +6987,41 @@ public machine lower_machine_with_core(
     match is_proof_only_inductive_machine(resolved, typed, machine_sym) {
         true -> {},
         false -> {
-            lower_single_machine(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, val_map, program);
+            mutable work_stack: LowerWorkStack;
+            lower_single_machine(
+                core,
+                source,
+                decoded,
+                tables,
+                resolved,
+                typed,
+                prepared,
+                parameters,
+                clauses,
+                declaration,
+                machine_sym,
+                val_map,
+                @mutable work_stack,
+                program
+            );
             // A refused root can leave siblings waiting. They end with it.
             val_map.nested.len = 0;
             enqueue_nested_lower(tables, resolved, declaration.nested_machines, machine_sym, @mutable val_map.nested, program);
-            drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, val_map, program, |lpir|::MAX_LOWERED_MACHINES);
+            drain_nested(
+                core,
+                source,
+                decoded,
+                tables,
+                resolved,
+                typed,
+                prepared,
+                parameters,
+                clauses,
+                val_map,
+                @mutable work_stack,
+                program,
+                |lpir|::MAX_LOWERED_MACHINES
+            );
         }
     };
     |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, first_inst, program);
@@ -6764,6 +7037,7 @@ public machine lower_machine_with_core(
         parameters: @|machines|::ParameterPage,
         clauses: @|machines|::ClausePage,
         val_map: @mutable ExprValueMap,
+        work_stack: @mutable LowerWorkStack,
         program: @mutable |lpir|::LoweredProgram,
         fuel: u64
     )
@@ -6798,6 +7072,7 @@ public machine lower_machine_with_core(
                                     nested_decl,
                                     item.machine_sym,
                                     val_map,
+                                    work_stack,
                                     program
                                 );
                                 enqueue_nested_lower(tables, resolved, nested_decl.nested_machines, item.machine_sym, @mutable val_map.nested, program);
@@ -6807,7 +7082,7 @@ public machine lower_machine_with_core(
                     },
                     false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
-                drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, val_map, program, fuel - 1u64)
+                drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, val_map, work_stack, program, fuel - 1u64)
             }
         }
     }
