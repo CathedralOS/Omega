@@ -1,3 +1,4 @@
+use {backend_target}/target_profile.omg as native_target;
 use {psi_interfaces_boundary_machines}/boundary_machines.omg as bm;
 // Positive and negative-twin tests for the canonical native trust-boundary and
 // stage-validator driver spanning all 12 verification subpackages.
@@ -979,15 +980,25 @@ public machine test_installation_provider_and_binding_admission(
     let bnd_demands: [|prov_boundary|::BoundaryApplicationDemand; 0] = [];
     mutable out_reals: [|prov_boundary|::BoundaryApplicationRealization; 0] = [];
 
-    let digest_rows: [|native_bindings|::RetainedBindingDigestRow; 1] = [|native_bindings|::RetainedBindingDigestRow { boundary_id: 10u64, receipt_digest: make_digest32(3u8), schema_digest: make_digest32(4u8) }];
+    let bindings: [|native_bindings|::RetainedNativeBinding; 1] = [|native_bindings|::RetainedNativeBinding { boundary_id: 10u64, receipt_digest: make_digest32(3u8), schema_digest: make_digest32(4u8), requirement_id: 100, abi_id: 200, contract: make_digest32(5), calling_start: 0, calling_count: 1, binding: |native_bindings|::EvaluatedNativeBinding::Import { locator: 1 } }];
     let suppliers: [|native_bindings|::EntryTableSupplier; 1] = [|native_bindings|::EntryTableSupplier { kind: |native_bindings|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 2u64, boundary_id: 10u64 }];
-    let binding_digest: |native_bindings|::BindingsDigestResult = |native_bindings|::identity_digest(@digest_rows[..], @suppliers[..]);
+    let binding_digest: |native_bindings|::BindingsDigestResult = |native_bindings|::identity_digest(@bindings[..], @suppliers[..]);
     require_true(binding_digest.ok);
     mutable boundary_scratch: [u64; 2];
     mutable opaque_scratch: [|native_bindings|::OpaqueCustodyRow; 1];
     mutable opaque_seen: [bool8; 1];
     let binding_input: |admission_verifier|::NativeBindingAdmissionInput = |admission_verifier|::NativeBindingAdmissionInput {
         native_bindings_digest: binding_digest.digest,
+        target: |native_target|::target_linux_x64()
+    };
+    let installed: |native_bindings|::RetainedCallingAppEntry = |native_bindings|::RetainedCallingAppEntry {
+        requirement_id: 100,
+        abi_id: 200,
+        report_fingerprint: 300,
+        commitment: make_digest32(40),
+        promise: make_digest32(50)
+    };
+    let proof: |admission_verifier|::NativeBindingEvidence = |admission_verifier|::NativeBindingEvidence {
         contract_check: |native_bindings|::BindingContractCheck {
             target_matches: true,
             schema_commitment_nonzero: true,
@@ -1010,23 +1021,17 @@ public machine test_installation_provider_and_binding_admission(
             signature_nonzero: true,
             signature_matches: true
         },
-        calling_check: |native_bindings|::CallingApplicationCheck {
-            abi_matches: true,
-            target_matches: true,
+        calling: |native_bindings|::CallingApplication {
+            target: binding_input.target,
+            entry: installed,
             has_dispatch_only_formal: false,
-            is_function_field_binding: false,
-            requirement_hash: 100u64,
-            abi_hash: 200u64,
-            report_fingerprint: 300u64,
-            commitment_hash: 400u64,
-            promise_hash: 500u64,
+            dispatch_only_formal: 0,
             telescope_matches: true,
             expected_binder_count: 0u64,
             callback_context_closed: true,
             actual_binder_count: 0u64,
             binders_match: true,
-            callback_materialization_count: 0u64,
-            commitments_complete: true
+            callback_materialization_count: 0u64
         },
         realization_check: |native_bindings|::BindingRealizationCheck {
             entry_plan_matches: true,
@@ -1059,7 +1064,8 @@ public machine test_installation_provider_and_binding_admission(
         proved_empty: false
     };
 
-    let retained_apps: [|native_bindings|::RetainedCallingAppEntry; 1] = [|native_bindings|::RetainedCallingAppEntry { requirement_hash: 100u64, abi_hash: 200u64, report_fingerprint: 300u64, commitment_hash: 400u64, promise_hash: 500u64 }];
+    let retained_apps: [|native_bindings|::RetainedCallingAppEntry; 1] = [installed];
+    let evidence: [|admission_verifier|::NativeBindingEvidence; 1] = [proof];
     let expected_opaque: [|native_bindings|::OpaqueCustodyRow; 1] = [|native_bindings|::OpaqueCustodyRow { shape_root: 1u16, report_fingerprint: 11u64, selected_commitment: make_digest32(22u8), conformance_commitment: make_digest32(33u8), schema_version: 1u16, checked_semantic_copy: true }];
 
     let empty_tp_plans: [|sync_invocations|::ProviderPlanSpec; 0] = [];
@@ -1159,7 +1165,8 @@ public machine test_installation_provider_and_binding_admission(
         @cb_ops[..],
         @cb_occs[..],
         binding_input,
-        @digest_rows[..],
+        @bindings[..],
+        @evidence[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
         @mutable opaque_scratch[..],
@@ -1348,7 +1355,8 @@ public machine test_installation_provider_and_binding_admission(
     let bad_suppliers: [|native_bindings|::EntryTableSupplier; 1] = [|native_bindings|::EntryTableSupplier { kind: 99u8, machine_id: 2u64, boundary_id: 10u64 }];
     let bad_digest_res: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
         binding_input,
-        @digest_rows[..],
+        @bindings[..],
+        @evidence[..],
         @bad_suppliers[..],
         @mutable boundary_scratch[..],
         @mutable opaque_scratch[..],
@@ -1359,11 +1367,12 @@ public machine test_installation_provider_and_binding_admission(
     );
     require_true(!bad_digest_res.passed && bad_digest_res.status_code == |admission_verifier|::BINDING_ERR_IDENTITY_DIGEST);
 
-    mutable drift: [|native_bindings|::RetainedBindingDigestRow; 1] = digest_rows;
+    mutable drift: [|native_bindings|::RetainedNativeBinding; 1] = bindings;
     drift[0].receipt_digest[31] = 91;
     let stale: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
         binding_input,
         @drift[..],
+        @evidence[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
         @mutable opaque_scratch[..],
@@ -1375,12 +1384,13 @@ public machine test_installation_provider_and_binding_admission(
     require_true(!stale.passed && stale.status_code == |admission_verifier|::BINDING_ERR_IDENTITY_DIGEST);
 
     // A correct digest for a duplicate batch cannot authorize it.
-    let repeated: [|native_bindings|::RetainedBindingDigestRow; 2] = [digest_rows[0], drift[0]];
+    let repeated: [|native_bindings|::RetainedNativeBinding; 2] = [bindings[0], drift[0]];
     mutable duplicate: |admission_verifier|::NativeBindingAdmissionInput = binding_input;
     duplicate.native_bindings_digest = |native_bindings|::identity_digest(@repeated[..], @suppliers[..]).digest;
     let repeated_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
         duplicate,
         @repeated[..],
+        @evidence[..],
         @suppliers[..],
         @mutable boundary_scratch[..],
         @mutable opaque_scratch[..],
@@ -1390,6 +1400,26 @@ public machine test_installation_provider_and_binding_admission(
         @expected_opaque[..]
     );
     require_true(!repeated_result.passed && repeated_result.status_code == |admission_verifier|::BINDING_ERR_DUPLICATE_BOUNDARY);
+
+    // Even with a valid batch digest, every row needs a checked calling application.
+    mutable distinct: [|native_bindings|::RetainedNativeBinding; 2] = repeated;
+    distinct[1].boundary_id = 11;
+    distinct[1].contract = make_digest32(0);
+    duplicate.native_bindings_digest = |native_bindings|::identity_digest(@distinct[..], @suppliers[..]).digest;
+    let pair: [|admission_verifier|::NativeBindingEvidence; 2] = [proof, proof];
+    let invalid_second: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
+        duplicate,
+        @distinct[..],
+        @pair[..],
+        @suppliers[..],
+        @mutable boundary_scratch[..],
+        @mutable opaque_scratch[..],
+        @mutable opaque_seen[..],
+        @retained_apps[..],
+        @expected_opaque[..],
+        @expected_opaque[..]
+    );
+    require_true(!invalid_second.passed && invalid_second.status_code == |admission_verifier|::BINDING_ERR_CALLING_GATES && invalid_second.detail_code == |native_bindings|::CALL_ERR_INCOMPLETE_COMMITMENT as u32);
 
     // Negative twin 4a: plan without matching service schema fails closed with TP_ERR_SCHEMA_INVALID.
     let wrong_target_plan: [|sync_invocations|::ProviderPlanSpec; 1] = [|sync_invocations|::ProviderPlanSpec { name_id: 1u64, target_id: 999u64, provider_type_id: 203u64, has_provider_declaration: true, provider_declaration_id: 206u64, has_provider_type_package: false, provider_type_package_key: |sync_invocations|::digest_zero(), has_application_identity: false, application_identity: 0u64, has_origin_package: false, origin_package_key: |sync_invocations|::digest_zero(), plan_digest: |sync_invocations|::digest_from_u64(1u64), report_fingerprint: |sync_invocations|::digest_from_u64(2u64), plan_identity_preimage: |sync_invocations|::digest_from_u64(3u64), schema_trait_name_id: 3u64, has_schema_trait_package: false, schema_trait_package_key: |sync_invocations|::digest_zero(), schema_slot_digest: |sync_invocations|::digest_from_u64(4u64), schema_surface_digest: |sync_invocations|::digest_from_u64(5u64), receivers_start: 0u64, receivers_len: 0u64, methods_start: 0u64, methods_len: 0u64, rows_start: 0u64, rows_len: 0u64 }];

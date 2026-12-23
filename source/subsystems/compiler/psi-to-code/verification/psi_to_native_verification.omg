@@ -294,7 +294,8 @@ public machine verify_installation_provider_and_binding_boundary(
     callback_operations: @[|prov_callbacks|::CallbackOperationRecord],
     callback_occurrences: @[|prov_callbacks|::TerminalCallbackOccurrenceProposal],
     binding_input: |admission_verifier|::NativeBindingAdmissionInput,
-    digest_rows: @[|native_bindings|::RetainedBindingDigestRow],
+    bindings: @[|native_bindings|::RetainedNativeBinding],
+    binding_evidence: @[|admission_verifier|::NativeBindingEvidence],
     suppliers: @[|native_bindings|::EntryTableSupplier],
     boundary_scratch: @mutable [u64],
     opaque_scratch: @mutable [|native_bindings|::OpaqueCustodyRow],
@@ -424,7 +425,8 @@ public machine verify_installation_provider_and_binding_boundary(
                         false -> {
                             let binding_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
                                 binding_input,
-                                digest_rows,
+                                bindings,
+                                binding_evidence,
                                 suppliers,
                                 boundary_scratch,
                                 opaque_scratch,
