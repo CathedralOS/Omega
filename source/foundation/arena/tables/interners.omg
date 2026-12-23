@@ -3,7 +3,7 @@
 // validation mechanics in `source-rust/foundation/arena/src/paged/interners.rs`.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
-use {wire}/codec_bytes.omg as cb;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const FIRST_TEXT_PAGE: u64 = 256u64;
 public const TEXT_PAGES: u64 = 25u64;
@@ -182,16 +182,7 @@ machine hash_bytes_loop(
     terminates by bytes.length - byte_position {
     match bytes.length >= 8u64 && byte_position <= bytes.length - 8u64 {
         true -> {
-            let word: u64 = |cb|::u64_from_le_bytes(
-                bytes[byte_position],
-                bytes[byte_position + 1u64],
-                bytes[byte_position + 2u64],
-                bytes[byte_position + 3u64],
-                bytes[byte_position + 4u64],
-                bytes[byte_position + 5u64],
-                bytes[byte_position + 6u64],
-                bytes[byte_position + 7u64]
-            );
+            let word: u64 = |byte_obs|::load_u64_le(bytes, byte_position);
             let mixed: u64 = wrapping_mul_u64(rotl5(hash) ^ word, TEXT_HASH_SEED);
             hash_bytes_loop(bytes, byte_position + 8u64, mixed)
         },

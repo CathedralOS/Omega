@@ -4,6 +4,7 @@
 // `BigRational::{from_decimal_str, fmt}`, and
 // `ExactFloat::{accepts_decimal_str, from_decimal_str}` in `bignum.rs`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use bignum.omg as bn;
 use bignum_ops.omg as bo;
 
@@ -45,10 +46,26 @@ machine bytes_eq_slice(
         requires left.length == right.length
         requires byte_index <= left.length
         terminates by left.length - byte_index {
-        transition byte_index < left.length {
-            true ->
+        transition {
+            left.length >= 32u64 && byte_index <= left.length - 32u64 ->
+                match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) && |byte_obs|::load_u64_le(
+                        left,
+                        byte_index + 8u64
+                    ) == |byte_obs|::load_u64_le(right, byte_index + 8u64) && |byte_obs|::load_u64_le(left, byte_index + 16u64) == |byte_obs|::load_u64_le(
+                        right,
+                        byte_index + 16u64
+                    ) && |byte_obs|::load_u64_le(left, byte_index + 24u64) == |byte_obs|::load_u64_le(right, byte_index + 24u64) {
+                    true -> compare_bytes(left, right, byte_index + 32u64),
+                    _ -> false
+                },
+            left.length >= 8u64 && byte_index <= left.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
+                    true -> compare_bytes(left, right, byte_index + 8u64),
+                    _ -> false
+                },
+            byte_index < left.length ->
                 match left[byte_index] == right[byte_index] {
-                    true -> compare_bytes(left, right, byte_index + 1),
+                    true -> compare_bytes(left, right, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
