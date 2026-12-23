@@ -59,6 +59,7 @@ fn intern_name<'input>(
 /// Keep the usual flat hash table for fresh names. Appending to an installed
 /// namespace shadows a frozen entry only in this typer, including updates to
 /// the collision sentinel for ambiguous names.
+#[derive(Clone)]
 pub(super) struct DeclarationNames<'input, Value> {
     local: FlatStrFnvMap<'input, Value>,
     installed: &'input [(u32, NameSpan, Value)],

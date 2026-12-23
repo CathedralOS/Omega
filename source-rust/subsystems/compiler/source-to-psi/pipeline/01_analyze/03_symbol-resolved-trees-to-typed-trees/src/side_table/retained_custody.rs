@@ -860,7 +860,7 @@ impl<'input> SideTableTyper<'input> {
         TypeReferenceHandle,
     )> {
         if let Some(slot) = self.dense_index.expression_slot(call_handle)
-            && let Some(method_id) = self.typed.trait_method(slot)
+            && let Some(method_id) = self.read_trait_method(slot)
             && let Some(schema) = self.find_trait_schema(method_id.trait_symbol)
             && let Some(method) = schema.methods.get(method_id.signature_index as usize)
         {

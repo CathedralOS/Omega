@@ -28,10 +28,10 @@ language-core = { path = "../../../../foundation/language-core" }
 numerics = { path = "../../../../foundation/numerics" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 symbols = { path = "../../../../foundation/declaration-identity" }
+worker-budget = { path = "../../../../foundation/worker-budget" }
 
 [dev-dependencies]
 source-parser = { path = "../../00_ingest/01_tokens-to-syntax-trees" }
 source-lexer = { path = "../../00_ingest/00_source-files-to-tokens" }
 tokens = { path = "../../../representations/tokens" }
-worker-budget = { path = "../../../../foundation/worker-budget" }
 syntax-trees-to-symbol-resolved-trees = { path = "../../00_ingest/02_syntax-trees-to-symbol-resolved-trees", features = ["test-support"] }

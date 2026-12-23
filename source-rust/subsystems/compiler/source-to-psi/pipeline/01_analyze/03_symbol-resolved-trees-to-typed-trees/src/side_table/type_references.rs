@@ -951,7 +951,7 @@ impl<'input> SideTableTyper<'input> {
         // otherwise an instantiated alias expansion would observe or overwrite the generic entry.
         if self.active_const_param_values.is_empty()
             && let Some(slot) = self.dense_index.type_reference_slot(handle)
-            && let Some(cached) = self.typed.type_reference_type(slot)
+            && let Some(cached) = self.read_type_reference_type(slot)
         {
             return Some(cached);
         }
@@ -2158,7 +2158,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                 }
                 if fully_resolved && let Some(slot) = self.dense_index.type_reference_slot(handle) {
-                    self.typed.qualifications.bind_domain(slot, qualification);
+                    self.write_domain_qualification(slot, qualification);
                 }
                 lowered_base
             }
@@ -2501,10 +2501,9 @@ impl<'input> SideTableTyper<'input> {
             if self.active_const_param_values.is_empty()
                 && let Some(slot) = self.dense_index.type_reference_slot(handle)
             {
-                let _ = self.typed.bind_type_reference_type(slot, type_id);
+                self.write_type_reference_type(slot, type_id);
             }
-            self.typed.metrics.lowered_type_refs =
-                self.typed.metrics.lowered_type_refs.saturating_add(1);
+            self.bump_lowered_type_refs();
         }
         lowered
     }
@@ -2620,7 +2619,7 @@ impl<'input> SideTableTyper<'input> {
             | TypeReferenceNode::Unit => self
                 .dense_index
                 .type_reference_slot(expanded)
-                .and_then(|slot| self.typed.type_reference_type(slot))
+                .and_then(|slot| self.read_type_reference_type(slot))
                 .and_then(|ty| self.type_description(ty, 0, None))
                 .unwrap_or_default(),
         }

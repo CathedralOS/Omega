@@ -78,6 +78,7 @@ mod declarations;
 mod expressions;
 mod generics;
 mod member_lookup;
+mod parallel_bodies;
 mod refusals;
 mod retained_custody;
 mod statements;
@@ -373,6 +374,7 @@ fn empty_typer<'input>(
         dense_index,
         resolved,
         typed,
+        parallel_overlay: None,
         root_by_symbol: Vec::new(),
         domains_by_source: DeclarationTable::default(),
         data_names: FlatFnvMap::new(),
@@ -666,6 +668,7 @@ struct VariantDeclaration<Name> {
     fields: Vec<PayloadDeclaration<Name>>,
 }
 
+#[derive(Clone, Copy)]
 struct RegisteredMachine<'input> {
     item_slot: Option<u32>,
     declaration: &'input Machine,
@@ -936,6 +939,7 @@ struct SideTableTyper<'input> {
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
     typed: TypedSideTable,
+    parallel_overlay: Option<parallel_bodies::ParallelBodyOverlay<'input>>,
 
     // Nominal data, field, and variant indexes.
     data_names: FlatFnvMap<u32, &'input str>,

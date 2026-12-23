@@ -2765,7 +2765,7 @@ impl<'input> SideTableTyper<'input> {
         if self
             .dense_index
             .expression_slot(initializer)
-            .and_then(|slot| self.typed.call_target_for_expression(slot))
+            .and_then(|slot| self.read_call_target(slot))
             .and_then(|symbol| self.resolved.intrinsic(symbol))
             == Some(IntrinsicDeclaration::CodeLayout)
         {

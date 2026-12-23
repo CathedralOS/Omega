@@ -215,6 +215,48 @@ pub(super) struct ActiveGenericParam {
     pub(super) const_type: Option<TypeId>, // Lowered carrier type when `is_const` is true.
 }
 
+/// Fast read-only check rejecting non-builtin identifier spellings before
+/// symbol lookup or binary search over `resolved.builtin_types`.
+#[inline]
+pub(super) fn is_builtin_type_spelling_candidate(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let Some(&first_byte) = bytes.first() else {
+        return false;
+    };
+    match first_byte {
+        b'u' => {
+            if bytes.len() == 1 || name == "unit" {
+                return true;
+            }
+            bytes[1] != b'0' && bytes[1..].iter().all(u8::is_ascii_digit)
+        }
+        b'i' => {
+            if bytes.len() == 1 {
+                return true;
+            }
+            bytes[1] != b'0' && bytes[1..].iter().all(u8::is_ascii_digit)
+        }
+        b'b' => {
+            if name == "bool" {
+                return true;
+            }
+            bytes.len() > 4
+                && &bytes[..4] == b"bool"
+                && bytes[4] != b'0'
+                && bytes[4..].iter().all(u8::is_ascii_digit)
+        }
+        b'U' => name == "Unit",
+        b'P' => name == "Prop",
+        b'n' => name == "never",
+        b's' => name == "str",
+        b'c' => name == "char",
+        b'I' => name == "Int",
+        b'a' => name == "address",
+        b'f' => matches!(name, "f32" | "f64"),
+        _ => false,
+    }
+}
+
 /// Lowers any Omega builtin type spelling, including `Unit`, `char`, `address`,
 /// `f32`/`f64`, and arbitrary-width integers `u1`..`u128` / `i1`..`i128`.
 pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<TypeId> {
@@ -654,20 +696,25 @@ fn infer_generic_bindings_bounded(
             if actual_row.kind == TypeKind::Tuple
                 && formal_row.data_second == actual_row.data_second =>
         {
-            let f_elems = pool
-                .arguments_slice(formal_row.data_first, formal_row.data_second)
-                .to_vec();
-            let a_elems = pool
-                .arguments_slice(actual_row.data_first, actual_row.data_second)
-                .to_vec();
-            for (f_raw, a_raw) in f_elems.into_iter().zip(a_elems) {
-                if let (Some(f_ty), Some(a_ty)) = (TypeId::new(f_raw), TypeId::new(a_raw)) {
+            let formal_start = formal_row.data_first as usize;
+            let actual_start = actual_row.data_first as usize;
+            let element_count = formal_row.data_second as usize;
+            for position in 0..element_count {
+                let (Some(&formal_raw), Some(&actual_raw)) = (
+                    pool.arguments.get(formal_start + position),
+                    pool.arguments.get(actual_start + position),
+                ) else {
+                    break;
+                };
+                if let (Some(formal_ty), Some(actual_ty)) =
+                    (TypeId::new(formal_raw), TypeId::new(actual_raw))
+                {
                     infer_generic_bindings_bounded(
                         pool,
                         generic_params,
                         owner_symbol,
-                        f_ty,
-                        a_ty,
+                        formal_ty,
+                        actual_ty,
                         bindings,
                         depth + 1,
                     );
@@ -678,26 +725,31 @@ fn infer_generic_bindings_bounded(
             if actual_row.kind == TypeKind::Machine
                 && formal_row.data_second == actual_row.data_second =>
         {
-            let f_params = pool
-                .arguments_slice(formal_row.data_first, formal_row.data_second)
-                .to_vec();
-            let a_params = pool
-                .arguments_slice(actual_row.data_first, actual_row.data_second)
-                .to_vec();
-            for (f_raw, a_raw) in f_params.into_iter().zip(a_params) {
-                if let (Some(fp), Some(ap)) = (TypeId::new(f_raw), TypeId::new(a_raw)) {
+            let formal_start = formal_row.data_first as usize;
+            let actual_start = actual_row.data_first as usize;
+            let param_count = formal_row.data_second as usize;
+            for position in 0..param_count {
+                let (Some(&formal_raw), Some(&actual_raw)) = (
+                    pool.arguments.get(formal_start + position),
+                    pool.arguments.get(actual_start + position),
+                ) else {
+                    break;
+                };
+                if let (Some(formal_param), Some(actual_param)) =
+                    (TypeId::new(formal_raw), TypeId::new(actual_raw))
+                {
                     infer_generic_bindings_bounded(
                         pool,
                         generic_params,
                         owner_symbol,
-                        fp,
-                        ap,
+                        formal_param,
+                        actual_param,
                         bindings,
                         depth + 1,
                     );
                 }
             }
-            if let (Some(fr), Some(ar)) = (
+            if let (Some(formal_ret), Some(actual_ret)) = (
                 TypeId::new(formal_row.data_third),
                 TypeId::new(actual_row.data_third),
             ) {
@@ -705,8 +757,8 @@ fn infer_generic_bindings_bounded(
                     pool,
                     generic_params,
                     owner_symbol,
-                    fr,
-                    ar,
+                    formal_ret,
+                    actual_ret,
                     bindings,
                     depth + 1,
                 );
@@ -717,20 +769,25 @@ fn infer_generic_bindings_bounded(
                 && formal_row.data_first == actual_row.data_first
                 && formal_row.data_third == actual_row.data_third =>
         {
-            let f_args = pool
-                .arguments_slice(formal_row.data_second, formal_row.data_third)
-                .to_vec();
-            let a_args = pool
-                .arguments_slice(actual_row.data_second, actual_row.data_third)
-                .to_vec();
-            for (f_raw, a_raw) in f_args.into_iter().zip(a_args) {
-                if let (Some(f_ty), Some(a_ty)) = (TypeId::new(f_raw), TypeId::new(a_raw)) {
+            let formal_start = formal_row.data_second as usize;
+            let actual_start = actual_row.data_second as usize;
+            let arg_count = formal_row.data_third as usize;
+            for position in 0..arg_count {
+                let (Some(&formal_raw), Some(&actual_raw)) = (
+                    pool.arguments.get(formal_start + position),
+                    pool.arguments.get(actual_start + position),
+                ) else {
+                    break;
+                };
+                if let (Some(formal_ty), Some(actual_ty)) =
+                    (TypeId::new(formal_raw), TypeId::new(actual_raw))
+                {
                     infer_generic_bindings_bounded(
                         pool,
                         generic_params,
                         owner_symbol,
-                        f_ty,
-                        a_ty,
+                        formal_ty,
+                        actual_ty,
                         bindings,
                         depth + 1,
                     );

@@ -62,12 +62,11 @@ impl SideTableTyper<'_> {
                 return;
             };
             if position == field_position {
-                self.typed
-                    .record_visitors(typed_trees::side_table::VisitorBinding {
-                        expression_slot,
-                        case_symbol,
-                        field_symbol: symbol,
-                    });
+                self.write_visitor(typed_trees::side_table::VisitorBinding {
+                    expression_slot,
+                    case_symbol,
+                    field_symbol: symbol,
+                });
             } else {
                 case_symbol = Some(symbol);
             }
@@ -208,7 +207,7 @@ impl SideTableTyper<'_> {
         }
         let scalar = |field: &syntax_trees::item::DataField| {
             let slot = self.dense_index.type_reference_slot(field.type_reference)?;
-            let actual = self.typed.type_reference_type(slot)?;
+            let actual = self.read_type_reference_type(slot)?;
             matches!(
                 self.typed.type_pool.kind(actual),
                 Some(TypeKind::Bool | TypeKind::Int | TypeKind::Float)

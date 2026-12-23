@@ -104,7 +104,7 @@ impl<'input> SideTableTyper<'input> {
         {
             if arg.type_reference.is_valid()
                 && let Some(slot) = self.dense_index.type_reference_slot(arg.type_reference)
-                && let Some(arg_ty) = self.typed.type_reference_type(slot)
+                && let Some(arg_ty) = self.read_type_reference_type(slot)
                 && let Some(row) = self.typed.type_pool.row(arg_ty)
                 && row.kind == TypeKind::Int
                 && row.data_second > 0
