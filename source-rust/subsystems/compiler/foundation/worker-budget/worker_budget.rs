@@ -642,6 +642,37 @@ pub fn on_budget_worker() -> bool {
     CURRENT_POOL.with(|cell| cell.borrow().is_some())
 }
 
+/// Borrowable handle to the caller's active worker pool so a dedicated
+/// coordinator thread can dispatch tasks onto the bounded pool instead of
+/// spawning detached OS threads.
+#[derive(Clone)]
+pub struct PoolHandle(Option<Arc<PoolState>>);
+
+impl PoolHandle {
+    /// Capture the current thread's worker pool, if any.
+    pub fn current() -> Self {
+        Self(current_pool())
+    }
+
+    /// Run `operation` with this handle installed as the thread's active pool,
+    /// restoring the previous binding on return or unwind.
+    pub fn enter<Output>(&self, operation: impl FnOnce() -> Output) -> Output {
+        struct Restore(Option<Arc<PoolState>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let previous = self.0.take();
+                CURRENT_POOL.with(|cell| {
+                    *cell.borrow_mut() = previous;
+                });
+            }
+        }
+        let previous =
+            CURRENT_POOL.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), self.0.clone()));
+        let _restore = Restore(previous);
+        operation()
+    }
+}
+
 /// Workers in the budget the current thread runs on; one outside a budget.
 pub fn current_workers() -> usize {
     CURRENT_POOL.with(|cell| cell.borrow().as_ref().map_or(1, |pool| pool.workers))
