@@ -501,6 +501,114 @@ machine frp_jcc(
     }
 }
 
+machine frp_step_xfer(
+    out: @mutable [u8],
+    prev: |sfe|::AppendResult,
+    save: bool8,
+    wide: bool8,
+    vec: u8,
+    r: u8
+) -> |sfe|::AppendResult
+    requires prev.next_len <= out.length && vec < 8u8 && r < 16u8
+    ensures result.next_len <= out.length {
+    match prev.ok {
+        false -> prev,
+        true -> frp_xfer(out, prev.next_len, save, wide, vec, r)
+    }
+}
+
+machine frp_step_shift(
+    out: @mutable [u8],
+    prev: |sfe|::AppendResult,
+    left: bool8,
+    wide: bool8,
+    r: u8,
+    count: u8
+) -> |sfe|::AppendResult
+    requires prev.next_len <= out.length && r < 16u8
+    ensures result.next_len <= out.length {
+    match prev.ok {
+        false -> prev,
+        true -> frp_shift(out, prev.next_len, left, wide, r, count)
+    }
+}
+
+machine frp_step_cmp(
+    out: @mutable [u8],
+    prev: |sfe|::AppendResult,
+    wide: bool8,
+    r: u8,
+    imm: u32
+) -> |sfe|::AppendResult
+    requires prev.next_len <= out.length && r < 16u8
+    ensures result.next_len <= out.length {
+    match prev.ok {
+        false -> prev,
+        true -> frp_cmp(out, prev.next_len, wide, r, imm)
+    }
+}
+
+machine frp_step_jcc(
+    out: @mutable [u8],
+    prev: |sfe|::AppendResult,
+    eq: bool8,
+    disp: i32
+) -> |sfe|::AppendResult
+    requires prev.next_len <= out.length
+    ensures result.next_len <= out.length {
+    match prev.ok {
+        false -> prev,
+        true -> frp_jcc(out, prev.next_len, eq, disp)
+    }
+}
+
+machine frp_step_p2(
+    out: @mutable [u8],
+    prev: |sfe|::AppendResult,
+    b0: u8,
+    b1: u8
+) -> |sfe|::AppendResult
+    requires prev.next_len <= out.length
+    ensures result.next_len <= out.length {
+    match prev.ok {
+        false -> prev,
+        true -> p2(out, prev.next_len, b0, b1)
+    }
+}
+
+machine frp_step_p4(
+    out: @mutable [u8],
+    prev: |sfe|::AppendResult,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> |sfe|::AppendResult
+    requires prev.next_len <= out.length
+    ensures result.next_len <= out.length {
+    match prev.ok {
+        false -> prev,
+        true -> p4(out, prev.next_len, b0, b1, b2, b3)
+    }
+}
+
+machine frp_step_p5(
+    out: @mutable [u8],
+    prev: |sfe|::AppendResult,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8
+) -> |sfe|::AppendResult
+    requires prev.next_len <= out.length
+    ensures result.next_len <= out.length {
+    match prev.ok {
+        false -> prev,
+        true -> p5(out, prev.next_len, b0, b1, b2, b3, b4)
+    }
+}
+
 public machine encode_float_result_policy(
     is_binary32: bool8,
     can_trap: bool8,
@@ -521,245 +629,46 @@ public machine encode_float_result_policy(
         _ -> 255u32
     };
     let r0: |sfe|::AppendResult = frp_xfer(out, 0u64, true, wide, 3u8, reg0);
-    transition !r0.ok {
-        true -> r0,
+    transition can_trap {
+        true -> {
+            let r1: |sfe|::AppendResult = frp_step_xfer(out, r0, false, wide, 3u8, res);
+            let r2: |sfe|::AppendResult = frp_step_shift(out, r1, true, wide, res, 1u8);
+            let r3: |sfe|::AppendResult = frp_step_shift(out, r2, false, wide, res, frac + 1u8);
+            let r4: |sfe|::AppendResult = frp_step_cmp(out, r3, wide, res, exp_mask);
+            let r5: |sfe|::AppendResult = frp_step_jcc(out, r4, false, 2i32);
+            let r6: |sfe|::AppendResult = frp_step_p2(out, r5, 15u8, 11u8);
+            frp_step_xfer(out, r6, false, wide, 3u8, res)
+        },
         _ -> {
-            transition can_trap {
-                true -> {
-                    let r1: |sfe|::AppendResult = frp_xfer(out, r0.next_len, false, wide, 3u8, res);
-                    transition !r1.ok {
-                        true -> r1,
-                        _ -> {
-                            let r2: |sfe|::AppendResult = frp_shift(out, r1.next_len, true, wide, res, 1u8);
-                            transition !r2.ok {
-                                true -> r2,
-                                _ -> {
-                                    let r3: |sfe|::AppendResult = frp_shift(out, r2.next_len, false, wide, res, frac + 1u8);
-                                    transition !r3.ok {
-                                        true -> r3,
-                                        _ -> {
-                                            let r4: |sfe|::AppendResult = frp_cmp(out, r3.next_len, wide, res, exp_mask);
-                                            transition !r4.ok {
-                                                true -> r4,
-                                                _ -> {
-                                                    let r5: |sfe|::AppendResult = frp_jcc(out, r4.next_len, false, 2i32);
-                                                    transition !r5.ok {
-                                                        true -> r5,
-                                                        _ -> {
-                                                            let r6: |sfe|::AppendResult = p2(out, r5.next_len, 15u8, 11u8);
-                                                            transition !r6.ok {
-                                                                true -> r6,
-                                                                _ -> frp_xfer(out, r6.next_len, false, wide, 3u8, res)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    // Non-trapping (two inputs: reg0 -> xmm3, reg1 -> xmm4; fixed byte offsets after each Jcc:
-                    // block1 = 26B [xfer5+sh4+sh4+cmp7+jcc6], block2 = 22B [xfer5+sh4+cmp7+jcc6], tail = 14B [xfer5+sub4+jmp5]).
-                    let s1: u8 = match wide {
-                        true -> 56u8,
-                        _ -> 24u8
-                    };
-                    let s2: u8 = match wide {
-                        true -> 12u8,
-                        _ -> 9u8
-                    };
-                    let r1: |sfe|::AppendResult = frp_xfer(out, r0.next_len, true, wide, 4u8, reg1);
-                    transition !r1.ok {
-                        true -> r1,
-                        _ -> {
-                            let r2: |sfe|::AppendResult = frp_xfer(out, r1.next_len, false, wide, 3u8, res);
-                            transition !r2.ok {
-                                true -> r2,
-                                _ -> {
-                                    let r3: |sfe|::AppendResult = frp_shift(out, r2.next_len, true, wide, res, s1);
-                                    transition !r3.ok {
-                                        true -> r3,
-                                        _ -> {
-                                            let r4: |sfe|::AppendResult = frp_shift(out, r3.next_len, false, wide, res, s1);
-                                            transition !r4.ok {
-                                                true -> r4,
-                                                _ -> {
-                                                    let r5: |sfe|::AppendResult = frp_cmp(out, r4.next_len, wide, res, 0u32);
-                                                    transition !r5.ok {
-                                                        true -> r5,
-                                                        _ -> {
-                                                            let r6: |sfe|::AppendResult = frp_jcc(out, r5.next_len, true, 62i32);
-                                                            transition !r6.ok {
-                                                                true -> r6,
-                                                                _ -> {
-                                                                    let r7: |sfe|::AppendResult = frp_xfer(out, r6.next_len, false, wide, 4u8, res);
-                                                                    transition !r7.ok {
-                                                                        true -> r7,
-                                                                        _ -> {
-                                                                            let r8: |sfe|::AppendResult = frp_shift(out, r7.next_len, true, wide, res, 1u8);
-                                                                            transition !r8.ok {
-                                                                                true -> r8,
-                                                                                _ -> {
-                                                                                    let r9: |sfe|::AppendResult = frp_shift(
-                                                                                        out,
-                                                                                        r8.next_len,
-                                                                                        false,
-                                                                                        wide,
-                                                                                        res,
-                                                                                        frac + 1u8
-                                                                                    );
-                                                                                    transition !r9.ok {
-                                                                                        true -> r9,
-                                                                                        _ -> {
-                                                                                            let r10: |sfe|::AppendResult = frp_cmp(
-                                                                                                out,
-                                                                                                r9.next_len,
-                                                                                                wide,
-                                                                                                res,
-                                                                                                exp_mask
-                                                                                            );
-                                                                                            transition !r10.ok {
-                                                                                                true -> r10,
-                                                                                                _ -> {
-                                                                                                    let r11: |sfe|::AppendResult = frp_jcc(
-                                                                                                        out,
-                                                                                                        r10.next_len,
-                                                                                                        false,
-                                                                                                        36i32
-                                                                                                    );
-                                                                                                    transition !r11.ok {
-                                                                                                        true -> r11,
-                                                                                                        _ -> {
-                                                                                                            let r12: |sfe|::AppendResult = frp_xfer(
-                                                                                                                out,
-                                                                                                                r11.next_len,
-                                                                                                                false,
-                                                                                                                wide,
-                                                                                                                4u8,
-                                                                                                                res
-                                                                                                            );
-                                                                                                            transition !r12.ok {
-                                                                                                                true -> r12,
-                                                                                                                _ -> {
-                                                                                                                    let r13: |sfe|::AppendResult = frp_shift(
-                                                                                                                        out,
-                                                                                                                        r12.next_len,
-                                                                                                                        true,
-                                                                                                                        wide,
-                                                                                                                        res,
-                                                                                                                        s2
-                                                                                                                    );
-                                                                                                                    transition !r13.ok {
-                                                                                                                        true -> r13,
-                                                                                                                        _ -> {
-                                                                                                                            let r14: |sfe|::AppendResult = frp_cmp(
-                                                                                                                                out,
-                                                                                                                                r13.next_len,
-                                                                                                                                wide,
-                                                                                                                                res,
-                                                                                                                                0u32
-                                                                                                                            );
-                                                                                                                            transition !r14.ok {
-                                                                                                                                true -> r14,
-                                                                                                                                _ -> {
-                                                                                                                                    let r15: |sfe|::AppendResult = frp_jcc(
-                                                                                                                                        out,
-                                                                                                                                        r14.next_len,
-                                                                                                                                        false,
-                                                                                                                                        14i32
-                                                                                                                                    );
-                                                                                                                                    transition !r15.ok {
-                                                                                                                                        true -> r15,
-                                                                                                                                        _ -> {
-                                                                                                                                            let r16: |sfe|::AppendResult = frp_xfer(
-                                                                                                                                                out,
-                                                                                                                                                r15.next_len,
-                                                                                                                                                false,
-                                                                                                                                                wide,
-                                                                                                                                                4u8,
-                                                                                                                                                res
-                                                                                                                                            );
-                                                                                                                                            transition !r16.ok {
-                                                                                                                                                true -> r16,
-                                                                                                                                                _ -> {
-                                                                                                                                                    let r17: |sfe|::AppendResult = p4(
-                                                                                                                                                        out,
-                                                                                                                                                        r16.next_len,
-                                                                                                                                                        frp_rex(
-                                                                                                                                                            wide,
-                                                                                                                                                            res
-                                                                                                                                                        ),
-                                                                                                                                                        131u8,
-                                                                                                                                                        232u8 | (res & 7u8),
-                                                                                                                                                        1u8
-                                                                                                                                                    );
-                                                                                                                                                    transition !r17.ok {
-                                                                                                                                                        true ->
-                                                                                                                                                            r17,
-                                                                                                                                                        _ -> {
-                                                                                                                                                            let r18: |sfe|::AppendResult = p5(
-                                                                                                                                                                out,
-                                                                                                                                                                r17.next_len,
-                                                                                                                                                                233u8,
-                                                                                                                                                                5u8,
-                                                                                                                                                                0u8,
-                                                                                                                                                                0u8,
-                                                                                                                                                                0u8
-                                                                                                                                                            );
-                                                                                                                                                            transition !r18.ok {
-                                                                                                                                                                true ->
-                                                                                                                                                                    r18,
-                                                                                                                                                                _ ->
-                                                                                                                                                                    frp_xfer(
-                                                                                                                                                                        out,
-                                                                                                                                                                        r18.next_len,
-                                                                                                                                                                        false,
-                                                                                                                                                                        wide,
-                                                                                                                                                                        4u8,
-                                                                                                                                                                        res
-                                                                                                                                                                    )
-                                                                                                                                                            }
-                                                                                                                                                        }
-                                                                                                                                                    }
-                                                                                                                                                }
-                                                                                                                                            }
-                                                                                                                                        }
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // Non-trapping (two inputs: reg0 -> xmm3, reg1 -> xmm4; fixed byte offsets after each Jcc:
+            // block1 = 26B [xfer5+sh4+sh4+cmp7+jcc6], block2 = 22B [xfer5+sh4+cmp7+jcc6], tail = 14B [xfer5+sub4+jmp5]).
+            let s1: u8 = match wide {
+                true -> 56u8,
+                _ -> 24u8
+            };
+            let s2: u8 = match wide {
+                true -> 12u8,
+                _ -> 9u8
+            };
+            let r1: |sfe|::AppendResult = frp_step_xfer(out, r0, true, wide, 4u8, reg1);
+            let r2: |sfe|::AppendResult = frp_step_xfer(out, r1, false, wide, 3u8, res);
+            let r3: |sfe|::AppendResult = frp_step_shift(out, r2, true, wide, res, s1);
+            let r4: |sfe|::AppendResult = frp_step_shift(out, r3, false, wide, res, s1);
+            let r5: |sfe|::AppendResult = frp_step_cmp(out, r4, wide, res, 0u32);
+            let r6: |sfe|::AppendResult = frp_step_jcc(out, r5, true, 62i32);
+            let r7: |sfe|::AppendResult = frp_step_xfer(out, r6, false, wide, 4u8, res);
+            let r8: |sfe|::AppendResult = frp_step_shift(out, r7, true, wide, res, 1u8);
+            let r9: |sfe|::AppendResult = frp_step_shift(out, r8, false, wide, res, frac + 1u8);
+            let r10: |sfe|::AppendResult = frp_step_cmp(out, r9, wide, res, exp_mask);
+            let r11: |sfe|::AppendResult = frp_step_jcc(out, r10, false, 36i32);
+            let r12: |sfe|::AppendResult = frp_step_xfer(out, r11, false, wide, 4u8, res);
+            let r13: |sfe|::AppendResult = frp_step_shift(out, r12, true, wide, res, s2);
+            let r14: |sfe|::AppendResult = frp_step_cmp(out, r13, wide, res, 0u32);
+            let r15: |sfe|::AppendResult = frp_step_jcc(out, r14, false, 14i32);
+            let r16: |sfe|::AppendResult = frp_step_xfer(out, r15, false, wide, 4u8, res);
+            let r17: |sfe|::AppendResult = frp_step_p4(out, r16, frp_rex(wide, res), 131u8, 232u8 | (res & 7u8), 1u8);
+            let r18: |sfe|::AppendResult = frp_step_p5(out, r17, 233u8, 5u8, 0u8, 0u8, 0u8);
+            frp_step_xfer(out, r18, false, wide, 4u8, res)
         }
     }
 }
