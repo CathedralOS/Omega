@@ -45,11 +45,13 @@ mod substitution;
 mod verification;
 
 pub(crate) use goals::{
-    ArrivalDisposition, ArrivalOutcome, ArrivalSlot, DecisionContext, GoalBuildContext,
-    ObligationTarget, VerifiedArrivalEvidence, contains_non_integer_declaration_identity,
-    contract_covers_goal, decide_identity, decide_indexed, decide_indexed_with_arrivals, goal,
+    ArrivalDisposition, ArrivalOutcome, ArrivalSlot, DecisionContext, ObligationTarget,
+    VerifiedArrivalEvidence, contains_non_integer_declaration_identity, contract_covers_goal,
+    decide_identity, decide_indexed, decide_indexed_with_arrivals,
     split_mixed_identity_conjunction, unproved_conservation,
 };
+#[cfg(test)]
+pub(crate) use goals::{GoalBuildContext, goal};
 pub(crate) use knowledge_index::{
     BorrowedHypotheses, KnowledgeIndex, KnowledgeIndexPool, formed_observation_axioms,
     search_proof_evidence, unproved,

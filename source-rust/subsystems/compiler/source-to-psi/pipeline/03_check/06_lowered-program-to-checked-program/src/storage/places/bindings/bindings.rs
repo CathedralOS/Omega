@@ -21,7 +21,7 @@ use super::*;
 mod call;
 mod entry;
 mod held;
-mod join;
+pub(crate) mod join;
 mod returned;
 
 pub(crate) use call::AtCall;

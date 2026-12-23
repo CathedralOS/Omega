@@ -1,7 +1,6 @@
 // Runs the wave-based fixed-point loop that checks arrival obligations and weakens failed inferred join predicates.
 
 use semantic_vocabulary::{BlockId, ObligationId, Proposition};
-use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
 use worker_budget::prelude::*;
@@ -13,7 +12,7 @@ use super::inference::{admit_authored, install_settled_inferred, prepare};
 use super::scope::block_position;
 use super::{BlockPredicates, CheckedJoinFacts, Machine, SavedJoinVerdict};
 use crate::storage::places::InlineBitset;
-use crate::{Discharged, goal, refusal};
+use crate::{Discharged, refusal};
 
 /// Admits the declared join predicates and infers the others (`prepare`),
 /// then decides every `ArrivalInvariant` obligation into `decided`. A failed
@@ -179,6 +178,8 @@ pub(crate) fn check<'a>(
     let mut weakened = Vec::new();
     let mut changed_since = 0;
     let mut prior_pool: Option<crate::KnowledgeIndexPool> = None;
+    let mut prepared_targets: Vec<Option<super::inference::PreparedTargetPredicate>> =
+        (0..block_count).map(|_| None).collect();
     let save_verdicts = reuse && decided.is_none();
     let mut saved_verdicts: Option<Vec<Option<(usize, SavedJoinVerdict)>>> =
         save_verdicts.then(|| (0..machine.plan.obligations.len()).map(|_| None).collect());
@@ -288,21 +289,18 @@ pub(crate) fn check<'a>(
                     continue;
                 }
             }
-            let kind = ObligationKind::ArrivalInvariant { edge };
-            let formed = {
-                let mut goal_ctx = crate::discharge::GoalBuildContext {
-                    module: machine.module,
-                    lowered: machine.lowered,
-                    storage: machine.storage,
-                    references,
-                    id: machine.id,
-                    tables,
-                    types: machine.types,
-                    ranking_bindings: machine.ranking_bindings,
-                    join_predicates: Some(&predicates),
-                };
-                goal(&mut goal_ctx, obligation, &kind)
-            };
+            let formed = super::inference::arrival_goal_reusing(
+                machine.lowered,
+                machine.id,
+                obligation,
+                edge,
+                tables,
+                machine.storage,
+                invariants,
+                references,
+                Some(&predicates),
+                &mut prepared_targets,
+            );
             let target_can_weaken = predicates.can_weaken(tables, target);
             any_weakenable |= target_can_weaken;
             let is_identity = match &formed {

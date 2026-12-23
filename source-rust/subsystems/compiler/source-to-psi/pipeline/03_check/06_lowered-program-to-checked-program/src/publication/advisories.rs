@@ -127,8 +127,24 @@ impl AdvisoryParts {
 
 /// One authored machine may be judged in more than one part, and its advisory
 /// is the same in each, so an advisory already listed is not listed again.
+fn advisory_bucket_hash(advisory: &[Diagnostic]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::BuildHasher::build_hasher(&arena::BuildIndexHasher);
+    advisory.len().hash(&mut hasher);
+    for diagnostic in advisory {
+        (diagnostic.severity as u8).hash(&mut hasher);
+        diagnostic.message.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 fn aggregate(parts: impl Iterator<Item = Vec<Diagnostic>>) -> Vec<Diagnostic> {
+    const EMPTY_SLOT: usize = usize::MAX;
     let mut advisories: Vec<Diagnostic> = Vec::new();
+    // Every advisory begins with a non-Note diagnostic followed only by Notes, so
+    // an identical advisory slice can only match at a previously emitted boundary.
+    let mut boundaries: Vec<(u64, usize, usize)> = Vec::new();
+    let mut slots: Vec<usize> = Vec::new();
     for part in parts {
         // A warning and the note after it are one advisory.
         let mut rest = &part[..];
@@ -140,10 +156,47 @@ fn aggregate(parts: impl Iterator<Item = Vec<Diagnostic>>) -> Vec<Diagnostic> {
                 })
                 .count();
             let (advisory, after) = rest.split_at(length);
-            if advisories.len() < length
-                || !advisories.windows(length).any(|listed| listed == advisory)
-            {
+            let hash = advisory_bucket_hash(advisory);
+            let mut duplicate = false;
+            if !slots.is_empty() {
+                let mask = slots.len() - 1;
+                let mut probe = (hash as usize) & mask;
+                while slots[probe] != EMPTY_SLOT {
+                    let (entry_hash, start, entry_len) = boundaries[slots[probe]];
+                    if entry_hash == hash
+                        && entry_len == length
+                        && advisories[start..start + entry_len] == *advisory
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                    probe = (probe + 1) & mask;
+                }
+            }
+            if !duplicate {
+                if boundaries.len() * 2 >= slots.len() {
+                    let new_cap = (slots.len() * 2).max(32);
+                    slots.clear();
+                    slots.resize(new_cap, EMPTY_SLOT);
+                    let mask = new_cap - 1;
+                    for (entry_idx, &(entry_hash, _, _)) in boundaries.iter().enumerate() {
+                        let mut probe = (entry_hash as usize) & mask;
+                        while slots[probe] != EMPTY_SLOT {
+                            probe = (probe + 1) & mask;
+                        }
+                        slots[probe] = entry_idx;
+                    }
+                }
+                let start = advisories.len();
                 advisories.extend_from_slice(advisory);
+                let entry_idx = boundaries.len();
+                boundaries.push((hash, start, length));
+                let mask = slots.len() - 1;
+                let mut probe = (hash as usize) & mask;
+                while slots[probe] != EMPTY_SLOT {
+                    probe = (probe + 1) & mask;
+                }
+                slots[probe] = entry_idx;
             }
             rest = after;
         }

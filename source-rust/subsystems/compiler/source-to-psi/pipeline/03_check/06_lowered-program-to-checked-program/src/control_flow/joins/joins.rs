@@ -366,10 +366,8 @@ pub(crate) struct Machine<'view, 'analysis> {
     pub(crate) lowered: &'analysis TerminalMachine,
     pub(crate) storage: &'view crate::places::Storage<'analysis>,
     pub(crate) id: MachineId,
-    pub(crate) types: &'view arena::IdTable<ValueId, ScalarType>,
     pub(crate) graph: &'view Graph,
     pub(crate) context: &'view PropositionContext,
-    pub(crate) ranking_bindings: &'view crate::rankings::Bindings,
     /// The machine's values the integer rules do not reach
     /// (`crate::Unreached`).
     pub(crate) unreached: &'view [ValueId],
