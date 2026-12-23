@@ -108,6 +108,49 @@ public machine fields(
     }
 }
 
+// Fast direct struct literal close returning an 8-byte handle instead of a
+// 100-byte `StructLiteralStep`.
+public machine close_literal(
+    frame: StructLiteralFrame,
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    omitted: bool8,
+    location: |rel|::SyntaxSourceSpan
+) -> |rel|::PageHandle {
+    let end: u64 = table.pending_fields;
+    let used: u64 = table.field_count as u64;
+    let expr_slot: u64 = table.count;
+    transition frame.field_base <= end && end <= table.fields.length && used <= table.fields.length - end && (end - frame.field_base) <= 4294967295u64 - used
+            && expr_slot < table.nodes.length && expr_slot < table.spans.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            let count: u64 = end - frame.field_base;
+            transition count == 0u64 || publish_rows(@mutable table.fields[..], used, end, frame.field_base, 0u64) {
+                false -> |rel|::PageHandle { .. },
+                true -> {
+                    let fields_span: |rel|::PageHandleSpan = |values|::appended_span(table.field_count, generation, count);
+                    table.field_count = (used + count) as u32;
+                    table.pending_fields = frame.field_base;
+                    table.nodes[expr_slot] = |values|::ExpressionNode::StructLiteral {
+                        value: |values|::TableStructLiteral {
+                            zero_omitted_fields: omitted,
+                            application_type: frame.application_type,
+                            constructor_name: frame.constructor_name,
+                            fields: fields_span
+                        }
+                    };
+                    table.spans[expr_slot] = location;
+                    table.count = expr_slot + 1u64;
+                    |rel|::PageHandle {
+                        arena_index: (expr_slot + 1u64) as u32,
+                        generation: generation
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine publish_rows(
     rows: @mutable [|values|::TableStructLiteralField],
     published: u64,

@@ -75,16 +75,33 @@ public machine parse(
     contracts: @mutable |decl|::ClausePage,
     parameters: @mutable |decl|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
-    ref_stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
+    mitem_stack: @mutable |machine_items|::Stack,
     pending: @mutable |qualifiers|::Pending,
     page: @mutable |decl|::ConformancePage
 ) -> Result
     crashes? Trap {
-    transition header(source, stream, cursor, visible, generation, tables, ref_stack, pending) {
+    transition header(source, stream, cursor, visible, generation, tables, @mutable seq_stack.parser, pending) {
         Result::Parsed { declaration, rest } -> {
             let base: u32 = page.used;
-            members(source, stream, rest, generation, names, used, contracts, parameters, tables, ref_stack, seq_stack, pending, page, declaration, base, base)
+            members(
+                source,
+                stream,
+                rest,
+                generation,
+                names,
+                used,
+                contracts,
+                parameters,
+                tables,
+                seq_stack,
+                mitem_stack,
+                pending,
+                page,
+                declaration,
+                base,
+                base
+            )
         },
         Result::Refused { error } -> Result::Refused { error: error },
         Result::Incomplete -> Result::Incomplete
@@ -179,8 +196,8 @@ machine members(
     contracts: @mutable |decl|::ClausePage,
     parameters: @mutable |decl|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
-    ref_stack: @mutable |refs|::Stack,
     seq_stack: @mutable |body|::SequenceStack,
+    mitem_stack: @mutable |machine_items|::Stack,
     pending: @mutable |qualifiers|::Pending,
     page: @mutable |decl|::ConformancePage,
     item: |decl|::ConformanceItem,
@@ -238,8 +255,8 @@ machine members(
                         contracts,
                         parameters,
                         tables,
-                        ref_stack,
                         seq_stack,
+                        mitem_stack,
                         pending
                     );
                     inline_machine(stream, cursor, result, names, used)
@@ -261,8 +278,8 @@ machine members(
                         contracts,
                         parameters,
                         tables,
-                        ref_stack,
                         seq_stack,
+                        mitem_stack,
                         pending,
                         page,
                         item,
