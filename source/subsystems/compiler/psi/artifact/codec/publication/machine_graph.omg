@@ -272,7 +272,7 @@ machine block_requirements(
     machine measured_access(
         tag: u8
     ) -> bool8 {
-        tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || tag == |storage_ops|::OP_ELEMENT_VIEW_READ || tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED
+        tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE || tag == |storage_ops|::OP_ELEMENT_VIEW_READ || tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED
             || tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE || tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE
     }
 

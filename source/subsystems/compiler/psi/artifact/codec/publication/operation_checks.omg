@@ -440,27 +440,64 @@ machine valid_scalar_view(
 }
 
 // The checked publisher emits a fresh length immediately before each
-// scalar read. Both operations share one argument row, including its path.
+// access. Both operations share one argument row, including its path.
 machine measured_source(
     input: @|canon|::CanonicalPublishInput,
     first_op: u64,
     preceding: u64,
-    read: |canon|::PublishedStructOp,
+    access: |canon|::PublishedStructOp,
     tag: u8
 ) -> bool8 {
     transition {
         preceding == 0 || first_op >= input.ops.length || preceding > input.ops.length - first_op -> false,
         _ -> {
+            let length_id: u64 = match access.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE {
+                true -> access.id_c,
+                false -> access.id_b
+            };
             let producer: |scalar|::ScalarOperation = input.ops[first_op + (preceding - 1)];
             let slot: u64 = producer.constant;
             transition {
-                producer.kind != |canon|::OP_STRUCTURAL_DISPATCH || producer.result.id != read.id_b -> false,
+                producer.kind != |canon|::OP_STRUCTURAL_DISPATCH || producer.result.id != length_id -> false,
                 slot >= input.struct_op_count || slot >= input.struct_ops.length -> false,
                 _ -> {
                     let length: |canon|::PublishedStructOp = input.struct_ops[slot];
-                    length.op_tag == tag && length.first_a == read.first_a && length.count_a == 1
+                    length.op_tag == tag && length.first_a == access.first_a && length.count_a == 1
                 }
             }
+        }
+    }
+}
+
+// The operation carries no width tag. A read takes its width from
+// the result and a write from the supplied value, before the measure.
+machine valid_byte_access(
+    input: @|canon|::CanonicalPublishInput,
+    owner: |canon|::PublishedMachineSpec,
+    first: u64,
+    preceding: u64,
+    op: |scalar|::ScalarOperation,
+    row: |canon|::PublishedStructOp,
+    access: u8
+) -> bool8 {
+    let write: bool8 = row.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE;
+    let mutable_view: bool8 = access == |decl_tags|::ACCESS_MUTABLE_BORROW;
+    transition {
+        row.id_a == 0 || row.id_b == 0 || row.id_c == 0 || preceding == 0 -> false,
+        !measured_source(input, first, preceding, row, |sop_enc|::OP_BYTE_SEQUENCE_LENGTH) -> false,
+        write && (!mutable_view || row.result_kind != |bwire|::TAG_OP_RESULT_UNIT || row.id_d == 0 || row.id_a == row.id_c || row.id_b == row.id_c) -> false,
+        !write && (row.op_tag != |sop_enc|::OP_BYTE_SEQUENCE_READ || row.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || row.id_a == row.id_b || row.id_d != 0 || (!mutable_view && access != |decl_tags|::ACCESS_SHARED_BORROW)) ->
+            false,
+        _ -> {
+            let offset: |scalar|::ScalarType = element_type(input, row.id_a, owner.first_param, owner.param_count, first, preceding - 1);
+            let carrier: |scalar|::ScalarType = match write {
+                true -> element_type(input, row.id_b, owner.first_param, owner.param_count, first, preceding - 1),
+                false -> op.result.scalar_type
+            };
+            |scalar|::same_type(offset, |scalar|::unsigned_type(64)) && (|scalar|::same_type(carrier, |scalar|::unsigned_type(8)) || |scalar|::same_type(
+                carrier,
+                |scalar|::unsigned_type(32)
+            ) || |scalar|::same_type(carrier, |scalar|::unsigned_type(64)))
         }
     }
 }
@@ -685,20 +722,15 @@ machine validate_one_struct_op(
                                         && |sop_enc|::byte_predicate_tag(sop.id_a) != 0 && sop.id_b != 0 && sop.id_c == 0 && sop.id_d == 0 && ca == 1
                                         && cb == 0 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
                                         && measured_source(input, first_op, preceding, sop, |sop_enc|::OP_BYTE_SEQUENCE_LENGTH),
-                                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_READ ->
-                                    sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(
-                                        op.result.scalar_type,
-                                        |scalar|::unsigned_type(8u16)
-                                    ) && sop.id_a != 0 && sop.id_b != 0 && sop.id_a != sop.id_b && sop.id_c != 0 && ca == 1 && |operand_paths|::materialize_struct_arg(
+                                sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE ->
+                                    ca == 1 && cb == 0 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && valid_byte_access(
                                         input,
-                                        fa,
-                                        @mutable sarg
-                                    ) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW && measured_source(
-                                        input,
+                                        input.machines[m_idx],
                                         first_op,
                                         preceding,
+                                        op,
                                         sop,
-                                        |sop_enc|::OP_BYTE_SEQUENCE_LENGTH
+                                        sarg.access
                                     ),
                                 sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || sop.op_tag == |storage_ops|::OP_ELEMENT_VIEW_READ ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0 && sop.id_b != 0 && sop.id_a != sop.id_b
@@ -715,7 +747,8 @@ machine validate_one_struct_op(
                                     let result_type: |scalar|::ScalarType = |canon|::structural_measure_type(sop.op_tag);
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(op.result.scalar_type, result_type)
                                         && ca == 1 && |operand_paths|::materialize_struct_arg(input, fa, @mutable sarg) && (sarg.access == |decl_tags|::ACCESS_SHARED_BORROW
-                                        || (sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_LENGTH && sarg.access == |decl_tags|::ACCESS_MUTABLE_BORROW))
+                                        || ((sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_LENGTH || sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_LENGTH)
+                                        && sarg.access == |decl_tags|::ACCESS_MUTABLE_BORROW))
                                 },
                                 sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE ->
                                     sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
