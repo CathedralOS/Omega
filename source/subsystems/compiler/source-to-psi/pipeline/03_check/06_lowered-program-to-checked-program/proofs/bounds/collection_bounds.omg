@@ -47,8 +47,8 @@ public machine window(
     let stop: |bounds|::Operand = endpoint(program, facts, verdict, instruction.imm_u64, length);
     // Parameter comparisons distinguish a scalar from a collection's length.
     // Both an omitted stop and an explicit items.length observe a length.
-    let start_length: bool8 = measures_length(program, instruction.arg_b as u64);
-    let stop_length: bool8 = instruction.imm_u64 == 0 || measures_length(program, instruction.imm_u64);
+    let start_length: bool8 = measures_length(program, facts, instruction.arg_b as u64);
+    let stop_length: bool8 = instruction.imm_u64 == 0 || measures_length(program, facts, instruction.imm_u64);
     let stop_unwrapped: u64 = match instruction.imm_u64 > 0u64 && instruction.imm_u64 <= program.insts.length {
         true -> |bounds|::unique_immutable_init(program, instruction.imm_u64 as u32) as u64,
         false -> 0u64
@@ -338,9 +338,35 @@ machine endpoint(
 
 machine measures_length(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     id: u64
 ) -> bool8 {
-    id > 0 && id <= program.insts.length && id <= program.inst_count as u64 && program.insts[id - 1].op == |ir|::OP_COLLECTION_LENGTH
+    unwrap_length_measure(program, facts, id, 4u64)
+
+    machine unwrap_length_measure(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        id: u64,
+        depth: u64
+    ) -> bool8
+        terminates by depth {
+        transition depth == 0u64 || id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || id > 4294967295u64 {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                transition row.op == |ir|::OP_COLLECTION_LENGTH {
+                    true -> depth == 4u64 || |bounds|::stable_collection_local(program, facts, row.arg_a) != |ir|::LOCAL_NONE,
+                    false -> {
+                        let init: u32 = |bounds|::unique_immutable_init(program, id as u32);
+                        transition init != 0u32 && (init as u64) != id {
+                            true -> unwrap_length_measure(program, facts, init as u64, depth - 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine ordered(
