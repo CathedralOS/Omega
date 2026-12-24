@@ -8,8 +8,6 @@
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 
-public const MAX_ROWS: u64 = 64u64;
-public const MAX_REGISTERS: u64 = 64u64;
 public const NO_REGISTER: u32 = 4294967295u32;
 public const NO_POSITION: u32 = 4294967295u32;
 
@@ -340,21 +338,6 @@ public machine measure_live_pressure_cost_slice(
             }
         }
     }
-}
-
-// 1:1 port of `pressure_order::cost`:
-// measures peak live scalar registers and total live values crossing scalar
-// calls, excluding dying arguments and newly defined results at each call.
-public machine measure_live_pressure_cost(
-    rows: @[SelectedRow],
-    row_count: u64,
-    terminator_use: u32,
-    register_count: u64
-) -> PressureCost
-    requires row_count <= rows.length && row_count <= MAX_ROWS && register_count <= MAX_REGISTERS {
-    mutable use_counts: [u64; 64];
-    mutable defined_flags: [bool8; 64];
-    measure_live_pressure_cost_slice(rows, row_count, terminator_use, register_count, @mutable use_counts[..], @mutable defined_flags[..])
 }
 
 machine find_first_reduction(
@@ -1215,37 +1198,6 @@ public machine plan_reduction_schedule_slice(
     }
 }
 
-// 1:1 port of `pressure_order::plan`:
-// validates a single-block left-fold reduction chain over single-use scalar call
-// results, optionally reassociates by producer position, and schedules each
-// reduction immediately after its inputs become ready.
-public machine plan_reduction_schedule(
-    rows: @[SelectedRow],
-    row_count: u64,
-    terminator_use: u32,
-    register_count: u64,
-    mode: ScheduleMode,
-    out_rows: @mutable [SelectedRow]
-) -> SchedulePlanResult
-    requires row_count <= rows.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS {
-    mutable def_positions: [u32; 64];
-    mutable use_counts: [u64; 64];
-    mutable leaves: [u32; 64];
-    mutable inputs: [LeafInput; 64];
-    plan_reduction_schedule_slice(
-        rows,
-        row_count,
-        terminator_use,
-        register_count,
-        mode,
-        out_rows,
-        @mutable def_positions[..],
-        @mutable use_counts[..],
-        @mutable leaves[..],
-        @mutable inputs[..]
-    )
-}
-
 data SignatureStep [copy] {
     ok: bool8;
     count: u64;
@@ -1744,41 +1696,6 @@ public machine verify_reduction_certificate_slice(
     }
 }
 
-// 1:1 port of `pressure_order::certificate::valid`:
-// independently verifies that `candidate` preserves the exact non-reduction
-// transcript, leaf multiset signature, uniform clobber profile, and absence
-// of implicit-use clobber hazards across moved reductions.
-public machine verify_reduction_certificate(
-    before: @[SelectedRow],
-    candidate: @[SelectedRow],
-    row_count: u64,
-    terminator_use: u32,
-    register_count: u64,
-    reassociated: bool8,
-    scheduled: bool8
-) -> bool8
-    requires row_count <= before.length && row_count <= candidate.length && row_count <= MAX_ROWS && register_count <= MAX_REGISTERS {
-    mutable use_counts: [u64; 64];
-    mutable defined_flags: [bool8; 64];
-    mutable source_call_id: [u32; 64];
-    mutable before_leaves: [u32; 64];
-    mutable candidate_leaves: [u32; 64];
-    verify_reduction_certificate_slice(
-        before,
-        candidate,
-        row_count,
-        terminator_use,
-        register_count,
-        reassociated,
-        scheduled,
-        @mutable use_counts[..],
-        @mutable defined_flags[..],
-        @mutable source_call_id[..],
-        @mutable before_leaves[..],
-        @mutable candidate_leaves[..]
-    )
-}
-
 // Unbounded single-function step in `pressure_order::apply` over one reusable
 // set of caller-owned scratch slices (dirty-scratch safe, zero fixed row or
 // register ceiling).
@@ -1970,72 +1887,4 @@ public machine apply_selected_reduction_slice(
             ),
         false -> ReductionDecision { accepted: false, next_budget: budget }
     }
-}
-
-// The selected-lowering coordinator visits reassociation before scheduling.
-// Only consume the candidate buffer when accepted. The next rule reads the
-// committed rows and has its own budget.
-public machine apply_selected_reduction(
-    selected: |selections|::OptimizationSelections,
-    rule: u8,
-    before: @[SelectedRow],
-    row_count: u64,
-    terminator_use: u32,
-    register_count: u64,
-    budget: ReductionBudget,
-    out_rows: @mutable [SelectedRow]
-) -> ReductionDecision
-    requires row_count <= before.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS {
-    let schedule: bool8 = rule == |catalog|::OPT_SELECTED_PRESSURE_AWARE_SCHEDULING;
-    let reassociate: bool8 = rule == |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION;
-    match (schedule || reassociate) && |selections|::opt_selections_contains(selected, rule) {
-        true ->
-            evaluate_reduction_candidate(
-                before,
-                row_count,
-                terminator_use,
-                register_count,
-                ScheduleMode { schedule: schedule, reassociate: reassociate },
-                budget,
-                out_rows
-            ),
-        false -> ReductionDecision { accepted: false, next_budget: budget }
-    }
-}
-
-// 1:1 port of the single-function step in pressure_order::apply.
-// applies resource-budget checks, plans a candidate schedule, validates it
-// through `verify_reduction_certificate`, and accepts only when peak live
-// registers and call crossings do not increase.
-public machine evaluate_reduction_candidate(
-    before: @[SelectedRow],
-    row_count: u64,
-    terminator_use: u32,
-    register_count: u64,
-    mode: ScheduleMode,
-    budget: ReductionBudget,
-    out_rows: @mutable [SelectedRow]
-) -> ReductionDecision
-    requires row_count <= before.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS {
-    mutable def_positions: [u32; 64];
-    mutable use_counts: [u64; 64];
-    mutable defined_flags: [bool8; 64];
-    mutable leaves_scratch_a: [u32; 64];
-    mutable leaves_scratch_b: [u32; 64];
-    mutable leaf_inputs: [LeafInput; 64];
-    evaluate_reduction_candidate_slice(
-        before,
-        row_count,
-        terminator_use,
-        register_count,
-        mode,
-        budget,
-        out_rows,
-        @mutable def_positions[..],
-        @mutable use_counts[..],
-        @mutable defined_flags[..],
-        @mutable leaves_scratch_a[..],
-        @mutable leaves_scratch_b[..],
-        @mutable leaf_inputs[..]
-    )
 }
