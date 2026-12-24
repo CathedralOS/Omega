@@ -2955,7 +2955,7 @@ fn erased_dereference_reads_the_proof_column_without_a_runtime_place() {
     let mut scope =
         super::ClauseScope::for_domain_entry(MachineId::new(1).unwrap(), &[], scalar, Vec::new());
     let value = super::ValueId::new(3).unwrap();
-    scope.formal_names.push("witness".to_owned());
+    scope.formal_names.push(std::sync::Arc::from("witness"));
     scope.formal_values.push(Some(value));
     scope.formal_places.push(None);
     scope.formal_types.push(super::ValueType::plain(scalar));

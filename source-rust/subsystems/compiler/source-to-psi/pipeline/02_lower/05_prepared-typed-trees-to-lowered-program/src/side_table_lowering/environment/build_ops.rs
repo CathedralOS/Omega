@@ -202,7 +202,7 @@ pub(super) fn try_lower_designated_build_statement(
             )?;
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
-                path: format!("Build::{operation_name}"),
+                path: std::sync::Arc::from(format!("Build::{operation_name}")),
                 span: call_span,
             });
         }
@@ -217,7 +217,7 @@ pub(super) fn try_lower_designated_build_statement(
             let _ = lowerer.lower_expression(builder_arg)?;
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
-                path: format!("Build::{operation_name}"),
+                path: std::sync::Arc::from(format!("Build::{operation_name}")),
                 span: call_span,
             });
             if is_tail {
@@ -259,7 +259,7 @@ pub(super) fn try_lower_designated_build_statement(
             });
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
-                path: format!("Build::{operation_name}"),
+                path: std::sync::Arc::from(format!("Build::{operation_name}")),
                 span: call_span,
             });
         }
@@ -278,7 +278,7 @@ pub(super) fn try_lower_designated_build_statement(
             });
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
-                path: format!("Build::{operation_name}"),
+                path: std::sync::Arc::from(format!("Build::{operation_name}")),
                 span: call_span,
             });
         }
@@ -300,7 +300,7 @@ pub(super) fn try_lower_designated_build_statement(
             });
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
-                path: format!("Build::{operation_name}"),
+                path: std::sync::Arc::from(format!("Build::{operation_name}")),
                 span: call_span,
             });
         }
@@ -315,7 +315,7 @@ pub(super) fn try_lower_designated_build_statement(
             let _ = lowerer.selection_receiver(builder_arg)?;
             lowerer.collected_calls.push(SideTableCallSite {
                 machine: lowerer.machine_id,
-                path: format!("Build::{operation_name}"),
+                path: std::sync::Arc::from(format!("Build::{operation_name}")),
                 span: call_span,
             });
         }
@@ -724,7 +724,7 @@ pub(super) fn try_lower_designated_build_expression(
     );
     lowerer.collected_calls.push(SideTableCallSite {
         machine: lowerer.machine_id,
-        path: "Build::service".to_owned(),
+        path: std::sync::Arc::from("Build::service"),
         span: call_span,
     });
     Ok(Some(describe_call))

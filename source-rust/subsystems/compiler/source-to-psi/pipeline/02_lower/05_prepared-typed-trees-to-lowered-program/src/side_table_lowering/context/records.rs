@@ -1425,7 +1425,7 @@ impl<'a> SideTableContext<'a> {
     pub(in super::super) fn implementation_regions(
         &self,
         reference: TypeReferenceHandle,
-    ) -> Vec<String> {
+    ) -> Vec<std::sync::Arc<str>> {
         let mut regions = Vec::new();
         if reference.is_valid()
             && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
@@ -1444,20 +1444,20 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
-        regions
+        regions.into_iter().map(std::sync::Arc::from).collect()
     }
 
-    pub(super) fn collect_type_reference_lifetimes(
-        syntax: &SyntaxTrees,
+    pub(super) fn collect_type_reference_lifetimes<'syntax>(
+        syntax: &'syntax SyntaxTrees,
         reference: TypeReferenceHandle,
-        out: &mut Vec<String>,
+        out: &mut Vec<&'syntax str>,
     ) {
         match syntax.type_references.type_reference(reference) {
             syntax_trees::types::TypeReferenceNode::Reference {
                 referee, lifetime, ..
             } => {
                 if let Some(lt) = lifetime {
-                    out.push(lt.as_str(syntax).to_owned());
+                    out.push(lt.as_str(syntax));
                 }
                 Self::collect_type_reference_lifetimes(syntax, *referee, out);
             }
@@ -1474,7 +1474,7 @@ impl<'a> SideTableContext<'a> {
                 ..
             } => {
                 for lt in lifetime_arguments {
-                    out.push(lt.as_str(syntax).to_owned());
+                    out.push(lt.as_str(syntax));
                 }
                 for &arg in syntax.type_references.type_reference_handles(*arguments) {
                     Self::collect_type_reference_lifetimes(syntax, arg, out);
@@ -1484,7 +1484,7 @@ impl<'a> SideTableContext<'a> {
             | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(path) => {
                 if let Some(app) = path.application.as_deref() {
                     for lt in &app.lifetime_arguments {
-                        out.push(lt.as_str(syntax).to_owned());
+                        out.push(lt.as_str(syntax));
                     }
                     for arg in &app.arguments {
                         if arg.type_reference != TypeReferenceHandle::default() {
@@ -1611,7 +1611,7 @@ impl<'a> SideTableContext<'a> {
         }
         definition.lifetime_parameters.iter().any(|param| {
             let name = param.as_str(self.syntax);
-            !used_lifetimes.iter().any(|used| used == name)
+            !used_lifetimes.contains(&name)
         })
     }
 

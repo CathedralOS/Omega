@@ -2280,7 +2280,7 @@ fn lowers_multi_state_loop_with_ranking() {
 
     assert_eq!(elaboration.module.machines.len(), 2);
     assert_eq!(calls.len(), 2);
-    assert_eq!(calls[0].path, "step");
+    assert_eq!(calls[0].path.as_ref(), "step");
 }
 
 fn push_amount_sum(
@@ -2901,7 +2901,7 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
 
     assert_eq!(elaboration.module.machines.len(), 2);
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].path, "input");
+    assert_eq!(calls[0].path.as_ref(), "input");
 }
 
 #[test]

@@ -83,7 +83,7 @@ pub(super) fn data_symbol_of_expression(
 }
 
 pub(super) fn expand_binary_relation_operands(
-    reader: &mut Reader<'_, '_>,
+    reader: &mut Reader<'_, '_, '_>,
     expression: ExpressionHandle,
     binary: &syntax_trees::expression::TableBinaryExpression,
     bindings: &[(String, Value)],
@@ -167,7 +167,7 @@ pub(super) fn expand_binary_relation_operands(
 }
 
 pub(super) fn expand_math_relation_call_operands(
-    reader: &mut Reader<'_, '_>,
+    reader: &mut Reader<'_, '_, '_>,
     expression: ExpressionHandle,
     bindings: &[(String, Value)],
     depth: u32,
@@ -412,7 +412,7 @@ pub(super) fn ensure_quotient_declaration(
                     context,
                     carrier,
                     signature,
-                    binders: vec![p0, p1],
+                    binders: vec![p0.as_str(), p1.as_str()],
                     applications: Vec::new(),
                     declared_functions: Vec::new(),
                     inline_reduce: true,
@@ -515,9 +515,11 @@ pub(super) fn ensure_quotient_declaration(
                             .map(|a| subst_operand(a, first, second))
                             .collect(),
                     ),
-                    Operand::Field(recv, idx, count) => {
-                        Operand::Field(Box::new(subst_operand(recv, first, second)), *idx, *count)
-                    }
+                    Operand::Field(recv, idx, count) => Operand::Field(
+                        std::sync::Arc::new(subst_operand(recv, first, second)),
+                        *idx,
+                        *count,
+                    ),
                 }
             }
             let rel_eq = |sig: &mut MathematicalSignature,
@@ -873,7 +875,7 @@ pub(super) fn append_law(
                         context,
                         carrier: &carrier,
                         signature,
-                        binders: vec![p0, p1],
+                        binders: vec![p0.as_str(), p1.as_str()],
                         applications: Vec::new(),
                         declared_functions: Vec::new(),
                         inline_reduce: true,
@@ -921,7 +923,7 @@ pub(super) fn append_law(
                         .collect(),
                 ),
                 Operand::Field(recv, idx, count) => Operand::Field(
-                    Box::new(subst_op_operands(recv, first, second)),
+                    std::sync::Arc::new(subst_op_operands(recv, first, second)),
                     *idx,
                     *count,
                 ),
@@ -969,7 +971,7 @@ pub(super) fn append_law(
                                 context,
                                 carrier: &carrier,
                                 signature,
-                                binders: vec!["left".to_owned(), "right".to_owned()],
+                                binders: vec!["left", "right"],
                                 applications: Vec::new(),
                                 declared_functions: Vec::new(),
                                 inline_reduce: true,
@@ -1056,18 +1058,18 @@ pub(super) fn append_law(
         let Some(arity) = callable_const_param_arity(context, type_param, symbol) else {
             return Err(invalid());
         };
-        let name = type_param.name.as_str(syntax).to_owned();
+        let name = type_param.name.as_str(syntax);
         let slot = reader.binders.len();
-        reader.binders.push(name.clone());
+        reader.binders.push(name);
         formal_types.push((carrier.data, arity));
-        bindings.push((name, Value::Term(Operand::Formal(slot))));
+        bindings.push((name.to_owned(), Value::Term(Operand::Formal(slot))));
     }
     for &handle in syntax.items.state_parameters(state.parameters) {
         let parameter = syntax.items.state_parameter(handle);
         if parameter.is_mutable {
             return Err(invalid());
         }
-        let name = parameter.name.as_str(syntax).to_owned();
+        let name = parameter.name.as_str(syntax);
         let value = if let Some(ty_decl) = type_decl_for_ref(
             context,
             &carrier,
@@ -1075,13 +1077,13 @@ pub(super) fn append_law(
             parameter.type_reference,
         ) {
             let slot = reader.binders.len();
-            reader.binders.push(name.clone());
+            reader.binders.push(name);
             formal_types.push((ty_decl, 0));
             Value::Term(Operand::Formal(slot))
         } else {
             Value::Input(bindings.len())
         };
-        bindings.push((name, value));
+        bindings.push((name.to_owned(), value));
     }
     let mentions_result = facts.iter().any(|(kind, expr)| {
         *kind == CapabilityContractKind::Ensures && expr_mentions_ident(syntax, *expr, "result")
@@ -1656,7 +1658,7 @@ pub(super) fn append_law(
             goal,
             declared: None,
             proof: clause_proof,
-            formal_names: formal_names.clone(),
+            formal_names: formal_names.iter().map(|name| (*name).to_owned()).collect(),
             machine_name: name,
             text: if is_inherited_law {
                 String::new()
@@ -1701,7 +1703,7 @@ pub(super) fn append_law(
     Ok(())
 }
 
-impl<'syntax> Reader<'_, 'syntax> {
+impl<'syntax> Reader<'_, '_, 'syntax> {
     fn direct_call(
         &mut self,
         expression: ExpressionHandle,

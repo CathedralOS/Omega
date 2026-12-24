@@ -46,8 +46,8 @@ struct Forwarding {
 
 #[derive(Default)]
 pub(in super::super) struct CallbackDependencies {
-    arguments: Box<[WaitingAxes]>,
-    forwarding: Box<[Forwarding]>,
+    arguments: Vec<WaitingAxes>,
+    forwarding: Vec<Forwarding>,
 }
 
 impl CallbackDependencies {
@@ -237,8 +237,8 @@ impl CallbackDependencies {
         }
         propagate(&mut arguments, &mut forwarded);
         Self {
-            arguments: arguments.into_boxed_slice(),
-            forwarding: forwarded.into_boxed_slice(),
+            arguments,
+            forwarding: forwarded,
         }
     }
 }

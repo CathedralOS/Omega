@@ -221,7 +221,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .name_slots
             .iter()
             .rev()
-            .find_map(|(name, slot)| (*slot == source_slot).then_some(name.as_str()))
+            .find_map(|(name, slot)| (*slot == source_slot).then_some(name.as_ref()))
             .filter(|name| !name.is_empty())
             .unwrap_or("local");
         let body_owner = self
@@ -763,7 +763,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 });
                 if let Ok(term) = ScalarTerm::integer_literal(int_ty, bignum_val) {
                     const_bindings.push((
-                        param.name.as_str(self.context.syntax).to_owned(),
+                        std::sync::Arc::from(param.name.as_str(self.context.syntax)),
                         term,
                         ScalarType::Integer(int_ty),
                     ));
@@ -1555,7 +1555,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn check_implementation_regions(
         &self,
         expression: &Expression,
-        expected: &[String],
+        expected: &[std::sync::Arc<str>],
     ) -> Checked<()> {
         if matches!(expression.kind, ExpressionKind::Record { .. }) {
             // A fresh constructor takes its regions from the destination type.
@@ -1575,8 +1575,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn forwarded_regions(
         &self,
         expression: &Expression,
-        destination: Option<&[String]>,
-    ) -> Checked<Vec<String>> {
+        destination: Option<&[std::sync::Arc<str>]>,
+    ) -> Checked<Vec<std::sync::Arc<str>>> {
         let unavailable = || {
             refuse(
                 self.machine_id,

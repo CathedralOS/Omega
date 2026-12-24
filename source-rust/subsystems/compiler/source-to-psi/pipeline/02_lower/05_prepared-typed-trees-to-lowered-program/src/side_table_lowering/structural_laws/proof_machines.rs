@@ -205,9 +205,9 @@ pub(super) fn lower_proof_law_machine<'syntax>(
     let mut bindings = Vec::with_capacity(parameters.len());
     for &parameter in &parameters {
         let slot = binders.len();
-        let param_name = parameter.name.as_str(syntax).to_owned();
-        binders.push(param_name.clone());
-        bindings.push((param_name, Value::Term(Operand::Formal(slot))));
+        let param_name = parameter.name.as_str(syntax);
+        binders.push(param_name);
+        bindings.push((param_name.to_owned(), Value::Term(Operand::Formal(slot))));
     }
 
     let mut premises = Vec::new();
@@ -257,7 +257,7 @@ pub(super) fn lower_proof_law_machine<'syntax>(
         }
     }
     let count = reader.binders.len();
-    let formal_names = reader.binders;
+    let formal_names: Vec<String> = reader.binders.into_iter().map(str::to_owned).collect();
 
     let proof = match lower_law_proof(
         context,
@@ -1217,7 +1217,7 @@ pub(super) fn call_unqualified_name<'syntax>(
 }
 
 pub(super) fn lower_clause_equation(
-    reader: &mut Reader<'_, '_>,
+    reader: &mut Reader<'_, '_, '_>,
     expression: ExpressionHandle,
     bindings: &[(String, Value)],
 ) -> Option<(Operand, Operand)> {
@@ -1391,10 +1391,7 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             context,
             carrier,
             signature,
-            binders: parameters
-                .iter()
-                .map(|p| p.name.as_str(syntax).to_owned())
-                .collect(),
+            binders: parameters.iter().map(|p| p.name.as_str(syntax)).collect(),
             applications: Vec::new(),
             declared_functions: Vec::new(),
             inline_reduce: true,
@@ -1480,10 +1477,7 @@ pub(super) fn emit_call_premise_laws<'syntax>(
             context,
             carrier,
             signature,
-            binders: parameters
-                .iter()
-                .map(|p| p.name.as_str(syntax).to_owned())
-                .collect(),
+            binders: parameters.iter().map(|p| p.name.as_str(syntax)).collect(),
             applications: Vec::new(),
             declared_functions: Vec::new(),
             inline_reduce: false,

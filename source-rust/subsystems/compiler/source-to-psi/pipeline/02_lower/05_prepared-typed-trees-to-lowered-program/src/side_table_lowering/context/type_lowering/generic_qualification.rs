@@ -1591,7 +1591,7 @@ impl<'a> SideTableContext<'a> {
                     )
                     .map_err(|_| unsupported())?;
                     bindings.push((
-                        parameter.name.as_str(self.syntax).to_owned(),
+                        std::sync::Arc::from(parameter.name.as_str(self.syntax)),
                         term,
                         ScalarType::Integer(integer),
                     ));

@@ -340,7 +340,7 @@ fn resolve_inline_struct_field_chain<'a>(
         if params.len() != args.len() {
             return Ok(None);
         }
-        let bindings: Vec<(String, ExpressionHandle)> =
+        let bindings: Vec<(Arc<str>, ExpressionHandle)> =
             params.into_iter().zip(args.iter().copied()).collect();
         let Some(mut inlined_scope) = current_scope.push_arg_substitutions(bindings) else {
             return Ok(None);
@@ -652,18 +652,19 @@ pub(super) fn lower_inlined_result(
     if formal_params.len() != call_args.len() {
         return Ok(None);
     }
-    let bindings: Vec<(String, ExpressionHandle)> = formal_params
+    let bindings: Vec<(Arc<str>, ExpressionHandle)> = formal_params
         .iter()
         .zip(call_args.iter().copied())
         .map(|(&param_handle, arg_expr)| {
             (
-                context
-                    .syntax
-                    .items
-                    .state_parameter(param_handle)
-                    .name
-                    .as_str(context.syntax)
-                    .to_owned(),
+                Arc::from(
+                    context
+                        .syntax
+                        .items
+                        .state_parameter(param_handle)
+                        .name
+                        .as_str(context.syntax),
+                ),
                 arg_expr,
             )
         })
@@ -900,7 +901,7 @@ pub(super) fn project_state_result(
 }
 
 pub(super) struct InlineBody {
-    pub(super) parameters: Vec<String>,
+    pub(super) parameters: Vec<Arc<str>>,
     pub(super) expression: ExpressionHandle,
     pub(super) generics: arena::HandleSpan<syntax_trees::item::TypeParameter>,
 }
@@ -939,7 +940,7 @@ pub(super) fn resolve_inline_callable_body(
                 .relation_bindings
                 .iter()
                 .rev()
-                .find_map(|(bound_name, sym)| (bound_name == name).then_some(*sym))
+                .find_map(|(bound_name, sym)| (bound_name.as_ref() == name).then_some(*sym))
         });
     if let Some(symbol) = math_symbol
         && let Some(&(_, handle)) = context
@@ -961,13 +962,14 @@ pub(super) fn resolve_inline_callable_body(
             .mathematical_parameters(definition.parameters)
             .iter()
             .map(|&parameter| {
-                context
-                    .syntax
-                    .items
-                    .mathematical_parameter(parameter)
-                    .name
-                    .as_str(context.syntax)
-                    .to_owned()
+                Arc::from(
+                    context
+                        .syntax
+                        .items
+                        .mathematical_parameter(parameter)
+                        .name
+                        .as_str(context.syntax),
+                )
             })
             .collect();
         return Some(InlineBody {
@@ -997,20 +999,24 @@ pub(super) fn resolve_inline_callable_body(
     })
 }
 
-pub(super) fn inline_parameter_names(context: &SideTableContext<'_>, state: &State) -> Vec<String> {
+pub(super) fn inline_parameter_names(
+    context: &SideTableContext<'_>,
+    state: &State,
+) -> Vec<Arc<str>> {
     context
         .syntax
         .items
         .state_parameters(state.parameters)
         .iter()
         .map(|&param_handle| {
-            context
-                .syntax
-                .items
-                .state_parameter(param_handle)
-                .name
-                .as_str(context.syntax)
-                .to_owned()
+            Arc::from(
+                context
+                    .syntax
+                    .items
+                    .state_parameter(param_handle)
+                    .name
+                    .as_str(context.syntax),
+            )
         })
         .collect()
 }
@@ -1139,7 +1145,7 @@ pub(super) fn inlined_argument_semantic_domain(
                 if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                     return inlined_argument_semantic_domain(context, &caller_scope, substituted);
                 }
-                if let Some(pos) = scope.formal_names.iter().position(|n| n == name) {
+                if let Some(pos) = scope.formal_names.iter().position(|n| n.as_ref() == name) {
                     return scope.formal_domains.get(pos).cloned().flatten();
                 }
             } else if idents.len() == 2
@@ -1239,7 +1245,7 @@ pub(super) fn bind_definition_constants(
             caller
                 .const_bindings
                 .iter()
-                .find(|(binding, _, _)| binding == name.as_str(context.syntax))
+                .find(|(binding, _, _)| binding.as_ref() == name.as_str(context.syntax))
                 .filter(|(_, _, ty)| *ty == scalar)
                 .map(|(_, term, _)| term.clone())
                 .ok_or_else(invalid)?
@@ -1248,7 +1254,7 @@ pub(super) fn bind_definition_constants(
         };
         let name = parameter.name.as_str(context.syntax);
         // Keep shadowed constants available when evaluating caller arguments.
-        callee.const_bindings.push((name.to_owned(), term, scalar));
+        callee.const_bindings.push((Arc::from(name), term, scalar));
         callee.const_bindings.rotate_right(1);
     }
     Ok(())
@@ -1349,7 +1355,7 @@ pub(super) fn try_inline_proposition_call(
             ) {
                 check_inlined_machine_argument_domains(context, scope, machine, args)?;
             }
-            let bindings: Vec<(String, ExpressionHandle)> =
+            let bindings: Vec<(Arc<str>, ExpressionHandle)> =
                 params.into_iter().zip(args.iter().copied()).collect();
             if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
                 bind_definition_constants(context, scope, &mut inlined_scope, generics, call)?;
@@ -1805,7 +1811,7 @@ fn forwards_identity(
         let ExpressionNode::Name {members,application:None,..}=expressions.expression(argument) else {
             return false;
         };
-        matches!(expressions.identifier_path_members(*members), [name] if name.as_str(context.syntax)==parameter)
+        matches!(expressions.identifier_path_members(*members), [name] if name.as_str(context.syntax) == parameter.as_ref())
     })
 }
 

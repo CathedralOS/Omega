@@ -20,7 +20,7 @@ enum Operand {
     Apply(u32, Vec<Operand>),
     ApplyVar(usize, Vec<Operand>),
     Record(u32, Vec<Operand>),
-    Field(Box<Operand>, usize, usize),
+    Field(std::sync::Arc<Operand>, usize, usize),
 }
 
 struct Inductive<'syntax> {
@@ -382,12 +382,12 @@ enum Value {
     CarrierFunction(u32),
 }
 
-struct Reader<'a, 'syntax> {
+struct Reader<'a, 'sig, 'syntax> {
     context: &'a SideTableContext<'syntax>,
     carrier: &'a Inductive<'syntax>,
-    signature: &'a mut MathematicalSignature,
+    signature: &'sig mut MathematicalSignature,
 
-    binders: Vec<String>, // Universally quantified carrier formals and opaque-call variables.
+    binders: Vec<&'a str>, // Universally quantified carrier formals and opaque-call variables.
     // Each opaque application is universally quantified. We reuse a variable
     // only when both the declaration span and immutable inputs match.
     applications: Vec<(source_text::SourceSpan, Vec<Value>, Option<usize>, u32)>,

@@ -2006,7 +2006,7 @@ pub(super) fn declare_carrier_function_by_fuel<'syntax>(
             context,
             carrier,
             signature,
-            binders: formal_names.clone(),
+            binders: parameters.iter().map(|p| p.name.as_str(syntax)).collect(),
             applications: Vec::new(),
             declared_functions: Vec::new(),
             inline_reduce: true,
@@ -2585,7 +2585,7 @@ pub(super) fn emit_within_law(
     types: &[TermHandle],
     own_premises: &[TermHandle],
     goal: TermHandle,
-    formal_names: &[String],
+    formal_names: &[&str],
     machine_name: &str,
     text: String,
     source: Option<source_text::SourceSpan>,
@@ -2651,7 +2651,7 @@ pub(super) fn emit_within_law(
         .declarations
         .push(Declaration::assumption(0, prop));
     let mut names = vec!["fuel".to_owned()];
-    names.extend(formal_names.iter().cloned());
+    names.extend(formal_names.iter().map(|name| (*name).to_owned()));
     signature.laws.push(Law {
         machine: SymbolHandle::from_parts(owner, 1),
         clause: 0,

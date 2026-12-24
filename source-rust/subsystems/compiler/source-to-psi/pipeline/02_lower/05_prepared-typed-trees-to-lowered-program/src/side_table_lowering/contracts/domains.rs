@@ -145,7 +145,7 @@ pub(in super::super) fn domain_width_const_binding(
     context: &SideTableContext<'_>,
     domain_def: &DomainDefinition,
     scalar_type: ScalarType,
-) -> Option<(String, ScalarTerm, ScalarType)> {
+) -> Option<(Arc<str>, ScalarTerm, ScalarType)> {
     let ScalarType::Integer(int_type) = scalar_type else {
         return None;
     };
@@ -153,7 +153,7 @@ pub(in super::super) fn domain_width_const_binding(
     let name = domain_width_param_name(context, domain_def)?;
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
     let term = ScalarTerm::integer_literal(u64_ty, bignum::BigInt::from(bits)).ok()?;
-    Some((name, term, ScalarType::Integer(u64_ty)))
+    Some((Arc::from(name), term, ScalarType::Integer(u64_ty)))
 }
 
 pub(crate) fn lower_domain_entry_clauses(
@@ -162,7 +162,7 @@ pub(crate) fn lower_domain_entry_clauses(
     spec_type_args: &[u32],
     domain_def: &DomainDefinition,
     scalar_type: ScalarType,
-    mut const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
+    mut const_bindings: Vec<(Arc<str>, ScalarTerm, ScalarType)>,
 ) -> Checked<Vec<Proposition>> {
     let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
     if facts.is_empty() {
@@ -251,7 +251,7 @@ fn bind_value_parameters_to_record_fields(
         };
         scope
             .const_bindings
-            .push((param.name.as_str(context.syntax).to_owned(), term, scalar));
+            .push((Arc::from(param.name.as_str(context.syntax)), term, scalar));
     }
 }
 
@@ -442,9 +442,11 @@ pub(in super::super) fn indexed_clauses(
     for (position, index) in indices.iter().enumerate() {
         let ty = ScalarType::Integer(index.integer().ok_or_else(invalid)?);
         let value = ValueId::new(position as u64 + 1).ok_or_else(invalid)?;
-        scope
-            .const_bindings
-            .push((index.name.clone(), ScalarTerm::value(value, ty), ty));
+        scope.const_bindings.push((
+            Arc::from(index.name.as_str()),
+            ScalarTerm::value(value, ty),
+            ty,
+        ));
     }
     if let Some(case) = case {
         for field in &case.payload {
@@ -454,7 +456,7 @@ pub(in super::super) fn indexed_clauses(
                 CanonicalStructuralPathSegment::Field(field.field.ok_or_else(invalid)?),
             ];
             scope.const_bindings.push((
-                field.name.clone(),
+                Arc::from(field.name.as_str()),
                 scalar_field_term(
                     ContentPlaceVersion::Current,
                     PlaceId::new(1).expect("self"),
@@ -507,7 +509,10 @@ pub(crate) fn lower_generic_width_requires(
     let scope = ClauseScope {
         machine_id,
         spec_type_args: &[],
-        formal_names: width_param_names.to_vec(),
+        formal_names: width_param_names
+            .iter()
+            .map(|name| Arc::from(name.as_str()))
+            .collect(),
         formal_types: signature.parameters[..formal_count].to_vec(),
         formal_domains: vec![None; formal_count],
         formal_values: formal_values[..formal_count].to_vec(),
@@ -597,7 +602,10 @@ pub(crate) fn lower_open_generic_layout_requires(
     let mut scope = ClauseScope {
         machine_id,
         spec_type_args: &[],
-        formal_names: formal_names.to_vec(),
+        formal_names: formal_names
+            .iter()
+            .map(|name| Arc::from(name.as_str()))
+            .collect(),
         formal_types: signature.parameters[..formal_count].to_vec(),
         formal_domains: vec![None; formal_count],
         formal_values: formal_values[..formal_count].to_vec(),
@@ -1099,7 +1107,7 @@ fn lower_nested_field_value_indices(
         if let Some((_, bound_term, bound_scalar)) = scope
             .const_bindings
             .iter()
-            .find(|(bound, _, _)| bound == spelling)
+            .find(|(bound, _, _)| bound.as_ref() == spelling)
             && *bound_scalar == scalar
         {
             return Ok(bound_term.clone());
@@ -1714,7 +1722,7 @@ pub(super) fn expand_carrier_predicates_with_args(
                 .map(ScalarType::Integer);
             if let Ok((term, scalar)) = lower_scalar_term(context, scope, *arg_expr, param_scalar) {
                 domain_scope.const_bindings.push((
-                    param.name.as_str(context.syntax).to_owned(),
+                    Arc::from(param.name.as_str(context.syntax)),
                     term,
                     scalar,
                 ));
@@ -2021,13 +2029,13 @@ pub(super) fn bind_domain_constraint_arguments(
         && !domain_scope
             .const_bindings
             .iter()
-            .any(|(name, _, _)| name == width_name)
+            .any(|(name, _, _)| name.as_ref() == width_name.as_str())
         && base_scope.const_bindings.len() == 1
     {
         let (_, ref term, ty) = base_scope.const_bindings[0];
         domain_scope
             .const_bindings
-            .push((width_name.clone(), term.clone(), ty));
+            .push((Arc::from(width_name.as_str()), term.clone(), ty));
     }
     let type_params: Vec<_> = context
         .syntax
@@ -2058,7 +2066,7 @@ pub(super) fn bind_domain_constraint_arguments(
                             lower_scalar_term(context, base_scope, *expr_handle, expected_scalar)
                         {
                             domain_scope.const_bindings.push((
-                                param.name.as_str(context.syntax).to_owned(),
+                                Arc::from(param.name.as_str(context.syntax)),
                                 term,
                                 scalar_ty,
                             ));
@@ -2069,17 +2077,17 @@ pub(super) fn bind_domain_constraint_arguments(
                         if let Some((_, term, scalar_ty)) = base_scope
                             .const_bindings
                             .iter()
-                            .find(|(name, _, _)| name == arg_name)
+                            .find(|(name, _, _)| name.as_ref() == arg_name)
                             .cloned()
                             .or_else(|| {
                                 let symbol =
                                     context.resolved.type_symbol(context.dense_index, arg_ref)?;
                                 lookup_const_item_scalar(context, base_scope, symbol)
-                                    .map(|(t, ty)| (String::new(), t, ty))
+                                    .map(|(t, ty)| (Arc::from(""), t, ty))
                             })
                         {
                             domain_scope.const_bindings.push((
-                                param.name.as_str(context.syntax).to_owned(),
+                                Arc::from(param.name.as_str(context.syntax)),
                                 term,
                                 scalar_ty,
                             ));

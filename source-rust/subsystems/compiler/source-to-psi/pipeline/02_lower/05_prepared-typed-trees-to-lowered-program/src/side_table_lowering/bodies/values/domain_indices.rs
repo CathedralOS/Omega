@@ -308,31 +308,86 @@ impl BodyLowerer<'_, '_> {
             parameters,
             index_type: index_type.as_str(syntax),
         };
-        let left = supplier.term(source.index, None)?;
-        let right = supplier.term(target.index, None)?;
-        if left == right {
+        let mut terms = TermArena::default();
+        let left = supplier.term(source.index, None, &mut terms)?;
+        let right = supplier.term(target.index, None, &mut terms)?;
+        if terms.eq(left, right) {
             return Some(());
         }
         supplier.methods.iter().find_map(|method| {
             (self.implementation_is_unconditional(conformance, method)
-                && supplier.proves(method, &left, &right))
+                && supplier.proves(method, &terms, left, right))
             .then_some(())
         })
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TermId(u32);
+
 // Method and parameter ordinals are local to a single supplier and binder list.
-#[derive(PartialEq)]
-enum Term {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TermNode {
     Parameter(usize),
-    Apply(usize, Box<[Term; 2]>),
+    Apply(usize, [TermId; 2]),
+}
+
+#[derive(Default)]
+struct TermArena {
+    nodes: Vec<TermNode>,
+}
+
+impl TermArena {
+    fn push(&mut self, node: TermNode) -> TermId {
+        let id = TermId(u32::try_from(self.nodes.len()).expect("term arena fits in u32"));
+        self.nodes.push(node);
+        id
+    }
+
+    fn get(&self, id: TermId) -> TermNode {
+        self.nodes[id.0 as usize]
+    }
+
+    fn eq(&self, left: TermId, right: TermId) -> bool {
+        if left == right {
+            return true;
+        }
+        match (self.get(left), self.get(right)) {
+            (TermNode::Parameter(a), TermNode::Parameter(b)) => a == b,
+            (TermNode::Apply(m1, [l1, r1]), TermNode::Apply(m2, [l2, r2])) => {
+                m1 == m2 && self.eq(l1, l2) && self.eq(r1, r2)
+            }
+            _ => false,
+        }
+    }
+
+    fn matches(
+        &self,
+        pattern: TermId,
+        actual_arena: &Self,
+        actual: TermId,
+        bindings: &mut [Option<TermId>],
+    ) -> bool {
+        match (self.get(pattern), actual_arena.get(actual)) {
+            (TermNode::Parameter(position), _) => {
+                let bound = *bindings[position].get_or_insert(actual);
+                actual_arena.eq(bound, actual)
+            }
+            (TermNode::Apply(method, [p0, p1]), TermNode::Apply(other, [v0, v1])) => {
+                method == other
+                    && self.matches(p0, actual_arena, v0, bindings)
+                    && self.matches(p1, actual_arena, v1, bindings)
+            }
+            _ => false,
+        }
+    }
 }
 
 struct Supplier<'syntax> {
     syntax: &'syntax SyntaxTrees,
     index_type: &'syntax str, // Expected carrier spelling for all operator operands and return types.
-    methods: Vec<&'syntax StateSignature>, // Trait methods; ordinals index `Term::Apply`.
-    parameters: &'syntax [syntax_trees::item::TypeParameter], // Machine type params; ordinals index `Term::Parameter`.
+    methods: Vec<&'syntax StateSignature>, // Trait methods; ordinals index `TermNode::Apply`.
+    parameters: &'syntax [syntax_trees::item::TypeParameter], // Machine type params; ordinals index `TermNode::Parameter`.
 }
 
 impl Supplier<'_> {
@@ -342,7 +397,12 @@ impl Supplier<'_> {
             TypeReferenceNode::Named(name) if name.as_str(self.syntax) == self.index_type)
     }
 
-    fn term(&self, handle: ExpressionHandle, law: Option<&StateSignature>) -> Option<Term> {
+    fn term(
+        &self,
+        handle: ExpressionHandle,
+        law: Option<&StateSignature>,
+        arena: &mut TermArena,
+    ) -> Option<TermId> {
         let syntax = self.syntax;
         let (method, left, right) = match syntax.expressions.expression(handle) {
             ExpressionNode::Name { members, .. } => {
@@ -366,7 +426,7 @@ impl Supplier<'_> {
                             && param.name.as_str(syntax) == name
                     })?
                 };
-                return Some(Term::Parameter(position));
+                return Some(arena.push(TermNode::Parameter(position)));
             }
             ExpressionNode::Binary(binary) if law.is_none() => {
                 let spelling = match binary.operator {
@@ -411,13 +471,18 @@ impl Supplier<'_> {
         {
             return None;
         }
-        Some(Term::Apply(
-            method,
-            Box::new([self.term(left, law)?, self.term(right, law)?]),
-        ))
+        let left_term = self.term(left, law, arena)?;
+        let right_term = self.term(right, law, arena)?;
+        Some(arena.push(TermNode::Apply(method, [left_term, right_term])))
     }
 
-    fn proves(&self, law: &StateSignature, left: &Term, right: &Term) -> bool {
+    fn proves(
+        &self,
+        law: &StateSignature,
+        actuals: &TermArena,
+        left: TermId,
+        right: TermId,
+    ) -> bool {
         let syntax = self.syntax;
         let contracts = syntax.items.capability_contracts(law.contracts);
         if contracts
@@ -440,35 +505,21 @@ impl Supplier<'_> {
                 if equality.operator != BinaryOperator::Equal {
                     return false;
                 }
-                let Some(pattern_left) = self.term(equality.left, Some(law)) else {
+                let mut patterns = TermArena::default();
+                let Some(pattern_left) = self.term(equality.left, Some(law), &mut patterns) else {
                     return false;
                 };
-                let Some(pattern_right) = self.term(equality.right, Some(law)) else {
+                let Some(pattern_right) = self.term(equality.right, Some(law), &mut patterns)
+                else {
                     return false;
                 };
                 let matches = |first, second| {
                     let mut bindings =
                         vec![None; syntax.items.state_parameters(law.parameters).len()];
-                    pattern_left.matches(first, &mut bindings)
-                        && pattern_right.matches(second, &mut bindings)
+                    patterns.matches(pattern_left, actuals, first, &mut bindings)
+                        && patterns.matches(pattern_right, actuals, second, &mut bindings)
                 };
                 matches(left, right) || matches(right, left)
             })
-    }
-}
-
-impl Term {
-    fn matches<'term>(&self, actual: &'term Self, bindings: &mut [Option<&'term Self>]) -> bool {
-        match (self, actual) {
-            (Self::Parameter(position), _) => *bindings[*position].get_or_insert(actual) == actual,
-            (Self::Apply(method, arguments), Self::Apply(other, values)) => {
-                method == other
-                    && arguments
-                        .iter()
-                        .zip(values.iter())
-                        .all(|(pattern, value)| pattern.matches(value, bindings))
-            }
-            _ => false,
-        }
     }
 }

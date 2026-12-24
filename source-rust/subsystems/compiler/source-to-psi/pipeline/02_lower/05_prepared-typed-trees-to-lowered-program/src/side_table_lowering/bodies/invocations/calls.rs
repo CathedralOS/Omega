@@ -661,7 +661,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
         self.collected_calls.push(SideTableCallSite {
             machine: self.machine_id,
-            path: call_path,
+            path: std::sync::Arc::from(call_path),
             span: call_span,
         });
 

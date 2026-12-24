@@ -551,7 +551,7 @@ pub(super) fn lower_rational_math_term(
             }) = resolve_inline_callable_body(context, scope, expr_handle, &call)
                 && params.len() == args.len()
             {
-                let bindings: Vec<(String, ExpressionHandle)> =
+                let bindings: Vec<(Arc<str>, ExpressionHandle)> =
                     params.into_iter().zip(args.iter().copied()).collect();
                 if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
                     bind_definition_constants(context, scope, &mut inlined_scope, generics, &call)?;
@@ -778,7 +778,7 @@ pub(super) fn lower_integer_math_term(
             }) = resolve_inline_callable_body(context, scope, expr_handle, &call)
                 && params.len() == args.len()
             {
-                let bindings: Vec<(String, ExpressionHandle)> =
+                let bindings: Vec<(Arc<str>, ExpressionHandle)> =
                     params.into_iter().zip(args.iter().copied()).collect();
                 if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
                     bind_definition_constants(context, scope, &mut inlined_scope, generics, &call)?;
@@ -909,7 +909,7 @@ pub(super) fn lower_integer_math_term(
                 if let Some((_, term, ScalarType::Integer(_))) = scope
                     .const_bindings
                     .iter()
-                    .find(|(binding_name, _, _)| binding_name == name)
+                    .find(|(binding_name, _, _)| binding_name.as_ref() == name)
                     && let Some(embedded) = IntegerMathTerm::embed(term.clone())
                 {
                     return Ok(embedded);
@@ -2002,10 +2002,10 @@ pub(super) fn try_lower_callback_contract_call(
     let mut bindings = Vec::with_capacity(call_args.len());
     for (&param_handle, &arg_expr) in formal_params.iter().zip(call_args.iter()) {
         let param = context.syntax.items.state_parameter(param_handle);
-        bindings.push((param.name.as_str(context.syntax).to_owned(), arg_expr));
+        bindings.push((Arc::from(param.name.as_str(context.syntax)), arg_expr));
     }
     if want_ensures && call_args.len() == formal_params.len() + 1 {
-        bindings.push(("result".to_owned(), call_args[formal_params.len()]));
+        bindings.push((Arc::from("result"), call_args[formal_params.len()]));
     }
     let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) else {
         return Ok(None);
@@ -2418,7 +2418,7 @@ fn resolve_static_arg_u64(
                 if let Some((_, ScalarTerm::Integer { value, .. }, _)) = scope
                     .const_bindings
                     .iter()
-                    .find(|(bound, _, _)| bound == name)
+                    .find(|(bound, _, _)| bound.as_ref() == name)
                 {
                     return integer_value_to_u64(value);
                 }
@@ -2438,7 +2438,7 @@ fn resolve_static_arg_u64(
                     if let Some((_, ScalarTerm::Integer { value, .. }, _)) = scope
                         .const_bindings
                         .iter()
-                        .find(|(bound, _, _)| bound == name)
+                        .find(|(bound, _, _)| bound.as_ref() == name)
                     {
                         return integer_value_to_u64(value);
                     }
@@ -2469,7 +2469,7 @@ fn resolve_static_arg_u64(
         if let Some((_, ScalarTerm::Integer { value, .. }, _)) = scope
             .const_bindings
             .iter()
-            .find(|(bound, _, _)| bound == name)
+            .find(|(bound, _, _)| bound.as_ref() == name)
         {
             return integer_value_to_u64(value);
         }
