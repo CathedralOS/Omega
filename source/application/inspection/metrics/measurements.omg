@@ -1227,6 +1227,227 @@ machine process_one_measurement_row(
     }
 }
 
+machine hash_case_bytes_loop(
+    bytes: @[u8],
+    idx: u64,
+    hash_acc: u64
+) -> u64
+    requires idx <= bytes.length
+    terminates by bytes.length - idx {
+    match idx < bytes.length {
+        false -> hash_acc,
+        true -> {
+            let mixed: u64 = (hash_acc ^ (bytes[idx] as u64)) *% 1099511628211u64;
+            hash_case_bytes_loop(bytes, idx + 1u64, mixed)
+        }
+    }
+}
+
+machine hash_case_bytes(
+    bytes: @[u8]
+) -> u64 {
+    hash_case_bytes_loop(bytes, 0u64, 14695981039346656037u64)
+}
+
+machine probe_case_seen_loop(
+    text: @[u8],
+    seen: @[|sum|::TextSpan],
+    seen_count: u64,
+    case_bytes: @[u8],
+    slots: @[u16],
+    mask: u64,
+    slot_pos: u64,
+    steps_left: u64
+) -> bool8
+    requires seen_count <= seen.length
+    requires slots.length > 0u64
+    requires mask == slots.length - 1u64
+    terminates by steps_left {
+    match steps_left == 0u64 {
+        true -> seen_case_duplicate_loop(text, seen, seen_count, case_bytes, 0u64),
+        false -> {
+            let pos: u64 = slot_pos & mask;
+            let entry: u16 = slots[pos];
+            match entry == 0u16 {
+                true -> false,
+                false -> {
+                    let stored: u64 = (entry as u64) - 1u64;
+                    match stored < seen_count {
+                        false -> false,
+                        true -> {
+                            let sp: |sum|::TextSpan = seen[stored];
+                            match sp.offset <= text.length && sp.length <= text.length - sp.offset && bytes_eq(
+                                    @text[sp.offset..sp.offset + sp.length],
+                                    case_bytes
+                                ) {
+                                true -> true,
+                                false -> probe_case_seen_loop(text, seen, seen_count, case_bytes, slots, mask, (pos + 1u64) & mask, steps_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_case_slot_loop(
+    slots: @mutable [u16],
+    mask: u64,
+    slot_pos: u64,
+    entry: u16,
+    steps_left: u64
+)
+    requires slots.length > 0u64
+    requires mask == slots.length - 1u64
+    terminates by steps_left {
+    match steps_left == 0u64 {
+        true -> {},
+        false -> {
+            let pos: u64 = slot_pos & mask;
+            match slots[pos] == 0u16 {
+                true -> {
+                    slots[pos] = entry;
+                },
+                false -> insert_case_slot_loop(slots, mask, (pos + 1u64) & mask, entry, steps_left - 1u64)
+            }
+        }
+    }
+}
+
+machine reindex_cases_loop(
+    text: @[u8],
+    seen: @[|sum|::TextSpan],
+    seen_count: u64,
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires seen_count <= seen.length
+    requires idx <= seen_count
+    requires seen_count <= 2048u64
+    requires slots.length > 0u64
+    requires mask == slots.length - 1u64
+    terminates by seen_count - idx {
+    match idx < seen_count {
+        false -> {},
+        true -> {
+            let sp: |sum|::TextSpan = seen[idx];
+            match sp.offset <= text.length && sp.length <= text.length - sp.offset {
+                false -> {},
+                true -> {
+                    let h: u64 = hash_case_bytes(@text[sp.offset..sp.offset + sp.length]);
+                    insert_case_slot_loop(slots, mask, h & mask, (idx + 1u64) as u16, slots.length);
+                    reindex_cases_loop(text, seen, seen_count, idx + 1u64, slots, mask)
+                }
+            }
+        }
+    }
+}
+
+machine process_one_measurement_row_indexed(
+    text: @[u8],
+    offset: u64,
+    line_end: u64,
+    out: @mutable [u8],
+    written: u64,
+    seen_cases: @mutable [|sum|::TextSpan],
+    case_count: u64,
+    slots: @mutable [u16],
+    mask: u64,
+    write_output: bool8
+) -> NonZeroRowOutcome
+    requires offset <= line_end
+    requires line_end <= text.length
+    requires written <= out.length
+    requires case_count <= seen_cases.length
+    requires case_count < 2048u64
+    requires slots.length > 0u64
+    requires mask == slots.length - 1u64
+    ensures result.written <= out.length {
+    let line: @[u8] = @text[offset..line_end];
+    let f_case: FieldCursor = next_tab_field(line, 0u64, true);
+    let case_slice: @[u8] = @line[f_case.field_start..f_case.field_end];
+    match !f_case.has_field || case_slice.length == 0u64 || has_invalid_utf8_or_control_loop(case_slice, 0u64) {
+        true -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
+        false -> {
+            let f_count: FieldCursor = next_tab_field(line, f_case.next_offset, field_had_tab(line, f_case));
+            let parsed_count: ParsedU64 = match f_count.has_field {
+                false -> ParsedU64 { ok: false, value: 0u64 },
+                true -> parse_u64_exact(@line[f_count.field_start..f_count.field_end])
+            };
+            match !parsed_count.ok || parsed_count.value < 2u64 || (parsed_count.value & 1u64) != 0u64 {
+                true -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
+                false -> {
+                    mutable values: [u64; 10];
+                    let after_vals: FieldCursor = parse_10_values_loop(line, f_count.next_offset, field_had_tab(line, f_count), @mutable values[..], 0u64);
+                    let case_hash: u64 = hash_case_bytes(case_slice);
+                    let already_seen: bool8 = probe_case_seen_loop(
+                        text,
+                        @seen_cases[..],
+                        case_count,
+                        case_slice,
+                        @slots[..],
+                        mask,
+                        case_hash & mask,
+                        slots.length
+                    );
+                    match {
+                        !after_vals.has_field -> fail_row(MeasurementErrorKind::InvalidMeasurementRow, written),
+                        already_seen -> fail_row(MeasurementErrorKind::DuplicateOrEmptyCases, written),
+                        case_count >= seen_cases.length -> fail_row(MeasurementErrorKind::ScratchOverflow, written),
+                        _ -> {
+                            seen_cases[case_count] = |sum|::TextSpan {
+                                offset: offset + f_case.field_start,
+                                length: case_slice.length
+                            };
+                            insert_case_slot_loop(slots, mask, case_hash & mask, (case_count + 1u64) as u16, slots.length);
+                            match any_zero_10_loop(@values[..], 0u64) {
+                                true -> format_zero_measurement_row(out, written, case_slice, parsed_count.value, write_output),
+                                false -> format_nonzero_measurement_row(out, written, case_slice, parsed_count.value, @values[..], write_output)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finalize_measurement_report(
+    out: @mutable [u8],
+    written: u64,
+    case_count: u64,
+    review: bool8,
+    inconclusive: bool8,
+    write_output: bool8
+) -> MeasurementCompareResult
+    requires written <= out.length
+    ensures result.written <= out.length {
+    match case_count == 0u64 {
+        true -> fail_cmp(MeasurementErrorKind::DuplicateOrEmptyCases, 0u64),
+        false -> {
+            let final_write: |sum|::SummaryWriteResult = match inconclusive && !review {
+                false -> |sum|::SummaryWriteResult { ok: true, written: written },
+                true -> append_bytes_raw(out, written, "  Note: one or more measurement cases were inconclusive\n", write_output)
+            };
+            match final_write.ok {
+                false -> fail_cmp(MeasurementErrorKind::BufferOverflow, 0u64),
+                true ->
+                    MeasurementCompareResult {
+                        ok: true,
+                        error: MeasurementErrorKind::None,
+                        error_line: 0u64,
+                        written: final_write.written,
+                        review: review,
+                        inconclusive: inconclusive,
+                        case_count: case_count
+                    }
+            }
+        }
+    }
+}
+
 machine process_measurement_rows_loop(
     text: @[u8],
     offset: u64,
@@ -1245,29 +1466,7 @@ machine process_measurement_rows_loop(
     ensures result.written <= out.length
     terminates by seen_cases.length - case_count {
     match offset < text.length {
-        false ->
-            match case_count == 0u64 {
-                true -> fail_cmp(MeasurementErrorKind::DuplicateOrEmptyCases, 0u64),
-                false -> {
-                    let final_write: |sum|::SummaryWriteResult = match inconclusive && !review {
-                        false -> |sum|::SummaryWriteResult { ok: true, written: written },
-                        true -> append_bytes_raw(out, written, "  Note: one or more measurement cases were inconclusive\n", write_output)
-                    };
-                    match final_write.ok {
-                        false -> fail_cmp(MeasurementErrorKind::BufferOverflow, 0u64),
-                        true ->
-                            MeasurementCompareResult {
-                                ok: true,
-                                error: MeasurementErrorKind::None,
-                                error_line: 0u64,
-                                written: final_write.written,
-                                review: review,
-                                inconclusive: inconclusive,
-                                case_count: case_count
-                            }
-                    }
-                }
-            },
+        false -> finalize_measurement_report(out, written, case_count, review, inconclusive, write_output),
         true -> {
             let nl: u64 = find_byte_loop(text, 10u8, offset);
             let line_end: u64 = match nl > offset && text[nl - 1u64] == 13u8 {
@@ -1289,37 +1488,224 @@ machine process_measurement_rows_loop(
                                 true -> row_index + 1u64,
                                 false -> row_index
                             };
-                            match nl < text.length {
-                                true ->
-                                    process_measurement_rows_loop(
-                                        text,
-                                        nl + 1u64,
-                                        next_row_idx,
-                                        out,
-                                        outcome.written,
-                                        seen_cases,
-                                        case_count + 1u64,
-                                        review || outcome.is_regression,
-                                        inconclusive || outcome.is_inconclusive,
-                                        write_output
-                                    ),
-                                false ->
-                                    process_measurement_rows_loop(
-                                        text,
-                                        text.length,
-                                        next_row_idx,
-                                        out,
-                                        outcome.written,
-                                        seen_cases,
-                                        case_count + 1u64,
-                                        review || outcome.is_regression,
-                                        inconclusive || outcome.is_inconclusive,
-                                        write_output
-                                    )
-                            }
+                            let next_off: u64 = match nl < text.length {
+                                true -> nl + 1u64,
+                                false -> text.length
+                            };
+                            process_measurement_rows_loop(
+                                text,
+                                next_off,
+                                next_row_idx,
+                                out,
+                                outcome.written,
+                                seen_cases,
+                                case_count + 1u64,
+                                review || outcome.is_regression,
+                                inconclusive || outcome.is_inconclusive,
+                                write_output
+                            )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+data RowsRunState [copy] {
+    done: bool8;
+    result: MeasurementCompareResult;
+    next_offset: u64;
+    next_row_index: u64;
+    next_written: u64;
+    next_case_count: u64;
+    next_review: bool8;
+    next_inconclusive: bool8;
+}
+
+machine process_measurement_rows_indexed_step(
+    text: @[u8],
+    offset: u64,
+    row_index: u64,
+    out: @mutable [u8],
+    written: u64,
+    seen_cases: @mutable [|sum|::TextSpan],
+    case_count: u64,
+    slots: @mutable [u16],
+    mask: u64,
+    cap_limit: u64,
+    review: bool8,
+    inconclusive: bool8,
+    write_output: bool8
+) -> RowsRunState
+    requires offset <= text.length
+    requires written <= out.length
+    requires case_count <= seen_cases.length
+    requires cap_limit <= 2048u64
+    requires case_count <= cap_limit
+    requires slots.length > 0u64
+    requires mask == slots.length - 1u64
+    ensures result.result.written <= out.length
+    ensures result.next_offset <= text.length
+    ensures result.next_written <= out.length
+    ensures result.next_case_count <= seen_cases.length
+    ensures result.next_case_count <= cap_limit
+    terminates by seen_cases.length - case_count {
+    match offset < text.length {
+        false ->
+            RowsRunState {
+                done: true,
+                result: finalize_measurement_report(out, written, case_count, review, inconclusive, write_output),
+                next_offset: offset,
+                next_row_index: row_index,
+                next_written: written,
+                next_case_count: case_count,
+                next_review: review,
+                next_inconclusive: inconclusive
+            },
+        true -> {
+            let nl: u64 = find_byte_loop(text, 10u8, offset);
+            let line_end: u64 = match nl > offset && text[nl - 1u64] == 13u8 {
+                true -> nl - 1u64,
+                false -> nl
+            };
+            let line_no: u64 = match row_index <= 18446744073709551604u64 {
+                true -> row_index + 11u64,
+                false -> 18446744073709551615u64
+            };
+            match {
+                case_count >= seen_cases.length ->
+                    RowsRunState {
+                        done: true,
+                        result: fail_cmp(MeasurementErrorKind::ScratchOverflow, line_no),
+                        next_offset: offset,
+                        next_row_index: row_index,
+                        next_written: written,
+                        next_case_count: case_count,
+                        next_review: review,
+                        next_inconclusive: inconclusive
+                    },
+                case_count >= cap_limit ->
+                    RowsRunState {
+                        done: false,
+                        result: fail_cmp(MeasurementErrorKind::None, 0u64),
+                        next_offset: offset,
+                        next_row_index: row_index,
+                        next_written: written,
+                        next_case_count: case_count,
+                        next_review: review,
+                        next_inconclusive: inconclusive
+                    },
+                _ -> {
+                    let outcome: NonZeroRowOutcome = process_one_measurement_row_indexed(
+                        text,
+                        offset,
+                        line_end,
+                        out,
+                        written,
+                        seen_cases,
+                        case_count,
+                        slots,
+                        mask,
+                        write_output
+                    );
+                    match outcome.ok {
+                        false ->
+                            RowsRunState {
+                                done: true,
+                                result: fail_cmp(outcome.error, line_no),
+                                next_offset: offset,
+                                next_row_index: row_index,
+                                next_written: written,
+                                next_case_count: case_count,
+                                next_review: review,
+                                next_inconclusive: inconclusive
+                            },
+                        true -> {
+                            let next_row_idx: u64 = match row_index < 18446744073709551615u64 {
+                                true -> row_index + 1u64,
+                                false -> row_index
+                            };
+                            let next_off: u64 = match nl < text.length {
+                                true -> nl + 1u64,
+                                false -> text.length
+                            };
+                            process_measurement_rows_indexed_step(
+                                text,
+                                next_off,
+                                next_row_idx,
+                                out,
+                                outcome.written,
+                                seen_cases,
+                                case_count + 1u64,
+                                slots,
+                                mask,
+                                cap_limit,
+                                review || outcome.is_regression,
+                                inconclusive || outcome.is_inconclusive,
+                                write_output
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine process_measurement_rows_wide(
+    text: @[u8],
+    offset: u64,
+    row_index: u64,
+    out: @mutable [u8],
+    written: u64,
+    seen_cases: @mutable [|sum|::TextSpan],
+    case_count: u64,
+    review: bool8,
+    inconclusive: bool8,
+    write_output: bool8,
+    enter: u8
+) -> MeasurementCompareResult
+    requires offset <= text.length
+    requires written <= out.length
+    requires case_count <= seen_cases.length
+    requires case_count <= 2048u64
+    ensures result.written <= out.length {
+    match enter == 0u8 {
+        false -> fail_cmp(MeasurementErrorKind::ScratchOverflow, 10u64),
+        true -> {
+            mutable wide_slots: [u16; 4096];
+            reindex_cases_loop(text, @seen_cases[..], case_count, 0u64, @mutable wide_slots[..], 4095u64);
+            let st: RowsRunState = process_measurement_rows_indexed_step(
+                text,
+                offset,
+                row_index,
+                out,
+                written,
+                seen_cases,
+                case_count,
+                @mutable wide_slots[..],
+                4095u64,
+                2048u64,
+                review,
+                inconclusive,
+                write_output
+            );
+            match st.done {
+                true -> st.result,
+                false ->
+                    process_measurement_rows_loop(
+                        text,
+                        st.next_offset,
+                        st.next_row_index,
+                        out,
+                        st.next_written,
+                        seen_cases,
+                        st.next_case_count,
+                        st.next_review,
+                        st.next_inconclusive,
+                        write_output
+                    )
             }
         }
     }
@@ -1349,7 +1735,41 @@ machine render_measurement_report(
     let r7: |sum|::SummaryWriteResult = then_byte(out, r6, 10u8, write_output);
     match r7.ok {
         false -> fail_cmp(MeasurementErrorKind::BufferOverflow, 10u64),
-        true -> process_measurement_rows_loop(text, rows_offset, 0u64, out, r7.written, seen_cases_scratch, 0u64, false, false, write_output)
+        true -> {
+            mutable small_slots: [u16; 512];
+            let st: RowsRunState = process_measurement_rows_indexed_step(
+                text,
+                rows_offset,
+                0u64,
+                out,
+                r7.written,
+                seen_cases_scratch,
+                0u64,
+                @mutable small_slots[..],
+                511u64,
+                256u64,
+                false,
+                false,
+                write_output
+            );
+            match st.done {
+                true -> st.result,
+                false ->
+                    process_measurement_rows_wide(
+                        text,
+                        st.next_offset,
+                        st.next_row_index,
+                        out,
+                        st.next_written,
+                        seen_cases_scratch,
+                        st.next_case_count,
+                        st.next_review,
+                        st.next_inconclusive,
+                        write_output,
+                        0u8
+                    )
+            }
+        }
     }
 }
 

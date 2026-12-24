@@ -33,7 +33,174 @@ machine insert(
     }
 }
 
-public machine collect(
+machine site_less(
+    left: |requests|::Site,
+    right: |requests|::Site
+) -> bool8 {
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.operation_id < right.operation_id)
+}
+
+machine request_site(
+    row: |roots|::Site
+) -> |requests|::Site {
+    |requests|::Site {
+        machine_id: row.machine_id,
+        operation_id: row.operation_id,
+        boundary_id: row.boundary_id
+    }
+}
+
+machine site_valid(
+    entry: |requests|::Site
+) -> bool8 {
+    entry.machine_id != 0 && entry.operation_id != 0 && entry.boundary_id != 0
+}
+
+machine sift_down_sites(
+    calls: @mutable [|requests|::Site],
+    heap_len: u64,
+    root: u64,
+    steps_left: u64
+)
+    requires heap_len <= calls.length
+    requires root < heap_len
+    terminates by steps_left {
+    match steps_left == 0 {
+        true -> {},
+        false -> {
+            let left: u64 = (root +| root) +| 1;
+            match left >= heap_len {
+                true -> {},
+                false -> {
+                    let right: u64 = left +| 1;
+                    let best: u64 = match right < heap_len && site_less(calls[left], calls[right]) {
+                        true -> right,
+                        false -> left
+                    };
+                    match site_less(calls[root], calls[best]) {
+                        false -> {},
+                        true -> {
+                            let tmp: |requests|::Site = calls[root];
+                            calls[root] = calls[best];
+                            calls[best] = tmp;
+                            sift_down_sites(calls, heap_len, best, steps_left - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_sites_loop(
+    calls: @mutable [|requests|::Site],
+    heap_len: u64,
+    rem: u64
+)
+    requires heap_len <= calls.length
+    requires rem <= heap_len
+    terminates by rem {
+    match rem == 0 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1;
+            sift_down_sites(calls, heap_len, idx, heap_len);
+            heapify_sites_loop(calls, heap_len, idx)
+        }
+    }
+}
+
+machine heapsort_sites_extract_loop(
+    calls: @mutable [|requests|::Site],
+    end: u64
+)
+    requires end <= calls.length
+    terminates by end {
+    match end <= 1 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1;
+            let top: |requests|::Site = calls[0];
+            calls[0] = calls[last];
+            calls[last] = top;
+            sift_down_sites(calls, last, 0, last);
+            heapsort_sites_extract_loop(calls, last)
+        }
+    }
+}
+
+machine check_existing_sites_valid(
+    calls: @[|requests|::Site],
+    idx: u64
+) -> bool8
+    requires idx <= calls.length
+    terminates by calls.length - idx {
+    transition {
+        idx == calls.length -> true,
+        !site_valid(calls[idx]) -> false,
+        _ -> check_existing_sites_valid(calls, idx + 1)
+    }
+}
+
+machine check_rows_valid(
+    roots: @|roots|::Bindings,
+    index: u64
+) -> bool8
+    requires roots.count <= roots.rows.length
+    requires index <= roots.count
+    terminates by roots.count - index {
+    transition {
+        index == roots.count -> true,
+        _ -> {
+            let row: |roots|::Binding = roots.rows[index];
+            transition {
+                row.request.source_span.span.start >= row.request.source_span.span.end || |facts|::path(@roots.names, row.request.slot).length == 0 || |facts|::path(@roots.names, row.request.implementation).length == 0 ->
+                    false,
+                row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
+                    false,
+                !site_valid(request_site(row.prepare)) || !site_valid(request_site(row.bind)) -> false,
+                _ -> check_rows_valid(roots, index + 1)
+            }
+        }
+    }
+}
+
+machine append_pairs_loop(
+    roots: @|roots|::Bindings,
+    calls: @mutable [|requests|::Site],
+    count: u64,
+    index: u64
+)
+    requires roots.count <= roots.rows.length
+    requires index <= roots.count
+    requires count <= calls.length
+    terminates by roots.count - index {
+    match {
+        index == roots.count -> {},
+        calls.length < 2 || count > calls.length - 2 -> {},
+        _ -> {
+            let row: |roots|::Binding = roots.rows[index];
+            calls[count] = request_site(row.prepare);
+            calls[count + 1] = request_site(row.bind);
+            append_pairs_loop(roots, calls, count + 2, index + 1)
+        }
+    }
+}
+
+machine check_strictly_sorted_sites(
+    calls: @[|requests|::Site],
+    idx: u64
+) -> bool8
+    requires idx <= calls.length
+    terminates by calls.length - idx {
+    transition {
+        calls.length <= 1 || idx >= calls.length - 1 -> true,
+        !site_less(calls[idx], calls[idx + 1]) -> false,
+        _ -> check_strictly_sorted_sites(calls, idx + 1)
+    }
+}
+
+machine collect_small_loop(
     roots: @|roots|::Bindings,
     calls: @mutable [|requests|::Site],
     count: u64,
@@ -44,8 +211,6 @@ public machine collect(
     transition {
         count > calls.length || roots.count > roots.rows.length -> false,
         index == roots.count -> true,
-        // Both operations must fit the interpreter site table and the
-        // particular slice offered by the caller before either is inserted.
         count > |publish|::BUILD_MAX_CALL_SITES - 2 || count >= calls.length || count + 1 >= calls.length -> false,
         _ -> {
             let row: |roots|::Binding = roots.rows[index];
@@ -55,7 +220,40 @@ public machine collect(
                 row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
                     false,
                 !insert(calls, row.prepare, count) || !insert(calls, row.bind, count + 1) -> false,
-                _ -> collect(roots, calls, count + 2, index + 1)
+                _ -> collect_small_loop(roots, calls, count + 2, index + 1)
+            }
+        }
+    }
+}
+
+public machine collect(
+    roots: @|roots|::Bindings,
+    calls: @mutable [|requests|::Site],
+    count: u64,
+    index: u64
+) -> bool8
+    requires index <= roots.count {
+    transition {
+        count > calls.length || roots.count > roots.rows.length || count > |publish|::BUILD_MAX_CALL_SITES -> false,
+        index == roots.count -> true,
+        _ -> {
+            let remaining: u64 = roots.count - index;
+            transition {
+                remaining >(|publish|::BUILD_MAX_CALL_SITES - count) / 2 || remaining >(calls.length - count) / 2 -> false,
+                count + remaining * 2 <= 16 -> collect_small_loop(roots, calls, count, index),
+                !check_existing_sites_valid(@calls[..count], 0) || !check_rows_valid(roots, index) -> false,
+                _ -> {
+                    let total: u64 = (count +| remaining) +| remaining;
+                    transition total <= calls.length {
+                        false -> false,
+                        true -> {
+                            append_pairs_loop(roots, calls, count, index);
+                            heapify_sites_loop(calls, total, total / 2);
+                            heapsort_sites_extract_loop(calls, total);
+                            check_strictly_sorted_sites(@calls[..total], 0)
+                        }
+                    }
+                }
             }
         }
     }
