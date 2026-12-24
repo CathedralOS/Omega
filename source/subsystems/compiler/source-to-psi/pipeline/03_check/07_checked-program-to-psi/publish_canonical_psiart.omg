@@ -29,6 +29,10 @@ use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use machine_summary_v2.omg as summary_v2;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
 use {lowered_program_names}/publication_facts.omg as resolved_table;
 use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
@@ -1101,4 +1105,27 @@ public machine encode_saved_targets(
     output: @mutable [u8]
 ) -> NativePublicationResult {
     |canonical_publish|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, output)
+}
+
+// Section 6 `MachineSummary` v2 row digest emission and aligned `PSIALN\0\0`
+// slab verification backed by `{psi_artifact_wire}/interface_summary.omg`.
+public machine emit_canonical_machine_summaries_v2(
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    semantic: |wire_loading|::TerminalPsiIdentity,
+    inputs: @[|summary_v2|::MachineSummaryV2Input],
+    machine_wire_bytes: @[u8],
+    out_rows: @mutable [|sec6|::MachineSummary],
+    out_content_digests: @mutable [[u8; 32]],
+    out_slab: @mutable [u8]
+) -> |summary_v2|::MachineSummaryV2EmitResult {
+    |summary_v2|::emit_machine_summaries_v2_slab(enc, semantic, inputs, machine_wire_bytes, out_rows, out_content_digests, out_slab)
+}
+
+public machine verify_canonical_machine_summaries_v2(
+    enc: @mutable |digest_enc|::DomainDigestEncoder,
+    encoded: @[u8],
+    account: @mutable |wire_loading|::LoadAccount,
+    out_rows: @mutable [|sec6|::MachineSummary]
+) -> |sec6|::AlignedMachineSummaryDecodeResult {
+    |summary_v2|::verify_machine_summaries_v2_slab(enc, encoded, account, out_rows)
 }

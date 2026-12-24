@@ -1,0 +1,225 @@
+// Stage 07 Section 6 `MachineSummary` v2 row digest computation and `PSIALN\0\0`
+// aligned slab emission/verification on top of `{psi_artifact_wire}/interface_summary.omg`
+// (which uses `{omega_arena}/flat_slab.omg`).
+//
+// Each machine row carries:
+// - `abi_hash`: `compute_machine_row_abi_hash` over its canonical header bytes plus
+//   `reaches_mask`, `write_frame`, `crashes_mask`, and `flags`. Editing a machine
+//   body without changing its header or contract leaves `abi_hash` unchanged.
+// - `content_sha256`: `compute_machine_row_content_sha256` over the machine's
+//   complete canonical wire bytes. Editing one machine body changes only that
+//   machine's digest (and the aggregate table content digest).
+
+use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {wire}/hashes/digest_encoder.omg as de;
+
+// Describes one machine's canonical contract metadata and byte spans inside a
+// caller-owned `machine_wire_bytes` buffer.
+public data MachineSummaryV2Input [copy] {
+    decl_id: u64;
+    reaches_mask: u64;
+    write_frame: u64;
+    ret_lo: i64;
+    ret_hi: i64;
+    crashes_mask: u32;
+    flags: u32;
+    frame_bytes: u32;
+    code_offset: u32;
+    header_start: u32;
+    header_len: u32;
+    body_start: u32;
+    body_len: u32;
+}
+
+public data MachineSummaryV2BuildResult [copy] {
+    status: u8;
+    machine_count: u64;
+    table_content_sha256: [u8; 32];
+}
+
+public data MachineSummaryV2EmitResult [copy] {
+    status: u8;
+    written_bytes: u64;
+    header: |sec6|::AlignedMachineSummaryHeader;
+    table_content_sha256: [u8; 32];
+}
+
+machine build_failed(
+    status: u8
+) -> MachineSummaryV2BuildResult
+    ensures result.machine_count == 0u64 {
+    MachineSummaryV2BuildResult {
+        status: status,
+        machine_count: 0u64,
+        table_content_sha256: |loading|::bytes32_zero()
+    }
+}
+
+machine emit_failed(
+    status: u8
+) -> MachineSummaryV2EmitResult {
+    MachineSummaryV2EmitResult {
+        status: status,
+        written_bytes: 0u64,
+        header: |sec6|::aligned_machine_summary_header_empty(),
+        table_content_sha256: |loading|::bytes32_zero()
+    }
+}
+
+// Builds strictly ordered Section 6 v2 `MachineSummary` rows and per-machine
+// `content_sha256` digests, plus the domain-separated aggregate content digest.
+public machine build_machine_summary_v2_rows(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    inputs: @[MachineSummaryV2Input],
+    machine_wire_bytes: @[u8],
+    out_rows: @mutable [|sec6|::MachineSummary],
+    out_content_digests: @mutable [[u8; 32]]
+) -> MachineSummaryV2BuildResult
+    ensures result.machine_count <= out_rows.length && result.machine_count <= out_content_digests.length {
+    transition inputs.length > out_rows.length || inputs.length > out_content_digests.length {
+        true -> build_failed(|sec6|::SUMMARY_ERR_OUTPUT_TOO_SMALL),
+        false -> {
+            let status: u8 = populate_rows_loop(digest_enc, inputs, machine_wire_bytes, out_rows, out_content_digests, 0u64, 0u64);
+            transition status != |sec6|::SUMMARY_OK {
+                true -> build_failed(status),
+                false -> {
+                    |de|::dde_init(digest_enc, @|sec6|::CONTENT_DIGEST_DOMAIN[..]);
+                    |de|::dde_len(digest_enc, inputs.length);
+                    hash_content_digests_loop(digest_enc, @out_content_digests[..inputs.length], 0u64);
+                    let table_digest: [u8; 32] = |de|::dde_finish(digest_enc);
+                    MachineSummaryV2BuildResult {
+                        status: |sec6|::SUMMARY_OK,
+                        machine_count: inputs.length,
+                        table_content_sha256: table_digest
+                    }
+                }
+            }
+        }
+    }
+
+    machine populate_rows_loop(
+        digest_enc: @mutable |de|::DomainDigestEncoder,
+        inputs: @[MachineSummaryV2Input],
+        machine_wire_bytes: @[u8],
+        out_rows: @mutable [|sec6|::MachineSummary],
+        out_content_digests: @mutable [[u8; 32]],
+        entry_index: u64,
+        prev_decl_id: u64
+    ) -> u8
+        requires inputs.length <= out_rows.length && inputs.length <= out_content_digests.length && entry_index <= inputs.length
+        terminates by inputs.length - entry_index {
+        transition entry_index < inputs.length {
+            false -> |sec6|::SUMMARY_OK,
+            true -> {
+                let item: MachineSummaryV2Input = inputs[entry_index];
+                let header_start: u64 = item.header_start as u64;
+                let header_len: u64 = item.header_len as u64;
+                let body_start: u64 = item.body_start as u64;
+                let body_len: u64 = item.body_len as u64;
+                transition {
+                    item.decl_id == 0u64 -> |sec6|::SUMMARY_ERR_ZERO_IDENTITY,
+                    entry_index > 0u64 && item.decl_id <= prev_decl_id -> |sec6|::SUMMARY_ERR_NON_CANONICAL_ORDER,
+                    header_start > machine_wire_bytes.length || header_len > machine_wire_bytes.length - header_start || body_start > machine_wire_bytes.length || body_len > machine_wire_bytes.length - body_start ->
+                        |sec6|::SUMMARY_ERR_TRUNCATED,
+                    _ -> {
+                        let header_end: u64 = header_start + header_len;
+                        let body_end: u64 = body_start + body_len;
+                        let abi_hash: u64 = |sec6|::compute_machine_row_abi_hash(
+                            digest_enc,
+                            @machine_wire_bytes[header_start..header_end],
+                            item.reaches_mask,
+                            item.write_frame,
+                            item.crashes_mask,
+                            item.flags
+                        );
+                        let row: |sec6|::MachineSummary = |sec6|::MachineSummary {
+                            decl_id: item.decl_id,
+                            reaches_mask: item.reaches_mask,
+                            write_frame: item.write_frame,
+                            ret_lo: item.ret_lo,
+                            ret_hi: item.ret_hi,
+                            abi_hash: abi_hash,
+                            crashes_mask: item.crashes_mask,
+                            flags: item.flags,
+                            frame_bytes: item.frame_bytes,
+                            code_offset: item.code_offset
+                        };
+                        transition !|sec6|::machine_summary_valid(row) {
+                            true -> |sec6|::SUMMARY_ERR_INVALID_RECORD,
+                            false -> {
+                                let content_digest: [u8; 32] = |sec6|::compute_machine_row_content_sha256(digest_enc, @machine_wire_bytes[body_start..body_end]);
+                                out_rows[entry_index] = row;
+                                out_content_digests[entry_index] = content_digest;
+                                populate_rows_loop(digest_enc, inputs, machine_wire_bytes, out_rows, out_content_digests, entry_index + 1u64, item.decl_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_content_digests_loop(
+        digest_enc: @mutable |de|::DomainDigestEncoder,
+        digests: @[[u8; 32]],
+        entry_index: u64
+    )
+        requires entry_index <= digests.length
+        terminates by digests.length - entry_index {
+        transition entry_index < digests.length {
+            true -> {
+                let d: [u8; 32] = digests[entry_index];
+                |de|::dde_raw(digest_enc, @d[..]);
+                hash_content_digests_loop(digest_enc, digests, entry_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Builds v2 `MachineSummary` rows and per-machine `content_sha256` digests, then
+// encodes the cache-line-aligned `PSIALN\0\0` slab via `omega_arena/flat_slab.omg`.
+public machine emit_machine_summaries_v2_slab(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    semantic: |loading|::TerminalPsiIdentity,
+    inputs: @[MachineSummaryV2Input],
+    machine_wire_bytes: @[u8],
+    out_rows: @mutable [|sec6|::MachineSummary],
+    out_content_digests: @mutable [[u8; 32]],
+    out_slab: @mutable [u8]
+) -> MachineSummaryV2EmitResult {
+    let built: MachineSummaryV2BuildResult = build_machine_summary_v2_rows(digest_enc, inputs, machine_wire_bytes, out_rows, out_content_digests);
+    transition built.status != |sec6|::SUMMARY_OK {
+        true -> emit_failed(built.status),
+        false -> {
+            let encoded: |sec6|::AlignedMachineSummaryEncodeResult = |sec6|::encode_aligned_machine_summaries(
+                digest_enc,
+                semantic,
+                built.table_content_sha256,
+                @out_rows[..built.machine_count],
+                out_slab
+            );
+            transition encoded.status != |sec6|::SUMMARY_OK {
+                true -> emit_failed(encoded.status),
+                false ->
+                    MachineSummaryV2EmitResult {
+                        status: |sec6|::SUMMARY_OK,
+                        written_bytes: encoded.written_bytes,
+                        header: encoded.header,
+                        table_content_sha256: built.table_content_sha256
+                    }
+            }
+        }
+    }
+}
+
+// Decodes and verifies an aligned `PSIALN\0\0` v2 slab via `omega_arena/flat_slab.omg`.
+public machine verify_machine_summaries_v2_slab(
+    digest_enc: @mutable |de|::DomainDigestEncoder,
+    encoded: @[u8],
+    account: @mutable |loading|::LoadAccount,
+    out_rows: @mutable [|sec6|::MachineSummary]
+) -> |sec6|::AlignedMachineSummaryDecodeResult {
+    |sec6|::decode_aligned_machine_summaries(digest_enc, encoded, account, out_rows)
+}
