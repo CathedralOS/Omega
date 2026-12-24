@@ -31,6 +31,7 @@ public data CanonicalNativeTestBufs {
     ids: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
+    wasm_workspace: |driver|::WasmCompileWorkspace;
     image_output: [u8; 65536];
 }
 
@@ -887,25 +888,54 @@ machine check_selected_program(
     bufs.psiart_bytes[0] = 0;
     let expected: [u8; 32] = bufs.inspection.summary.identity.program_fingerprint;
     bufs.image_output[0] = 91;
-    let short: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_program(
-        target,
-        @mutable bufs.inspection.summary,
-        @mutable parameters[..],
-        @mutable operations[..2],
-        @mutable arguments[..],
-        @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
-    );
+    let is_wasm: bool8 = |target_profile_mod|::profile_is_wasm(target);
+    let short: |driver|::CanonicalNativeResult = match is_wasm {
+        true ->
+            |psiart_bridge|::compile_program_wasm(
+                target,
+                @mutable bufs.inspection.summary,
+                @mutable parameters[..],
+                @mutable operations[..2],
+                @mutable arguments[..],
+                @mutable bufs.bridge_workspace,
+                @mutable bufs.wasm_workspace,
+                @mutable bufs.image_output[..]
+            ),
+        false ->
+            |psiart_bridge|::compile_program(
+                target,
+                @mutable bufs.inspection.summary,
+                @mutable parameters[..],
+                @mutable operations[..2],
+                @mutable arguments[..],
+                @mutable bufs.bridge_workspace,
+                @mutable bufs.image_output[..]
+            )
+    };
     require_ok(!short.admitted && short.image_byte_length == 0 && bufs.image_output[0] == 91);
-    let emitted: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_program(
-        target,
-        @mutable bufs.inspection.summary,
-        @mutable parameters[..],
-        @mutable operations[..],
-        @mutable arguments[..],
-        @mutable bufs.bridge_workspace,
-        @mutable bufs.image_output[..]
-    );
+    let emitted: |driver|::CanonicalNativeResult = match is_wasm {
+        true ->
+            |psiart_bridge|::compile_program_wasm(
+                target,
+                @mutable bufs.inspection.summary,
+                @mutable parameters[..],
+                @mutable operations[..],
+                @mutable arguments[..],
+                @mutable bufs.bridge_workspace,
+                @mutable bufs.wasm_workspace,
+                @mutable bufs.image_output[..]
+            ),
+        false ->
+            |psiart_bridge|::compile_program(
+                target,
+                @mutable bufs.inspection.summary,
+                @mutable parameters[..],
+                @mutable operations[..],
+                @mutable arguments[..],
+                @mutable bufs.bridge_workspace,
+                @mutable bufs.image_output[..]
+            )
+    };
     bufs.psiart_bytes[0] = header;
     let allocation: |driver|::AllocationSummary = |driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace);
     require_ok(allocation.admitted == (target == |target_profile_mod|::PROFILE_LINUX_X64));
