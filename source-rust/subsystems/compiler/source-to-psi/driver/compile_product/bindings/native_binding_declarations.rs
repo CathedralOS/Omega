@@ -60,6 +60,8 @@ pub(in super::super) struct BoundaryServices<'syntax> {
     pub(in super::super) resolved: &'syntax ResolvedSideTable,
     pub(in super::super) files: &'syntax crate::source_inputs::SourceMap,
     boundaries: std::sync::OnceLock<Vec<syntax_trees::item::ItemHandle>>,
+    callback_conformances:
+        std::sync::OnceLock<crate::compile_product::policy::declaration_lookup::RootNameIndex>,
     facts: Vec<Option<Arc<BoundaryServiceFact>>>,
     methods_index: Option<Vec<IndexedBoundaryMethod<'syntax>>>, // Lazily built sorted `(owner, method, source_id)` table for O(log N) `named()` lookup.
 }
@@ -77,6 +79,7 @@ impl<'syntax> BoundaryServices<'syntax> {
             resolved,
             files,
             boundaries: std::sync::OnceLock::new(),
+            callback_conformances: std::sync::OnceLock::new(),
             facts: Vec::new(),
             methods_index: None,
         }
@@ -407,6 +410,27 @@ impl<'syntax> BoundaryServices<'syntax> {
         Ok(())
     }
 
+    fn callback_conformances(
+        &self,
+    ) -> &crate::compile_product::policy::declaration_lookup::RootNameIndex {
+        self.callback_conformances.get_or_init(|| {
+            let mut index =
+                crate::compile_product::policy::declaration_lookup::RootNameIndex::new();
+            for &handle in self.syntax.root_item_handles() {
+                let Item::Conformance(implementation) = self.syntax.root_item(handle) else {
+                    continue;
+                };
+                let Some(alias) = &implementation.alias else {
+                    continue;
+                };
+                if self.selected_product_source(None, alias.source_span().source_id) {
+                    index.insert(alias.as_str(self.syntax), handle);
+                }
+            }
+            index
+        })
+    }
+
     fn callback_member_in_package(
         &self,
         package: Option<PackageKeyIdentity>,
@@ -416,7 +440,7 @@ impl<'syntax> BoundaryServices<'syntax> {
         let callback =
             semantic_vocabulary::RequirementName::parse(path).ok_or("invalid callback path")?;
         let mut found = None;
-        for &handle in self.syntax.root_item_handles() {
+        for handle in self.callback_conformances().iter_named(callback.owner) {
             let Item::Conformance(implementation) = self.syntax.root_item(handle) else {
                 continue;
             };
@@ -429,10 +453,7 @@ impl<'syntax> BoundaryServices<'syntax> {
                     .get(source_id)
                     .is_some_and(|file| file.package_identity == Some(expected))
             });
-            if alias.as_str(self.syntax) != callback.owner
-                || !package_matches
-                || !self.selected_product_source(None, source_id)
-            {
+            if alias.as_str(self.syntax) != callback.owner || !package_matches {
                 continue;
             }
             for member in self
@@ -460,7 +481,7 @@ impl<'syntax> BoundaryServices<'syntax> {
         let callback =
             semantic_vocabulary::RequirementName::parse(path).ok_or("invalid callback path")?;
         let mut found = None;
-        for &handle in self.syntax.root_item_handles() {
+        for handle in self.callback_conformances().iter_named(callback.owner) {
             let Item::Conformance(implementation) = self.syntax.root_item(handle) else {
                 continue;
             };
@@ -468,7 +489,7 @@ impl<'syntax> BoundaryServices<'syntax> {
                 continue;
             };
             if alias.as_str(self.syntax) != callback.owner
-                || !self.selected_product_source(target, alias.source_span().source_id)
+                || target.is_some_and(|expected| expected != alias.source_span().source_id)
             {
                 continue;
             }

@@ -36,6 +36,25 @@ pub fn bound_program_entry_shapes_from_side_tables(
     bindings: &[SideTableRootBinding],
     targets: &[crate::compile_product::source_targets::SourceTarget],
 ) -> Result<Vec<SideTableBoundCallableShape>, Vec<Diagnostic>> {
+    if bindings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut boundary_traits =
+        crate::compile_product::policy::declaration_lookup::RootNameIndex::new();
+    let mut machines_by_symbol = arena::FlatFnvMap::<u32, ItemHandle>::new();
+    for &handle in syntax.root_item_handles() {
+        match syntax.root_item(handle) {
+            Item::Trait(definition) if definition.is_boundary => {
+                boundary_traits.insert(definition.name.as_str(syntax), handle);
+            }
+            Item::Machine(_) => {
+                if let Some(symbol) = resolved.item_symbol(dense_index, handle) {
+                    machines_by_symbol.insert(symbol.raw(), handle);
+                }
+            }
+            _ => {}
+        }
+    }
     let mut shapes = Vec::with_capacity(bindings.len());
     for binding in bindings {
         let resolved_shape = (|| -> Result<_, Diagnostic> {
@@ -68,6 +87,7 @@ pub fn bound_program_entry_shapes_from_side_tables(
                 | semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication => {
                     target_arrival_requirement_in_syntax(
                         syntax,
+                        &boundary_traits,
                         sources,
                         profile,
                         slot.semantic_arrival_requirement,
@@ -78,6 +98,7 @@ pub fn bound_program_entry_shapes_from_side_tables(
                 {
                     hosted_arrival_requirement_in_syntax(
                         syntax,
+                        &boundary_traits,
                         sources,
                         profile,
                         slot.semantic_arrival_requirement,
@@ -86,6 +107,7 @@ pub fn bound_program_entry_shapes_from_side_tables(
                 semantic_vocabulary::ProgramEntrySchema::HostedApplication => {
                     core_arrival_requirement_in_syntax(
                         syntax,
+                        &boundary_traits,
                         sources,
                         slot.semantic_arrival_requirement,
                     )
@@ -131,9 +153,7 @@ pub fn bound_program_entry_shapes_from_side_tables(
             // Count authored formals before erasure. The host cannot supply a
             // proof argument any more than it can supply an extra runtime value.
             if visible_parameters.is_empty()
-                && let Some(&item) = syntax.root_item_handles().iter().find(|&&item| {
-                    resolved.item_symbol(dense_index, item) == Some(binding.implementation_symbol)
-                })
+                && let Some(&item) = machines_by_symbol.get(binding.implementation_symbol.raw())
                 && let Item::Machine(machine) = syntax.root_item(item)
                 && let Some(&entry) = syntax.items.state_handles(machine.states).first()
             {
@@ -191,6 +211,7 @@ pub fn bound_program_entry_shapes_from_side_tables(
 
 fn core_arrival_requirement_in_syntax<'syntax>(
     syntax: &'syntax SyntaxTrees,
+    boundary_traits: &crate::compile_product::policy::declaration_lookup::RootNameIndex,
     sources: &crate::source_inputs::SourceMap,
     requirement: &str,
 ) -> Result<(ItemHandle, &'syntax StateSignature), String> {
@@ -203,23 +224,18 @@ fn core_arrival_requirement_in_syntax<'syntax>(
             _ => locator.direct_member(),
         })
         .ok_or_else(|| "target semantic arrival has no requirement owner".to_owned())?;
-    let mut matching_traits = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
-            let Item::Trait(definition) = syntax.root_item(handle) else {
-                return None;
-            };
-            if !definition.is_boundary || definition.name.as_str(syntax) != owner_name {
-                return None;
-            }
-            let file = sources.get(definition.name.source_span().source_id)?;
-            let is_product_core = file.dependency_scope
-                == source_provenance::DependencyScope::Product
-                && file.origin == source_admission::SourceOrigin::Toolchain;
-            is_product_core.then_some((handle, definition))
-        });
+    let mut matching_traits = boundary_traits.iter_named(owner_name).filter_map(|handle| {
+        let Item::Trait(definition) = syntax.root_item(handle) else {
+            return None;
+        };
+        if !definition.is_boundary || definition.name.as_str(syntax) != owner_name {
+            return None;
+        }
+        let file = sources.get(definition.name.source_span().source_id)?;
+        let is_product_core = file.dependency_scope == source_provenance::DependencyScope::Product
+            && file.origin == source_admission::SourceOrigin::Toolchain;
+        is_product_core.then_some((handle, definition))
+    });
     let (trait_handle, definition) = matching_traits.next().ok_or_else(|| {
         format!("target semantic arrival `{requirement}` has no exact core declaration")
     })?;
@@ -235,6 +251,7 @@ fn core_arrival_requirement_in_syntax<'syntax>(
 
 fn target_arrival_requirement_in_syntax<'syntax>(
     syntax: &'syntax SyntaxTrees,
+    boundary_traits: &crate::compile_product::policy::declaration_lookup::RootNameIndex,
     sources: &crate::source_inputs::SourceMap,
     profile: &crate::compile_product::source_targets::SourceTarget,
     requirement: &str,
@@ -256,19 +273,15 @@ fn target_arrival_requirement_in_syntax<'syntax>(
             profile.name
         ));
     };
-    let mut matching_traits = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
-            let Item::Trait(definition) = syntax.root_item(handle) else {
-                return None;
-            };
-            let matches_contract = definition.is_boundary
-                && definition.name.source_span().source_id == file.source_id
-                && definition.name.as_str(syntax) == owner_name;
-            matches_contract.then_some((handle, definition))
-        });
+    let mut matching_traits = boundary_traits.iter_named(owner_name).filter_map(|handle| {
+        let Item::Trait(definition) = syntax.root_item(handle) else {
+            return None;
+        };
+        let matches_contract = definition.is_boundary
+            && definition.name.source_span().source_id == file.source_id
+            && definition.name.as_str(syntax) == owner_name;
+        matches_contract.then_some((handle, definition))
+    });
     let (trait_handle, definition) = matching_traits.next().ok_or_else(|| {
         format!("target physical arrival `{requirement}` has no exact declaration")
     })?;
@@ -284,6 +297,7 @@ fn target_arrival_requirement_in_syntax<'syntax>(
 
 fn hosted_arrival_requirement_in_syntax<'syntax>(
     syntax: &'syntax SyntaxTrees,
+    boundary_traits: &crate::compile_product::policy::declaration_lookup::RootNameIndex,
     sources: &crate::source_inputs::SourceMap,
     profile: &crate::compile_product::source_targets::SourceTarget,
     requirement: &str,
@@ -307,19 +321,15 @@ fn hosted_arrival_requirement_in_syntax<'syntax>(
             profile.name
         ));
     };
-    let mut matching_traits = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
-        .filter_map(|handle| {
-            let Item::Trait(definition) = syntax.root_item(handle) else {
-                return None;
-            };
-            let matches_companion = definition.is_boundary
-                && definition.name.source_span().source_id == file.source_id
-                && definition.name.as_str(syntax) == owner_name;
-            matches_companion.then_some((handle, definition))
-        });
+    let mut matching_traits = boundary_traits.iter_named(owner_name).filter_map(|handle| {
+        let Item::Trait(definition) = syntax.root_item(handle) else {
+            return None;
+        };
+        let matches_companion = definition.is_boundary
+            && definition.name.source_span().source_id == file.source_id
+            && definition.name.as_str(syntax) == owner_name;
+        matches_companion.then_some((handle, definition))
+    });
     let (trait_handle, definition) = matching_traits.next().ok_or_else(|| {
         format!("hosted semantic arrival `{requirement}` has no exact declaration")
     })?;
