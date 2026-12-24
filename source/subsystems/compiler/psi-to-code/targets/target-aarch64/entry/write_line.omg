@@ -23,11 +23,11 @@ public machine layout(
     // payload = literal_bytes + 1 < 1 << 20 => literal_bytes <= 1048574
     transition literal_bytes > 1048574u64 {
         true -> WriteLineLayout { ok: false, data_start: 0u64, data_end: 0u64, total_end: 0u64 },
-        _ -> {
+        false -> {
             let payload: u64 = literal_bytes + 1u64;
             let start: u64 = match payload > 65535u64 {
                 true -> 52u64,
-                _ -> 48u64
+                false -> 48u64
             };
             let end: u64 = start + payload;
             let pad: u64 = match end & 3u64 {
@@ -66,10 +66,10 @@ machine all_zero(
         true -> {
             transition bytes[byte_index] == 0u8 {
                 true -> all_zero(bytes, byte_index + 1u64, end),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -78,12 +78,12 @@ public machine decode(
 ) -> WriteLineDecode {
     transition bytes.length < 48u64 || (bytes.length % 4u64) != 0u64 {
         true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
-        _ -> {
+        false -> {
             let adr: u32 = word_at_off(bytes, 0u64);
             let low: u32 = word_at_off(bytes, 4u64);
             transition (adr & 2667577375u32) != 268435457u32 || (low & 4292870175u32) != 3531603970u32 {
                 true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
-                _ -> {
+                false -> {
                     let base_len: u32 = (low >> 5u32) & 65535u32;
                     let high: u32 = word_at_off(bytes, 8u64);
                     let is_wide: bool8 = (high & 4292870175u32) == 4070572034u32;
@@ -91,15 +91,15 @@ public machine decode(
                         true -> {
                             base_len | (((high >> 5u32) & 65535u32) << 16u32)
                         },
-                        _ -> base_len
+                        false -> base_len
                     };
                     let call_off: u64 = match is_wide {
                         true -> 12u64,
-                        _ -> 8u64
+                        false -> 8u64
                     };
                     transition length == 0u32 {
                         true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
-                        _ -> {
+                        false -> {
                             let lay: WriteLineLayout = layout((length - 1u32) as u64);
                             let data_off: u64 = ((((adr >> 5u32) & 524287u32) << 2u32) | ((adr >> 29u32) & 3u32)) as u64;
                             transition lay.ok && bytes.length == lay.total_end && data_off == lay.data_start && call_off + 40u64 == lay.data_start
@@ -120,10 +120,10 @@ public machine decode(
                                                 literal_start: lay.data_start,
                                                 literal_end: lay.data_end - 1u64
                                             },
-                                        _ -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 }
+                                        false -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 }
                                     }
                                 },
-                                _ -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 }
+                                false -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 }
                             }
                         }
                     }

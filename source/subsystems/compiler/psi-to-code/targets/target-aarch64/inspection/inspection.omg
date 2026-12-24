@@ -58,7 +58,7 @@ public machine decode_address_bytes(
 ) -> OptU64 {
     transition bytes.length == 0u64 || (bytes.length % 4u64) != 0u64 {
         true -> OptU64 { some: false, value: 0u64 },
-        _ -> walk(bytes, destination, base, 0u64, 0u64, false, 0u64, false)
+        false -> walk(bytes, destination, base, 0u64, 0u64, false, 0u64, false)
     }
 
     machine walk(
@@ -78,34 +78,34 @@ public machine decode_address_bytes(
                 let word: u32 = word_at_off(bytes, pos);
                 let src: u8 = match pos == 0u64 {
                     true -> base,
-                    _ -> destination
+                    false -> destination
                 };
                 let bad_head: bool8 = (word & 4286578688u32) != 2432696320u32 || (word & 31u32) != (destination as u32) || ((word >> 5u32) & 31u32) != (src as u32)
                     || rem_seen;
                 transition bad_head {
                     true -> OptU64 { some: false, value: 0u64 },
-                    _ -> {
+                    false -> {
                         let imm: u64 = ((word >> 10u32) & 4095u32) as u64;
                         transition (word & 4194304u32) != 0u32 {
                             true -> {
                                 transition imm == 0u64 || (has_prev_pages && prev_pages != 4095u64) {
                                     true -> OptU64 { some: false, value: 0u64 },
-                                    _ -> {
+                                    false -> {
                                         let delta: u64 = imm * 4096u64;
                                         transition delta > 18446744073709551615u64 - offset {
                                             true -> OptU64 { some: false, value: 0u64 },
-                                            _ -> walk(bytes, destination, base, pos + 4u64, offset + delta, true, imm, false)
+                                            false -> walk(bytes, destination, base, pos + 4u64, offset + delta, true, imm, false)
                                         }
                                     }
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition imm == 0u64 && pos != 0u64 {
                                     true -> OptU64 { some: false, value: 0u64 },
-                                    _ -> {
+                                    false -> {
                                         transition imm > 18446744073709551615u64 - offset {
                                             true -> OptU64 { some: false, value: 0u64 },
-                                            _ -> walk(bytes, destination, base, pos + 4u64, offset + imm, has_prev_pages, prev_pages, true)
+                                            false -> walk(bytes, destination, base, pos + 4u64, offset + imm, has_prev_pages, prev_pages, true)
                                         }
                                     }
                                 }
@@ -114,7 +114,7 @@ public machine decode_address_bytes(
                     }
                 }
             },
-            _ -> OptU64 { some: true, value: offset }
+            false -> OptU64 { some: true, value: offset }
         }
     }
 }
@@ -130,10 +130,10 @@ machine all_shifted_page_steps(
             let word: u32 = word_at_off(bytes, pos);
             transition (word & 4194304u32) == 0u32 {
                 true -> false,
-                _ -> all_shifted_page_steps(bytes, pos + 4u64)
+                false -> all_shifted_page_steps(bytes, pos + 4u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -144,32 +144,32 @@ machine floating_stack_slot(
 ) -> OptU32 {
     transition bytes.length < 4u64 || (bytes.length % 4u64) != 0u64 {
         true -> OptU32 { some: false, value: 0u32 },
-        _ -> {
+        false -> {
             let prefix_len: u64 = bytes.length - 4u64;
             let word: u32 = |cb|::u32_from_le_bytes(bytes[prefix_len], bytes[prefix_len + 1u64], bytes[prefix_len + 2u64], bytes[prefix_len + 3u64]);
             transition (word & 4290773023u32) != opcode {
                 true -> OptU32 { some: false, value: 0u32 },
-                _ -> {
+                false -> {
                     let base: u32 = (word >> 5u32) & 31u32;
                     let low: u32 = ((word >> 10u32) & 4095u32) * 8u32;
                     transition prefix_len == 0u64 {
                         true -> OptU32 { some: base == 31u32, value: low },
-                        _ -> {
+                        false -> {
                             transition base != (addr_reg as u32) || low >= 4096u32 {
                                 true -> OptU32 { some: false, value: 0u32 },
-                                _ -> {
+                                false -> {
                                     let prefix: @[u8] = bytes[0u64..prefix_len];
                                     transition !all_shifted_page_steps(prefix, 0u64) {
                                         true -> OptU32 { some: false, value: 0u32 },
-                                        _ -> {
+                                        false -> {
                                             let pages_opt: OptU64 = decode_address_bytes(prefix, addr_reg, 31u8);
                                             transition !pages_opt.some || pages_opt.value > 4294967295u64 {
                                                 true -> OptU32 { some: false, value: 0u32 },
-                                                _ -> {
+                                                false -> {
                                                     let pages: u32 = pages_opt.value as u32;
                                                     transition low > 4294967295u32 - pages {
                                                         true -> OptU32 { some: false, value: 0u32 },
-                                                        _ -> {
+                                                        false -> {
                                                             let slot: u32 = pages + low;
                                                             OptU32 { some: slot > 32760u32, value: slot }
                                                         }
@@ -194,7 +194,7 @@ public machine floating_control_slots(
 ) -> FloatingControlSlots {
     transition save.length < 4u64 || restore.length < 16u64 {
         true -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 },
-        _ -> {
+        false -> {
             let mrs: u32 = |cb|::u32_from_le_bytes(save[0u64], save[1u64], save[2u64], save[3u64]);
             let t0: u64 = restore.length - 16u64;
             let w0: u32 = |cb|::u32_from_le_bytes(restore[t0], restore[t0 + 1u64], restore[t0 + 2u64], restore[t0 + 3u64]);
@@ -204,12 +204,12 @@ public machine floating_control_slots(
             let head_ok: bool8 = mrs == 3577431049u32 && w0 == 3577431056u32 && w1 == 3389587984u32 && w2 == 3019898960u32 && w3 == 3575333897u32;
             transition !head_ok {
                 true -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 },
-                _ -> {
+                false -> {
                     let s: OptU32 = floating_stack_slot(save[4u64..save.length], 4177526793u32, 16u8);
                     let r: OptU32 = floating_stack_slot(restore[0u64..t0], 4181721097u32, 9u8);
                     transition s.some && r.some {
                         true -> FloatingControlSlots { some: true, save_slot: s.value, restore_slot: r.value },
-                        _ -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 }
+                        false -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 }
                     }
                 }
             }
@@ -225,7 +225,7 @@ public machine decode_hosted_exit_process_register(
     let is_macos: bool8 = |tp|::native_target_eq(target, |tp|::target_macos_arm64());
     transition (!is_linux && !is_macos) || bytes.length != 16u64 {
         true -> OptU8 { some: false, value: 0u8 },
-        _ -> {
+        false -> {
             let w0: u32 = |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
             let w1: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
             let w2: u32 = |cb|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
@@ -233,11 +233,11 @@ public machine decode_hosted_exit_process_register(
             let reg: u8 = ((w0 >> 16u32) & 31u32) as u8;
             let exp1: u32 = match is_macos {
                 true -> 3531604016u32,
-                _ -> 3531606984u32
+                false -> 3531606984u32
             };
             let exp2: u32 = match is_macos {
                 true -> 3556773889u32,
-                _ -> 3556769793u32
+                false -> 3556769793u32
             };
             let ok: bool8 = (w0 & (~2031616u32)) == 704644064u32 && reg != 31u8 && w1 == exp1 && w2 == exp2 && w3 == 3558866944u32;
             OptU8 { some: ok, value: reg }
@@ -252,7 +252,7 @@ public machine decode_aarch64_selected_hosted_exit_process_i32(
     let r: OptU8 = decode_hosted_exit_process_register(target, bytes);
     transition r.some {
         true -> OptMachineRegister { some: true, register: |na|::reg_aarch64_x(r.value) },
-        _ -> OptMachineRegister { some: false, register: |na|::reg_aarch64_x(0u8) }
+        false -> OptMachineRegister { some: false, register: |na|::reg_aarch64_x(0u8) }
     }
 }
 
@@ -264,18 +264,18 @@ public machine decode_hosted_write_byte_register(
     let is_macos: bool8 = |tp|::native_target_eq(target, |tp|::target_macos_arm64());
     transition (!is_linux && !is_macos) || (bytes.length % 4u64) != 0u64 {
         true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
-        _ -> {
+        false -> {
             let tail_bytes: u64 = match is_linux {
                 true -> 20u64,
-                _ -> 24u64
+                false -> 24u64
             };
             transition bytes.length < tail_bytes + 16u64 {
                 true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
-                _ -> {
+                false -> {
                     let prefix_len: u64 = bytes.length - tail_bytes;
                     transition !check_tail(is_linux, bytes[prefix_len..bytes.length]) {
                         true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
-                        _ -> decode_prefix(bytes, prefix_len)
+                        false -> decode_prefix(bytes, prefix_len)
                     }
                 }
             }
@@ -293,16 +293,16 @@ public machine decode_hosted_write_byte_register(
                         word_at_off(tail, 0u64) == 3531606024u32 && word_at_off(tail, 4u64) == 3556769793u32 && word_at_off(tail, 8u64) == 4043309087u32
                             && word_at_off(tail, 12u64) == 1409286220u32 && word_at_off(tail, 16u64) == 3558866944u32
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> {
+            false -> {
                 transition tail.length == 24u64 {
                     true -> {
                         word_at_off(tail, 0u64) == 3531604112u32 && word_at_off(tail, 4u64) == 3556773889u32 && word_at_off(tail, 8u64) == 1409286242u32
                             && word_at_off(tail, 12u64) == 4043310111u32 && word_at_off(tail, 16u64) == 1409286208u32 && word_at_off(tail, 20u64) == 3558866944u32
                     },
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -325,7 +325,7 @@ public machine decode_hosted_write_byte_register(
                     && reg < 31u8;
                 WriteByteRegDecode { some: ok, register: reg, displacement: disp }
             },
-            _ -> {
+            false -> {
                 let copy: u32 = word_at_off(bytes, 0u64);
                 let s1: u32 = word_at_off(bytes, prefix_len - 12u64);
                 let s2: u32 = word_at_off(bytes, prefix_len - 8u64);
@@ -333,7 +333,7 @@ public machine decode_hosted_write_byte_register(
                 let head_ok: bool8 = (copy & 4292935679u32) == 704644066u32 && s1 == 956301346u32 && s2 == 3531604000u32 && s3 == 3531604002u32;
                 transition !head_ok {
                     true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
-                    _ -> {
+                    false -> {
                         let steps_end: u64 = prefix_len - 12u64;
                         let disp_opt: OptU64 = decode_address_bytes(bytes[4u64..steps_end], 1u8, 31u8);
                         let reg: u8 = ((copy >> 16u32) & 31u32) as u8;
@@ -343,7 +343,7 @@ public machine decode_hosted_write_byte_register(
                                     register: reg,
                                     displacement: disp_opt.value as u32
                                 },
-                            _ -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 }
+                            false -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 }
                         }
                     }
                 }
@@ -363,7 +363,7 @@ public machine decode_aarch64_selected_hosted_write_byte_i32(
                 register: |na|::reg_aarch64_x(r.register),
                 displacement: r.displacement
             },
-        _ -> WriteByteMachineDecode {
+        false -> WriteByteMachineDecode {
                 some: false,
                 register: |na|::reg_aarch64_x(0u8),
                 displacement: 0u32

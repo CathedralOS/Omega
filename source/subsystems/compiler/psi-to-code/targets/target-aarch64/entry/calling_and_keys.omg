@@ -181,13 +181,13 @@ public machine aarch64_selected_abi(
 ) -> u8 {
     transition target.architecture != |tp|::ARCH_AARCH64 {
         true -> ABI_NONE,
-        _ -> {
+        false -> {
             transition target.object_format == |tp|::FMT_ELF {
                 true -> ABI_AAPCS64,
-                _ -> {
+                false -> {
                     match target.object_format == |tp|::FMT_MACHO || target.object_format == |tp|::FMT_COFF {
                         true -> ABI_DARWIN,
-                        _ -> ABI_NONE
+                        false -> ABI_NONE
                     }
                 }
             }
@@ -206,10 +206,10 @@ public machine aarch64_hosted_exit_process_key(
 ) -> OptKey {
     transition |tp|::native_target_eq(target, |tp|::target_linux_arm64()) {
         true -> OptKey { some: true, key: key_insn(INSN_HOSTED_EXIT_LINUX) },
-        _ -> {
+        false -> {
             match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
                 true -> OptKey { some: true, key: key_insn(INSN_DARWIN_HOSTED_EXIT) },
-                _ -> OptKey { some: false, key: key_insn(0u32) }
+                false -> OptKey { some: false, key: key_insn(0u32) }
             }
         }
     }
@@ -220,10 +220,10 @@ public machine aarch64_hosted_write_byte_key(
 ) -> OptKey {
     transition |tp|::native_target_eq(target, |tp|::target_linux_arm64()) {
         true -> OptKey { some: true, key: key_insn(INSN_HOSTED_WRITE_LINUX) },
-        _ -> {
+        false -> {
             match |tp|::native_target_eq(target, |tp|::target_macos_arm64()) {
                 true -> OptKey { some: true, key: key_insn(INSN_DARWIN_HOSTED_WRITE) },
-                _ -> OptKey { some: false, key: key_insn(0u32) }
+                false -> OptKey { some: false, key: key_insn(0u32) }
             }
         }
     }
@@ -251,11 +251,11 @@ public machine aarch64_target_call_key_counts(
                 return_i64: key_ret(0u32),
                 return_unit: key_ret(0u32)
             },
-        _ -> {
+        false -> {
             let darwin: bool8 = abi == ABI_DARWIN;
             let syscalls: u64 = match target.object_format == |tp|::FMT_ELF {
                 true -> LINUX_SYSCALL_KEY_COUNT,
-                _ -> 0u64
+                false -> 0u64
             };
             let call_unit: u64 = REG_UNIT_CALL_KEY_COUNT;
             let call_unit_mixed: u64 = MIXED_UNIT_CALL_KEY_COUNT + VEC128_UNIT_CALL_KEY_COUNT;
@@ -264,11 +264,11 @@ public machine aarch64_target_call_key_counts(
             let call_agg: u64 = REG_AGG_CALL_KEY_COUNT + MIXED_AGG_CALL_KEY_COUNT + INDIRECT_AGG_CALL_KEY_COUNT + VEC128_AGG_CALL_KEY_COUNT;
             let ret_i64: |cc|::RegisterConstraintKey = match darwin {
                 true -> key_ret(RET_DARWIN_I64),
-                _ -> key_ret(RET_AAPCS64_I64)
+                false -> key_ret(RET_AAPCS64_I64)
             };
             let ret_unit: |cc|::RegisterConstraintKey = match darwin {
                 true -> key_ret(RET_DARWIN_UNIT),
-                _ -> key_ret(RET_AAPCS64_UNIT)
+                false -> key_ret(RET_AAPCS64_UNIT)
             };
             let hosted_io: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_arm64()) || |tp|::native_target_eq(target, |tp|::target_macos_arm64());
             TargetCallKeyCounts {
@@ -300,7 +300,7 @@ public machine register_call_key_at(
     requires idx < REG_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 18u32,
-        _ -> 2u32
+        false -> 2u32
     };
     key_call(base + (idx as u32))
 }
@@ -312,7 +312,7 @@ public machine register_unit_call_key_at(
     requires idx < REG_UNIT_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 720u32,
-        _ -> 700u32
+        false -> 700u32
     };
     key_call(base + (idx as u32))
 }
@@ -324,7 +324,7 @@ public machine register_aggregate_call_key_at(
     requires idx < REG_AGG_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 1025u32,
-        _ -> 1000u32
+        false -> 1000u32
     };
     key_call(base + (idx as u32))
 }
@@ -336,7 +336,7 @@ public machine register_aggregate_return_key_at(
     requires idx < REG_AGG_RET_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 12u32,
-        _ -> 10u32
+        false -> 10u32
     };
     key_ret(base + (idx as u32))
 }
@@ -348,7 +348,7 @@ public machine mixed_unit_call_key_at(
     requires idx < MIXED_UNIT_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 872u32,
-        _ -> 800u32
+        false -> 800u32
     };
     key_call(base + (idx as u32))
 }
@@ -360,7 +360,7 @@ public machine mixed_aggregate_call_key_at(
     requires idx < MIXED_AGG_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 1300u32,
-        _ -> 1100u32
+        false -> 1100u32
     };
     key_call(base + (idx as u32))
 }
@@ -372,7 +372,7 @@ public machine float_scalar_call_key_at(
     requires idx < FLOAT_SCALAR_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 1800u32,
-        _ -> 1600u32
+        false -> 1600u32
     };
     key_call(base + (idx as u32))
 }
@@ -382,7 +382,7 @@ public machine float_scalar_return_key(
 ) -> |cc|::RegisterConstraintKey {
     match darwin {
         true -> key_ret(RET_FLOAT_DARWIN),
-        _ -> key_ret(RET_FLOAT_AAPCS64)
+        false -> key_ret(RET_FLOAT_AAPCS64)
     }
 }
 
@@ -393,7 +393,7 @@ public machine indirect_aggregate_call_key_at(
     requires idx < INDIRECT_AGG_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 2300u32,
-        _ -> 2200u32
+        false -> 2200u32
     };
     key_call(base + (idx as u32))
 }
@@ -412,7 +412,7 @@ public machine vector128_unit_call_key_at(
     requires idx < VEC128_UNIT_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 5000u32,
-        _ -> 4000u32
+        false -> 4000u32
     };
     key_call(base + (idx as u32))
 }
@@ -424,7 +424,7 @@ public machine vector128_scalar_call_key_at(
     requires idx < VEC128_SCALAR_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 5100u32,
-        _ -> 4100u32
+        false -> 4100u32
     };
     key_call(base + (idx as u32))
 }
@@ -436,7 +436,7 @@ public machine vector128_aggregate_call_key_at(
     requires idx < VEC128_AGG_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 5300u32,
-        _ -> 4300u32
+        false -> 4300u32
     };
     key_call(base + (idx as u32))
 }
@@ -446,7 +446,7 @@ public machine vector128_return_key(
 ) -> |cc|::RegisterConstraintKey {
     match darwin {
         true -> key_ret(RET_VEC128_DARWIN),
-        _ -> key_ret(RET_VEC128_AAPCS64)
+        false -> key_ret(RET_VEC128_AAPCS64)
     }
 }
 
@@ -455,7 +455,7 @@ public machine normalized_foreign_call_key(
 ) -> |cc|::RegisterConstraintKey {
     match darwin {
         true -> key_call(CALL_NORM_FOREIGN_DARWIN),
-        _ -> key_call(CALL_NORM_FOREIGN_AAPCS64)
+        false -> key_call(CALL_NORM_FOREIGN_AAPCS64)
     }
 }
 
@@ -525,18 +525,18 @@ machine copy_filtered_clobbers(
                 let drop: bool8 = u >= drop_lo && u <= drop_hi;
                 transition drop {
                     true -> walk(unit_pool, unit_index + 1u64, src_end, out_pos, drop_lo, drop_hi),
-                    _ -> {
+                    false -> {
                         transition out_pos < unit_pool.length {
                             true -> {
                                 unit_pool[out_pos] = u;
                                 walk(unit_pool, unit_index + 1u64, src_end, out_pos + 1u64, drop_lo, drop_hi)
                             },
-                            _ -> FilterClobbersResult { ok: false, end_pos: out_pos }
+                            false -> FilterClobbersResult { ok: false, end_pos: out_pos }
                         }
                     }
                 }
             },
-            _ -> FilterClobbersResult { ok: true, end_pos: out_pos }
+            false -> FilterClobbersResult { ok: true, end_pos: out_pos }
         }
     }
 }
@@ -575,7 +575,7 @@ machine copy_ops(
                 op_pool[dst_start + operand_index] = op_pool[src_start + operand_index];
                 walk(op_pool, src_start, dst_start, count, operand_index + 1u64)
             },
-            _ -> {
+            false -> {
                 dst_start + count
             }
         }
@@ -616,10 +616,10 @@ public machine append_bank_unit_call_rows(
                 let c1: CallRowPoolCursor = emit_inner(rows, op_pool, unit_cap, cur, base_row, darwin, is_vector128, g_count, 1u64, ordinal);
                 transition c1.ok && ordinal + 8u64 <= 72u64 {
                     true -> emit_outer(rows, op_pool, unit_cap, c1, base_row, darwin, is_vector128, g_count + 1u64, ordinal + 8u64),
-                    _ -> c1
+                    false -> c1
                 }
             },
-            _ -> cur
+            false -> cur
         }
     }
 
@@ -657,7 +657,7 @@ public machine append_bank_unit_call_rows(
                                 write_v_ops(op_pool, op_start + g_count, g_count, 0u64, v_count, is_vector128);
                                 let key: |cc|::RegisterConstraintKey = match is_vector128 {
                                     true -> vector128_unit_call_key_at(darwin, ordinal),
-                                    _ -> mixed_unit_call_key_at(darwin, ordinal)
+                                    false -> mixed_unit_call_key_at(darwin, ordinal)
                                 };
                                 rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
                                     id: cur.row_len as u16,
@@ -675,13 +675,13 @@ public machine append_bank_unit_call_rows(
                                 };
                                 emit_inner(rows, op_pool, unit_cap, next_c, base_row, darwin, is_vector128, g_count, v_count + 1u64, ordinal + 1u64)
                             },
-                            _ -> fail_cur(cur)
+                            false -> fail_cur(cur)
                         }
                     },
-                    _ -> fail_cur(cur)
+                    false -> fail_cur(cur)
                 }
             },
-            _ -> cur
+            false -> cur
         }
     }
 
@@ -698,7 +698,7 @@ public machine append_bank_unit_call_rows(
                 op_pool[base + gpr_index] = fixed_op(gpr_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(gpr_index as u8));
                 write_x_ops(op_pool, base, gpr_index + 1u64, count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -716,16 +716,16 @@ public machine append_bank_unit_call_rows(
             true -> {
                 let cls: u16 = match is_vector128 {
                     true -> |pm|::CLASS_VECTOR128,
-                    _ -> |pm|::CLASS_FLOAT64
+                    false -> |pm|::CLASS_FLOAT64
                 };
                 let vid: u16 = match is_vector128 {
                     true -> |pm|::view_q(vec_index as u8),
-                    _ -> |pm|::view_d(vec_index as u8)
+                    false -> |pm|::view_d(vec_index as u8)
                 };
                 op_pool[base + vec_index] = fixed_op((op_base + vec_index) as u16, |cc|::OP_ACCESS_USE, cls, vid);
                 write_v_ops(op_pool, base, op_base, vec_index + 1u64, count, is_vector128)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -802,7 +802,7 @@ public machine derive_call_row_with_extra_ops(
                                         drop_hi
                                     )
                                 },
-                                _ -> CallRowPoolCursor {
+                                false -> CallRowPoolCursor {
                                         ok: false,
                                         row_len: cur.row_len,
                                         op_len: cur.op_len,
@@ -810,7 +810,7 @@ public machine derive_call_row_with_extra_ops(
                                     }
                             }
                         },
-                        _ -> {
+                        false -> {
                             transition mid < op_pool.length && mid + 1u64 <= op_pool.length {
                                 true -> {
                                     op_pool[mid] = |cc|::RegisterOperandConstraint {
@@ -840,7 +840,7 @@ public machine derive_call_row_with_extra_ops(
                                         drop_hi
                                     )
                                 },
-                                _ -> CallRowPoolCursor {
+                                false -> CallRowPoolCursor {
                                         ok: false,
                                         row_len: cur.row_len,
                                         op_len: cur.op_len,
@@ -850,7 +850,7 @@ public machine derive_call_row_with_extra_ops(
                         }
                     }
                 },
-                _ -> CallRowPoolCursor {
+                false -> CallRowPoolCursor {
                         ok: false,
                         row_len: cur.row_len,
                         op_len: cur.op_len,
@@ -858,7 +858,7 @@ public machine derive_call_row_with_extra_ops(
                     }
             }
         },
-        _ -> fail_cur(cur)
+        false -> fail_cur(cur)
     }
 
     machine finish_derive(
@@ -904,7 +904,7 @@ public machine derive_call_row_with_extra_ops(
                             unit_len: filtered.end_pos
                         }
                     },
-                    _ -> CallRowPoolCursor {
+                    false -> CallRowPoolCursor {
                             ok: false,
                             row_len: cur.row_len,
                             op_len: cur.op_len,
@@ -912,7 +912,7 @@ public machine derive_call_row_with_extra_ops(
                         }
                 }
             },
-            _ -> {
+            false -> {
                 rows[cur.row_len] = |cc|::RegisterInstructionConstraint {
                     id: cur.row_len as u16,
                     key: new_key,
@@ -982,10 +982,10 @@ public machine append_linux_system_call_rows(
                     };
                     emit_loop(rows, op_pool, unit_pool.length, c0, pc_range, c_unit_range, c_res_range, 0u64)
                 },
-                _ -> fail_cur(cur)
+                false -> fail_cur(cur)
             }
         },
-        _ -> fail_cur(cur)
+        false -> fail_cur(cur)
     }
 
     machine emit_loop(
@@ -1030,7 +1030,7 @@ public machine append_linux_system_call_rows(
                                         };
                                         emit_loop(rows, op_pool, unit_cap, next_c, pc_range, c_unit_range, c_res_range, row_offset + 1u64)
                                     },
-                                    _ -> CallRowPoolCursor {
+                                    false -> CallRowPoolCursor {
                                             ok: false,
                                             row_len: cur.row_len,
                                             op_len: cur.op_len,
@@ -1038,7 +1038,7 @@ public machine append_linux_system_call_rows(
                                         }
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 let argc: u64 = row_offset;
                                 let op_end: u64 = op_start + argc;
                                 transition op_end <= op_pool.length {
@@ -1060,7 +1060,7 @@ public machine append_linux_system_call_rows(
                                         };
                                         emit_loop(rows, op_pool, unit_cap, next_c, pc_range, c_unit_range, c_res_range, row_offset + 1u64)
                                     },
-                                    _ -> CallRowPoolCursor {
+                                    false -> CallRowPoolCursor {
                                             ok: false,
                                             row_len: cur.row_len,
                                             op_len: cur.op_len,
@@ -1070,7 +1070,7 @@ public machine append_linux_system_call_rows(
                             }
                         }
                     },
-                    _ -> CallRowPoolCursor {
+                    false -> CallRowPoolCursor {
                             ok: false,
                             row_len: cur.row_len,
                             op_len: cur.op_len,
@@ -1078,7 +1078,7 @@ public machine append_linux_system_call_rows(
                         }
                 }
             },
-            _ -> cur
+            false -> cur
         }
     }
 
@@ -1095,7 +1095,7 @@ public machine append_linux_system_call_rows(
                 op_pool[base + arg_index] = fixed_op(arg_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(arg_index as u8));
                 write_args(op_pool, base, arg_index + 1u64, argc)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

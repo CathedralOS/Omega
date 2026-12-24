@@ -95,7 +95,7 @@ public machine vex_spec_of(
     let disp: i32 = insn.disp;
     transition op <= 189u16 {
         true -> vex_spec_128(op, r0, r1, r2, imm, disp),
-        _ -> vex_spec_256(op, r0, r1, r2, imm, disp)
+        false -> vex_spec_256(op, r0, r1, r2, imm, disp)
     }
 
     machine vex_spec_128(
@@ -209,13 +209,13 @@ public machine vex_spec_of(
             |pt|::OP_VCMPPS -> {
                 transition imm < 32u8 {
                     true -> vex_reg_imm(1u8, 0u8, false, false, 194u8, r0, r1, r2, imm),
-                    _ -> |pt|::vex_none()
+                    false -> |pt|::vex_none()
                 }
             },
             |pt|::OP_VCMPPD -> {
                 transition imm < 32u8 {
                     true -> vex_reg_imm(1u8, 1u8, false, false, 194u8, r0, r1, r2, imm),
-                    _ -> |pt|::vex_none()
+                    false -> |pt|::vex_none()
                 }
             },
             |pt|::OP_VSQRTPS -> vex_reg(1u8, 0u8, false, false, 81u8, r0, 0u8, r1),
@@ -226,7 +226,7 @@ public machine vex_spec_of(
             |pt|::OP_VPCLMULQDQ -> {
                 let halves: u8 = match imm != 0u8 {
                     true -> 17u8,
-                    _ -> 0u8
+                    false -> 0u8
                 };
                 vex_reg_imm(3u8, 1u8, false, false, 68u8, r0, r1, r2, halves)
             },
@@ -330,7 +330,7 @@ public machine vex_spec_of(
             |pt|::OP_VCMPPS_YMM -> {
                 transition imm < 32u8 {
                     true -> vex_reg_imm(1u8, 0u8, false, true, 194u8, r0, r1, r2, imm),
-                    _ -> |pt|::vex_none()
+                    false -> |pt|::vex_none()
                 }
             },
             |pt|::OP_VPSIGNB_YMM -> vex_reg(2u8, 1u8, false, true, 8u8, r0, r1, r2),
@@ -361,15 +361,15 @@ public machine encode_gather(
             mutable bytes: [u8; 15];
             let r_bit: u8 = match destination < 8u8 {
                 true -> 128u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let x_bit: u8 = match indices < 8u8 {
                 true -> 64u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let b_bit: u8 = match base < 8u8 {
                 true -> 32u8,
-                _ -> 0u8
+                false -> 0u8
             };
             bytes[0u64] = 196u8;
             bytes[1u64] = r_bit | x_bit | b_bit | 2u8;
@@ -379,13 +379,13 @@ public machine encode_gather(
             let needs_disp8: bool8 = base_low == 5u8;
             let mod_bits: u8 = match needs_disp8 {
                 true -> 64u8,
-                _ -> 0u8
+                false -> 0u8
             };
             bytes[4u64] = mod_bits | ((destination & 7u8) << 3u8) | 4u8;
             bytes[5u64] = 128u8 | ((indices & 7u8) << 3u8) | base_low;
             let byte_count: u8 = match needs_disp8 {
                 true -> 7u8,
-                _ -> 6u8
+                false -> 6u8
             };
             |pt|::EncodedInsn { ok: true, len: byte_count, bytes: bytes }
         }
@@ -399,10 +399,10 @@ machine i32_to_u32_bits(
         true -> {
             d as u32
         },
-        _ -> {
+        false -> {
             transition d == -2147483648i32 {
                 true -> 2147483648u32,
-                _ -> {
+                false -> {
                     let mag: u32 = (-d) as u32;
                     (4294967295u32 - mag) + 1u32
                 }
@@ -419,7 +419,7 @@ machine i32_disp8_byte(
         true -> {
             d as u8
         },
-        _ -> {
+        false -> {
             let mag: u8 = (-d) as u8;
             (255u8 - mag) + 1u8
         }
@@ -440,19 +440,19 @@ public machine encode_vex_spec(
 ) -> |pt|::EncodedInsn {
     transition !spec.ok || spec.reg >= 16u8 || spec.rm >= 16u8 || spec.vvvv >= 16u8 {
         true -> |pt|::encoded_fail(),
-        _ -> {
+        false -> {
             transition spec.has_imm8 && vex_imm_invalid(spec.opcode, spec.reg, spec.imm8) {
                 true -> |pt|::encoded_fail(),
-                _ -> {
+                false -> {
                     mutable buf: [u8; 15];
                     let inv_r: u8 = match (spec.reg & 8u8) == 0u8 {
                         true -> 128u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     let inv_vvvv: u8 = ((~spec.vvvv) & 15u8) << 3u8;
                     let l_bit: u8 = match spec.is_256 {
                         true -> 4u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     let n: u8 = match spec.map == 1u8 && !spec.w && spec.rm < 8u8 {
                         true -> {
@@ -460,14 +460,14 @@ public machine encode_vex_spec(
                             buf[1u64] = inv_r | inv_vvvv | l_bit | spec.pp;
                             emit_vex_body(@mutable buf[..], 2u64, spec)
                         },
-                        _ -> {
+                        false -> {
                             let inv_b: u8 = match (spec.rm & 8u8) == 0u8 {
                                 true -> 32u8,
-                                _ -> 0u8
+                                false -> 0u8
                             };
                             let w_bit: u8 = match spec.w {
                                 true -> 128u8,
-                                _ -> 0u8
+                                false -> 0u8
                             };
                             buf[0u64] = 196u8;
                             buf[1u64] = inv_r | 64u8 | inv_b | spec.map;
@@ -494,7 +494,7 @@ public machine encode_vex_spec(
                 buf[p + 1u64] = 192u8 | ((spec.reg & 7u8) << 3u8) | low_rm;
                 finish_vex_imm(buf, p + 2u64, spec.has_imm8, spec.imm8)
             },
-            _ -> {
+            false -> {
                 let disp: i32 = spec.mem_disp;
                 transition disp == 0i32 && low_rm != 5u8 {
                     true -> {
@@ -504,10 +504,10 @@ public machine encode_vex_spec(
                                 buf[p + 2u64] = 36u8;
                                 finish_vex_imm(buf, p + 3u64, spec.has_imm8, spec.imm8)
                             },
-                            _ -> finish_vex_imm(buf, p + 2u64, spec.has_imm8, spec.imm8)
+                            false -> finish_vex_imm(buf, p + 2u64, spec.has_imm8, spec.imm8)
                         }
                     },
-                    _ -> {
+                    false -> {
                         transition disp >= -128i32 && disp <= 127i32 {
                             true -> {
                                 buf[p + 1u64] = 64u8 | ((spec.reg & 7u8) << 3u8) | low_rm;
@@ -518,13 +518,13 @@ public machine encode_vex_spec(
                                         buf[p + 3u64] = d8;
                                         finish_vex_imm(buf, p + 4u64, spec.has_imm8, spec.imm8)
                                     },
-                                    _ -> {
+                                    false -> {
                                         buf[p + 2u64] = d8;
                                         finish_vex_imm(buf, p + 3u64, spec.has_imm8, spec.imm8)
                                     }
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 buf[p + 1u64] = 128u8 | ((spec.reg & 7u8) << 3u8) | low_rm;
                                 let bits: u32 = i32_to_u32_bits(disp);
                                 transition low_rm == 4u8 {
@@ -532,7 +532,7 @@ public machine encode_vex_spec(
                                         buf[p + 2u64] = 36u8;
                                         emit_disp32(buf, p + 3u64, bits, spec.has_imm8, spec.imm8)
                                     },
-                                    _ -> emit_disp32(buf, p + 2u64, bits, spec.has_imm8, spec.imm8)
+                                    false -> emit_disp32(buf, p + 2u64, bits, spec.has_imm8, spec.imm8)
                                 }
                             }
                         }
@@ -569,7 +569,7 @@ public machine encode_vex_spec(
                 buf[pos] = imm8;
                 (pos + 1u64) as u8
             },
-            _ -> {
+            false -> {
                 pos as u8
             }
         }

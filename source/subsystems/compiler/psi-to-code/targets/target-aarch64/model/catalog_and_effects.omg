@@ -284,10 +284,10 @@ public machine digests_equal(
             true -> {
                 transition a[byte_index] == b[byte_index] {
                     true -> eq_at(a, b, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -299,10 +299,10 @@ public machine check_aarch64_catalog_model(
 ) -> u8 {
     transition arch != |tp|::ARCH_AARCH64 {
         true -> CAT_ERR_ARCH_MISMATCH,
-        _ -> {
+        false -> {
             match digests_equal(model_digest, canonical_digest) {
                 true -> CAT_ERR_NONE,
-                _ -> CAT_ERR_NON_CANONICAL_MODEL
+                false -> CAT_ERR_NON_CANONICAL_MODEL
             }
         }
     }
@@ -314,10 +314,10 @@ public machine check_aarch64_effect_catalog_inputs(
 ) -> u8 {
     transition target.architecture != |tp|::ARCH_AARCH64 || constraints_arch != |tp|::ARCH_AARCH64 {
         true -> EFF_ERR_ARCH_MISMATCH,
-        _ -> {
+        false -> {
             match |ck|::aarch64_selected_abi(target) == |ck|::ABI_NONE {
                 true -> EFF_ERR_UNSUPPORTED_ABI,
-                _ -> EFF_ERR_NONE
+                false -> EFF_ERR_NONE
             }
         }
     }
@@ -407,53 +407,53 @@ machine op_shape_item(
         3u8 -> {
             match idx == 0u64 {
                 true -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
-                _ -> alloc_op(1u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
+                false -> alloc_op(1u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
             }
         },
         4u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
         5u8 -> {
             match idx < 2u64 {
                 true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
-                _ -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
+                false -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
             }
         },
         6u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
         7u8 -> {
             match idx < 3u64 {
                 true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
-                _ -> alloc_op(3u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
+                false -> alloc_op(3u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false)
             }
         },
         9u8 -> {
             match idx < 2u64 {
                 true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
-                _ -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, true)
+                false -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, true)
             }
         },
         10u8 -> {
             match idx < 3u64 {
                 true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
-                _ -> alloc_op(3u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, true)
+                false -> alloc_op(3u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, true)
             }
         },
         11u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
         12u8 -> {
             match idx < 2u64 {
                 true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_FLOAT64, false),
-                _ -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_FLOAT64, false)
+                false -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_FLOAT64, false)
             }
         },
         13u8 -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_FLOAT64, false),
         14u8 -> {
             match idx == 0u64 {
                 true -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, false),
-                _ -> alloc_op(1u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, false)
+                false -> alloc_op(1u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, false)
             }
         },
         15u8 -> {
             match idx < 2u64 {
                 true -> alloc_op(pos, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, false),
-                _ -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, false)
+                false -> alloc_op(2u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_VECTOR128, false)
             }
         },
         _ -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false)
@@ -488,7 +488,7 @@ machine imp_use_unit(
         4u8 -> {
             match idx == 0u64 {
                 true -> |fe|::UNIT_NZCV,
-                _ -> |fe|::UNIT_PC
+                false -> |fe|::UNIT_PC
             }
         },
         5u8 -> |fe|::UNIT_PC,
@@ -496,20 +496,20 @@ machine imp_use_unit(
         7u8 -> {
             match idx == 0u64 {
                 true -> UNIT_X30,
-                _ -> |fe|::UNIT_SP
+                false -> |fe|::UNIT_SP
             }
         },
         8u8 -> |fe|::UNIT_FPCR,
         9u8 -> {
             match idx == 0u64 {
                 true -> |fe|::UNIT_SP,
-                _ -> |fe|::UNIT_FPCR
+                false -> |fe|::UNIT_FPCR
             }
         },
         10u8 -> {
             match idx == 0u64 {
                 true -> |fe|::UNIT_SP,
-                _ -> |fe|::UNIT_FPCR
+                false -> |fe|::UNIT_FPCR
             }
         },
         _ -> 0u16
@@ -574,7 +574,7 @@ machine clob_unit(
         2u8 -> {
             match idx == 0u64 {
                 true -> UNIT_Q0_LO,
-                _ -> UNIT_Q0_HI
+                false -> UNIT_Q0_HI
             }
         },
         3u8 -> {
@@ -610,13 +610,13 @@ machine clob_unit(
         6u8 -> {
             match idx == 0u64 {
                 true -> UNIT_Q31_LO,
-                _ -> UNIT_Q31_HI
+                false -> UNIT_Q31_HI
             }
         },
         7u8 -> {
             match idx == 0u64 {
                 true -> |fe|::UNIT_X9,
-                _ -> |fe|::UNIT_X15
+                false -> |fe|::UNIT_X15
             }
         },
         8u8 -> {
@@ -630,7 +630,7 @@ machine clob_unit(
         9u8 -> {
             match idx == 0u64 {
                 true -> |fe|::UNIT_X9,
-                _ -> |fe|::UNIT_X16
+                false -> |fe|::UNIT_X16
             }
         },
         _ -> 0u16
@@ -660,7 +660,7 @@ public machine append_core_constraint_row(
                 op_len: cur.op_len,
                 unit_len: cur.unit_len
             },
-        _ -> {
+        false -> {
             transition cur.op_len + n_ops > op_pool.length || cur.unit_len + n_units > unit_pool.length {
                 true -> |ck|::CallRowPoolCursor {
                         ok: false,
@@ -668,7 +668,7 @@ public machine append_core_constraint_row(
                         op_len: cur.op_len,
                         unit_len: cur.unit_len
                     },
-                _ -> {
+                false -> {
                     let op_start: u64 = cur.op_len;
                     let op_end: u64 = op_start + n_ops;
                     write_ops(op_pool, op_start, op_shape, 0u64, n_ops);
@@ -719,7 +719,7 @@ public machine append_core_constraint_row(
                 op_pool[base + operand_index] = op_shape_item(shape, operand_index);
                 write_ops(op_pool, base, shape, operand_index + 1u64, count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -737,7 +737,7 @@ public machine append_core_constraint_row(
                 unit_pool[base + use_index] = imp_use_unit(imp, use_index);
                 write_uses(unit_pool, base, imp, use_index + 1u64, count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -752,7 +752,7 @@ public machine append_core_constraint_row(
             true -> {
                 unit_pool[base] = imp_def_unit(imp);
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -770,7 +770,7 @@ public machine append_core_constraint_row(
                 unit_pool[base + clobber_index] = clob_unit(clob, clobber_index);
                 write_clobs(unit_pool, base, clob, clobber_index + 1u64, count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -985,16 +985,16 @@ public machine aarch64_normalized_foreign_call_base_key(
     let abi: u8 = |ck|::aarch64_selected_abi(target);
     transition abi == |ck|::ABI_NONE {
         true -> |ck|::OptKey { some: false, key: |ck|::key_call(0u32) },
-        _ -> {
+        false -> {
             transition is_supervisor {
                 true -> |ck|::OptKey { some: true, key: |ck|::key_syscall(100u32) },
-                _ -> {
+                false -> {
                     match abi == |ck|::ABI_AAPCS64 {
                         true -> |ck|::OptKey {
                                 some: true,
                                 key: |ck|::key_call(|ck|::CALL_NORM_FOREIGN_AAPCS64)
                             },
-                        _ -> |ck|::OptKey {
+                        false -> |ck|::OptKey {
                                 some: true,
                                 key: |ck|::key_call(|ck|::CALL_NORM_FOREIGN_DARWIN)
                             }
@@ -1011,7 +1011,7 @@ public machine scalar_call_declaration(
 ) -> ScalarCallEffect {
     let max_bytes: u16 = match semantic == MSEM_NORM_FOREIGN_CALL {
         true -> 20u16,
-        _ -> 4u16
+        false -> 4u16
     };
     let size: |fe|::SizeKnowledge = match semantic == MSEM_NORM_FOREIGN_CALL {
         true -> |fe|::SizeKnowledge {
@@ -1020,7 +1020,7 @@ public machine scalar_call_declaration(
                 has_maximum: true,
                 maximum_bytes: max_bytes
             },
-        _ -> |fe|::SizeKnowledge {
+        false -> |fe|::SizeKnowledge {
                 kind: |fe|::SIZE_EXACT,
                 minimum_bytes: 4u16,
                 has_maximum: true,
@@ -1029,7 +1029,7 @@ public machine scalar_call_declaration(
     };
     let control: u8 = match semantic == MSEM_TAIL_CALL {
         true -> CTRL_DIRECT_TAIL_CALL,
-        _ -> CTRL_DIRECT_CALL
+        false -> CTRL_DIRECT_CALL
     };
     ScalarCallEffect {
         semantic: semantic,
@@ -1051,7 +1051,7 @@ public machine classify_normalized_foreign_call(
     let base: |ck|::OptKey = aarch64_normalized_foreign_call_base_key(target, is_supervisor);
     transition !base.some || (is_supervisor && callbacks.length > 0u64) {
         true -> fail_foreign(),
-        _ -> walk_callbacks(base.key, is_supervisor, is_table, table_byte_offset, callbacks, 0u64, 0u16, 0u16, 0u16)
+        false -> walk_callbacks(base.key, is_supervisor, is_table, table_byte_offset, callbacks, 0u64, 0u16, 0u16, 0u16)
     }
 
     machine fail_foreign(
@@ -1091,12 +1091,12 @@ public machine classify_normalized_foreign_call(
                 let cb: Aarch64CallbackSpec = callbacks[callback_index];
                 transition !cb.operation_matches || !cb.has_single_reg {
                     true -> fail_foreign(),
-                    _ -> {
+                    false -> {
                         transition cb.is_field {
                             true -> {
                                 transition !cb.field_bytes_ok || field_dests == 65535u16 || (cb.field_bytes as u32) >(65535u32 - (cb_bytes as u32)) {
                                     true -> fail_foreign(),
-                                    _ ->
+                                    false ->
                                         walk_callbacks(
                                             key,
                                             is_supervisor,
@@ -1110,10 +1110,10 @@ public machine classify_normalized_foreign_call(
                                         )
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition reg_dests == 65535u16 || 8u32 >(65535u32 - (cb_bytes as u32)) {
                                     true -> fail_foreign(),
-                                    _ ->
+                                    false ->
                                         walk_callbacks(
                                             key,
                                             is_supervisor,
@@ -1131,7 +1131,7 @@ public machine classify_normalized_foreign_call(
                     }
                 }
             },
-            _ -> finish_foreign(key, is_supervisor, is_table, table_byte_offset, reg_dests, field_dests, cb_bytes)
+            false -> finish_foreign(key, is_supervisor, is_table, table_byte_offset, reg_dests, field_dests, cb_bytes)
         }
     }
 
@@ -1146,58 +1146,58 @@ public machine classify_normalized_foreign_call(
     ) -> NormalizedForeignCallEffect {
         let has_reg: u32 = match reg_dests != 0u16 {
             true -> 1u32,
-            _ -> 0u32
+            false -> 0u32
         };
         let has_field: u32 = match field_dests != 0u16 {
             true -> 2u32,
-            _ -> 0u32
+            false -> 0u32
         };
         let variant: u32 = has_reg + has_field;
         transition !is_supervisor && !is_table && cb_bytes > 65531u16 {
             true -> fail_foreign(),
-            _ -> {
+            false -> {
                 let byte_count: u16 = match is_supervisor || is_table {
                     true -> 20u16,
-                    _ -> {
+                    false -> {
                         4u16 + cb_bytes
                     }
                 };
                 let memory: u8 = match field_dests != 0u16 {
                     true -> MEM_PRIVATE_CALLBACK_MAT,
-                    _ -> {
+                    false -> {
                         match is_table {
                             true -> MEM_READ_POINTER,
-                            _ -> |fe|::MEM_NONE
+                            false -> |fe|::MEM_NONE
                         }
                     }
                 };
                 let trap: u8 = match field_dests != 0u16 || is_table {
                     true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-                    _ -> |fe|::TRAP_NEVER
+                    false -> |fe|::TRAP_NEVER
                 };
                 let call_effect: u8 = match is_supervisor {
                     true -> CALL_EFFECT_SUPERVISOR_NORMAL,
-                    _ -> CALL_EFFECT_EXTERNAL_NORMAL
+                    false -> CALL_EFFECT_EXTERNAL_NORMAL
                 };
                 let align: u16 = match is_supervisor {
                     true -> 0u16,
-                    _ -> 16u16
+                    false -> 16u16
                 };
                 let enc_mem: u8 = match is_table {
                     true -> MEM_READ_TABLE_FIELD,
-                    _ -> {
+                    false -> {
                         match field_dests != 0u16 {
                             true -> MEM_PRIVATE_CALLBACK_MAT,
-                            _ -> |fe|::MEM_NONE
+                            false -> |fe|::MEM_NONE
                         }
                     }
                 };
                 let enc_ctrl: u8 = match is_supervisor {
                     true -> CTRL_SUPERVISOR_CALL,
-                    _ -> {
+                    false -> {
                         match is_table {
                             true -> CTRL_INDIRECT_EXTERNAL_CALL,
-                            _ -> CTRL_DIRECT_CALL
+                            false -> CTRL_DIRECT_CALL
                         }
                     }
                 };
@@ -1250,7 +1250,7 @@ public machine aarch64_semantic_memory_effect(
         52u16 -> {
             match accessor_write {
                 true -> MEM_WRITE_POINTER,
-                _ -> MEM_READ_POINTER
+                false -> MEM_READ_POINTER
             }
         },
         46u16 -> MEM_COPY_BYTES,
@@ -1308,7 +1308,7 @@ public machine aarch64_semantic_trap_behavior(
     let mem: u8 = aarch64_semantic_memory_effect(sem, false);
     match mem != |fe|::MEM_NONE {
         true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-        _ -> |fe|::TRAP_NEVER
+        false -> |fe|::TRAP_NEVER
     }
 }
 
@@ -1333,7 +1333,7 @@ public machine aarch64_semantic_alternative_variant(
 ) -> u32 {
     match (sem == MSEM_PACKED_UDOT_ADD_U8X16 || sem == MSEM_PACKED_UDOT_ADD_U8X16_REG) && !has_dotprod {
         true -> 1u32,
-        _ -> 0u32
+        false -> 0u32
     }
 }
 
@@ -1378,7 +1378,7 @@ public machine aarch64_semantic_size(
     let pw: u16 = aarch64_packed_load_width(sem);
     transition pw >= 3u16 {
         true -> size_exact((2u16 * pw - 1u16) * 4u16),
-        _ -> {
+        false -> {
             match sem {
                 1u16 -> size_range(4u16, 16u16),
                 2u16 -> size_exact(8u16),
@@ -1407,13 +1407,13 @@ public machine aarch64_semantic_size(
                 60u16 -> {
                     match has_dotprod {
                         true -> size_exact(20u16),
-                        _ -> size_exact(40u16)
+                        false -> size_exact(40u16)
                     }
                 },
                 61u16 -> {
                     match has_dotprod {
                         true -> size_range(4u16, 12u16),
-                        _ -> size_exact(24u16)
+                        false -> size_exact(24u16)
                     }
                 },
                 65u16 -> size_range(4u16, 20u16),
@@ -2548,7 +2548,7 @@ public machine aarch64_semantic_encoded_effects(
                         |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
                         |fe|::CTRL_FALL_THROUGH
                     ),
-                _ ->
+                false ->
                     make_eff(
                         1u8,
                         0u16,
@@ -2721,7 +2721,7 @@ public machine aarch64_semantic_encoded_effects(
         60u16 -> {
             let clob: |fe|::UnitList = match has_dotprod {
                 true -> q0_2,
-                _ -> q0_3
+                false -> q0_3
             };
             make_eff(
                 4u8,
@@ -2747,7 +2747,7 @@ public machine aarch64_semantic_encoded_effects(
         61u16 -> {
             let clob: |fe|::UnitList = match has_dotprod {
                 true -> q31_only,
-                _ -> q28_31
+                false -> q28_31
             };
             make_eff(
                 3u8,
@@ -3192,7 +3192,7 @@ public machine aarch64_machine_effect_declaration(
                     |fe|::CTRL_FALL_THROUGH
                 )
             },
-        _ -> {
+        false -> {
             transition sem == 0u16 || sem > MSEM_COUNT_ONES_U32 {
                 true ->
                     MachineEffectDecl {
@@ -3226,7 +3226,7 @@ public machine aarch64_machine_effect_declaration(
                             |fe|::CTRL_FALL_THROUGH
                         )
                     },
-                _ -> {
+                false -> {
                     let has_dotprod: bool8 = aarch64_target_has_dotprod(target);
                     MachineEffectDecl {
                         err: EFF_ERR_NONE,
@@ -3254,14 +3254,14 @@ public machine aarch64_saturating_effect_size_and_flags(
     let real: |sat|::SaturatingRealization = |sat|::realization_of(operation, carrier);
     let defs: |fe|::UnitList = match |sat|::realization_defines_nzcv(real) {
         true -> ul1(|fe|::UNIT_NZCV),
-        _ -> ul0()
+        false -> ul0()
     };
     let op_cnt: u64 = |sat|::realization_operand_count(real);
     let wc: u8 = match op_cnt >= 2u64 && op_cnt <= 257u64 {
         true -> {
             (op_cnt - 2u64) as u8
         },
-        _ -> 0u8
+        false -> 0u8
     };
     MachineEffectDecl {
         err: EFF_ERR_NONE,

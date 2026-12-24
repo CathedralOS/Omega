@@ -82,12 +82,14 @@ public machine frame_slot_policy_valid(
         frame_kind == |cjm|::FRAME_ADDRESS ->
             match slot_class {
                 FrameSlotClass::ActivationBaseSlot -> byte_offset == 0u32 && displacement == 0u32 && alignment_bytes == 1u16,
-                _ -> true
+                FrameSlotClass::LocalSlot -> true,
+                FrameSlotClass::IncomingSlot -> true
             },
         frame_kind == |cjm|::FRAME_LOAD8 || frame_kind == |cjm|::FRAME_LOAD16 || frame_kind == |cjm|::FRAME_LOAD32 || frame_kind == |cjm|::FRAME_LOAD64 || frame_kind == |cjm|::FRAME_LOAD_F64 || frame_kind == |cjm|::FRAME_LOAD_Q128 ->
             match slot_class {
                 FrameSlotClass::ActivationBaseSlot -> false,
-                _ -> true
+                FrameSlotClass::LocalSlot -> true,
+                FrameSlotClass::IncomingSlot -> true
             },
         frame_kind == |cjm|::FRAME_STORE8 || frame_kind == |cjm|::FRAME_STORE16 || frame_kind == |cjm|::FRAME_STORE32 || frame_kind == |cjm|::FRAME_STORE64 || frame_kind == |cjm|::FRAME_STORE_F64 || frame_kind == |cjm|::FRAME_STORE_Q128 ->
             match slot_class {

@@ -57,7 +57,7 @@ machine i32_le(
     requires v >= -2147483648i64 && v <= 2147483647i64 {
     let raw: u32 = match v >= 0i64 {
         true -> v as u32,
-        _ -> (4294967296i64 + v) as u32
+        false -> (4294967296i64 + v) as u32
     };
     |cb|::u32_to_le_bytes(raw)
 }
@@ -68,7 +68,7 @@ machine i8_byte(
     requires v >= -128i64 && v <= 127i64 {
     match v >= 0i64 {
         true -> v as u8,
-        _ -> (256i64 + v) as u8
+        false -> (256i64 + v) as u8
     }
 }
 
@@ -84,7 +84,7 @@ machine p1(
             out[pos] = b0;
             |sfe|::AppendResult { ok: true, next_len: pos + 1u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+        false -> |sfe|::AppendResult { ok: false, next_len: pos }
     }
 }
 
@@ -102,7 +102,7 @@ machine p2(
             out[pos + 1u64] = b1;
             |sfe|::AppendResult { ok: true, next_len: pos + 2u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+        false -> |sfe|::AppendResult { ok: false, next_len: pos }
     }
 }
 
@@ -122,7 +122,7 @@ machine p3(
             out[pos + 2u64] = b2;
             |sfe|::AppendResult { ok: true, next_len: pos + 3u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+        false -> |sfe|::AppendResult { ok: false, next_len: pos }
     }
 }
 
@@ -144,7 +144,7 @@ machine p4(
             out[pos + 3u64] = b3;
             |sfe|::AppendResult { ok: true, next_len: pos + 4u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+        false -> |sfe|::AppendResult { ok: false, next_len: pos }
     }
 }
 
@@ -168,7 +168,7 @@ machine p5(
             out[pos + 4u64] = b4;
             |sfe|::AppendResult { ok: true, next_len: pos + 5u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: pos }
+        false -> |sfe|::AppendResult { ok: false, next_len: pos }
     }
 }
 
@@ -229,19 +229,19 @@ public machine encode_materialize_i64(
         true -> {
             transition bits == 0u64 {
                 true -> |sfe|::append_self_clear(out, 0u64, dst),
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> {
+        false -> {
             transition {
                 bits <= 4294967295u64 -> {
                     let r0: |sfe|::AppendResult = match dst >= 8u8 {
                         true -> p2(out, 0u64, 65u8, 184u8 | (dst & 7u8)),
-                        _ -> p1(out, 0u64, 184u8 | (dst & 7u8))
+                        false -> p1(out, 0u64, 184u8 | (dst & 7u8))
                     };
                     transition r0.ok && r0.next_len <= out.length {
                         true -> p_u32(out, r0.next_len, bits as u32),
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
                 // Only the negative i32 range has ones in every bit from 31 through 63.
@@ -252,19 +252,19 @@ public machine encode_materialize_i64(
                             let bytes: [u8; 8] = |cb|::u64_to_le_bytes(bits);
                             p4(out, header.next_len, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
                         },
-                        _ -> header
+                        false -> header
                     }
                 },
                 _ -> {
                     let r0: |sfe|::AppendResult = p2(out, 0u64, 72u8 | (dst >> 3u8), 184u8 | (dst & 7u8));
                     transition !r0.ok {
                         true -> r0,
-                        _ -> {
+                        false -> {
                             let b: [u8; 8] = |cb|::u64_to_le_bytes(bits);
                             let r1: |sfe|::AppendResult = p4(out, r0.next_len, b[0u64], b[1u64], b[2u64], b[3u64]);
                             transition !r1.ok {
                                 true -> r1,
-                                _ -> p4(out, r1.next_len, b[4u64], b[5u64], b[6u64], b[7u64])
+                                false -> p4(out, r1.next_len, b[4u64], b[5u64], b[6u64], b[7u64])
                             }
                         }
                     }
@@ -289,19 +289,19 @@ public machine encode_extend_scalar(
             let swap: bool8 = kind == EXT_ZEXT_U32;
             let op2: u8 = match kind == EXT_ZEXT_U8 {
                 true -> 182u8,
-                _ -> {
+                false -> {
                     match kind == EXT_ZEXT_U16 {
                         true -> 183u8,
-                        _ -> {
+                        false -> {
                             match kind == EXT_SEXT_I8 {
                                 true -> 190u8,
-                                _ -> {
+                                false -> {
                                     match kind == EXT_SEXT_I16 {
                                         true -> 191u8,
-                                        _ -> {
+                                        false -> {
                                             match kind == EXT_SEXT_I32 {
                                                 true -> 99u8,
-                                                _ -> 137u8
+                                                false -> 137u8
                                             }
                                         }
                                     }
@@ -313,28 +313,28 @@ public machine encode_extend_scalar(
             };
             let reg: u8 = match swap {
                 true -> src,
-                _ -> dst
+                false -> dst
             };
             let rm: u8 = match swap {
                 true -> dst,
-                _ -> src
+                false -> src
             };
             let rb: u8 = |sfe|::rex(wide, reg, 0u8, rm);
             let r0: |sfe|::AppendResult = match rb != 64u8 || (kind == EXT_ZEXT_U8 && rm >= 4u8) {
                 true -> p1(out, 0u64, rb),
-                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
             transition r0.ok && r0.next_len <= out.length {
                 true -> {
                     match has_0f {
                         true -> p3(out, r0.next_len, 15u8, op2, |sfe|::modrm(3u8, reg, rm)),
-                        _ -> p2(out, r0.next_len, op2, |sfe|::modrm(3u8, reg, rm))
+                        false -> p2(out, r0.next_len, op2, |sfe|::modrm(3u8, reg, rm))
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -355,12 +355,12 @@ machine append_immediate_shift(
         true ->
             match prefix != 64u8 {
                 true -> p3(out, pos, prefix, 209u8, operand),
-                _ -> p2(out, pos, 209u8, operand)
+                false -> p2(out, pos, 209u8, operand)
             },
-        _ ->
+        false ->
             match prefix != 64u8 {
                 true -> p4(out, pos, prefix, 193u8, operand, count),
-                _ -> p3(out, pos, 193u8, operand, count)
+                false -> p3(out, pos, 193u8, operand, count)
             }
     }
 }
@@ -379,18 +379,18 @@ public machine encode_extend_integer_word(
             let count: u8 = 64u8 - bits;
             let r0: |sfe|::AppendResult = match src != dst {
                 true -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst),
-                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
             transition !r0.ok {
                 true -> r0,
-                _ -> {
+                false -> {
                     let r1: |sfe|::AppendResult = append_immediate_shift(out, r0.next_len, true, dst, 4u8, count);
                     transition !r1.ok {
                         true -> r1,
-                        _ -> {
+                        false -> {
                             let sh_op: u8 = match signed {
                                 true -> 7u8,
-                                _ -> 5u8
+                                false -> 5u8
                             };
                             append_immediate_shift(out, r1.next_len, true, dst, sh_op, count)
                         }
@@ -398,7 +398,7 @@ public machine encode_extend_integer_word(
                 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -848,7 +848,7 @@ public machine encode_copy_i64(
     ensures result.next_len <= out.length {
     match src == dst {
         true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
-        _ -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst)
+        false -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst)
     }
 }
 
@@ -862,11 +862,11 @@ public machine encode_compare_i64_imm(
     let v: i64 = imm as i64;
     transition v >= -128i64 && v <= 127i64 {
         true -> p4(out, 0u64, |sfe|::rex64(0u8, 0u8, reg), 131u8, |sfe|::modrm(3u8, 7u8, reg), i8_byte(v)),
-        _ -> {
+        false -> {
             let r0: |sfe|::AppendResult = p3(out, 0u64, |sfe|::rex64(0u8, 0u8, reg), 129u8, |sfe|::modrm(3u8, 7u8, reg));
             transition !r0.ok {
                 true -> r0,
-                _ -> p_i32(out, r0.next_len, v)
+                false -> p_i32(out, r0.next_len, v)
             }
         }
     }
@@ -888,7 +888,7 @@ public machine encode_select_i64(
             let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, false_val, dst);
             transition !r0.ok {
                 true -> r0,
-                _ -> p4(out, r0.next_len, |sfe|::rex64(dst, 0u8, true_val), 15u8, 64u8 | cc, |sfe|::modrm(3u8, dst, true_val))
+                false -> p4(out, r0.next_len, |sfe|::rex64(dst, 0u8, true_val), 15u8, 64u8 | cc, |sfe|::modrm(3u8, dst, true_val))
             }
         }
     }
@@ -905,21 +905,21 @@ public machine encode_lea_reg(
     let swap: bool8 = (left & 7u8) == 5u8 && (right & 7u8) != 5u8;
     let base: u8 = match swap {
         true -> right,
-        _ -> left
+        false -> left
     };
     let index: u8 = match swap {
         true -> left,
-        _ -> right
+        false -> right
     };
     let disp0: bool8 = (base & 7u8) == 5u8;
     let mode: u8 = match disp0 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let sib: u8 = ((index & 7u8) << 3u8) | (base & 7u8);
     match disp0 {
         true -> p5(out, 0u64, |sfe|::rex64(dst, index, base), 141u8, |sfe|::modrm(mode, dst, 4u8), sib, 0u8),
-        _ -> p4(out, 0u64, |sfe|::rex64(dst, index, base), 141u8, |sfe|::modrm(mode, dst, 4u8), sib)
+        false -> p4(out, 0u64, |sfe|::rex64(dst, index, base), 141u8, |sfe|::modrm(mode, dst, 4u8), sib)
     }
 }
 
@@ -937,15 +937,15 @@ public machine encode_lea_scaled(
             let disp0: bool8 = (base & 7u8) == 5u8;
             let mode: u8 = match disp0 {
                 true -> 1u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let sib: u8 = (shift << 6u8) | ((index & 7u8) << 3u8) | (base & 7u8);
             match disp0 {
                 true -> p5(out, 0u64, |sfe|::rex64(dst, index, base), 141u8, |sfe|::modrm(mode, dst, 4u8), sib, 0u8),
-                _ -> p4(out, 0u64, |sfe|::rex64(dst, index, base), 141u8, |sfe|::modrm(mode, dst, 4u8), sib)
+                false -> p4(out, 0u64, |sfe|::rex64(dst, index, base), 141u8, |sfe|::modrm(mode, dst, 4u8), sib)
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -962,24 +962,24 @@ public machine encode_lea_imm(
     let sib: bool8 = (base & 7u8) == 4u8;
     let mode: u8 = match d8 {
         true -> 1u8,
-        _ -> 2u8
+        false -> 2u8
     };
     let rm: u8 = match sib {
         true -> 4u8,
-        _ -> base
+        false -> base
     };
     let r0: |sfe|::AppendResult = match sib {
         true -> p4(out, 0u64, |sfe|::rex64(dst, 0u8, base), 141u8, |sfe|::modrm(mode, dst, rm), 32u8 | (base & 7u8)),
-        _ -> p3(out, 0u64, |sfe|::rex64(dst, 0u8, base), 141u8, |sfe|::modrm(mode, dst, rm))
+        false -> p3(out, 0u64, |sfe|::rex64(dst, 0u8, base), 141u8, |sfe|::modrm(mode, dst, rm))
     };
     transition r0.ok && r0.next_len <= out.length {
         true -> {
             transition v >= -128i64 && v <= 127i64 {
                 true -> p1(out, r0.next_len, i8_byte(v)),
-                _ -> p_i32(out, r0.next_len, v)
+                false -> p_i32(out, r0.next_len, v)
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -999,14 +999,14 @@ public machine encode_subtract_i64(
             let r0: |sfe|::AppendResult = p3(out, 0u64, |sfe|::rex64(0u8, 0u8, dst), 247u8, |sfe|::modrm(3u8, 3u8, dst));
             transition !r0.ok {
                 true -> r0,
-                _ -> |sfe|::append_rr64(out, r0.next_len, 1u8, lhs, dst)
+                false -> |sfe|::append_rr64(out, r0.next_len, 1u8, lhs, dst)
             }
         },
         variant == 3u8 -> {
             let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, lhs, dst);
             transition !r0.ok {
                 true -> r0,
-                _ -> |sfe|::append_rr64(out, r0.next_len, 41u8, rhs, dst)
+                false -> |sfe|::append_rr64(out, r0.next_len, 41u8, rhs, dst)
             }
         },
         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
@@ -1055,7 +1055,7 @@ public machine encode_multiply_i64(
             let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, lhs, dst);
             transition !r0.ok {
                 true -> r0,
-                _ -> append_imul(out, r0.next_len, rhs, dst)
+                false -> append_imul(out, r0.next_len, rhs, dst)
             }
         },
         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
@@ -1075,10 +1075,10 @@ public machine encode_bitwise_reg(
         true -> {
             let opc: u8 = match op == BIT_XOR {
                 true -> 49u8,
-                _ -> {
+                false -> {
                     match op == BIT_OR {
                         true -> 9u8,
-                        _ -> 33u8
+                        false -> 33u8
                     }
                 }
             };
@@ -1089,12 +1089,12 @@ public machine encode_bitwise_reg(
                     let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, lhs, dst);
                     transition !r0.ok {
                         true -> r0,
-                        _ -> |sfe|::append_rr64(out, r0.next_len, opc, rhs, dst)
+                        false -> |sfe|::append_rr64(out, r0.next_len, opc, rhs, dst)
                     }
                 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1107,11 +1107,11 @@ public machine encode_bitwise_not(
     ensures result.next_len <= out.length {
     let r0: |sfe|::AppendResult = match dst != src {
         true -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst),
-        _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
     };
     transition r0.ok && r0.next_len <= out.length {
         true -> p3(out, r0.next_len, |sfe|::rex64(0u8, 0u8, dst), 247u8, |sfe|::modrm(3u8, 2u8, dst)),
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1125,11 +1125,11 @@ machine append_input_copy(
     ensures result.next_len <= out.length {
     transition src == dst {
         true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
-        _ -> {
+        false -> {
             let prefix: u8 = |sfe|::rex(wide, src, 0u8, dst);
             transition prefix == 64u8 {
                 true -> p2(out, 0u64, 137u8, |sfe|::modrm(3u8, src, dst)),
-                _ -> p3(out, 0u64, prefix, 137u8, |sfe|::modrm(3u8, src, dst))
+                false -> p3(out, 0u64, prefix, 137u8, |sfe|::modrm(3u8, src, dst))
             }
         }
     }
@@ -1148,10 +1148,10 @@ public machine encode_bitwise_imm(
         true -> {
             let ext: u8 = match op == BIT_AND {
                 true -> 4u8,
-                _ -> {
+                false -> {
                     match op == BIT_OR {
                         true -> 1u8,
-                        _ -> 6u8
+                        false -> 6u8
                     }
                 }
             };
@@ -1162,29 +1162,29 @@ public machine encode_bitwise_imm(
             let prefix: u8 = |sfe|::rex(wide, 0u8, 0u8, dst);
             let r0: |sfe|::AppendResult = match copied.ok && prefix != 64u8 {
                 true -> p1(out, copied.next_len, prefix),
-                _ -> copied
+                false -> copied
             };
             transition r0.ok && r0.next_len <= out.length {
                 true -> {
                     let v: i64 = imm32 as i64;
                     transition v >= -128i64 && v <= 127i64 {
                         true -> p3(out, r0.next_len, 131u8, |sfe|::modrm(3u8, ext, dst), i8_byte(v)),
-                        _ -> {
+                        false -> {
                             let r1: |sfe|::AppendResult = match dst == 0u8 {
                                 true -> p1(out, r0.next_len, 5u8 | (ext << 3u8)),
-                                _ -> p2(out, r0.next_len, 129u8, |sfe|::modrm(3u8, ext, dst))
+                                false -> p2(out, r0.next_len, 129u8, |sfe|::modrm(3u8, ext, dst))
                             };
                             transition !r1.ok {
                                 true -> r1,
-                                _ -> p_i32(out, r1.next_len, v)
+                                false -> p_i32(out, r1.next_len, v)
                             }
                         }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1201,13 +1201,13 @@ public machine encode_shift_rotate_imm64(
         true -> {
             let ext: u8 = match op == SH_LEFT {
                 true -> 4u8,
-                _ -> {
+                false -> {
                     match op == SH_RIGHT_U {
                         true -> 5u8,
-                        _ -> {
+                        false -> {
                             match op == SH_RIGHT_I {
                                 true -> 7u8,
-                                _ -> 1u8
+                                false -> 1u8
                             }
                         }
                     }
@@ -1215,14 +1215,14 @@ public machine encode_shift_rotate_imm64(
             };
             let r0: |sfe|::AppendResult = match dst != src {
                 true -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst),
-                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
             transition r0.ok && r0.next_len <= out.length {
                 true -> append_immediate_shift(out, r0.next_len, true, dst, ext, shift),
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1239,10 +1239,10 @@ public machine encode_rotate_right_i32_imm(
             let r0: |sfe|::AppendResult = append_input_copy(out, false, src, dst);
             transition r0.ok && r0.next_len <= out.length {
                 true -> append_immediate_shift(out, r0.next_len, false, dst, 1u8, shift),
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1259,27 +1259,27 @@ public machine encode_bmi2_shift64(
         true -> {
             let pp: u8 = match op == SH_LEFT {
                 true -> 1u8,
-                _ -> {
+                false -> {
                     match op == SH_RIGHT_U {
                         true -> 3u8,
-                        _ -> 2u8
+                        false -> 2u8
                     }
                 }
             };
             let r_bar: u8 = match dst < 8u8 {
                 true -> 128u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let b_bar: u8 = match src < 8u8 {
                 true -> 32u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let vvvv_inv: u8 = (15u8 - count) << 3u8;
             let vex1: u8 = r_bar | 64u8 | b_bar | 2u8;
             let vex2: u8 = 128u8 | vvvv_inv | pp;
             p5(out, 0u64, 196u8, vex1, vex2, 247u8, |sfe|::modrm(3u8, dst, src))
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1293,11 +1293,11 @@ public machine encode_trailing_zeros(
     ensures result.next_len <= out.length {
     let r0: |sfe|::AppendResult = match is_64 {
         true -> p4(out, 0u64, |sfe|::rex64(dst, 0u8, src), 15u8, 188u8, |sfe|::modrm(3u8, dst, src)),
-        _ -> {
+        false -> {
             let rb: u8 = |sfe|::rex(false, dst, 0u8, src);
             match rb != 64u8 {
                 true -> p4(out, 0u64, rb, 15u8, 188u8, |sfe|::modrm(3u8, dst, src)),
-                _ -> p3(out, 0u64, 15u8, 188u8, |sfe|::modrm(3u8, dst, src))
+                false -> p3(out, 0u64, 15u8, 188u8, |sfe|::modrm(3u8, dst, src))
             }
         }
     };
@@ -1305,24 +1305,24 @@ public machine encode_trailing_zeros(
         true -> {
             let mov_len: u8 = match dst >= 8u8 {
                 true -> 6u8,
-                _ -> 5u8
+                false -> 5u8
             };
             let r1: |sfe|::AppendResult = match dst >= 8u8 {
                 true -> p4(out, r0.next_len, 117u8, mov_len, 65u8, 184u8 | (dst & 7u8)),
-                _ -> p3(out, r0.next_len, 117u8, mov_len, 184u8 | (dst & 7u8))
+                false -> p3(out, r0.next_len, 117u8, mov_len, 184u8 | (dst & 7u8))
             };
             transition r1.ok && r1.next_len <= out.length {
                 true -> {
                     let zero_res: u32 = match is_64 {
                         true -> 64u32,
-                        _ -> 32u32
+                        false -> 32u32
                     };
                     p_u32(out, r1.next_len, zero_res)
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1336,11 +1336,11 @@ public machine encode_leading_zeros(
     ensures result.next_len <= out.length {
     let r0: |sfe|::AppendResult = match is_64 {
         true -> p4(out, 0u64, |sfe|::rex64(dst, 0u8, src), 15u8, 189u8, |sfe|::modrm(3u8, dst, src)),
-        _ -> {
+        false -> {
             let rb: u8 = |sfe|::rex(false, dst, 0u8, src);
             match rb != 64u8 {
                 true -> p4(out, 0u64, rb, 15u8, 189u8, |sfe|::modrm(3u8, dst, src)),
-                _ -> p3(out, 0u64, 15u8, 189u8, |sfe|::modrm(3u8, dst, src))
+                false -> p3(out, 0u64, 15u8, 189u8, |sfe|::modrm(3u8, dst, src))
             }
         }
     };
@@ -1348,37 +1348,37 @@ public machine encode_leading_zeros(
         true -> {
             let mov_len: u8 = match dst >= 8u8 {
                 true -> 6u8,
-                _ -> 5u8
+                false -> 5u8
             };
             let r1: |sfe|::AppendResult = match dst >= 8u8 {
                 true -> p4(out, r0.next_len, 117u8, mov_len, 65u8, 184u8 | (dst & 7u8)),
-                _ -> p3(out, r0.next_len, 117u8, mov_len, 184u8 | (dst & 7u8))
+                false -> p3(out, r0.next_len, 117u8, mov_len, 184u8 | (dst & 7u8))
             };
             transition r1.ok && r1.next_len <= out.length {
                 true -> {
                     let sentinel: u32 = match is_64 {
                         true -> 127u32,
-                        _ -> 63u32
+                        false -> 63u32
                     };
                     let r2: |sfe|::AppendResult = p_u32(out, r1.next_len, sentinel);
                     transition !r2.ok {
                         true -> r2,
-                        _ -> {
+                        false -> {
                             let xmask: u8 = match is_64 {
                                 true -> 63u8,
-                                _ -> 31u8
+                                false -> 31u8
                             };
                             match dst >= 8u8 {
                                 true -> p4(out, r2.next_len, 65u8, 131u8, |sfe|::modrm(3u8, 6u8, dst), xmask),
-                                _ -> p3(out, r2.next_len, 131u8, |sfe|::modrm(3u8, 6u8, dst), xmask)
+                                false -> p3(out, r2.next_len, 131u8, |sfe|::modrm(3u8, 6u8, dst), xmask)
                             }
                         }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1394,23 +1394,23 @@ public machine encode_swap_bytes(
         true -> {
             let r0: |sfe|::AppendResult = match dst != src {
                 true -> |sfe|::append_rr64(out, 0u64, 137u8, src, dst),
-                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
             transition r0.ok && r0.next_len <= out.length {
                 true -> p3(out, r0.next_len, |sfe|::rex64(0u8, 0u8, dst), 15u8, 200u8 | (dst & 7u8)),
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> {
+        false -> {
             let r0: |sfe|::AppendResult = append_input_copy(out, false, src, dst);
             transition r0.ok && r0.next_len <= out.length {
                 true -> {
                     match dst >= 8u8 {
                         true -> p3(out, r0.next_len, 65u8, 15u8, 200u8 | (dst & 7u8)),
-                        _ -> p2(out, r0.next_len, 15u8, 200u8 | (dst & 7u8))
+                        false -> p2(out, r0.next_len, 15u8, 200u8 | (dst & 7u8))
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         }
     }
@@ -1426,11 +1426,11 @@ public machine encode_count_ones_sse42(
     ensures result.next_len <= out.length {
     match is_64 {
         true -> p5(out, 0u64, 0xf3u8, |sfe|::rex64(dst, 0u8, src), 0x0fu8, 0xb8u8, |sfe|::modrm(3u8, dst, src)),
-        _ -> {
+        false -> {
             let rb: u8 = |sfe|::rex(false, dst, 0u8, src);
             match rb != 64u8 {
                 true -> p5(out, 0u64, 0xf3u8, rb, 0x0fu8, 0xb8u8, |sfe|::modrm(3u8, dst, src)),
-                _ -> p4(out, 0u64, 0xf3u8, 0x0fu8, 0xb8u8, |sfe|::modrm(3u8, dst, src))
+                false -> p4(out, 0u64, 0xf3u8, 0x0fu8, 0xb8u8, |sfe|::modrm(3u8, dst, src))
             }
         }
     }
@@ -1454,11 +1454,11 @@ public machine encode_div_rem_mulhi(
                     let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 49u8, rem_reg, rem_reg);
                     transition !r0.ok {
                         true -> r0,
-                        _ -> {
+                        false -> {
                             let r1: |sfe|::AppendResult = p3(out, r0.next_len, |sfe|::rex64(0u8, 0u8, divisor), 247u8, |sfe|::modrm(3u8, 6u8, divisor));
                             transition !r1.ok {
                                 true -> r1,
-                                _ -> |sfe|::append_rr64(out, r1.next_len, 137u8, rem_reg, out_reg)
+                                false -> |sfe|::append_rr64(out, r1.next_len, 137u8, rem_reg, out_reg)
                             }
                         }
                     }
@@ -1467,7 +1467,7 @@ public machine encode_div_rem_mulhi(
                 op == MUL_HIGH_U64 || op == MUL_HIGH_I64 -> {
                     let ext: u8 = match op == MUL_HIGH_U64 {
                         true -> 4u8,
-                        _ -> 5u8
+                        false -> 5u8
                     };
                     p3(out, 0u64, |sfe|::rex64(0u8, 0u8, divisor), 247u8, |sfe|::modrm(3u8, ext, divisor))
                 },
@@ -1476,18 +1476,18 @@ public machine encode_div_rem_mulhi(
                     let r0: |sfe|::AppendResult = append_idiv(out, 0u64, divisor);
                     transition !r0.ok {
                         true -> r0,
-                        _ -> |sfe|::append_rr64(out, r0.next_len, 137u8, rem_reg, out_reg)
+                        false -> |sfe|::append_rr64(out, r0.next_len, 137u8, rem_reg, out_reg)
                     }
                 },
                 op == DIV_WRAP_I64 -> {
                     let r0: |sfe|::AppendResult = p4(out, 0u64, |sfe|::rex64(0u8, 0u8, divisor), 131u8, |sfe|::modrm(3u8, 7u8, divisor), 255u8);
                     transition !r0.ok {
                         true -> r0,
-                        _ -> {
+                        false -> {
                             let r1: |sfe|::AppendResult = p2(out, r0.next_len, 117u8, 5u8);
                             transition !r1.ok {
                                 true -> r1,
-                                _ -> {
+                                false -> {
                                     let r2: |sfe|::AppendResult = p5(
                                         out,
                                         r1.next_len,
@@ -1499,7 +1499,7 @@ public machine encode_div_rem_mulhi(
                                     );
                                     transition !r2.ok {
                                         true -> r2,
-                                        _ -> append_idiv(out, r2.next_len, divisor)
+                                        false -> append_idiv(out, r2.next_len, divisor)
                                     }
                                 }
                             }
@@ -1510,19 +1510,19 @@ public machine encode_div_rem_mulhi(
                     let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 49u8, rem_reg, rem_reg);
                     transition !r0.ok {
                         true -> r0,
-                        _ -> {
+                        false -> {
                             let r1: |sfe|::AppendResult = p4(out, r0.next_len, |sfe|::rex64(0u8, 0u8, divisor), 131u8, |sfe|::modrm(3u8, 7u8, divisor), 255u8);
                             transition !r1.ok {
                                 true -> r1,
-                                _ -> {
+                                false -> {
                                     let r2: |sfe|::AppendResult = p2(out, r1.next_len, 116u8, 5u8);
                                     transition !r2.ok {
                                         true -> r2,
-                                        _ -> {
+                                        false -> {
                                             let r3: |sfe|::AppendResult = append_idiv(out, r2.next_len, divisor);
                                             transition !r3.ok {
                                                 true -> r3,
-                                                _ -> |sfe|::append_rr64(out, r3.next_len, 137u8, rem_reg, out_reg)
+                                                false -> |sfe|::append_rr64(out, r3.next_len, 137u8, rem_reg, out_reg)
                                             }
                                         }
                                     }
@@ -1534,7 +1534,7 @@ public machine encode_div_rem_mulhi(
                 _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1554,21 +1554,21 @@ public machine emit_vex_0f_xmm_xmm(
     ensures result.next_len <= out.length {
     let r_bar: u8 = match reg < 8u8 {
         true -> 128u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let b_bar: u8 = match rm < 8u8 {
         true -> 32u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let vvvv_inv: u8 = (15u8 - vvvv) << 3u8;
     let m: u8 = 192u8 | ((reg & 7u8) << 3u8) | (rm & 7u8);
     let wbit: u8 = match wide {
         true -> 128u8,
-        _ -> 0u8
+        false -> 0u8
     };
     match !wide && rm < 8u8 {
         true -> p4(out, pos, 197u8, r_bar | vvvv_inv | (pp & 3u8), opcode, m),
-        _ -> p5(out, pos, 196u8, r_bar | 64u8 | b_bar | 1u8, wbit | vvvv_inv | (pp & 3u8), opcode, m)
+        false -> p5(out, pos, 196u8, r_bar | 64u8 | b_bar | 1u8, wbit | vvvv_inv | (pp & 3u8), opcode, m)
     }
 }
 
@@ -1581,7 +1581,7 @@ public machine encode_copy_float64(
     ensures result.next_len <= out.length {
     match dst == src {
         true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
-        _ -> emit_vex_0f_xmm_xmm(out, 0u64, 0u8, 40u8, dst, 0u8, src, false)
+        false -> emit_vex_0f_xmm_xmm(out, 0u64, 0u8, 40u8, dst, 0u8, src, false)
     }
 }
 
@@ -1599,19 +1599,19 @@ public machine encode_scalar_float_binary(
         true -> {
             let opc: u8 = match op == FOP_ADD {
                 true -> 88u8,
-                _ -> {
+                false -> {
                     match op == FOP_MUL {
                         true -> 89u8,
-                        _ -> {
+                        false -> {
                             match op == FOP_SUB {
                                 true -> 92u8,
-                                _ -> {
+                                false -> {
                                     match op == FOP_MIN {
                                         true -> 93u8,
-                                        _ -> {
+                                        false -> {
                                             match op == FOP_DIV {
                                                 true -> 94u8,
-                                                _ -> 95u8
+                                                false -> 95u8
                                             }
                                         }
                                     }
@@ -1623,11 +1623,11 @@ public machine encode_scalar_float_binary(
             };
             let pp: u8 = match is_f32 {
                 true -> 2u8,
-                _ -> 3u8
+                false -> 3u8
             };
             emit_vex_0f_xmm_xmm(out, 0u64, pp, opc, dst, lhs, rhs, false)
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1644,19 +1644,19 @@ public machine encode_scalar_float_unary(
         true -> {
             match is_f32 {
                 true -> 3u8,
-                _ -> 2u8
+                false -> 2u8
             }
         },
-        _ -> {
+        false -> {
             match is_f32 {
                 true -> 2u8,
-                _ -> 3u8
+                false -> 3u8
             }
         }
     };
     let opc: u8 = match is_convert {
         true -> 90u8,
-        _ -> 81u8
+        false -> 81u8
     };
     emit_vex_0f_xmm_xmm(out, 0u64, pp, opc, dst, src, src, false)
 }
@@ -1671,10 +1671,10 @@ machine emit_setcc_gpr8(
     ensures result.next_len <= out.length {
     match dst >= 8u8 {
         true -> p4(out, pos, 65u8, 15u8, cc_opcode, 192u8 | (dst & 7u8)),
-        _ -> {
+        false -> {
             match dst >= 4u8 {
                 true -> p4(out, pos, 64u8, 15u8, cc_opcode, 192u8 | (dst & 7u8)),
-                _ -> p3(out, pos, 15u8, cc_opcode, 192u8 | (dst & 7u8))
+                false -> p3(out, pos, 15u8, cc_opcode, 192u8 | (dst & 7u8))
             }
         }
     }
@@ -1694,11 +1694,11 @@ public machine encode_scalar_float_compare(
         true -> {
             let ucomi_pp: u8 = match is_f32 {
                 true -> 0u8,
-                _ -> 1u8
+                false -> 1u8
             };
             let setcc_len: u8 = match dst_gpr >= 4u8 {
                 true -> 4u8,
-                _ -> 3u8
+                false -> 3u8
             };
             let r0: |sfe|::AppendResult = match rel == FREL_NE {
                 true -> {
@@ -1707,44 +1707,44 @@ public machine encode_scalar_float_compare(
                             let h: |sfe|::AppendResult = p2(out, 0u64, 65u8, 184u8 | (dst_gpr & 7u8));
                             match h.ok && h.next_len <= out.length {
                                 true -> p4(out, h.next_len, 1u8, 0u8, 0u8, 0u8),
-                                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
                             }
                         },
-                        _ -> p5(out, 0u64, 184u8 | (dst_gpr & 7u8), 1u8, 0u8, 0u8, 0u8)
+                        false -> p5(out, 0u64, 184u8 | (dst_gpr & 7u8), 1u8, 0u8, 0u8, 0u8)
                     }
                 },
-                _ -> |sfe|::append_self_clear(out, 0u64, dst_gpr)
+                false -> |sfe|::append_self_clear(out, 0u64, dst_gpr)
             };
             transition r0.ok && r0.next_len <= out.length {
                 true -> {
                     let swap_args: bool8 = rel == FREL_LT || rel == FREL_LE;
                     let a: u8 = match swap_args {
                         true -> rhs,
-                        _ -> lhs
+                        false -> lhs
                     };
                     let b: u8 = match swap_args {
                         true -> lhs,
-                        _ -> rhs
+                        false -> rhs
                     };
                     let r1: |sfe|::AppendResult = emit_vex_0f_xmm_xmm(out, r0.next_len, ucomi_pp, 46u8, a, 0u8, b, false);
                     transition !r1.ok {
                         true -> r1,
-                        _ -> {
+                        false -> {
                             let r2: |sfe|::AppendResult = match rel == FREL_EQ || rel == FREL_NE {
                                 true -> p2(out, r1.next_len, 122u8, setcc_len),
-                                _ -> r1
+                                false -> r1
                             };
                             transition r2.ok && r2.next_len <= out.length {
                                 true -> {
                                     let cc_op: u8 = match rel == FREL_GT || rel == FREL_LT {
                                         true -> 151u8,
-                                        _ -> {
+                                        false -> {
                                             match rel == FREL_GE || rel == FREL_LE {
                                                 true -> 147u8,
-                                                _ -> {
+                                                false -> {
                                                     match rel == FREL_EQ {
                                                         true -> 148u8,
-                                                        _ -> 149u8
+                                                        false -> 149u8
                                                     }
                                                 }
                                             }
@@ -1752,15 +1752,15 @@ public machine encode_scalar_float_compare(
                                     };
                                     emit_setcc_gpr8(out, r2.next_len, cc_op, dst_gpr)
                                 },
-                                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
                             }
                         }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
     }
 }
 
@@ -1783,7 +1783,7 @@ public machine encode_scalar_float_compare_flags(
     ensures result.next_len <= out.length {
     let pp: u8 = match is_f32 {
         true -> 0u8,
-        _ -> 1u8
+        false -> 1u8
     };
     emit_vex_0f_xmm_xmm(out, 0u64, pp, 46u8, lhs, 0u8, rhs, false)
 }

@@ -188,7 +188,11 @@ public machine classify_x86_64_frame_memory_request(
     let width_ok: bool8 = match access {
         FrameAccessKind::ScalarLoadAccess -> scalar_width == 1u8 || scalar_width == 2u8 || scalar_width == 4u8 || scalar_width == 8u8,
         FrameAccessKind::ScalarStoreAccess -> scalar_width == 1u8 || scalar_width == 2u8 || scalar_width == 4u8 || scalar_width == 8u8,
-        _ -> true
+        FrameAccessKind::FrameAddressAccess -> true,
+        FrameAccessKind::FloatLoad64Access -> true,
+        FrameAccessKind::FloatStore64Access -> true,
+        FrameAccessKind::PackedLoad128Access -> true,
+        FrameAccessKind::PackedStore128Access -> true
     };
     transition {
         !slot_policy_ok || !width_ok -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),

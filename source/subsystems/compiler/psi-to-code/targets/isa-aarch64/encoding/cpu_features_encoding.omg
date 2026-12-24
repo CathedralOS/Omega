@@ -68,7 +68,7 @@ machine emit_gpr_pair_loop(
             );
             emit_gpr_pair_loop(output, base_opcode, base_word_index, pair_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -90,7 +90,7 @@ machine emit_vector_pair_loop(
             );
             emit_vector_pair_loop(output, base_opcode, base_word_index, pair_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -106,7 +106,7 @@ machine fill_nops_until(
             write_word_at_index(output, current_word_index, NOP_WORD);
             fill_nops_until(output, current_word_index + 1u64, target_word_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -122,7 +122,7 @@ machine zero_bytes_range(
             output[byte_index] = 0u8;
             zero_bytes_range(output, byte_index + 1u64, end_byte)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -138,7 +138,7 @@ machine copy_sysctl_name(
             output[PROBE_NAME_OFFSET + byte_index] = name[byte_index];
             copy_sysctl_name(output, name, byte_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -304,10 +304,10 @@ public machine encode_aarch64_cpu_probe(
                     let sysctl_name: @[u8] = macho_sysctl_name_for_feature(feature);
                     match sysctl_name.length <= 31u64 {
                         true -> copy_sysctl_name(output, sysctl_name, 0u64),
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             };
 
             CpuProbeEncodeResult { ok: true, status: PROBE_ENCODE_OK, next_len: 352u64 }

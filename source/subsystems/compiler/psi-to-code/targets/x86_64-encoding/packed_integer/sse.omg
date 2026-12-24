@@ -98,9 +98,11 @@ machine sse_0f38_op3(
         |pt|::OP_MAX_DOUBLEWORDS_SIGNED -> 61u8,
         |pt|::OP_MAX_WORDS_UNSIGNED -> 62u8,
         |pt|::OP_MAX_DOUBLEWORDS_UNSIGNED -> 63u8,
-        _ -> 0u8
+        _ -> SSE_0F38_INVALID
     }
 }
+
+const SSE_0F38_INVALID: u8 = 0u8;
 
 machine sse_0f_spec(
     insn: |pt|::PackedInstruction
@@ -159,55 +161,55 @@ machine sse_0f_spec(
         |pt|::OP_SHIFT_RIGHT_ARITHMETIC_WORDS -> {
             transition insn.imm8 < 16u8 {
                 true -> sse_rri(113u8, 4u8, insn.r0, insn.imm8),
-                _ -> sse_fail()
+                false -> sse_fail()
             }
         },
         |pt|::OP_SHIFT_LEFT_WORDS -> {
             transition insn.imm8 < 16u8 {
                 true -> sse_rri(113u8, 6u8, insn.r0, insn.imm8),
-                _ -> sse_fail()
+                false -> sse_fail()
             }
         },
         |pt|::OP_SHIFT_RIGHT_LOGICAL_WORDS -> {
             transition insn.imm8 < 16u8 {
                 true -> sse_rri(113u8, 2u8, insn.r0, insn.imm8),
-                _ -> sse_fail()
+                false -> sse_fail()
             }
         },
         |pt|::OP_SHIFT_LEFT_QUADWORDS -> {
             transition insn.imm8 < 64u8 {
                 true -> sse_rri(115u8, 6u8, insn.r0, insn.imm8),
-                _ -> sse_fail()
+                false -> sse_fail()
             }
         },
         |pt|::OP_SHIFT_RIGHT_LOGICAL_QUADWORDS -> {
             transition insn.imm8 < 64u8 {
                 true -> sse_rri(115u8, 2u8, insn.r0, insn.imm8),
-                _ -> sse_fail()
+                false -> sse_fail()
             }
         },
         |pt|::OP_SHIFT_LEFT_DOUBLEWORDS -> {
             transition insn.imm8 < 32u8 {
                 true -> sse_rri(114u8, 6u8, insn.r0, insn.imm8),
-                _ -> sse_fail()
+                false -> sse_fail()
             }
         },
         |pt|::OP_SHIFT_RIGHT_LOGICAL_DOUBLEWORDS -> {
             transition insn.imm8 < 32u8 {
                 true -> sse_rri(114u8, 2u8, insn.r0, insn.imm8),
-                _ -> sse_fail()
+                false -> sse_fail()
             }
         },
         |pt|::OP_EXTRACT_WORD -> {
             transition insn.imm8 < 8u8 {
                 true -> sse_rri(197u8, insn.r0, insn.r1, insn.imm8),
-                _ -> sse_fail()
+                false -> sse_fail()
             }
         },
         |pt|::OP_INSERT_WORD -> {
             transition insn.imm8 < 8u8 {
                 true -> sse_rri(196u8, insn.r0, insn.r1, insn.imm8),
-                _ -> sse_fail()
+                false -> sse_fail()
             }
         },
         _ -> sse_fail()
@@ -225,7 +227,7 @@ public machine encode_sse_or_special(
             buf[2u64] = 119u8;
             |pt|::EncodedInsn { ok: true, len: 3u8, bytes: buf }
         },
-        _ -> {
+        false -> {
             transition insn.op == |pt|::OP_MOVABS_GPR_IMM64 {
                 true -> {
                     transition insn.r0 < 16u8 {
@@ -244,10 +246,10 @@ public machine encode_sse_or_special(
                             buf[9u64] = ((imm >> 56u64) & 255u64) as u8;
                             |pt|::EncodedInsn { ok: true, len: 10u8, bytes: buf }
                         },
-                        _ -> |pt|::encoded_fail()
+                        false -> |pt|::encoded_fail()
                     }
                 },
-                _ -> {
+                false -> {
                     transition insn.op == |pt|::OP_STORE_DWORD_FROM_GPR {
                         true -> {
                             let base: u8 = insn.r0;
@@ -261,14 +263,14 @@ public machine encode_sse_or_special(
                                             buf[0u64] = rex;
                                             finish_store_dword(@mutable buf[..], 1u64, base, src)
                                         },
-                                        _ -> finish_store_dword(@mutable buf[..], 0u64, base, src)
+                                        false -> finish_store_dword(@mutable buf[..], 0u64, base, src)
                                     };
                                     |pt|::EncodedInsn { ok: true, len: n, bytes: buf }
                                 },
-                                _ -> |pt|::encoded_fail()
+                                false -> |pt|::encoded_fail()
                             }
                         },
-                        _ -> encode_sse_body(insn)
+                        false -> encode_sse_body(insn)
                     }
                 }
             }
@@ -285,7 +287,7 @@ public machine encode_sse_or_special(
         let low_rm: u8 = base & 7u8;
         let mode: u8 = match low_rm == 5u8 {
             true -> 1u8,
-            _ -> 0u8
+            false -> 0u8
         };
         buf[p] = 137u8;
         buf[p + 1u64] = (mode << 6u8) | ((src & 7u8) << 3u8) | low_rm;
@@ -294,13 +296,13 @@ public machine encode_sse_or_special(
                 buf[p + 2u64] = 36u8;
                 (p + 3u64) as u8
             },
-            _ -> {
+            false -> {
                 transition low_rm == 5u8 {
                     true -> {
                         buf[p + 2u64] = 0u8;
                         (p + 3u64) as u8
                     },
-                    _ -> {
+                    false -> {
                         (p + 2u64) as u8
                     }
                 }
@@ -330,7 +332,7 @@ public machine encode_sse_or_special(
                                 buf[5u64] = 192u8 | ((dst & 7u8) << 3u8) | (src & 7u8);
                                 |pt|::EncodedInsn { ok: true, len: 6u8, bytes: buf }
                             },
-                            _ -> {
+                            false -> {
                                 buf[1u64] = 15u8;
                                 buf[2u64] = 56u8;
                                 buf[3u64] = op3;
@@ -339,14 +341,14 @@ public machine encode_sse_or_special(
                             }
                         }
                     },
-                    _ -> |pt|::encoded_fail()
+                    false -> |pt|::encoded_fail()
                 }
             },
-            _ -> {
+            false -> {
                 let spec: SseSpec = sse_0f_spec(insn);
                 transition spec.ok && spec.reg < 16u8 && spec.rm < 16u8 {
                     true -> emit_sse_0f(spec),
-                    _ -> |pt|::encoded_fail()
+                    false -> |pt|::encoded_fail()
                 }
             }
         }
@@ -364,7 +366,7 @@ public machine encode_sse_or_special(
                 buf[1u64] = rex;
                 emit_sse_0f_tail(@mutable buf[..], 2u64, spec)
             },
-            _ -> emit_sse_0f_tail(@mutable buf[..], 1u64, spec)
+            false -> emit_sse_0f_tail(@mutable buf[..], 1u64, spec)
         };
         |pt|::EncodedInsn { ok: true, len: n, bytes: buf }
     }
@@ -378,10 +380,10 @@ public machine encode_sse_or_special(
         let low_rm: u8 = spec.rm & 7u8;
         let mode: u8 = match spec.register_operand {
             true -> 3u8,
-            _ -> {
+            false -> {
                 match low_rm == 5u8 {
                     true -> 1u8,
-                    _ -> 0u8
+                    false -> 0u8
                 }
             }
         };
@@ -394,13 +396,13 @@ public machine encode_sse_or_special(
                 buf[q] = 36u8;
                 finish_imm(buf, q + 1u64, spec.has_imm8, spec.imm8)
             },
-            _ -> {
+            false -> {
                 transition !spec.register_operand && low_rm == 5u8 {
                     true -> {
                         buf[q] = 0u8;
                         finish_imm(buf, q + 1u64, spec.has_imm8, spec.imm8)
                     },
-                    _ -> finish_imm(buf, q, spec.has_imm8, spec.imm8)
+                    false -> finish_imm(buf, q, spec.has_imm8, spec.imm8)
                 }
             }
         }
@@ -418,7 +420,7 @@ public machine encode_sse_or_special(
                 buf[pos] = imm8;
                 (pos + 1u64) as u8
             },
-            _ -> {
+            false -> {
                 pos as u8
             }
         }
@@ -502,14 +504,14 @@ public machine decode_sse_or_special(
 ) -> |pt|::DecodedInsn {
     transition bytes.length == 0u64 {
         true -> |pt|::decoded_fail(),
-        _ -> {
+        false -> {
             let prefix: u8 = bytes[0u64];
             transition prefix == 72u8 || prefix == 73u8 {
                 true -> decode_movabs(bytes),
-                _ -> {
+                false -> {
                     transition prefix == 65u8 || prefix == 68u8 || prefix == 69u8 || prefix == 137u8 {
                         true -> decode_store_dword_gpr(bytes),
-                        _ -> decode_prefixed_sse(bytes, prefix)
+                        false -> decode_prefixed_sse(bytes, prefix)
                     }
                 }
             }
@@ -532,10 +534,10 @@ public machine decode_sse_or_special(
                         let dst: u8 = ((rex & 1u8) << 3u8) | (op & 7u8);
                         |pt|::DecodedInsn { ok: true, insn: |pt|::insn_movabs(dst, imm), consumed: 10u64 }
                     },
-                    _ -> |pt|::decoded_fail()
+                    false -> |pt|::decoded_fail()
                 }
             },
-            _ -> |pt|::decoded_fail()
+            false -> |pt|::decoded_fail()
         }
     }
 
@@ -549,17 +551,17 @@ public machine decode_sse_or_special(
             true -> {
                 (b0 & 4u8) << 1u8
             },
-            _ -> 0u8
+            false -> 0u8
         };
         let rm_hi: u8 = match has_rex {
             true -> {
                 (b0 & 1u8) << 3u8
             },
-            _ -> 0u8
+            false -> 0u8
         };
         let off: u64 = match has_rex {
             true -> 1u64,
-            _ -> 0u64
+            false -> 0u64
         };
         transition bytes.length >= off + 2u64 {
             true -> {
@@ -572,7 +574,7 @@ public machine decode_sse_or_special(
                         let low_rm: u8 = base & 7u8;
                         let exp_mode: u8 = match low_rm == 5u8 {
                             true -> 1u8,
-                            _ -> 0u8
+                            false -> 0u8
                         };
                         transition mode == exp_mode {
                             true -> {
@@ -585,10 +587,10 @@ public machine decode_sse_or_special(
                                                     insn: |pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, base, src),
                                                     consumed: off + 3u64
                                                 },
-                                            _ -> |pt|::decoded_fail()
+                                            false -> |pt|::decoded_fail()
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         transition low_rm == 5u8 {
                                             true -> {
                                                 transition bytes.length >= off + 3u64 && bytes[off + 2u64] == 0u8 {
@@ -598,10 +600,10 @@ public machine decode_sse_or_special(
                                                             insn: |pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, base, src),
                                                             consumed: off + 3u64
                                                         },
-                                                    _ -> |pt|::decoded_fail()
+                                                    false -> |pt|::decoded_fail()
                                                 }
                                             },
-                                            _ ->
+                                            false ->
                                                 |pt|::DecodedInsn {
                                                     ok: true,
                                                     insn: |pt|::insn_rr(|pt|::OP_STORE_DWORD_FROM_GPR, base, src),
@@ -611,13 +613,13 @@ public machine decode_sse_or_special(
                                     }
                                 }
                             },
-                            _ -> |pt|::decoded_fail()
+                            false -> |pt|::decoded_fail()
                         }
                     },
-                    _ -> |pt|::decoded_fail()
+                    false -> |pt|::decoded_fail()
                 }
             },
-            _ -> |pt|::decoded_fail()
+            false -> |pt|::decoded_fail()
         }
     }
 
@@ -628,24 +630,24 @@ public machine decode_sse_or_special(
         requires bytes.length >= 1u64 {
         transition bytes.length < 4u64 {
             true -> |pt|::decoded_fail(),
-            _ -> {
+            false -> {
                 let maybe_rex: u8 = bytes[1u64];
                 let has_rex: bool8 = maybe_rex == 65u8 || maybe_rex == 68u8 || maybe_rex == 69u8;
                 let reg_hi: u8 = match has_rex {
                     true -> {
                         (maybe_rex & 4u8) << 1u8
                     },
-                    _ -> 0u8
+                    false -> 0u8
                 };
                 let rm_hi: u8 = match has_rex {
                     true -> {
                         (maybe_rex & 1u8) << 3u8
                     },
-                    _ -> 0u8
+                    false -> 0u8
                 };
                 let off: u64 = match has_rex {
                     true -> 2u64,
-                    _ -> 1u64
+                    false -> 1u64
                 };
                 transition bytes.length >= off + 3u64 && bytes[off] == 15u8 {
                     true -> {
@@ -667,16 +669,16 @@ public machine decode_sse_or_special(
                                                     consumed: off + 4u64
                                                 }
                                             },
-                                            _ -> |pt|::decoded_fail()
+                                            false -> |pt|::decoded_fail()
                                         }
                                     },
-                                    _ -> |pt|::decoded_fail()
+                                    false -> |pt|::decoded_fail()
                                 }
                             },
-                            _ -> decode_0f_after_op(bytes, prefix, b1, bytes[off + 2u64], reg_hi, rm_hi, off + 3u64)
+                            false -> decode_0f_after_op(bytes, prefix, b1, bytes[off + 2u64], reg_hi, rm_hi, off + 3u64)
                         }
                     },
-                    _ -> |pt|::decoded_fail()
+                    false -> |pt|::decoded_fail()
                 }
             }
         }
@@ -704,10 +706,10 @@ public machine decode_sse_or_special(
                             insn: |pt|::insn_rr(rr_op, reg, rm),
                             consumed: tail_off
                         },
-                    _ -> decode_0f_66_imm8(bytes, opcode, reg, rm, tail_off)
+                    false -> decode_0f_66_imm8(bytes, opcode, reg, rm, tail_off)
                 }
             },
-            _ -> decode_0f_mem(bytes, prefix, opcode, mode, reg, rm, tail_off)
+            false -> decode_0f_mem(bytes, prefix, opcode, mode, reg, rm, tail_off)
         }
     }
 
@@ -729,14 +731,14 @@ public machine decode_sse_or_special(
                             insn: |pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_ARITHMETIC_WORDS, rm, imm),
                             consumed: end_off
                         },
-                    _ -> {
+                    false -> {
                         transition opcode == 113u8 && reg == 6u8 && imm < 16u8 {
                             true -> |pt|::DecodedInsn {
                                     ok: true,
                                     insn: |pt|::insn_shift(|pt|::OP_SHIFT_LEFT_WORDS, rm, imm),
                                     consumed: end_off
                                 },
-                            _ -> {
+                            false -> {
                                 transition opcode == 113u8 && reg == 2u8 && imm < 16u8 {
                                     true ->
                                         |pt|::DecodedInsn {
@@ -744,7 +746,7 @@ public machine decode_sse_or_special(
                                             insn: |pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_LOGICAL_WORDS, rm, imm),
                                             consumed: end_off
                                         },
-                                    _ -> {
+                                    false -> {
                                         transition opcode == 115u8 && reg == 6u8 && imm < 64u8 {
                                             true ->
                                                 |pt|::DecodedInsn {
@@ -752,7 +754,7 @@ public machine decode_sse_or_special(
                                                     insn: |pt|::insn_shift(|pt|::OP_SHIFT_LEFT_QUADWORDS, rm, imm),
                                                     consumed: end_off
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 transition opcode == 115u8 && reg == 2u8 && imm < 64u8 {
                                                     true ->
                                                         |pt|::DecodedInsn {
@@ -760,7 +762,7 @@ public machine decode_sse_or_special(
                                                             insn: |pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_LOGICAL_QUADWORDS, rm, imm),
                                                             consumed: end_off
                                                         },
-                                                    _ -> {
+                                                    false -> {
                                                         transition opcode == 114u8 && reg == 6u8 && imm < 32u8 {
                                                             true ->
                                                                 |pt|::DecodedInsn {
@@ -768,7 +770,7 @@ public machine decode_sse_or_special(
                                                                     insn: |pt|::insn_shift(|pt|::OP_SHIFT_LEFT_DOUBLEWORDS, rm, imm),
                                                                     consumed: end_off
                                                                 },
-                                                            _ -> {
+                                                            false -> {
                                                                 transition opcode == 114u8 && reg == 2u8 && imm < 32u8 {
                                                                     true ->
                                                                         |pt|::DecodedInsn {
@@ -776,7 +778,7 @@ public machine decode_sse_or_special(
                                                                             insn: |pt|::insn_shift(|pt|::OP_SHIFT_RIGHT_LOGICAL_DOUBLEWORDS, rm, imm),
                                                                             consumed: end_off
                                                                         },
-                                                                    _ -> {
+                                                                    false -> {
                                                                         transition opcode == 197u8 && imm < 8u8 {
                                                                             true ->
                                                                                 |pt|::DecodedInsn {
@@ -784,7 +786,7 @@ public machine decode_sse_or_special(
                                                                                     insn: |pt|::insn_rri(|pt|::OP_EXTRACT_WORD, reg, rm, imm),
                                                                                     consumed: end_off
                                                                                 },
-                                                                            _ -> {
+                                                                            false -> {
                                                                                 transition opcode == 196u8 && imm < 8u8 {
                                                                                     true ->
                                                                                         |pt|::DecodedInsn {
@@ -792,7 +794,7 @@ public machine decode_sse_or_special(
                                                                                             insn: |pt|::insn_rri(|pt|::OP_INSERT_WORD, reg, rm, imm),
                                                                                             consumed: end_off
                                                                                         },
-                                                                                    _ -> |pt|::decoded_fail()
+                                                                                    false -> |pt|::decoded_fail()
                                                                                 }
                                                                             }
                                                                         }
@@ -811,7 +813,7 @@ public machine decode_sse_or_special(
                     }
                 }
             },
-            _ -> |pt|::decoded_fail()
+            false -> |pt|::decoded_fail()
         }
     }
 
@@ -830,21 +832,21 @@ public machine decode_sse_or_special(
             true -> {
                 transition tail_off < bytes.length && bytes[tail_off] == 36u8 {
                     true -> finish_mem_op(prefix, opcode, reg, rm, tail_off + 1u64),
-                    _ -> |pt|::decoded_fail()
+                    false -> |pt|::decoded_fail()
                 }
             },
-            _ -> {
+            false -> {
                 transition mode == 1u8 && low_rm == 5u8 {
                     true -> {
                         transition tail_off < bytes.length && bytes[tail_off] == 0u8 {
                             true -> finish_mem_op(prefix, opcode, reg, rm, tail_off + 1u64),
-                            _ -> |pt|::decoded_fail()
+                            false -> |pt|::decoded_fail()
                         }
                     },
-                    _ -> {
+                    false -> {
                         transition mode == 0u8 && low_rm != 4u8 && low_rm != 5u8 {
                             true -> finish_mem_op(prefix, opcode, reg, rm, tail_off),
-                            _ -> |pt|::decoded_fail()
+                            false -> |pt|::decoded_fail()
                         }
                     }
                 }
@@ -865,35 +867,35 @@ public machine decode_sse_or_special(
                     insn: |pt|::insn_rr(|pt|::OP_LOAD_UNALIGNED, reg, rm),
                     consumed: consumed
                 },
-            _ -> {
+            false -> {
                 transition prefix == 243u8 && opcode == 127u8 {
                     true -> |pt|::DecodedInsn {
                             ok: true,
                             insn: |pt|::insn_rr(|pt|::OP_STORE_UNALIGNED, rm, reg),
                             consumed: consumed
                         },
-                    _ -> {
+                    false -> {
                         transition prefix == 243u8 && opcode == 126u8 {
                             true -> |pt|::DecodedInsn {
                                     ok: true,
                                     insn: |pt|::insn_rr(|pt|::OP_LOAD_QUAD, reg, rm),
                                     consumed: consumed
                                 },
-                            _ -> {
+                            false -> {
                                 transition prefix == 102u8 && opcode == 214u8 {
                                     true -> |pt|::DecodedInsn {
                                             ok: true,
                                             insn: |pt|::insn_rr(|pt|::OP_STORE_QUAD, rm, reg),
                                             consumed: consumed
                                         },
-                                    _ -> {
+                                    false -> {
                                         transition prefix == 102u8 && opcode == 110u8 {
                                             true -> |pt|::DecodedInsn {
                                                     ok: true,
                                                     insn: |pt|::insn_rr(|pt|::OP_LOAD_DWORD, reg, rm),
                                                     consumed: consumed
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 transition prefix == 102u8 && opcode == 126u8 {
                                                     true ->
                                                         |pt|::DecodedInsn {
@@ -901,7 +903,7 @@ public machine decode_sse_or_special(
                                                             insn: |pt|::insn_rr(|pt|::OP_STORE_DWORD, rm, reg),
                                                             consumed: consumed
                                                         },
-                                                    _ -> |pt|::decoded_fail()
+                                                    false -> |pt|::decoded_fail()
                                                 }
                                             }
                                         }
