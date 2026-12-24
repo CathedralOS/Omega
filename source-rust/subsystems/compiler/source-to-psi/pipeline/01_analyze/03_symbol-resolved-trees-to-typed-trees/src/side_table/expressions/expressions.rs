@@ -1200,9 +1200,20 @@ impl<'input> SideTableTyper<'input> {
             return Some(expected);
         }
 
-        // `LayoutStorage<T, L>` initialized directly from a value of its underlying carrier `T`
-        // (e.g. `mutable record: LayoutStorage<Envelope<...>, EnvelopeLayout<...>> = Envelope { .. }`).
-        if let Some(exp_row) = self.typed.type_pool.row(expected)
+        // `LayoutStorage<T, L>` initialized directly from a fresh literal of its underlying
+        // carrier `T` (e.g. `mutable record: LayoutStorage<Envelope<...>, EnvelopeLayout<...>> = Envelope { .. }`).
+        let is_fresh_literal = matches!(
+            self.ast.expressions.expression(expression),
+            ExpressionNode::StructLiteral(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::ZeroValue(_)
+        );
+        if is_fresh_literal
+            && let Some(exp_row) = self.typed.type_pool.row(expected)
             && exp_row.kind == TypeKind::GenericInstance
             && exp_row.data_third >= 1
             && self.resolved.intrinsic(exp_row.data_first)

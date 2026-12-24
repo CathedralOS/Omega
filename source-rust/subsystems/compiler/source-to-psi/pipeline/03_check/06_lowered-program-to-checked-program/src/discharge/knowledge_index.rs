@@ -37,6 +37,66 @@ fn proposition_has_symbolic_application(proposition: &Proposition) -> bool {
     found
 }
 
+fn proposition_mentions_cpu_supports(proposition: &Proposition) -> bool {
+    match proposition {
+        Proposition::CpuSupports(_) => true,
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {
+            parts.iter().any(proposition_mentions_cpu_supports)
+        }
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            proposition_mentions_cpu_supports(premise)
+                || proposition_mentions_cpu_supports(conclusion)
+        }
+        Proposition::Squash(inner) | Proposition::Boxed(inner) => {
+            proposition_mentions_cpu_supports(inner)
+        }
+        Proposition::Universal { body, .. } => proposition_mentions_cpu_supports(body),
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => false,
+    }
+}
+
+fn filter_invalidated_cpu_supports(
+    shared: &SharedKnowledgeIndex,
+    graph: &Graph,
+    used_block: BlockId,
+    used_pos: usize,
+    rows: &mut Vec<u32>,
+) {
+    if !graph.has_vector_control_writes() {
+        return;
+    }
+    rows.retain(|&row_idx| {
+        let idx = row_idx as usize;
+        let mentions_cpu = shared.propositions[idx]
+            .as_ref()
+            .is_some_and(proposition_mentions_cpu_supports);
+        !mentions_cpu
+            || !graph.vector_control_write_between(shared.row_points[idx], used_block, used_pos)
+    });
+}
+
 /// Whether a knowledge row defines a value the way an operation's equation
 /// does. A callee guarantee `result == expression` over the call's own
 /// result is such a definition: two calls with that guarantee and the same
@@ -1400,6 +1460,13 @@ impl KnowledgeIndex {
         if self.scratch.kept_rows.len() > 1 && !self.scratch.kept_rows.is_sorted() {
             self.scratch.kept_rows.sort_unstable();
         }
+        filter_invalidated_cpu_supports(
+            shared,
+            graph,
+            used_block,
+            used_pos,
+            &mut self.scratch.kept_rows,
+        );
         Ok(())
     }
 
@@ -1477,6 +1544,13 @@ impl KnowledgeIndex {
             value_rows,
         }
         .close(scratch, seeded_incomplete)?;
+        filter_invalidated_cpu_supports(
+            shared,
+            graph,
+            used_block,
+            used_pos,
+            &mut scratch.kept_rows,
+        );
         let known = shared.materialize_borrowed(&scratch.kept_rows);
         let mut seed_positions = Vec::with_capacity(seed_ids.len());
         for seed_id in seed_ids {
@@ -1608,6 +1682,13 @@ impl KnowledgeIndex {
         }
         self.narrow_to_goal_values(graph, point, use_cone)?;
         let shared = &*self.shared;
+        filter_invalidated_cpu_supports(
+            shared,
+            graph,
+            used_block,
+            used_pos,
+            &mut self.scratch.kept_rows,
+        );
         let total = shared.count_dominating(graph, point, used_block, used_pos, used_dom)?;
         let hypotheses = shared.materialize(&self.scratch.kept_rows, assumption);
         if self.scratch.kept_rows.len() < total {
@@ -1716,6 +1797,7 @@ impl KnowledgeIndex {
         if disconnected.len() > 1 && !disconnected.is_sorted() {
             disconnected.sort_unstable();
         }
+        filter_invalidated_cpu_supports(shared, graph, used_block, used_pos, &mut disconnected);
         Ok(Some(self.shared.materialize_borrowed(&disconnected)))
     }
 
@@ -1733,9 +1815,17 @@ impl KnowledgeIndex {
     ) -> Checked<BorrowedHypotheses<'_>> {
         self.shared
             .check_bad_rows(graph, tables, id, concerns, point)?;
+        let (used_block, used_pos, _) = graph.locate_with_dominance_info(point)?;
         self.goal_vals.clear();
         self.goal_vals.extend_from_slice(values);
         self.narrow_to_goal_values(graph, point, false)?;
+        filter_invalidated_cpu_supports(
+            &self.shared,
+            graph,
+            used_block,
+            used_pos,
+            &mut self.scratch.kept_rows,
+        );
         Ok(self.shared.materialize_borrowed(&self.scratch.kept_rows))
     }
 }

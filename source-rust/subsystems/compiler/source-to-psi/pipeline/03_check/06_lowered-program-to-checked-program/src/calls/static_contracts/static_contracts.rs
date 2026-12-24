@@ -190,13 +190,56 @@ pub(crate) fn check_envelope(
     }
     if let terminal_psi::TerminalCallableTermination::Terminates { premises } =
         &envelope.termination
-        && !premises.is_empty()
     {
-        return Err(Refusal::at(
-            RefusalReason::Unsupported,
-            site,
-            "static progress premises need retained declaration subjects",
-        ));
+        for (premise_index, premise) in premises.iter().enumerate() {
+            if premises[..premise_index].iter().any(|prior| {
+                prior.parameter == premise.parameter
+                    && prior.domain == premise.domain
+                    && prior.path == premise.path
+            }) {
+                return Err(fault(
+                    site,
+                    "static termination premises contain duplicates",
+                ));
+            }
+            if !module
+                .types
+                .structural_domains
+                .iter()
+                .any(|declaration| declaration.id == premise.domain)
+            {
+                return Err(fault(
+                    site,
+                    "static termination premise names no declared domain",
+                ));
+            }
+            if let Some(signature) = signature {
+                let requested = usize::try_from(premise.parameter).map_err(|_| {
+                    fault(
+                        site,
+                        "static termination premise ordinal exceeds its formal namespace",
+                    )
+                })?;
+                let Some((source, _)) = signature
+                    .parameters
+                    .iter()
+                    .enumerate()
+                    .filter(|(position, _)| !signature.is_erased(*position))
+                    .nth(requested)
+                else {
+                    return Err(fault(
+                        site,
+                        "static termination premise escapes its runtime formal namespace",
+                    ));
+                };
+                if !signature.is_place(source) {
+                    return Err(fault(
+                        site,
+                        "static termination premise names a non-structural formal",
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -1984,9 +2027,8 @@ mod provider_order_tests {
         };
         check_envelope(&module, RefusalSite::Program, &clean, None).unwrap();
 
-        // Retained Unsupported boundary: static envelopes carrying progress
-        // premises still need retained declaration subjects.
-        let with_premise = StaticCallableEnvelope {
+        // Static progress premises with an unknown domain fail closed.
+        let with_unknown_domain = StaticCallableEnvelope {
             termination: terminal_psi::TerminalCallableTermination::Terminates {
                 premises: vec![terminal_psi::TerminalCallableTerminationPremise {
                     parameter: 0,
@@ -1997,11 +2039,66 @@ mod provider_order_tests {
             ..clean.clone()
         };
         let refused =
-            check_envelope(&module, RefusalSite::Program, &with_premise, None).unwrap_err();
-        assert_eq!(refused.reason, RefusalReason::Unsupported);
+            check_envelope(&module, RefusalSite::Program, &with_unknown_domain, None).unwrap_err();
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
         assert_eq!(
             refused.detail,
-            "static progress premises need retained declaration subjects"
+            "static termination premise names no declared domain"
+        );
+
+        // Once the domain is declared, a well-formed premise is admitted while duplicates reject.
+        let mut module_with_domain = module.clone();
+        module_with_domain.types.structural_domains.push(
+            terminal_psi::StructuralDomainDeclaration {
+                id: semantic_vocabulary::StructuralDomainId::new(1).unwrap(),
+                semantic_domain: semantic_vocabulary::DomainSemanticId::new(1).unwrap(),
+                identity: Default::default(),
+                carrier: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+                subject_identity: Default::default(),
+                required_memberships: None,
+                complete_predicate_theory: false,
+                predicate: None,
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: None,
+                access_policy: None,
+            },
+        );
+        check_envelope(
+            &module_with_domain,
+            RefusalSite::Program,
+            &with_unknown_domain,
+            None,
+        )
+        .unwrap();
+        let duplicate_premise = StaticCallableEnvelope {
+            termination: terminal_psi::TerminalCallableTermination::Terminates {
+                premises: vec![
+                    terminal_psi::TerminalCallableTerminationPremise {
+                        parameter: 0,
+                        path: Vec::new(),
+                        domain: semantic_vocabulary::StructuralDomainId::new(1).unwrap(),
+                    },
+                    terminal_psi::TerminalCallableTerminationPremise {
+                        parameter: 0,
+                        path: Vec::new(),
+                        domain: semantic_vocabulary::StructuralDomainId::new(1).unwrap(),
+                    },
+                ],
+            },
+            ..clean.clone()
+        };
+        let refused = check_envelope(
+            &module_with_domain,
+            RefusalSite::Program,
+            &duplicate_premise,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(refused.reason, RefusalReason::ForeignIdentity);
+        assert_eq!(
+            refused.detail,
+            "static termination premises contain duplicates"
         );
 
         // Malformed duplicate invocation entries report ForeignIdentity.

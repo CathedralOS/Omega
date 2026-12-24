@@ -63,13 +63,6 @@ pub fn derive_observation_profile_for_validated_module(
     let entry = module.machine(entry_id).ok_or_else(|| {
         ObservationProfileError::MalformedModule("observation profile entry is absent".into())
     })?;
-    if !module.access.access_view_plans.is_empty()
-        || !module.access.access_lifecycle_plans.is_empty()
-    {
-        return Err(ObservationProfileError::UnsupportedModule(
-            "observation of governed access plans is unsupported",
-        ));
-    }
 
     let root = derive_root(entry)?;
     let mut crash_sites = Vec::new();
