@@ -12,6 +12,7 @@
 
 pub(crate) mod atomic;
 pub(crate) mod byte_sequences;
+pub(crate) mod fixed_length;
 pub(crate) mod memory;
 pub(crate) mod register_access;
 pub(crate) mod trapping_forms;

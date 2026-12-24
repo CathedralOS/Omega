@@ -173,10 +173,10 @@ fn encode_codec_word(step: CodecStep, instruction_word_index: usize) -> Result<u
         CodecStep::Or(rd, rm) => enc::rrr(0xaa00_0000, rd, rd, rm),
         CodecStep::Compare(rn, rm) => enc::cmp_reg(rn, rm),
         CodecStep::TestSigned(rt, t) => {
-            0x3640_0000 | (branch_displacement(t, 14)? << 5) | u32::from(rt)
+            0x3640_0000 | (branch_displacement(t, 14)? << 5) | (rt as u32)
         }
         CodecStep::ZeroBranch(rt, t) => {
-            0xb400_0000 | (branch_displacement(t, 19)? << 5) | u32::from(rt)
+            0xb400_0000 | (branch_displacement(t, 19)? << 5) | (rt as u32)
         }
         CodecStep::LessBranch(t) => 0x5400_0003 | (branch_displacement(t, 19)? << 5),
         CodecStep::Branch(t) => 0x1400_0000 | branch_displacement(t, 26)?,
@@ -230,9 +230,9 @@ pub(in crate::selected_form_encoding) fn try_encode(
             let bytes = if kind == Kind::StreamingCopy {
                 let pair_word = |base, pointer: u8, scaled_offset: u32| {
                     base | (scaled_offset << 15)
-                        | (u32::from(cur) << 10)
-                        | (u32::from(pointer) << 5)
-                        | u32::from(byte)
+                        | ((cur as u32) << 10)
+                        | ((pointer as u32) << 5)
+                        | (byte as u32)
                 };
                 // Fast-path exact 16B and 32B streaming copies with `ldp` +
                 // non-temporal `stnp`; other sizes fall through to the 8B loop.
@@ -274,76 +274,7 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 Ok(r) => r,
                 Err(e) => return Some(Err(e)),
             };
-            let ldp_q = |rt1: u8, rt2: u8, rn: u8, imm7: u32| -> u32 {
-                0xad40_0000
-                    | ((imm7 & 0x7f) << 15)
-                    | (u32::from(rt2) << 10)
-                    | (u32::from(rn) << 5)
-                    | u32::from(rt1)
-            };
-            let stp_q = |rt1: u8, rt2: u8, rn: u8, imm7: u32| -> u32 {
-                0xad00_0000
-                    | ((imm7 & 0x7f) << 15)
-                    | (u32::from(rt2) << 10)
-                    | (u32::from(rn) << 5)
-                    | u32::from(rt1)
-            };
-            let ldur_q0_neg16 = 0x3cc0_0000 | (0x1f0_u32 << 12) | (u32::from(byte) << 5);
-            let stur_q0_neg16 = 0x3c80_0000 | (0x1f0_u32 << 12) | (u32::from(byte) << 5);
-            // 64-byte NEON pair loop (2x ldp/stp q) followed by 32-byte, 16-byte,
-            // 8-byte, and 1-byte tails. Preserves src, dst, count; clobbers nzcv and q0..q3.
-            let words = [
-                enc::movz(cur, 64, 0),    //  0: cur = 64
-                enc::cmp_reg(cur, count), //  1: cur vs count
-                enc::b_cond(enc::HI, 11), //  2: if cur > count -> check32 (13)
-                // loop64 (3):
-                enc::rrr(0x8b00_0000, byte, src, cur), //  3: add byte, src, cur
-                ldp_q(0, 1, byte, 0x7c),               //  4: ldp q0, q1, [byte, #-64]
-                ldp_q(2, 3, byte, 0x7e),               //  5: ldp q2, q3, [byte, #-32]
-                enc::rrr(0x8b00_0000, byte, dst, cur), //  6: add byte, dst, cur
-                stp_q(0, 1, byte, 0x7c),               //  7: stp q0, q1, [byte, #-64]
-                stp_q(2, 3, byte, 0x7e),               //  8: stp q2, q3, [byte, #-32]
-                enc::rri12(0xb100_0000, cur, cur, 64), //  9: adds cur, cur, #64
-                enc::b_cond(enc::HS, 3),               // 10: b.cs check32 (13) on u64 wrap
-                enc::cmp_reg(cur, count),              // 11: cur vs count
-                enc::b_cond(enc::LS, -9),              // 12: if cur <= count -> loop64 (3)
-                // check32 (13): cur == off + 64
-                enc::rri12(0xd100_0000, cur, cur, 32), // 13: cur = off + 32
-                enc::cmp_reg(cur, count),              // 14: cur vs count
-                enc::b_cond(enc::HI, 6),               // 15: if cur > count -> check16 (21)
-                enc::rrr(0x8b00_0000, byte, src, cur), // 16: add byte, src, cur
-                ldp_q(0, 1, byte, 0x7e),               // 17: ldp q0, q1, [byte, #-32]
-                enc::rrr(0x8b00_0000, byte, dst, cur), // 18: add byte, dst, cur
-                stp_q(0, 1, byte, 0x7e),               // 19: stp q0, q1, [byte, #-32]
-                enc::rri12(0x9100_0000, cur, cur, 32), // 20: cur = (off + 32) + 32
-                // check16 (21): cur == off + 32
-                enc::rri12(0xd100_0000, cur, cur, 16), // 21: cur = off + 16
-                enc::cmp_reg(cur, count),              // 22: cur vs count
-                enc::b_cond(enc::HI, 6),               // 23: if cur > count -> check8 (29)
-                enc::rrr(0x8b00_0000, byte, src, cur), // 24: add byte, src, cur
-                ldur_q0_neg16,                         // 25: ldur q0, [byte, #-16]
-                enc::rrr(0x8b00_0000, byte, dst, cur), // 26: add byte, dst, cur
-                stur_q0_neg16,                         // 27: stur q0, [byte, #-16]
-                enc::rri12(0x9100_0000, cur, cur, 16), // 28: cur = (off + 16) + 16
-                // check8 (29): cur == off + 16
-                enc::rri12(0xd100_0000, cur, cur, 8), // 29: cur = off + 8
-                enc::cmp_reg(cur, count),             // 30: cur vs count
-                enc::b_cond(enc::HI, 5),              // 31: if cur > count -> check1 (36)
-                enc::rri12(0xd100_0000, cur, cur, 8), // 32: cur = off
-                enc::rrr(0xf860_6800, byte, src, cur), // 33: ldr byte, [src, cur]
-                enc::rrr(0xf820_6800, byte, dst, cur), // 34: str byte, [dst, cur]
-                enc::rri12(0x9100_0000, cur, cur, 16), // 35: cur = (off + 8) + 8
-                // check1 (36): cur == off + 8
-                enc::rri12(0xd100_0000, cur, cur, 8), // 36: cur = off
-                enc::cmp_reg(cur, count),             // 37: cur vs count
-                enc::b_cond(enc::EQ, 6),              // 38: if cur == count -> done (44)
-                // byte_loop (39):
-                enc::rrr(0x3860_6800, byte, src, cur), // 39: ldrb byte, [src, cur]
-                enc::rrr(0x3820_6800, byte, dst, cur), // 40: strb byte, [dst, cur]
-                enc::rri12(0x9100_0000, cur, cur, 1),  // 41: cur += 1
-                enc::cmp_reg(cur, count),              // 42: cur vs count
-                enc::b_cond(enc::NE, -4),              // 43: if cur != count -> byte_loop (39)
-            ];
+            let words = encode_vector_copy_bytes_words(src, dst, count, cur, byte);
             let mut encoded = match nzcv_effects_encoding(
                 physical,
                 operands,
@@ -381,9 +312,9 @@ pub(in crate::selected_form_encoding) fn try_encode(
             // and 1-byte tails. Preserves dst and count; clobbers only nzcv (no vector
             // registers touched, safe for no-vector interrupt handlers).
             let stp_xzr_neg32 =
-                0xa900_0000 | (0x7c_u32 << 15) | (31 << 10) | (u32::from(cur) << 5) | 31;
+                0xa900_0000 | (0x7c_u32 << 15) | (31 << 10) | ((cur as u32) << 5) | 31;
             let stp_xzr_neg16 =
-                0xa900_0000 | (0x7e_u32 << 15) | (31 << 10) | (u32::from(cur) << 5) | 31;
+                0xa900_0000 | (0x7e_u32 << 15) | (31 << 10) | ((cur as u32) << 5) | 31;
             let words = [
                 enc::movz(cur, 32, 0),    // 0: cur = 32
                 enc::cmp_reg(cur, count), // 1: cur vs count
@@ -600,4 +531,80 @@ pub(in crate::selected_form_encoding) fn try_encode(
         _ => return None,
     };
     Some(nzcv_effects_encoding(physical, operands, bytes, reads, mem))
+}
+
+pub(crate) const fn ldp_q_imm(rt1: u8, rt2: u8, rn: u8, imm7: u32) -> u32 {
+    0xad40_0000 | ((imm7 & 0x7f) << 15) | ((rt2 as u32) << 10) | ((rn as u32) << 5) | (rt1 as u32)
+}
+
+pub(crate) const fn stp_q_imm(rt1: u8, rt2: u8, rn: u8, imm7: u32) -> u32 {
+    0xad00_0000 | ((imm7 & 0x7f) << 15) | ((rt2 as u32) << 10) | ((rn as u32) << 5) | (rt1 as u32)
+}
+
+/// Canonical 44-word (176-byte) runtime-count AArch64 NEON `VectorCopyBytes`
+/// sequence. Shared between selected-form emission and post-allocation
+/// constant-count specialization so the byte check stays exact.
+pub(crate) const fn encode_vector_copy_bytes_words(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+) -> [u32; 44] {
+    let ldur_q0_neg16 = 0x3cc0_0000 | (0x1f0_u32 << 12) | ((scratch as u32) << 5);
+    let stur_q0_neg16 = 0x3c80_0000 | (0x1f0_u32 << 12) | ((scratch as u32) << 5);
+    // 64-byte NEON pair loop (2x ldp/stp q) followed by 32-byte, 16-byte,
+    // 8-byte, and 1-byte tails. Preserves source, destination, count; clobbers nzcv and q0..q3.
+    [
+        enc::movz(cursor, 64, 0),    //  0: cur = 64
+        enc::cmp_reg(cursor, count), //  1: cur vs count
+        enc::b_cond(enc::HI, 11),    //  2: if cur > count -> check32 (13)
+        // loop64 (3):
+        enc::rrr(0x8b00_0000, scratch, source, cursor), //  3: add byte, src, cur
+        ldp_q_imm(0, 1, scratch, 0x7c),                 //  4: ldp q0, q1, [byte, #-64]
+        ldp_q_imm(2, 3, scratch, 0x7e),                 //  5: ldp q2, q3, [byte, #-32]
+        enc::rrr(0x8b00_0000, scratch, destination, cursor), //  6: add byte, dst, cur
+        stp_q_imm(0, 1, scratch, 0x7c),                 //  7: stp q0, q1, [byte, #-64]
+        stp_q_imm(2, 3, scratch, 0x7e),                 //  8: stp q2, q3, [byte, #-32]
+        enc::rri12(0xb100_0000, cursor, cursor, 64),    //  9: adds cur, cur, #64
+        enc::b_cond(enc::HS, 3),                        // 10: b.cs check32 (13) on u64 wrap
+        enc::cmp_reg(cursor, count),                    // 11: cur vs count
+        enc::b_cond(enc::LS, -9),                       // 12: if cur <= count -> loop64 (3)
+        // check32 (13): cur == off + 64
+        enc::rri12(0xd100_0000, cursor, cursor, 32), // 13: cur = off + 32
+        enc::cmp_reg(cursor, count),                 // 14: cur vs count
+        enc::b_cond(enc::HI, 6),                     // 15: if cur > count -> check16 (21)
+        enc::rrr(0x8b00_0000, scratch, source, cursor), // 16: add byte, src, cur
+        ldp_q_imm(0, 1, scratch, 0x7e),              // 17: ldp q0, q1, [byte, #-32]
+        enc::rrr(0x8b00_0000, scratch, destination, cursor), // 18: add byte, dst, cur
+        stp_q_imm(0, 1, scratch, 0x7e),              // 19: stp q0, q1, [byte, #-32]
+        enc::rri12(0x9100_0000, cursor, cursor, 32), // 20: cur = (off + 32) + 32
+        // check16 (21): cur == off + 32
+        enc::rri12(0xd100_0000, cursor, cursor, 16), // 21: cur = off + 16
+        enc::cmp_reg(cursor, count),                 // 22: cur vs count
+        enc::b_cond(enc::HI, 6),                     // 23: if cur > count -> check8 (29)
+        enc::rrr(0x8b00_0000, scratch, source, cursor), // 24: add byte, src, cur
+        ldur_q0_neg16,                               // 25: ldur q0, [byte, #-16]
+        enc::rrr(0x8b00_0000, scratch, destination, cursor), // 26: add byte, dst, cur
+        stur_q0_neg16,                               // 27: stur q0, [byte, #-16]
+        enc::rri12(0x9100_0000, cursor, cursor, 16), // 28: cur = (off + 16) + 16
+        // check8 (29): cur == off + 16
+        enc::rri12(0xd100_0000, cursor, cursor, 8), // 29: cur = off + 8
+        enc::cmp_reg(cursor, count),                // 30: cur vs count
+        enc::b_cond(enc::HI, 5),                    // 31: if cur > count -> check1 (36)
+        enc::rri12(0xd100_0000, cursor, cursor, 8), // 32: cur = off
+        enc::rrr(0xf860_6800, scratch, source, cursor), // 33: ldr byte, [src, cur]
+        enc::rrr(0xf820_6800, scratch, destination, cursor), // 34: str byte, [dst, cur]
+        enc::rri12(0x9100_0000, cursor, cursor, 16), // 35: cur = (off + 8) + 8
+        // check1 (36): cur == off + 8
+        enc::rri12(0xd100_0000, cursor, cursor, 8), // 36: cur = off
+        enc::cmp_reg(cursor, count),                // 37: cur vs count
+        enc::b_cond(enc::EQ, 6),                    // 38: if cur == count -> done (44)
+        // byte_loop (39):
+        enc::rrr(0x3860_6800, scratch, source, cursor), // 39: ldrb byte, [src, cur]
+        enc::rrr(0x3820_6800, scratch, destination, cursor), // 40: strb byte, [dst, cur]
+        enc::rri12(0x9100_0000, cursor, cursor, 1),     // 41: cur += 1
+        enc::cmp_reg(cursor, count),                    // 42: cur vs count
+        enc::b_cond(enc::NE, -4),                       // 43: if cur != count -> byte_loop (39)
+    ]
 }

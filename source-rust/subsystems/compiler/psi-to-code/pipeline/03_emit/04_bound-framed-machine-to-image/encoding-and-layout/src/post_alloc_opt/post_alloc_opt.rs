@@ -223,6 +223,7 @@ pub(crate) fn optimize_function_fragment_with_scratch(
     trace_spans(fragment, "forwarded");
     if architecture == Architecture::Aarch64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
+        changed |= aarch64::vector_copy::fold(fragment);
         changed |= aarch64::neon::fold_shift_add(fragment, &successors, contracts);
     } else if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);

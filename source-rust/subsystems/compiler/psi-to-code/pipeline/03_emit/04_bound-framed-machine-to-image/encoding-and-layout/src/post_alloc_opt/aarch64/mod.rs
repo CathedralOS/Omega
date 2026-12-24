@@ -12,3 +12,4 @@ pub(super) mod neon;
 pub(super) mod pairwise;
 pub(super) mod ramp;
 pub(super) mod records;
+pub(super) mod vector_copy;

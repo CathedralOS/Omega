@@ -164,9 +164,28 @@ fn vector_loops_reject_unknown_counts_aliases_and_noncanonical_encodings() {
             specialize_x86_64_vector_byte_loop(key, &mut bytes, &[None; 16]),
             None
         );
-        for length in [0, 31, 1 << 31, (1 << 32) + 64, u64::MAX] {
+        let rejected: &[u64] = if key == COPY {
+            &[1 << 31, (1 << 32) + 64, u64::MAX]
+        } else {
+            &[0, 31, 1 << 31, (1 << 32) + 64, u64::MAX]
+        };
+        for &length in rejected {
             assert_eq!(specialize(key, &mut bytes, length), None);
             assert_eq!(bytes, original);
+        }
+        if key == COPY {
+            for length in 0..=31u64 {
+                let mut small = original.clone();
+                assert_eq!(specialize(COPY, &mut small, length), Some(9));
+                assert!(
+                    small.len() < original.len(),
+                    "length={length} len={}",
+                    small.len()
+                );
+                if length == 0 {
+                    assert!(small.is_empty());
+                }
+            }
         }
         for index in 0..original.len() {
             let mut damaged = original.clone();

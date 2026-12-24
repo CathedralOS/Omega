@@ -1964,3 +1964,154 @@ public machine encode_ieee_float_arithmetic(
         _ -> fail_at(0u64)
     }
 }
+
+// Constant-size straight-line AArch64 NEON `VectorCopyBytes` emitter (mirrors
+// `operations/fixed_length.rs` for sizes 0..=256 bytes, multiples of 8 bytes).
+// Emits 4 insns (16 B) for 64 B, 6 insns (24 B) for 72/80 B, and 10 insns
+// (40 B) for 136/160 B with zero branches, loop counters, or `nzcv` writes.
+public machine encode_const_vector_copy_bytes_a64(
+    src: u8,
+    dst: u8,
+    byte_count: u64,
+    scratch: u8,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    let regs_ok: bool8 = src <= 30u8 && dst <= 30u8 && scratch <= 30u8 && scratch != src && scratch != dst;
+    transition regs_ok && byte_count <= 256u64 && byte_count % 8u64 == 0u64 {
+        true -> copy_chunks_64(src, dst, scratch, 0u64, byte_count, 0u64, out),
+        false -> fail_at(0u64)
+    }
+
+    machine word_ldp_q(
+        rt1: u8,
+        rt2: u8,
+        rn: u8,
+        imm7: u32
+    ) -> u32 {
+        0xad400000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | ((rn as u32) << 5u32) | (rt1 as u32)
+    }
+
+    machine word_stp_q(
+        rt1: u8,
+        rt2: u8,
+        rn: u8,
+        imm7: u32
+    ) -> u32 {
+        0xad000000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | ((rn as u32) << 5u32) | (rt1 as u32)
+    }
+
+    machine copy_chunks_64(
+        src: u8,
+        dst: u8,
+        scratch: u8,
+        offset: u64,
+        total: u64,
+        pos: u64,
+        out: @mutable [u8]
+    ) -> |io|::AppendBytesResult
+        requires offset <= total && total <= 256u64 && total % 8u64 == 0u64 && offset % 16u64 == 0u64 && pos <= out.length
+        ensures result.next_len <= out.length
+        terminates by total - offset {
+        transition total - offset >= 64u64 {
+            true -> {
+                let imm7: u32 = (offset / 16u64) as u32;
+                let step: |io|::AppendBytesResult = push_w4(
+                    out,
+                    pos,
+                    word_ldp_q(0u8, 1u8, src, imm7),
+                    word_ldp_q(2u8, 3u8, src, imm7 + 2u32),
+                    word_stp_q(0u8, 1u8, dst, imm7),
+                    word_stp_q(2u8, 3u8, dst, imm7 + 2u32)
+                );
+                transition step.ok && step.next_len <= out.length {
+                    true -> copy_chunks_64(src, dst, scratch, offset + 64u64, total, step.next_len, out),
+                    false -> fail_at(0u64)
+                }
+            },
+            false -> {
+                let rem: u64 = total - offset;
+                transition rem % 8u64 == 0u64 {
+                    true -> copy_tail(src, dst, scratch, offset, rem, pos, out),
+                    false -> fail_at(0u64)
+                }
+            }
+        }
+    }
+
+    machine copy_tail(
+        src: u8,
+        dst: u8,
+        scratch: u8,
+        offset: u64,
+        rem: u64,
+        pos: u64,
+        out: @mutable [u8]
+    ) -> |io|::AppendBytesResult
+        requires offset <= 256u64 && rem < 64u64 && offset % 16u64 == 0u64 && rem % 8u64 == 0u64 && pos <= out.length
+        ensures result.next_len <= out.length {
+        let imm7: u32 = (offset / 16u64) as u32;
+        let q_imm: u32 = (offset / 16u64) as u32;
+        let x_imm: u32 = (offset / 8u64) as u32;
+        transition {
+            rem == 0u64 -> |io|::AppendBytesResult { ok: true, next_len: pos },
+            rem == 8u64 ->
+                push_w2(
+                    out,
+                    pos,
+                    0xf9400000u32 | (x_imm << 10u32) | ((src as u32) << 5u32) | (scratch as u32),
+                    0xf9000000u32 | (x_imm << 10u32) | ((dst as u32) << 5u32) | (scratch as u32)
+                ),
+            rem == 16u64 ->
+                push_w2(out, pos, 0x3dc00000u32 | (q_imm << 10u32) | ((src as u32) << 5u32), 0x3d800000u32 | (q_imm << 10u32) | ((dst as u32) << 5u32)),
+            rem == 24u64 ->
+                push_w4(
+                    out,
+                    pos,
+                    0x3dc00000u32 | (q_imm << 10u32) | ((src as u32) << 5u32),
+                    0xf9400000u32 | ((x_imm + 2u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32),
+                    0x3d800000u32 | (q_imm << 10u32) | ((dst as u32) << 5u32),
+                    0xf9000000u32 | ((x_imm + 2u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32)
+                ),
+            rem == 32u64 -> push_w2(out, pos, word_ldp_q(0u8, 1u8, src, imm7), word_stp_q(0u8, 1u8, dst, imm7)),
+            rem == 40u64 ->
+                push_w4(
+                    out,
+                    pos,
+                    word_ldp_q(0u8, 1u8, src, imm7),
+                    0xf9400000u32 | ((x_imm + 4u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32),
+                    word_stp_q(0u8, 1u8, dst, imm7),
+                    0xf9000000u32 | ((x_imm + 4u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32)
+                ),
+            rem == 48u64 ->
+                push_w4(
+                    out,
+                    pos,
+                    word_ldp_q(0u8, 1u8, src, imm7),
+                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | ((src as u32) << 5u32) | 2u32,
+                    word_stp_q(0u8, 1u8, dst, imm7),
+                    0x3d800000u32 | ((q_imm + 2u32) << 10u32) | ((dst as u32) << 5u32) | 2u32
+                ),
+            _ -> {
+                let s1: |io|::AppendBytesResult = push_w3(
+                    out,
+                    pos,
+                    word_ldp_q(0u8, 1u8, src, imm7),
+                    0x3dc00000u32 | ((q_imm + 2u32) << 10u32) | ((src as u32) << 5u32) | 2u32,
+                    0xf9400000u32 | ((x_imm + 6u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32)
+                );
+                transition s1.ok && s1.next_len <= out.length {
+                    true ->
+                        push_w3(
+                            out,
+                            s1.next_len,
+                            word_stp_q(0u8, 1u8, dst, imm7),
+                            0x3d800000u32 | ((q_imm + 2u32) << 10u32) | ((dst as u32) << 5u32) | 2u32,
+                            0xf9000000u32 | ((x_imm + 6u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32)
+                        ),
+                    false -> fail_at(0u64)
+                }
+            }
+        }
+    }
+}
