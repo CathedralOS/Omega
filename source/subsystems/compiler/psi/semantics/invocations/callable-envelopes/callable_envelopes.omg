@@ -1734,3 +1734,81 @@ public machine callable_envelope_refines(
         }
     }
 }
+
+// Retained declaration-subject verification for `termination.premises`
+// (`wiki/spec/terminal-psi/control_flow.md:3,59-63`).
+public const TERM_PREMISE_OK: u8 = 0u8;
+public const TERM_PREMISE_ERR_MISSING_DOMAIN: u8 = 1u8;
+public const TERM_PREMISE_ERR_UNKNOWN_DOMAIN: u8 = 2u8;
+public const TERM_PREMISE_ERR_PARAMETER_OOB: u8 = 3u8;
+public const TERM_PREMISE_ERR_PATH_OOB: u8 = 4u8;
+
+public data TerminationPremiseSubjectResult [copy] {
+    status: u8;
+    failing_index: u64;
+}
+
+machine domain_decl_exists(
+    domains: @[StructuralDomainDecl],
+    domain_id: u64,
+    index: u64
+) -> bool8
+    requires index <= domains.length
+    terminates by domains.length - index {
+    transition index < domains.length {
+        false -> false,
+        true ->
+            match domains[index].id == domain_id && domains[index].carrier != 0u64 {
+                true -> true,
+                false -> domain_decl_exists(domains, domain_id, index + 1u64)
+            }
+    }
+}
+
+machine verify_premises_subjects_loop(
+    premises: @[TerminalCallableTerminationPremise],
+    paths: @[PathStep],
+    structural_param_count: u64,
+    domains: @[StructuralDomainDecl],
+    index: u64
+) -> TerminationPremiseSubjectResult
+    requires index <= premises.length
+    terminates by premises.length - index {
+    transition index < premises.length {
+        false -> TerminationPremiseSubjectResult { status: TERM_PREMISE_OK, failing_index: 0u64 },
+        true -> {
+            let prem: TerminalCallableTerminationPremise = premises[index];
+            match prem.domain == 0u64 {
+                true -> TerminationPremiseSubjectResult {
+                        status: TERM_PREMISE_ERR_MISSING_DOMAIN,
+                        failing_index: index
+                    },
+                false ->
+                    match !domain_decl_exists(domains, prem.domain, 0u64) {
+                        true -> TerminationPremiseSubjectResult {
+                                status: TERM_PREMISE_ERR_UNKNOWN_DOMAIN,
+                                failing_index: index
+                            },
+                        false ->
+                            match (prem.parameter as u64) >= structural_param_count {
+                                true -> TerminationPremiseSubjectResult { status: TERM_PREMISE_ERR_PARAMETER_OOB, failing_index: index },
+                                false ->
+                                    match prem.path_start > paths.length || prem.path_len > paths.length - prem.path_start {
+                                        true -> TerminationPremiseSubjectResult { status: TERM_PREMISE_ERR_PATH_OOB, failing_index: index },
+                                        false -> verify_premises_subjects_loop(premises, paths, structural_param_count, domains, index + 1u64)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine verify_termination_premises_subjects(
+    premises: @[TerminalCallableTerminationPremise],
+    paths: @[PathStep],
+    structural_param_count: u64,
+    domains: @[StructuralDomainDecl]
+) -> TerminationPremiseSubjectResult {
+    verify_premises_subjects_loop(premises, paths, structural_param_count, domains, 0u64)
+}

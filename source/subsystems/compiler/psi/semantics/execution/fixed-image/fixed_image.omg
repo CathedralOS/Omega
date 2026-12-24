@@ -480,3 +480,118 @@ public machine validate_interruption_fence_evidence(
             }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Sealed `Provider<R>` admission & `ProviderLoader::load_provider` custody
+// binding (`wiki/spec/build/component_publication.md:95-110`).
+// ---------------------------------------------------------------------------
+
+public const PROVIDER_LOAD_OK: u8 = 0u8;
+public const PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT: u8 = 1u8;
+public const PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH: u8 = 2u8;
+public const PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH: u8 = 3u8;
+public const PROVIDER_LOAD_ERR_TARGET_MISMATCH: u8 = 4u8;
+public const PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE: u8 = 5u8;
+public const PROVIDER_LOAD_ERR_WX_UNSUPPORTED: u8 = 6u8;
+public const PROVIDER_LOAD_ERR_MISSING_ERA_PIN: u8 = 7u8;
+
+public data ProviderLoadRequest [copy] {
+    verified_component_admitted: bool8;
+    description_image_digest: u64;
+    actual_image_digest: u64;
+    exported_requirement_id: u64;
+    target_profile: u8;
+    placement_phase: u8;
+    wx_mode: u8;
+    installed_era_pin: u64;
+    policy_admits_imports: bool8;
+}
+
+public machine validate_load_provider_admission(
+    req: ProviderLoadRequest,
+    expected_requirement_id: u64,
+    expected_target_profile: u8
+) -> u8
+    reaches none {
+    match !req.verified_component_admitted || !req.policy_admits_imports {
+        true -> PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT,
+        false ->
+            match req.description_image_digest == 0u64 || req.description_image_digest != req.actual_image_digest {
+                true -> PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH,
+                false ->
+                    match expected_requirement_id == 0u64 || req.exported_requirement_id != expected_requirement_id {
+                        true -> PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH,
+                        false ->
+                            match req.target_profile != expected_target_profile {
+                                true -> PROVIDER_LOAD_ERR_TARGET_MISMATCH,
+                                false ->
+                                    match req.placement_phase != PLACEMENT_INSTALLED_RX {
+                                        true -> PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE,
+                                        false ->
+                                            match req.wx_mode != WX_HARDWARE_ENFORCED && req.wx_mode != WX_CONVENTION_ONLY {
+                                                true -> PROVIDER_LOAD_ERR_WX_UNSUPPORTED,
+                                                false ->
+                                                    match req.installed_era_pin == 0u64 {
+                                                        true -> PROVIDER_LOAD_ERR_MISSING_ERA_PIN,
+                                                        false -> PROVIDER_LOAD_OK
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Structural boundary-contract verification across the six publication columns
+// (`wiki/spec/terminal-psi/boundary_calls.md:35-57`).
+// ---------------------------------------------------------------------------
+
+public const BOUNDARY_CONTRACT_OK: u8 = 0u8;
+public const BOUNDARY_CONTRACT_ERR_NORMAL_QUALIFICATIONS: u8 = 1u8;
+public const BOUNDARY_CONTRACT_ERR_SCALAR_DOMAINS: u8 = 2u8;
+public const BOUNDARY_CONTRACT_ERR_REFERENCE_OUTPUTS: u8 = 3u8;
+public const BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES: u8 = 4u8;
+public const BOUNDARY_CONTRACT_ERR_RESULT_REGIONS: u8 = 5u8;
+public const BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS: u8 = 6u8;
+
+public data BoundaryContractCheckInput [copy] {
+    flags: ObligationFlags;
+    normal_qualifications_verified: bool8;
+    scalar_domain_requirements_verified: bool8;
+    reference_outputs_verified: bool8;
+    content_guarantees_verified: bool8;
+    result_reference_regions_verified: bool8;
+    program_local_root_introductions_authorized: bool8;
+}
+
+public machine verify_boundary_contract_obligations(
+    input: BoundaryContractCheckInput
+) -> u8
+    reaches none {
+    match !input.flags.normal_qualifications_empty && !input.normal_qualifications_verified {
+        true -> BOUNDARY_CONTRACT_ERR_NORMAL_QUALIFICATIONS,
+        false ->
+            match !input.flags.scalar_domain_requirements_empty && !input.scalar_domain_requirements_verified {
+                true -> BOUNDARY_CONTRACT_ERR_SCALAR_DOMAINS,
+                false ->
+                    match !input.flags.reference_outputs_empty && !input.reference_outputs_verified {
+                        true -> BOUNDARY_CONTRACT_ERR_REFERENCE_OUTPUTS,
+                        false ->
+                            match !input.flags.content_guarantees_empty && !input.content_guarantees_verified {
+                                true -> BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES,
+                                false ->
+                                    match !input.flags.result_reference_regions_empty && !input.result_reference_regions_verified {
+                                        true -> BOUNDARY_CONTRACT_ERR_RESULT_REGIONS,
+                                        false ->
+                                            match !input.flags.program_local_root_introductions_empty && !input.program_local_root_introductions_authorized {
+                                                true -> BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS,
+                                                false -> BOUNDARY_CONTRACT_OK
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

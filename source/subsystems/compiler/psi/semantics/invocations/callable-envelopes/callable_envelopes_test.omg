@@ -1160,3 +1160,28 @@ public machine test_sorted_and_unsorted_subset_refinement()
         @empty_pool[..]
     ) == |ce|::ENV_OK);
 }
+
+public machine test_verify_termination_premises_subjects()
+    satisfies CallableEnvelopesTests::run
+    crashes? Trap {
+    let domains: [|ce|::StructuralDomainDecl; 2] = [
+        |ce|::StructuralDomainDecl { id: 10u64, carrier: 1u64 },
+        |ce|::StructuralDomainDecl { id: 20u64, carrier: 0u64 }
+    ];
+    let paths: [|ce|::PathStep; 1] = [|ce|::PathStep { kind: 0u32, id_or_name: 0u64, index: 0u64 }];
+    let ok_prems: [|ce|::TerminalCallableTerminationPremise; 1] = [|ce|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 10u64, path_start: 0u64, path_len: 1u64 }];
+    require_true(|ce|::verify_termination_premises_subjects(@ok_prems[..], @paths[..], 1u64, @domains[..]).status == |ce|::TERM_PREMISE_OK);
+
+    let missing_dom: [|ce|::TerminalCallableTerminationPremise; 1] = [|ce|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 0u64, path_start: 0u64, path_len: 0u64 }];
+    require_true(|ce|::verify_termination_premises_subjects(@missing_dom[..], @paths[..], 1u64, @domains[..]).status == |ce|::TERM_PREMISE_ERR_MISSING_DOMAIN);
+
+    // Domain 20 has zero carrier -> erased/ungrounded subject rejected!
+    let zero_carrier: [|ce|::TerminalCallableTerminationPremise; 1] = [|ce|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 20u64, path_start: 0u64, path_len: 0u64 }];
+    require_true(|ce|::verify_termination_premises_subjects(@zero_carrier[..], @paths[..], 1u64, @domains[..]).status == |ce|::TERM_PREMISE_ERR_UNKNOWN_DOMAIN);
+
+    let bad_param: [|ce|::TerminalCallableTerminationPremise; 1] = [|ce|::TerminalCallableTerminationPremise { parameter: 2u32, domain: 10u64, path_start: 0u64, path_len: 0u64 }];
+    require_true(|ce|::verify_termination_premises_subjects(@bad_param[..], @paths[..], 1u64, @domains[..]).status == |ce|::TERM_PREMISE_ERR_PARAMETER_OOB);
+
+    let bad_path: [|ce|::TerminalCallableTerminationPremise; 1] = [|ce|::TerminalCallableTerminationPremise { parameter: 0u32, domain: 10u64, path_start: 1u64, path_len: 1u64 }];
+    require_true(|ce|::verify_termination_premises_subjects(@bad_path[..], @paths[..], 1u64, @domains[..]).status == |ce|::TERM_PREMISE_ERR_PATH_OOB);
+}

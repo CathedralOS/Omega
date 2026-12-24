@@ -1727,3 +1727,27 @@ public machine test_rv64_structural_params_calls_returns_and_syscalls()
     require_true(!|entry|::riscv64_vector_allows_loop_op(|vsel|::RV_VEC_OP_ALPHA_CONSOLE_WRITE_BYTE));
     require_true(!|entry|::riscv64_vector_allows_loop_op(99u8));
 }
+
+public machine test_rv64_floating_control_fence_and_bulk_ops()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap {
+    // Exact RV64 Zicsr encodings:
+    //   frcsr t0 (x5) -> csrrs x5, fcsr(0x003), x0 -> 0x003022f3
+    //   fscsr t0 (x5) -> csrrw x0, fcsr(0x003), x5 -> 0x00329073
+    //   fence rw, rw  -> 0x0330000f
+    //   fence iorw, iorw -> 0x0ff0000f
+    require_true(|entry|::riscv64_save_floating_control_word(|enc|::RV_T0) == 0x003022f3u32);
+    require_true(|entry|::riscv64_restore_floating_control_word(|enc|::RV_T0) == 0x00329073u32);
+    require_true(|entry|::riscv64_fence_word(|enc|::RV_FENCE_RW, |enc|::RV_FENCE_RW) == 0x0330000fu32);
+    require_true(|entry|::riscv64_fence_word(|enc|::RV_FENCE_IORW, |enc|::RV_FENCE_IORW) == 0x0ff0000fu32);
+    require_true(|entry|::riscv64_interruption_fence_is_noop());
+
+    mutable words: [u32; 2];
+    require_true(|entry|::riscv64_select_save_floating_control_into(|enc|::RV_T0, @mutable words[..]) == 1u64 && words[0u64] == 0x003022f3u32);
+    require_true(|entry|::riscv64_select_restore_floating_control_into(|enc|::RV_T0, @mutable words[..]) == 1u64 && words[0u64] == 0x00329073u32);
+    // Negative twins: invalid register indices and empty buffer fail closed (0 emitted).
+    mutable empty_words: [u32; 0];
+    require_true(|entry|::riscv64_select_save_floating_control_into(32u8, @mutable words[..]) == 0u64);
+    require_true(|entry|::riscv64_select_restore_floating_control_into(32u8, @mutable words[..]) == 0u64);
+    require_true(|entry|::riscv64_select_save_floating_control_into(|enc|::RV_T0, @mutable empty_words[..]) == 0u64);
+}
