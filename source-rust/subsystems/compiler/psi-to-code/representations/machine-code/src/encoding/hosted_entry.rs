@@ -209,6 +209,7 @@ pub struct EncodedHostedEntry {
     pub fixups: Vec<EntryFixup>,
     pub imports: Vec<target::NormalizedForeignLocator>,
     pub effects: StateEffectsEvidence,
+    pub call_overhead: u64,
 }
 
 /// Linux process entry either inherits the initial stack or maps a guarded
