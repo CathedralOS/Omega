@@ -396,6 +396,31 @@ machine insert(
     }
 }
 
+data Connect [copy] {
+    case Unavailable;
+    case Invalid;
+    case Capacity;
+    case Connected(alias_offset: u64);
+}
+
+machine find_edge(
+    edges: @[|graph|::PackageDependencyEdge],
+    aliases: @[u8],
+    issuer: @|graph|::PackageKeyDigest,
+    pool: @[u8],
+    alias: |views|::FieldSpan,
+    index: u64
+) -> u64
+    requires index <= edges.length && alias.offset <= pool.length && alias.length <= pool.length - alias.offset
+    terminates by edges.length - index {
+    transition {
+        index == edges.length -> 0,
+        |graph|::digest_cmp(@edges[index].requester, issuer) == 0i8 && edges[index].alias_len == alias.length && |views|::view_bytes_equal(aliases, |views|::FieldSpan { offset: edges[index].alias_offset, length: edges[index].alias_len }, @pool[alias.offset..alias.offset + alias.length]) ->
+            index + 1,
+        _ -> find_edge(edges, aliases, issuer, pool, alias, index + 1)
+    }
+}
+
 machine connect(
     result: @mutable Closure,
     issuer: |graph|::PackageKeyDigest,
@@ -404,30 +429,51 @@ machine connect(
     path: @[u8],
     pool: @[u8],
     alias: |views|::FieldSpan
-) -> Status {
+) -> Connect {
     let start: u64 = result.used;
     let count: u64 = result.length;
     let offset: u64 = alias.offset;
     let size: u64 = alias.length;
     transition {
-        size == 0 || offset > pool.length || size > pool.length - offset -> Status::Invalid,
-        !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: target.bytes }) -> Status::Invalid,
-        count >= result.edges.length || !insert(result, target, root, path) -> Status::Capacity,
+        size == 0 || offset > pool.length || size > pool.length - offset -> Connect::Invalid,
+        !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: target.bytes }) -> Connect::Invalid,
+        count > result.edges.length || start > result.aliases.length -> Connect::Capacity,
+        !insert(result, target, root, path) -> Connect::Capacity,
         _ -> {
-            let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.aliases[..], start, @pool[offset..offset + size]);
-            transition !copied.ok || copied.next_pos > result.aliases.length {
-                true -> Status::Capacity,
+            // Diamond dependencies revisit the same `(requester, alias)` edge.
+            // Reuse the recorded edge and alias span when the target matches;
+            // fail closed if one alias maps to two different package keys.
+            let found: u64 = find_edge(@result.edges[..count], @result.aliases[..start], @issuer, pool, alias, 0);
+            transition found > 0 && found <= count {
+                true -> {
+                    let existing: |graph|::PackageDependencyEdge = result.edges[found - 1];
+                    match |graph|::digest_cmp(@existing.target, @target) == 0i8 && existing.purpose == |graph|::PURPOSE_PRODUCT {
+                        true -> Connect::Connected { alias_offset: existing.alias_offset },
+                        false -> Connect::Invalid
+                    }
+                },
                 false -> {
-                    let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
-                        requester: issuer,
-                        target: target,
-                        purpose: |graph|::PURPOSE_PRODUCT,
-                        alias_offset: start,
-                        alias_len: size
-                    };
-                    result.used = copied.next_pos;
-                    result.length = |planner|::insert_sorted_edge(@mutable result.edges[..], @result.aliases[..copied.next_pos], count, edge);
-                    Status::Pending
+                    transition count >= result.edges.length {
+                        true -> Connect::Capacity,
+                        false -> {
+                            let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable result.aliases[..], start, @pool[offset..offset + size]);
+                            transition !copied.ok || copied.next_pos > result.aliases.length {
+                                true -> Connect::Capacity,
+                                false -> {
+                                    let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
+                                        requester: issuer,
+                                        target: target,
+                                        purpose: |graph|::PURPOSE_PRODUCT,
+                                        alias_offset: start,
+                                        alias_len: size
+                                    };
+                                    result.used = copied.next_pos;
+                                    result.length = |planner|::insert_sorted_edge(@mutable result.edges[..], @result.aliases[..copied.next_pos], count, edge);
+                                    Connect::Connected { alias_offset: start }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -517,9 +563,9 @@ machine bind<'input>(
     names: @[u8],
     pool: @[u8],
     alias: |views|::FieldSpan
-) -> Status {
+) -> Connect {
     transition selected {
-        |planner|::DependencyIdentity::Provisional -> Status::Unavailable,
+        |planner|::DependencyIdentity::Provisional -> Connect::Unavailable,
         |planner|::DependencyIdentity::Acquired { digest } -> {
             let target: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: digest };
             match issuer {
@@ -532,10 +578,10 @@ machine bind<'input>(
                         Package::Found { key, root, text } ->
                             match |views|::view_bytes_equal(@key.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @digest[..]) {
                                 true -> connect(result, owner, target, root, text, pool, alias),
-                                false -> Status::Invalid
+                                false -> Connect::Invalid
                             },
-                        Package::Unavailable -> Status::Unavailable,
-                        Package::Invalid -> Status::Invalid
+                        Package::Unavailable -> Connect::Unavailable,
+                        Package::Invalid -> Connect::Invalid
                     }
                 },
                 Issuer::Local { .. } ->
@@ -546,20 +592,20 @@ machine bind<'input>(
                                     let start: u64 = declared.offset;
                                     let size: u64 = declared.length;
                                     transition {
-                                        size == 0 || start >= names.length || size > names.length - start -> Status::Invalid,
+                                        size == 0 || start >= names.length || size > names.length - start -> Connect::Invalid,
                                         !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @target.bytes[..]) ->
-                                            Status::Invalid,
+                                            Connect::Invalid,
                                         _ -> connect(result, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
                                     }
                                 },
-                                _ -> Status::Unavailable
+                                _ -> Connect::Unavailable
                             },
                         |children|::Captured::Path { member, directory,.. } -> {
                             let start: u64 = directory.offset;
                             let size: u64 = directory.length;
                             transition {
                                 !(member in |children|::Member::Unavailable) || start >= names.length || size == 0 || size > names.length - start || |paths|::root_prefix_length(@names[start..start + size]) == 0 ->
-                                    Status::Invalid,
+                                    Connect::Invalid,
                                 _ -> connect(result, owner, target, Root::Path, @names[start..start + size], pool, alias)
                             }
                         }
@@ -613,16 +659,21 @@ public machine retain<'input>(
             index == rows.length -> Status::Pending,
             index >= work.keys.length || index >= work.sources.length || index >= work.prepared.length || index >= work.bindings.length -> Status::Invalid,
             _ -> {
-                let offset: u64 = result.used;
                 let binding: |staged|::SuccessorBinding = work.bindings[index];
-                let written: Status = match binding.explicit {
+                let written: Connect = match binding.explicit {
                     true -> bind(result, issuer, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, issued, binding.name),
                     false -> bind(result, issuer, owner, work.keys[index], work.sources[index], work.prepared[index].package_name, names, names, binding.name)
                 };
-                transition {
-                    !(written in Status::Pending) -> written,
-                    !|ceilings|::bind(@mutable result.ceilings, batch, rows[index], offset) -> Status::Invalid,
-                    _ -> edges(result, issuer, owner, issued, names, work, rows, batch, index + 1)
+                transition written {
+                    Connect::Unavailable -> Status::Unavailable,
+                    Connect::Invalid -> Status::Invalid,
+                    Connect::Capacity -> Status::Capacity,
+                    Connect::Connected { alias_offset } -> {
+                        transition !|ceilings|::bind(@mutable result.ceilings, batch, rows[index], alias_offset) {
+                            true -> Status::Invalid,
+                            false -> edges(result, issuer, owner, issued, names, work, rows, batch, index + 1)
+                        }
+                    }
                 }
             }
         }
