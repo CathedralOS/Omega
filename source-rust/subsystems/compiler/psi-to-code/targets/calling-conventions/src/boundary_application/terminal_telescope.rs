@@ -53,7 +53,7 @@ impl TerminalCallingTelescope {
             .calling_abi_signature(*declaration.application.as_ref().map_err(Clone::clone)?)
             .ok_or("calling boundary lost its exact declaration ABI")?;
         if signature.identity(&module.identities)? != application.abi
-            || application.requirement_identity != application.abi.requirement_identity
+            || application.requirement_identity != application.abi.requirement_identity.as_ref()
         {
             return Err(
                 "calling application names a different exact Terminal declaration ABI".into(),

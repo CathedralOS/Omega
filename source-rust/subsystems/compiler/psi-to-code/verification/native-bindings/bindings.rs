@@ -611,7 +611,8 @@ fn validate_native_calling(
         .validate_calling_applications()
         .map_err(str::to_owned)?;
     for retained in row.schema.calling_applications.iter().filter(|calling| {
-        row.schema.identity_text(calling.requirement) == application.abi.requirement_identity
+        row.schema.identity_text(calling.requirement)
+            == application.abi.requirement_identity.as_ref()
     }) {
         if retained.abi != application.abi
             || retained.plan.report_fingerprint != application.report_fingerprint

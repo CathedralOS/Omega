@@ -183,11 +183,11 @@ fn attach_calling_with_abi(
                         .filter(|(_, suffix)| {
                             !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
                         })
-                        .map_or(expected_abi.requirement_identity.as_str(), |(base, _)| base);
+                        .map_or(expected_abi.requirement_identity.as_ref(), |(base, _)| base);
                     if base != req_text {
                         continue;
                     }
-                    expected_abi.requirement_identity.as_str()
+                    expected_abi.requirement_identity.as_ref()
                 }
                 None => req_text,
             };

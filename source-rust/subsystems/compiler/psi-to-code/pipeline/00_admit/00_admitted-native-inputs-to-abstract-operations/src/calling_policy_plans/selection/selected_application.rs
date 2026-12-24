@@ -42,7 +42,7 @@ pub(crate) fn component_calling_application(
             .map_err(|errors| errors.join("; "))?;
         if instances.iter().any(|row| {
             module.identities.text(row.declaring_application)
-                == Some(key.declaring_application.as_str())
+                == Some(key.declaring_application.as_ref())
         }) {
             return Err("component callable lost its selected custom calling application".into());
         }
@@ -84,7 +84,7 @@ pub(crate) fn callback_inbound_calling_application(
         }
         return Ok(row.clone());
     }
-    if has_selected_calling_policy_for_owner(module, key.declaring_application.as_str(), owner)? {
+    if has_selected_calling_policy_for_owner(module, key.declaring_application.as_ref(), owner)? {
         return Err("callback inbound entry lost its selected custom calling application".into());
     }
     if !default_abi_eligible(declaration) {
@@ -277,7 +277,7 @@ pub(crate) fn native_calling_results(
                                 .iter()
                                 .any(|instance| {
                                     module.identities.text(instance.declaring_application)
-                                        == Some(key.declaring_application.as_str())
+                                        == Some(key.declaring_application.as_ref())
                                 })
                                 .then_some(declaration)
                         });

@@ -210,7 +210,7 @@ fn resolve_deferred_services_fast_paths_resolves_root_and_refuses_unresolved() {
         edges: vec![DependencyServiceEdge {
             requester: Some(root_key),
             package: child_key,
-            alias: "child".to_owned(),
+            alias: "child".into(),
             max_reach: DependencyReach::from_checked_services(["svc::clock".to_owned()]),
         }],
         ..Default::default()
@@ -224,7 +224,7 @@ fn resolve_deferred_services_fast_paths_resolves_root_and_refuses_unresolved() {
         edges: vec![DependencyServiceEdge {
             requester: Some(root_key),
             package: child_key,
-            alias: "child".to_owned(),
+            alias: "child".into(),
             max_reach: DependencyReach::default().with_deferred(["dep::Log".to_owned()]),
         }],
         ..Default::default()
@@ -256,7 +256,7 @@ fn resolve_deferred_services_fast_paths_resolves_root_and_refuses_unresolved() {
         edges: vec![DependencyServiceEdge {
             requester: Some(child_key),
             package: child_key,
-            alias: "nested".to_owned(),
+            alias: "nested".into(),
             max_reach: DependencyReach::default().with_deferred(["dep::Log".to_owned()]),
         }],
         ..Default::default()
@@ -280,17 +280,17 @@ fn deferred_services_rejoin_only_the_requesters_own_declaration() {
     };
     let requester = PackageKeyIdentity::from_digest([2; 32]).unwrap();
     let supplier = PackageKeyIdentity::from_digest([3; 32]).unwrap();
-    let path = "dep::Log".to_owned();
+    let path: Arc<str> = Arc::from("dep::Log");
     let mut policy = ExecutionReachPolicy {
         service_descriptions: vec![
             DependencyServiceDescription {
                 requester: supplier,
-                path: path.clone(),
+                path: Arc::clone(&path),
                 declaration: [3; 32],
             },
             DependencyServiceDescription {
                 requester,
-                path: path.clone(),
+                path: Arc::clone(&path),
                 declaration: [2; 32],
             },
         ],
@@ -298,7 +298,7 @@ fn deferred_services_rejoin_only_the_requesters_own_declaration() {
             requester: Some(requester),
             package: supplier,
             alias: "leaf".into(),
-            max_reach: DependencyReach::default().with_deferred([path.clone()]),
+            max_reach: DependencyReach::default().with_deferred([Arc::clone(&path)]),
         }],
         ..Default::default()
     };
@@ -321,7 +321,7 @@ fn deferred_services_keep_each_edges_normalized_ceiling_past_sixteen_edges() {
         .map(|index| DependencyServiceEdge {
             requester: None,
             package: child,
-            alias: format!("child{index}"),
+            alias: format!("child{index}").into(),
             max_reach: DependencyReach::default().with_deferred(["dep::Log".to_owned()]),
         })
         .collect::<Vec<_>>();
@@ -595,7 +595,7 @@ fn admission_beside_publication_reaches_the_verdict_a_later_request_reaches() {
                 edges: vec![DependencyServiceEdge {
                     requester: Some(requester),
                     package: root,
-                    alias: "product".to_owned(),
+                    alias: "product".into(),
                     max_reach: DependencyReach::default(),
                 }],
                 ..Default::default()

@@ -190,6 +190,14 @@ impl Field<String> for Text {
         reader.string("wire text")
     }
 }
+impl Field<std::sync::Arc<str>> for Text {
+    fn write(writer: &mut Writer, value: &std::sync::Arc<str>) -> Result<(), CodecError> {
+        writer.string("wire text", value)
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<std::sync::Arc<str>, CodecError> {
+        reader.string("wire text").map(std::sync::Arc::from)
+    }
+}
 
 // A pair is just its two existing field encodings in order. Reuse those
 // codecs for tuple-valued data rather than defining another domain marker.
@@ -289,6 +297,18 @@ impl Field<Vec<String>> for Strings {
     }
     fn read(reader: &mut Reader<'_>) -> Result<Vec<String>, CodecError> {
         reader.strings("wire texts")
+    }
+}
+impl Field<Vec<std::sync::Arc<str>>> for Strings {
+    fn write(writer: &mut Writer, value: &Vec<std::sync::Arc<str>>) -> Result<(), CodecError> {
+        writer.strings("wire texts", value)
+    }
+    fn read(reader: &mut Reader<'_>) -> Result<Vec<std::sync::Arc<str>>, CodecError> {
+        Ok(reader
+            .strings("wire texts")?
+            .into_iter()
+            .map(std::sync::Arc::from)
+            .collect())
     }
 }
 

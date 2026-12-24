@@ -274,13 +274,13 @@ pub enum CallingOperandKind {
 pub struct CallingStaticOperand {
     pub ordinal: u32,
     pub kind: CallingOperandKind,
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct CallingAbiIdentity {
-    pub requirement_identity: String,
-    pub declaring_application: String,
+    pub requirement_identity: std::sync::Arc<str>,
+    pub declaring_application: std::sync::Arc<str>,
     pub operands: Vec<CallingStaticOperand>,
 }
 
@@ -291,7 +291,7 @@ impl CallingAbiIdentity {
             &self.declaring_application,
             self.operands
                 .iter()
-                .map(|operand| (operand.ordinal, operand.kind, operand.identity.as_str())),
+                .map(|operand| (operand.ordinal, operand.kind, operand.identity.as_ref())),
         )
     }
 

@@ -362,11 +362,11 @@ impl CheckedBoundaryCallable {
         };
         let Some(application) = &self.source.specialization else {
             return Ok(self.method_arguments.is_empty()
-                && abi.requirement_identity == text(self.source.callable)?);
+                && abi.requirement_identity.as_ref() == text(self.source.callable)?);
         };
         if application.capture.is_some()
             || application.template != application.template_entry
-            || abi.requirement_identity != text(application.template_callable)?
+            || abi.requirement_identity.as_ref() != text(application.template_callable)?
             || !application_identity::type_identity::closed_requirement_matches_calling_abi(
                 text(self.source.semantic_declaration)?,
                 text(application.template_semantic_declaration)?,
@@ -393,7 +393,7 @@ impl CheckedBoundaryCallable {
                     | (
                         crate::ClosedReachArgument::Conformance { identity: index, .. },
                         CallingOperandKind::Implementation,
-                    ) => identities.text(*index) == Some(operand.identity.as_str()),
+                    ) => identities.text(*index) == Some(operand.identity.as_ref()),
                     (
                         crate::ClosedReachArgument::Machine { identity, .. },
                         CallingOperandKind::Machine,

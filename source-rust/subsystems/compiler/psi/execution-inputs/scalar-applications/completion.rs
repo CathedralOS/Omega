@@ -498,7 +498,7 @@ impl<'artifact> ScalarApplicationClosure<'artifact> {
         }
         let address_model = address_model?;
         let bounds = if let Some(model) = &address_model {
-            if Some(model.target.as_str()) != target
+            if Some(model.target.as_ref()) != target
                 || !model.carrier.is_address()
                 || model.semantics_version == 0
             {

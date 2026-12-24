@@ -1,15 +1,17 @@
 // Defines portable dependency service-reach sets, execution reach policies, and flat sorted call-origin lookup tables.
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default, record_storage::Record)]
 pub struct DependencyReach {
-    services: Vec<String>, // Strictly ascending, deduplicated canonical application identities.
-    deferred: Vec<String>, // Strictly ascending, deduplicated unresolved source paths; never treated as active grants.
+    services: Vec<Arc<str>>, // Strictly ascending, deduplicated canonical application identities.
+    deferred: Vec<Arc<str>>, // Strictly ascending, deduplicated unresolved source paths; never treated as active grants.
 }
 
 impl DependencyReach {
     /// Callers supply the full canonical application identities and their normalized parents.
-    pub fn from_checked_services(services: impl IntoIterator<Item = String>) -> Self {
-        let mut services: Vec<_> = services.into_iter().collect();
+    pub fn from_checked_services(services: impl IntoIterator<Item = impl Into<Arc<str>>>) -> Self {
+        let mut services: Vec<Arc<str>> = services.into_iter().map(Into::into).collect();
         if !services.windows(2).all(|pair| pair[0] < pair[1]) {
             services.sort_unstable();
             services.dedup();
@@ -22,15 +24,15 @@ impl DependencyReach {
 
     /// Pending source paths are not service grants. They remain separate
     /// until the Product supplies the corresponding checked applications.
-    pub fn with_deferred(mut self, paths: impl IntoIterator<Item = String>) -> Self {
-        self.deferred.extend(paths);
+    pub fn with_deferred(mut self, paths: impl IntoIterator<Item = impl Into<Arc<str>>>) -> Self {
+        self.deferred.extend(paths.into_iter().map(Into::into));
         self.deferred.sort_unstable();
         self.deferred.dedup();
         self
     }
 
     pub fn deferred_service_paths(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.deferred.iter().map(String::as_str)
+        self.deferred.iter().map(AsRef::as_ref)
     }
 
     pub fn resolve_available(
@@ -44,9 +46,9 @@ impl DependencyReach {
         let mut pending = Vec::new();
         for path in &self.deferred {
             if let Some(identities) = resolve(path)? {
-                services.extend(identities);
+                services.extend(identities.into_iter().map(Arc::from));
             } else {
-                pending.push(path.clone());
+                pending.push(Arc::clone(path));
             }
         }
         Ok(Self::from_checked_services(services).with_deferred(pending))
@@ -67,7 +69,7 @@ impl DependencyReach {
         let Some(first) = self.services.first() else {
             return false;
         };
-        match first.as_str().cmp(service) {
+        match first.as_ref().cmp(service) {
             std::cmp::Ordering::Equal => return true,
             std::cmp::Ordering::Greater => return false,
             std::cmp::Ordering::Less => {}
@@ -76,7 +78,7 @@ impl DependencyReach {
         if last_index == 0 {
             return false;
         }
-        match self.services[last_index].as_str().cmp(service) {
+        match self.services[last_index].as_ref().cmp(service) {
             std::cmp::Ordering::Equal => return true,
             std::cmp::Ordering::Less => return false,
             std::cmp::Ordering::Greater => {}
@@ -85,7 +87,7 @@ impl DependencyReach {
             return false;
         }
         self.services[1..last_index]
-            .binary_search_by(|candidate| candidate.as_str().cmp(service))
+            .binary_search_by(|candidate| candidate.as_ref().cmp(service))
             .is_ok()
     }
 
@@ -114,7 +116,7 @@ impl DependencyReach {
     }
 
     pub fn services(&self) -> impl Iterator<Item = &str> {
-        self.services.iter().map(String::as_str)
+        self.services.iter().map(AsRef::as_ref)
     }
 }
 
@@ -123,7 +125,7 @@ impl DependencyReach {
 pub struct DependencyServiceEdge {
     pub requester: Option<crate::PackageKeyIdentity>,
     pub package: crate::PackageKeyIdentity,
-    pub alias: String,
+    pub alias: Arc<str>,
     pub max_reach: DependencyReach,
 }
 
@@ -131,7 +133,7 @@ pub struct DependencyServiceEdge {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyServiceDescription {
     pub requester: crate::PackageKeyIdentity,
-    pub path: String,
+    pub path: Arc<str>,
     pub declaration: [u8; 32],
 }
 
@@ -143,7 +145,7 @@ pub use language_core::core_vocabulary::{UnsafeAtom, UnsafeAtomSet};
 pub struct ExecutionReachPolicy {
     pub root: Option<crate::PackageKeyIdentity>,
     /// Authored Product names used to display a witnessed call path (sorted by key).
-    pub package_names: Vec<(crate::PackageKeyIdentity, String)>,
+    pub package_names: Vec<(crate::PackageKeyIdentity, Arc<str>)>,
     pub edges: Vec<DependencyServiceEdge>,
     /// Boundary declarations retained in the requesting package's own Build scope.
     /// A declaration becomes a service grant only after joining this Product's applications.
@@ -227,7 +229,7 @@ impl ExecutionReachPolicy {
     pub fn package_name(&self, package: crate::PackageKeyIdentity) -> Option<&str> {
         find_sorted_pair_key(&self.package_names, &package)
             .ok()
-            .map(|index| self.package_names[index].1.as_str())
+            .map(|index| self.package_names[index].1.as_ref())
     }
 
     pub fn enabled_unsafe_for(&self, owner: Option<crate::PackageKeyIdentity>) -> UnsafeAtomSet {
@@ -258,9 +260,12 @@ impl ExecutionReachPolicy {
 
     pub fn extend_package_names(
         &mut self,
-        entries: impl IntoIterator<Item = (crate::PackageKeyIdentity, String)>,
+        entries: impl IntoIterator<Item = (crate::PackageKeyIdentity, impl Into<Arc<str>>)>,
     ) {
-        extend_sorted_pairs(&mut self.package_names, entries);
+        extend_sorted_pairs(
+            &mut self.package_names,
+            entries.into_iter().map(|(key, name)| (key, name.into())),
+        );
     }
 
     pub fn extend_enabled_unsafe(
@@ -278,7 +283,7 @@ pub type UnsafeServices = arena::IdTable<crate::ServiceId, Option<UnsafeAtom>>;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DependencyCallOrigin {
     pub package: crate::PackageKeyIdentity,
-    pub alias: String,
+    pub alias: Arc<str>,
 }
 
 pub type DependencyCallSite = (crate::MachineId, crate::CallableInvocationSite);
@@ -532,11 +537,11 @@ mod tests {
         );
         let origin_a = DependencyCallOrigin {
             package: pkg_a,
-            alias: "alpha".to_owned(),
+            alias: "alpha".into(),
         };
         let origin_b = DependencyCallOrigin {
             package: pkg_b,
-            alias: "beta".to_owned(),
+            alias: "beta".into(),
         };
         let origins = DependencyCallOrigins::from_entries(vec![
             (site_1, origin_b.clone()),

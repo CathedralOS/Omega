@@ -252,7 +252,7 @@ fn build_recursive_factorial_module() -> TerminalModule {
         supplies_checked_body: true,
         type_parameter_count: 0,
         compiler_evaluation: Ok(CompilerEvaluationDeclaration {
-            name: "fact".to_owned(),
+            name: "fact".into(),
             custody: DeclarationCustody::Toolchain,
             effects: CompilerEvaluationEffects::default(),
             local_terminates: true,

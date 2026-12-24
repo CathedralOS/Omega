@@ -245,7 +245,7 @@ fn header(declaration: ProofDeclarationId) -> ProofCallableHeader {
     ProofCallableHeader {
         declaration,
         compiler_evaluation: Ok(CompilerEvaluationDeclaration {
-            name: format!("root{}", declaration.0),
+            name: format!("root{}", declaration.0).into(),
             custody: DeclarationCustody::Toolchain,
             effects: CompilerEvaluationEffects::default(),
             local_terminates: true,

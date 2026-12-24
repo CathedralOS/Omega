@@ -140,7 +140,7 @@ fn program() -> std::sync::Arc<CanonicalTerminalArtifact> {
         scope.callable_headers.insert(ProofCallableHeader {
             declaration,
             compiler_evaluation: Ok(CompilerEvaluationDeclaration {
-                name,
+                name: name.into(),
                 custody: DeclarationCustody::Toolchain,
                 effects: CompilerEvaluationEffects::default(),
                 local_terminates: true,

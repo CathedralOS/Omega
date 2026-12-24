@@ -2,6 +2,7 @@
 // declarations evaluated at build time.
 
 use crate::PackageKeyIdentity;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum DeclarationCustody {
@@ -24,22 +25,22 @@ impl DeclarationCustody {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct CompilerEvaluationEffects {
-    pub services: Vec<String>,
+    pub services: Vec<Arc<str>>,
     pub may_suspend: bool,
     pub may_block: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct CompilerEvaluationDeclaration {
-    pub name: String,
+    pub name: Arc<str>,
     pub custody: DeclarationCustody,
     pub effects: CompilerEvaluationEffects,
     pub local_terminates: bool,
     pub entry_requires: bool,
-    pub linear_carrier: Option<String>,
-    pub invocation_refusal: Option<String>,
+    pub linear_carrier: Option<Arc<str>>,
+    pub invocation_refusal: Option<Arc<str>>,
     // `Err` carries the refusal reason when selection provenance could not be reconciled.
-    pub selections: Result<Vec<DeclarationAuthorityRequest>, String>,
+    pub selections: Result<Vec<DeclarationAuthorityRequest>, Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

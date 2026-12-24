@@ -2,12 +2,13 @@
 // carrier, semantics version, and cryptographic commitment for proof reasoning.
 
 use crate::ClosedIntegerType;
+use std::sync::Arc;
 
 /// The exact target's mathematical interpretation of address inputs. This
 /// describes proof values; it supplies no native storage or access authority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScalarAddressModel {
-    pub target: String,
+    pub target: Arc<str>,
     pub carrier: ClosedIntegerType, // Must have `IntegerCarrier::Address` for `is_mathematical()`.
     pub semantics_version: u32,     // Must be non-zero for `is_mathematical()`.
     pub commitment: [u8; 32],       // Must be non-zero for `is_mathematical()`.

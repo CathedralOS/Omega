@@ -470,7 +470,7 @@ impl BoundaryCallingApplication {
 
     pub fn recomputed_commitment(&self) -> Result<[u8; 32], String> {
         self.abi.validate()?;
-        if self.abi.requirement_identity != self.requirement_identity {
+        if self.abi.requirement_identity.as_ref() != self.requirement_identity {
             return Err("calling application requirement differs from its exact ABI key".into());
         }
         let native_parameters = self

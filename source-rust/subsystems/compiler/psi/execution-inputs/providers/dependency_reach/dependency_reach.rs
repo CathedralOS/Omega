@@ -211,7 +211,7 @@ impl CallOrigin<'_> {
         match self {
             Self::Imported(choice) => (choice.package == package).then(|| {
                 aliases
-                    .binary_search(&choice.alias.as_str())
+                    .binary_search(&choice.alias.as_ref())
                     .ok()
                     .map(|index| aliases[index])
             })?,
@@ -1683,7 +1683,7 @@ pub fn check_provider_reach_roots(
         )> = policy
             .edges
             .iter()
-            .map(|edge| ((edge.requester, edge.package), edge.alias.as_str()))
+            .map(|edge| ((edge.requester, edge.package), edge.alias.as_ref()))
             .collect();
         if raw_registered.len() > 1 {
             if !raw_registered.is_sorted() {
@@ -2077,7 +2077,7 @@ pub fn check_provider_reach_roots(
                                 else {
                                     return false;
                                 };
-                                selected |= alias == edge.alias;
+                                selected |= alias == edge.alias.as_ref();
                                 true
                             });
                             if exact && (cross.owner != edge.requester || !selected) {
@@ -2120,7 +2120,7 @@ pub fn check_provider_reach_roots(
                         dependency: gate.map(|edge| AdmittingDependency {
                             requester: edge.requester,
                             target: edge.package,
-                            alias: edge.alias.clone(),
+                            alias: edge.alias.to_string(),
                         }),
                         calls: call_path(&paths, &root_paths, current),
                     });
@@ -2339,11 +2339,11 @@ mod tests {
         let pkg_a = PackageKeyIdentity::from_digest([3; 32]).unwrap();
         let origin_a = DependencyCallOrigin {
             package: pkg_a,
-            alias: "alpha".to_owned(),
+            alias: "alpha".into(),
         };
         let origin_b = DependencyCallOrigin {
             package: pkg_a,
-            alias: "beta".to_owned(),
+            alias: "beta".into(),
         };
         let caller = Callable::Machine(MachineId::new(1).unwrap());
         let target_2 = Callable::Machine(MachineId::new(2).unwrap());

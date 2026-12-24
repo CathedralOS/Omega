@@ -19,7 +19,9 @@ fn require_exact_native_declaration_abi(
         if signature != abi.id() {
             return Err("signature");
         }
-        if plan.identities.text(row.declared_requirement_identity) != abi.requirement_identity {
+        if plan.identities.text(row.declared_requirement_identity)
+            != abi.requirement_identity.as_ref()
+        {
             return Err("declared method");
         }
     }
@@ -616,7 +618,7 @@ fn authenticate_callback_application(
             return Err("callback selected provider method is ambiguous".to_owned());
         }
         let calling_app = plan.schema.calling_application(&application.abi);
-        if application.abi.requirement_identity
+        if application.abi.requirement_identity.as_ref()
             != plan.schema.identity_text(method.requirement_identity)
             || application.requirement_identity
                 != plan.identities.text(row.declared_requirement_identity)

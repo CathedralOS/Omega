@@ -57,7 +57,7 @@ fn source_target(
         layout: profile.layout_target_facts(),
         address_model: target::TargetSemantics::close_address_model(profile).map(|model| {
             semantic_vocabulary::ScalarAddressModel {
-                target: profile.target_name().to_owned(),
+                target: profile.target_name().into(),
                 carrier: model.carrier(),
                 semantics_version: model.semantics_version(),
                 commitment: model.commitment(),

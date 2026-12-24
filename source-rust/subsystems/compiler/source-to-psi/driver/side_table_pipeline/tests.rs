@@ -7733,8 +7733,8 @@ public machine main() -> u64 reaches ConsoleIo {
         .expect("boundary machine must keep canonical `ConsoleIo::read` callable identity");
     let declaration = boundary.declaration.as_ref().expect("boundary declaration");
     let matching_abi = semantic_vocabulary::CallingAbiIdentity {
-        requirement_identity: "ConsoleIo::read".to_owned(),
-        declaring_application: "ConsoleIo".to_owned(),
+        requirement_identity: "ConsoleIo::read".into(),
+        declaring_application: "ConsoleIo".into(),
         operands: Vec::new(),
     };
     assert!(
@@ -7750,8 +7750,8 @@ public machine main() -> u64 reaches ConsoleIo {
         "canonical boundary callable identity must match its CallingAbiIdentity"
     );
     let mismatched_abi = semantic_vocabulary::CallingAbiIdentity {
-        requirement_identity: "OtherIo::read".to_owned(),
-        declaring_application: "OtherIo".to_owned(),
+        requirement_identity: "OtherIo::read".into(),
+        declaring_application: "OtherIo".into(),
         operands: Vec::new(),
     };
     assert_eq!(

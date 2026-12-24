@@ -86,7 +86,7 @@ pub(crate) fn build_side_table_dependency_calls(
                     continue;
                 };
                 let origin = edge.map(|(alias, package)| DependencyCallOrigin {
-                    alias: alias.to_owned(),
+                    alias: alias.into(),
                     package,
                 });
                 out.push(lowered_source_publication::SourceDependencyCallSummary {

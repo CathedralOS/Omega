@@ -365,7 +365,7 @@ pub(crate) fn plan_inputs_and_review(
             .filter(|(_, suffix)| {
                 !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
             })
-            .map_or(abi.requirement_identity.as_str(), |(base, _)| base);
+            .map_or(abi.requirement_identity.as_ref(), |(base, _)| base);
         let mut methods = schema.surface.methods.iter().filter(|method| {
             schema.surface.identity_text(method.requirement_identity) == declared_requirement
         });
@@ -375,10 +375,10 @@ pub(crate) fn plan_inputs_and_review(
             ));
         };
         let first = calling_by_req
-            .partition_point(|(candidate, _)| *candidate < abi.requirement_identity.as_str());
+            .partition_point(|(candidate, _)| *candidate < abi.requirement_identity.as_ref());
         let applications = calling_by_req[first..]
             .iter()
-            .take_while(|(candidate, _)| *candidate == abi.requirement_identity.as_str())
+            .take_while(|(candidate, _)| *candidate == abi.requirement_identity.as_ref())
             .filter_map(|(_, position)| {
                 let application = &calling_applications[*position];
                 (application.abi == abi).then(|| application.clone())

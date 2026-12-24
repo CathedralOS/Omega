@@ -535,7 +535,7 @@ fn build_native_service_method_and_calling(
                     .identity
                     .strip_prefix("index-expression(")
                     .and_then(|rest| rest.strip_suffix(')'))
-                    .unwrap_or(operand.identity.as_str());
+                    .unwrap_or(operand.identity.as_ref());
                 if let Some(digits) = bare
                     .strip_prefix("integer(")
                     .and_then(|rest| rest.strip_suffix(')'))
@@ -544,7 +544,7 @@ fn build_native_service_method_and_calling(
                     const_substitutions.push((param.name.as_str(ast), digits));
                 }
                 if operand.identity.starts_with("index-expression(") {
-                    operand.identity.clone()
+                    operand.identity.to_string()
                 } else {
                     format!("index-expression({})", operand.identity)
                 }
@@ -554,7 +554,7 @@ fn build_native_service_method_and_calling(
             | semantic_vocabulary::CallingOperandKind::Machine
             | semantic_vocabulary::CallingOperandKind::Implementation
             | semantic_vocabulary::CallingOperandKind::Proposition
-            | semantic_vocabulary::CallingOperandKind::Proof => operand.identity.clone(),
+            | semantic_vocabulary::CallingOperandKind::Proof => operand.identity.to_string(),
         };
         requirement_arguments.push(PackageReviewTypeIdentity {
             canonical: canonical_arg,
@@ -913,8 +913,9 @@ fn build_native_service_method_and_calling(
         &parameters,
         &parameter_type_identities,
         result_type_identity.as_deref(),
-    )?;
-    abi.declaring_application = canonical_unapplied_trait_key(schema_declaration)?;
+    )?
+    .into();
+    abi.declaring_application = canonical_unapplied_trait_key(schema_declaration)?.into();
 
     let calling_static_parameters =
         if calling_app.abi.operands.is_empty() && callbacks.binders.is_empty() {
@@ -1297,7 +1298,7 @@ fn canonical_closed_calling_application_key(
                 requirement.path
             )));
         }
-        local_arguments.push(operand.identity.clone());
+        local_arguments.push(operand.identity.to_string());
     }
     let closed_params = compound(
         CoordinateTag::ClosedRequirement,

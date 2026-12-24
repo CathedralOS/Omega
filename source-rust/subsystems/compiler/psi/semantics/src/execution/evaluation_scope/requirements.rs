@@ -65,10 +65,10 @@ impl CompilerInvocationScope {
                 closure_violation = facts.linear_carrier.clone();
             }
             if !facts.local_terminates && !supplied && closure_violation.is_none() {
-                closure_violation = Some(format!(
+                closure_violation = Some(std::sync::Arc::from(format!(
                     "machine call path `{}` has no ordinary checked `Terminates` guarantee",
                     facts.name
-                ));
+                )));
             }
         }
         let mut pending = Vec::new();
@@ -148,7 +148,7 @@ pub fn evaluation_declaration(
 ) -> Result<&CompilerEvaluationDeclaration, String> {
     let facts = declaration(scope, declaration_id)?;
     if let Some(reason) = &facts.invocation_refusal {
-        return Err(reason.clone());
+        return Err(reason.to_string());
     }
     Ok(facts)
 }

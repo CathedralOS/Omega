@@ -103,7 +103,7 @@ pub(super) fn prepare_terminal_calling_policy<'input>(
                 .map(|(_, header)| &header.compiler_evaluation)
             && facts.name.contains(".omg::")
         {
-            std::borrow::Cow::Borrowed(facts.name.as_str())
+            std::borrow::Cow::Borrowed(facts.name.as_ref())
         } else {
             display
         };
