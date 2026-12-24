@@ -28,8 +28,6 @@ public const MR_ERR_OVERFLOW: u8 = 16u8;
 public const MR_PLACE_AT: u8 = 0u8;
 public const MR_PLACE_BITS: u8 = 1u8;
 
-public const MR_MAX_FIELDS: u64 = 32u64;
-
 public data FieldIdentityKey [copy] {
     is_numbered: bool8;
     number: u64;
@@ -48,23 +46,6 @@ public data LayoutMemberSpec [copy] {
     name_id: u32;
     has_identity: bool8;
     member_identity: u64;
-}
-
-public data SuppliedFieldsTable [copy] {
-    by_key: [SuppliedFieldEntry; 32];
-    len: u64;
-    by_name_id: [u32; 32];
-    by_name_payload: [u32; 32];
-    covered: [bool8; 32];
-}
-
-public data MemberIdentityScratch [copy] {
-    keys: [FieldIdentityKey; 32];
-    key_names: [u32; 32];
-    keys_len: u64;
-    names: [u32; 32];
-    name_keys: [FieldIdentityKey; 32];
-    names_len: u64;
 }
 
 public data ScalarWindowResult [copy] {
@@ -297,21 +278,6 @@ public machine mr_index_supplied_fields_slice(
     index_supplied_fields_slice_at(specs, by_key, by_name_id, by_name_payload, 0u64, 0u64)
 }
 
-public machine mr_index_supplied_fields(
-    specs: @[LayoutMemberSpec],
-    table: @mutable SuppliedFieldsTable
-) -> u8
-    reaches none {
-    let res: SuppliedIndexResult = mr_index_supplied_fields_slice(
-        specs,
-        @mutable table.by_key[..],
-        @mutable table.by_name_id[..],
-        @mutable table.by_name_payload[..]
-    );
-    table.len = res.len;
-    res.status
-}
-
 machine clear_coverage_flags_slice(
     covered: @mutable [bool8],
     field_index: u64,
@@ -396,18 +362,6 @@ public machine mr_validate_supplied_coverage_slice(
                 _ -> verify_all_supplied_covered_slice(@covered[..], 0u64, field_count)
             }
         },
-        _ -> MR_ERR_OVERFLOW
-    }
-}
-
-public machine mr_validate_supplied_coverage(
-    layout_entries: @[LayoutMemberSpec],
-    table: @mutable SuppliedFieldsTable
-) -> u8
-    reaches none {
-    let field_count: u64 = table.len;
-    transition field_count <= MR_MAX_FIELDS {
-        true -> mr_validate_supplied_coverage_slice(layout_entries, @table.by_key[0u64..field_count], @mutable table.covered[..]),
         _ -> MR_ERR_OVERFLOW
     }
 }
@@ -607,23 +561,6 @@ public machine mr_validate_member_identities_slice(
     validate_member_identities_slice_at(entries, keys, key_names, names, name_keys, 0u64, 0u64, 0u64)
 }
 
-public machine mr_validate_member_identities(
-    entries: @[LayoutMemberSpec],
-    scratch: @mutable MemberIdentityScratch
-) -> u8
-    reaches none {
-    let res: MemberIdentityCounts = mr_validate_member_identities_slice(
-        entries,
-        @mutable scratch.keys[..],
-        @mutable scratch.key_names[..],
-        @mutable scratch.names[..],
-        @mutable scratch.name_keys[..]
-    );
-    scratch.keys_len = res.keys_len;
-    scratch.names_len = res.names_len;
-    res.status
-}
-
 public machine mr_low_mask(
     width: u16
 ) -> u64
@@ -718,11 +655,6 @@ public machine mr_validate_fragment(
 public data PlannedEntryRow [copy] {
     key: FieldIdentityKey;
     entry_index: u32;
-}
-
-public data PlannedEntriesTable [copy] {
-    rows: [PlannedEntryRow; 32];
-    len: u64;
 }
 
 public data PlannedEntryRange [copy] {
@@ -897,27 +829,6 @@ public machine mr_planned_entries_by_key_slice(
     }
 }
 
-public machine mr_planned_entries_by_key(
-    layout: @[LayoutMemberSpec],
-    table: @mutable PlannedEntriesTable
-) -> u8
-    reaches none {
-    let n: u64 = layout.length;
-    match n > MR_MAX_FIELDS {
-        true -> MR_ERR_OVERFLOW,
-        false -> {
-            let status: u8 = mr_planned_entries_by_key_slice(layout, @mutable table.rows[..]);
-            match status == MR_OK {
-                true -> {
-                    table.len = n;
-                    MR_OK
-                },
-                false -> status
-            }
-        }
-    }
-}
-
 machine planned_bound_slice(
     rows: @[PlannedEntryRow],
     lo: u64,
@@ -1009,17 +920,5 @@ public machine mr_planned_entries_range_slice(
                 }
             }
         }
-    }
-}
-
-public machine mr_planned_entries_range(
-    table: @PlannedEntriesTable,
-    target: FieldIdentityKey
-) -> PlannedEntryRange
-    reaches none {
-    let n: u64 = table.len;
-    match n == 0u64 || n > MR_MAX_FIELDS {
-        true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
-        false -> mr_planned_entries_range_slice(@table.rows[0u64..n], target)
     }
 }

@@ -5,9 +5,15 @@ use materialization_records.omg as materialization;
 public data MaterializationTestBufs {
     supplied: [|materialization|::LayoutMemberSpec; 8];
     layout: [|materialization|::LayoutMemberSpec; 8];
-    supplied_table: |materialization|::SuppliedFieldsTable;
-    member_identities: |materialization|::MemberIdentityScratch;
-    planned_table: |materialization|::PlannedEntriesTable;
+    by_key: [|materialization|::SuppliedFieldEntry; 8];
+    by_name_id: [u32; 8];
+    by_name_payload: [u32; 8];
+    covered: [bool8; 8];
+    keys: [|materialization|::FieldIdentityKey; 8];
+    key_names: [u32; 8];
+    names: [u32; 8];
+    name_keys: [|materialization|::FieldIdentityKey; 8];
+    rows: [|materialization|::PlannedEntryRow; 8];
 }
 
 public trait MaterializationRecordsTests {
@@ -38,46 +44,89 @@ public machine test_supplied_field_indexing_coverage_and_member_identities()
     workspace.supplied[1u64] = |materialization|::LayoutMemberSpec { name_id: 20u32, has_identity: false, member_identity: 0u64 };
     workspace.supplied[2u64] = |materialization|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 1u64 };
 
-    assert_ok(|materialization|::mr_index_supplied_fields(@workspace.supplied[0u64..3u64], @mutable workspace.supplied_table) == |materialization|::MR_OK);
-    assert_ok(workspace.supplied_table.len == 3u64);
+    let indexed: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
+        @workspace.supplied[0u64..3u64],
+        @mutable workspace.by_key[..],
+        @mutable workspace.by_name_id[..],
+        @mutable workspace.by_name_payload[..]
+    );
+    assert_ok(indexed.status == |materialization|::MR_OK && indexed.len == 3u64);
     // Canonical order: Numbered(1), Numbered(2), Positional(20).
-    assert_ok(workspace.supplied_table.by_key[0u64].key.is_numbered && workspace.supplied_table.by_key[0u64].key.number == 1u64);
-    assert_ok(workspace.supplied_table.by_key[1u64].key.is_numbered && workspace.supplied_table.by_key[1u64].key.number == 2u64);
-    assert_ok(!workspace.supplied_table.by_key[2u64].key.is_numbered && workspace.supplied_table.by_key[2u64].key.name_id == 20u32);
+    assert_ok(workspace.by_key[0u64].key.is_numbered && workspace.by_key[0u64].key.number == 1u64);
+    assert_ok(workspace.by_key[1u64].key.is_numbered && workspace.by_key[1u64].key.number == 2u64);
+    assert_ok(!workspace.by_key[2u64].key.is_numbered && workspace.by_key[2u64].key.name_id == 20u32);
 
     // Positive twin: exact coverage (even with repeated fragment entries for #1).
     workspace.layout[0u64] = |materialization|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 1u64 };
     workspace.layout[1u64] = |materialization|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 1u64 };
     workspace.layout[2u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
     workspace.layout[3u64] = |materialization|::LayoutMemberSpec { name_id: 20u32, has_identity: false, member_identity: 0u64 };
-    assert_ok(|materialization|::mr_validate_supplied_coverage(@workspace.layout[0u64..4u64], @mutable workspace.supplied_table) == |materialization|::MR_OK);
-    assert_ok(|materialization|::mr_validate_member_identities(@workspace.layout[0u64..4u64], @mutable workspace.member_identities) == |materialization|::MR_OK);
+    assert_ok(|materialization|::mr_validate_supplied_coverage_slice(
+        @workspace.layout[0u64..4u64],
+        @workspace.by_key[0u64..3u64],
+        @mutable workspace.covered[..]
+    ) == |materialization|::MR_OK);
+    assert_ok(|materialization|::mr_validate_member_identities_slice(
+        @workspace.layout[0u64..4u64],
+        @mutable workspace.keys[..],
+        @mutable workspace.key_names[..],
+        @mutable workspace.names[..],
+        @mutable workspace.name_keys[..]
+    ).status == |materialization|::MR_OK);
 
     // Negative twin 1: extra supplied field not in layout -> MR_ERR_EXTRA_FIELD.
-    assert_ok(|materialization|::mr_validate_supplied_coverage(@workspace.layout[0u64..3u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_EXTRA_FIELD);
+    assert_ok(|materialization|::mr_validate_supplied_coverage_slice(
+        @workspace.layout[0u64..3u64],
+        @workspace.by_key[0u64..3u64],
+        @mutable workspace.covered[..]
+    ) == |materialization|::MR_ERR_EXTRA_FIELD);
 
     // Negative twin 2: layout entry missing from supplied -> MR_ERR_MISSING_FIELD.
     workspace.layout[4u64] = |materialization|::LayoutMemberSpec { name_id: 99u32, has_identity: true, member_identity: 9u64 };
-    assert_ok(|materialization|::mr_validate_supplied_coverage(@workspace.layout[0u64..5u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_MISSING_FIELD);
+    assert_ok(|materialization|::mr_validate_supplied_coverage_slice(
+        @workspace.layout[0u64..5u64],
+        @workspace.by_key[0u64..3u64],
+        @mutable workspace.covered[..]
+    ) == |materialization|::MR_ERR_MISSING_FIELD);
 
     // Negative twin 3: duplicate name and duplicate stable identity refused.
     workspace.supplied[3u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 5u64 };
-    assert_ok(|materialization|::mr_index_supplied_fields(@workspace.supplied[0u64..4u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_DUPLICATE_NAME);
+    assert_ok(|materialization|::mr_index_supplied_fields_slice(
+        @workspace.supplied[0u64..4u64],
+        @mutable workspace.by_key[..],
+        @mutable workspace.by_name_id[..],
+        @mutable workspace.by_name_payload[..]
+    ).status == |materialization|::MR_ERR_DUPLICATE_NAME);
     workspace.supplied[3u64] = |materialization|::LayoutMemberSpec { name_id: 40u32, has_identity: true, member_identity: 2u64 };
-    assert_ok(|materialization|::mr_index_supplied_fields(@workspace.supplied[0u64..4u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_DUPLICATE_IDENTITY);
+    assert_ok(|materialization|::mr_index_supplied_fields_slice(
+        @workspace.supplied[0u64..4u64],
+        @mutable workspace.by_key[..],
+        @mutable workspace.by_name_id[..],
+        @mutable workspace.by_name_payload[..]
+    ).status == |materialization|::MR_ERR_DUPLICATE_IDENTITY);
 
     // Negative twin 4: renamed identity (#1 with different name) & refragmented name (name 30 with #5).
     workspace.layout[1u64] = |materialization|::LayoutMemberSpec { name_id: 31u32, has_identity: true, member_identity: 1u64 };
-    assert_ok(|materialization|::mr_validate_member_identities(@workspace.layout[0u64..4u64], @mutable workspace.member_identities) == |materialization|::MR_ERR_RENAMED_IDENTITY);
+    assert_ok(|materialization|::mr_validate_member_identities_slice(
+        @workspace.layout[0u64..4u64],
+        @mutable workspace.keys[..],
+        @mutable workspace.key_names[..],
+        @mutable workspace.names[..],
+        @mutable workspace.name_keys[..]
+    ).status == |materialization|::MR_ERR_RENAMED_IDENTITY);
     workspace.layout[1u64] = |materialization|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 5u64 };
-    assert_ok(|materialization|::mr_validate_member_identities(@workspace.layout[0u64..4u64], @mutable workspace.member_identities) == |materialization|::MR_ERR_REFRAGMENTED_NAME);
+    assert_ok(|materialization|::mr_validate_member_identities_slice(
+        @workspace.layout[0u64..4u64],
+        @mutable workspace.keys[..],
+        @mutable workspace.key_names[..],
+        @mutable workspace.names[..],
+        @mutable workspace.name_keys[..]
+    ).status == |materialization|::MR_ERR_REFRAGMENTED_NAME);
 }
 
 public machine test_scalar_values_repeated_aggregates_and_fragments()
     satisfies MaterializationRecordsTests::run
     crashes? Trap {
-    mutable storage: MaterializationTestBufs;
-    let workspace: @mutable MaterializationTestBufs = @mutable storage;
     // Scalar width and value fitting.
     assert_ok(|materialization|::mr_validate_scalar_value(8u16, 255u64) == |materialization|::MR_OK);
     assert_ok(|materialization|::mr_validate_scalar_value(64u16, 18446744073709551615u64) == |materialization|::MR_OK);
@@ -125,7 +174,6 @@ public machine test_scalar_values_repeated_aggregates_and_fragments()
     assert_ok(|materialization|::mr_validate_fragment(16u64, 8u64, 24u16, 20u16, 0u16, 8u16) == |materialization|::MR_ERR_DEST_RANGE);
     assert_ok(|materialization|::mr_validate_fragment(16u64, 14u64, 32u16, 0u16, 0u16, 32u16) == |materialization|::MR_ERR_OUTSIDE_BUFFER);
     assert_ok(|materialization|::mr_validate_fragment(16u64, 0u64, 12u16, 0u16, 0u16, 4u16) == |materialization|::MR_ERR_INVALID_CONTAINER);
-    assert_ok(workspace.supplied_table.len == 0u64);
 }
 
 public machine test_planned_field_entries_grouping_and_range_lookup()
@@ -139,49 +187,47 @@ public machine test_planned_field_entries_grouping_and_range_lookup()
     workspace.layout[2u64] = |materialization|::LayoutMemberSpec { name_id: 15u32, has_identity: false, member_identity: 0u64 };
     workspace.layout[3u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
 
-    assert_ok(|materialization|::mr_planned_entries_by_key(@workspace.layout[0u64..4u64], @mutable workspace.planned_table) == |materialization|::MR_OK);
-    assert_ok(workspace.planned_table.len == 4u64);
+    assert_ok(|materialization|::mr_planned_entries_by_key_slice(@workspace.layout[0u64..4u64], @mutable workspace.rows[0u64..4u64]) == |materialization|::MR_OK);
 
     // Numbered #2 grouped at [0..2), preserving layout entry indices 1 then 3 (stable).
-    let r_id2: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
-        @workspace.planned_table,
+    let r_id2: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+        @workspace.rows[0u64..4u64],
         |materialization|::mr_field_key(10u32, true, 2u64)
     );
     assert_ok(r_id2.found && r_id2.start == 0u64 && r_id2.end == 2u64);
-    assert_ok(workspace.planned_table.rows[0u64].entry_index == 1u32 && workspace.planned_table.rows[1u64].entry_index == 3u32);
+    assert_ok(workspace.rows[0u64].entry_index == 1u32 && workspace.rows[1u64].entry_index == 3u32);
 
     // Positional name 15 at [2..3), entry_index 2.
-    let r_p15: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
-        @workspace.planned_table,
+    let r_p15: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+        @workspace.rows[0u64..4u64],
         |materialization|::mr_field_key(15u32, false, 0u64)
     );
     assert_ok(r_p15.found && r_p15.start == 2u64 && r_p15.end == 3u64);
-    assert_ok(workspace.planned_table.rows[2u64].entry_index == 2u32);
+    assert_ok(workspace.rows[2u64].entry_index == 2u32);
 
     // Positional name 20 at [3..4), entry_index 0 (last entry fast path).
-    let r_p20: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
-        @workspace.planned_table,
+    let r_p20: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+        @workspace.rows[0u64..4u64],
         |materialization|::mr_field_key(20u32, false, 0u64)
     );
     assert_ok(r_p20.found && r_p20.start == 3u64 && r_p20.end == 4u64);
-    assert_ok(workspace.planned_table.rows[3u64].entry_index == 0u32);
+    assert_ok(workspace.rows[3u64].entry_index == 0u32);
 
-    // Negative twins: below-range, in-gap, above-range, and empty table report found == false.
-    let r_miss_below: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
-        @workspace.planned_table,
+    // Negative twins: below-range, in-gap, above-range, and empty slice report found == false.
+    let r_miss_below: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+        @workspace.rows[0u64..4u64],
         |materialization|::mr_field_key(0u32, true, 1u64)
     );
-    let r_miss_num: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
-        @workspace.planned_table,
+    let r_miss_num: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+        @workspace.rows[0u64..4u64],
         |materialization|::mr_field_key(0u32, true, 99u64)
     );
-    let r_miss_pos: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range(
-        @workspace.planned_table,
+    let r_miss_pos: |materialization|::PlannedEntryRange = |materialization|::mr_planned_entries_range_slice(
+        @workspace.rows[0u64..4u64],
         |materialization|::mr_field_key(99u32, false, 0u64)
     );
     assert_ok(!r_miss_below.found && !r_miss_num.found && !r_miss_pos.found);
-    workspace.planned_table.len = 0u64;
-    assert_ok(!|materialization|::mr_planned_entries_range(@workspace.planned_table, |materialization|::mr_field_key(10u32, true, 2u64)).found);
+    assert_ok(!|materialization|::mr_planned_entries_range_slice(@workspace.rows[0u64..0u64], |materialization|::mr_field_key(10u32, true, 2u64)).found);
 }
 
 data MaterializationSliceTestBufs {
@@ -278,15 +324,12 @@ machine append_fragment_duplicates(
 public machine test_materialization_records_unbounded_slices()
     satisfies MaterializationRecordsTests::run
     crashes? Trap {
-    mutable storage: MaterializationTestBufs;
-    let workspace: @mutable MaterializationTestBufs = @mutable storage;
     mutable bufs: MaterializationSliceTestBufs;
     fill_unbounded_supplied(@mutable bufs.supplied[..], 0u64);
     copy_layout_from_supplied(@bufs.supplied[..], @mutable bufs.layout[..], 0u64);
     append_fragment_duplicates(@bufs.supplied[..], @mutable bufs.layout[..], 0u64);
 
-    // 1. Legacy 32-field cap rejects 44 fields fail-closed; slice API handles 44 > 32.
-    assert_ok(|materialization|::mr_index_supplied_fields(@bufs.supplied[0u64..44u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_OVERFLOW);
+    // 1. Slice API handles 44 supplied fields.
     let idx_res: |materialization|::SuppliedIndexResult = |materialization|::mr_index_supplied_fields_slice(
         @bufs.supplied[0u64..44u64],
         @mutable bufs.by_key[0u64..44u64],
@@ -327,8 +370,7 @@ public machine test_materialization_records_unbounded_slices()
     // Undersized covered buffer -> MR_ERR_OVERFLOW.
     assert_ok(|materialization|::mr_validate_supplied_coverage_slice(@bufs.layout[0u64..52u64], @bufs.by_key[0u64..44u64], @mutable bufs.covered[0u64..43u64]) == |materialization|::MR_ERR_OVERFLOW);
 
-    // 3. Member identity validation across 52 entries / 44 distinct fields (> 32).
-    assert_ok(|materialization|::mr_validate_member_identities(@bufs.layout[0u64..52u64], @mutable workspace.member_identities) == |materialization|::MR_ERR_OVERFLOW);
+    // 3. Member identity validation across 52 entries / 44 distinct fields.
     let id_ok: |materialization|::MemberIdentityCounts = |materialization|::mr_validate_member_identities_slice(
         @bufs.layout[0u64..52u64],
         @mutable bufs.keys[0u64..44u64],
@@ -347,8 +389,7 @@ public machine test_materialization_records_unbounded_slices()
     );
     assert_ok(id_short.status == |materialization|::MR_ERR_OVERFLOW);
 
-    // 4. Planned entries O(N log N) stable grouping & range lookup over 52 entries (> 32).
-    assert_ok(|materialization|::mr_planned_entries_by_key(@bufs.layout[0u64..52u64], @mutable workspace.planned_table) == |materialization|::MR_ERR_OVERFLOW);
+    // 4. Planned entries O(N log N) stable grouping & range lookup over 52 entries.
     assert_ok(|materialization|::mr_planned_entries_by_key_slice(@bufs.layout[0u64..52u64], @mutable bufs.rows[0u64..51u64]) == |materialization|::MR_ERR_OVERFLOW);
     assert_ok(|materialization|::mr_planned_entries_by_key_slice(@bufs.layout[0u64..52u64], @mutable bufs.rows[0u64..52u64]) == |materialization|::MR_OK);
 
