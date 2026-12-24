@@ -17,6 +17,7 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use production/machines/call_arguments.omg as args;
 use production/build_requests.omg as requests;
 use production/product_queries.omg as queries;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use production/root_bindings.omg as roots;
 use production/provider_bindings.omg as providers;
 use production/group_bindings.omg as groups;
@@ -595,7 +596,7 @@ public machine emit(
     carriers: @[|scalar|::ScalarType],
     places: @[|projection|::Place],
     map: @|storage|::TypeMap,
-    moves: @[u32],
+    moves: @|checked_verdict|::SparseU32MoveTable,
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> |args|::Emitted

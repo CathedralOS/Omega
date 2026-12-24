@@ -2896,8 +2896,8 @@ public machine test_prefix_read_uses_the_checked_window_end(
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(result.ok && result.written > 0 && result.written <= bytes.length);
     let slot: u64 = prefix(@work, work.lowered.inst_count as u64);
-    check(slot < work.verdict.window_end.length && work.verdict.window_end[slot] != 0);
-    work.verdict.window_end[slot] = 0;
+    check(slot < |verdict|::MAX_CHECKED_VALUES && |verdict|::window_end_at(@work.verdict, slot) != 0u32);
+    |verdict|::set_window_end(@mutable work.verdict, slot, 0u32);
     let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(!stale.ok);
 
@@ -2907,7 +2907,7 @@ public machine test_prefix_read_uses_the_checked_window_end(
     ) -> u64
         terminates by count {
         transition {
-            count == 0 || count > work.lowered.insts.length -> work.verdict.window_end.length,
+            count == 0 || count > work.lowered.insts.length -> |verdict|::MAX_CHECKED_VALUES,
             work.lowered.insts[count - 1].op == |ir|::OP_COLLECTION_WINDOW && work.lowered.insts[count - 1].imm_u64 != 0 -> count - 1,
             _ -> prefix(work, count - 1)
         }

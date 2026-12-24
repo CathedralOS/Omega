@@ -778,7 +778,7 @@ machine check_instruction(
                                 true -> {
                                     |cverdict|::set_value_range(verdict, inst.arg_a, a);
                                     |cverdict|::set_value_range(verdict, inst.arg_b, b);
-                                    verdict.bounded_sum[inst_slot] = |cverdict|::BoundedSum { left: inst.arg_a, right: inst.arg_b };
+                                    |cverdict|::set_bounded_sum(verdict, inst_slot, |cverdict|::BoundedSum { left: inst.arg_a, right: inst.arg_b });
                                     let strict_midpoint: bool8 = carrier.maximum > carrier.minimum && (|scalar_facts|::strictly_fits_distance(
                                         @mutable workspace.calls,
                                         program,
@@ -842,7 +842,7 @@ machine check_instruction(
                                             // writer. The order itself belongs only to this subtraction.
                                             |cverdict|::set_value_range(verdict, inst.arg_a, a);
                                             |cverdict|::set_value_range(verdict, inst.arg_b, b);
-                                            verdict.operand_order[inst_slot] = |cverdict|::ValueOrder { lower: inst.arg_b, upper: inst.arg_a };
+                                            |cverdict|::set_operand_order(verdict, inst_slot, |cverdict|::ValueOrder { lower: inst.arg_b, upper: inst.arg_a });
                                         },
                                         false -> {}
                                     };
@@ -1189,7 +1189,7 @@ machine check_instruction(
                                     };
                                 },
                                 inst.imm_u64 <= 4294967295u64 && (|instruction_shapes|::literal_qualification(program, facts, verdict, inst, inst_slot) || |instruction_shapes|::byte_field_qualification(program, facts, workspace, verdict, block_idx, block_local_slot, inst, inst_slot)) -> {
-                                    verdict.literal_domain[inst_slot] = inst.imm_u64 as u32;
+                                    |cverdict|::set_literal_domain(verdict, inst_slot, inst.imm_u64 as u32);
                                     let source: u64 = inst.arg_a as u64;
                                     match source > 0 && |check_workspace|::inst_slot_in_window(workspace, source - 1u64) {
                                         true -> {
@@ -1367,14 +1367,14 @@ machine check_instruction(
                             // including a suffix whose own length is zero.
                             match extent.known && extent.minimum > 0 && extent.minimum <= 18446744073709551615i128 {
                                 true -> {
-                                    verdict.index_minimum_length[inst_slot] = extent.minimum as u64;
+                                    |cverdict|::set_index_minimum_length(verdict, inst_slot, extent.minimum as u64);
                                 },
                                 false -> {}
                             };
-                            verdict.window_origin[inst_slot] = |cverdict|::WindowOrigin { collection: inst.arg_a, start: inst.arg_b };
+                            |cverdict|::set_window_origin(verdict, inst_slot, |cverdict|::WindowOrigin { collection: inst.arg_a, start: inst.arg_b });
                             match inst.imm_u64 != 0 && inst.imm_u64 <= program.insts.length {
                                 true -> {
-                                    verdict.window_end[inst_slot] = inst.imm_u64 as u32;
+                                    |cverdict|::set_window_end(verdict, inst_slot, inst.imm_u64 as u32);
                                 },
                                 false -> {}
                             };
@@ -1444,7 +1444,7 @@ machine check_instruction(
             |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, true, workspace, verdict);
             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                 true -> {
-                    verdict.payload_case[inst_slot] = |branch_bounds|::payload_case(
+                    let active_case: u32 = |branch_bounds|::payload_case(
                         program,
                         facts,
                         @workspace.branches[..],
@@ -1453,9 +1453,9 @@ machine check_instruction(
                         inst,
                         |projection_bounds|::unchanged_subject(program, @workspace.history, inst.arg_a)
                     );
+                    |cverdict|::set_payload_case(verdict, inst_slot, active_case);
                     let recv_slot: u64 = (inst.arg_a - 1u32) as u64;
                     |borrow_checks|::record_projection(program, facts, inst, inst_slot, recv_slot, workspace);
-                    let active_case: u32 = verdict.payload_case[inst_slot];
                     let case_proved: bool8 = inst.imm_u64 == 0u64 || (active_case != 0u32 && (active_case as u64) == inst.imm_u64);
                     let direct_ctor_val: u32 = match case_proved {
                         true -> |field_bounds|::ctor_field_origin(program, block_idx, workspace, inst.arg_a, inst.arg_b, inst.imm_u64),

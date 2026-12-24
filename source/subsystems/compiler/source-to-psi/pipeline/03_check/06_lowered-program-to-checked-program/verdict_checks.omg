@@ -53,5 +53,9 @@ machine finalize_canonical_verdict(
         },
         false -> {}
     };
+    match |cverdict|::has_sparse_overflow(verdict) && |cverdict|::is_ok(verdict) {
+        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        false -> {}
+    };
     verdict.admitted = (outcome == |s6_verdict|::VERDICT_ACCEPTED) && |cverdict|::is_ok(verdict);
 }

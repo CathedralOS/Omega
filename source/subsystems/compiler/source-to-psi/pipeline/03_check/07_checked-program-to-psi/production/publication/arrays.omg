@@ -137,10 +137,10 @@ machine emit_array_elements(
                 source == 0 || source > program.insts.length || program.insts[source - 1].type_id != element -> 0,
                 storage == 0 -> |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], program.args[first]),
                 source > workspace.value_places.length -> 0,
-                source > verdict.moved_into_argument.length || source > verdict.moved_into_local.length -> 0,
-                verdict.moved_into_local[source - 1] != 0 -> 0,
-                consume && verdict.moved_into_argument[source - 1] as u64 != first + 1 -> 0,
-                !consume && verdict.moved_into_argument[source - 1] != 0 -> 0,
+                source > |checked_verdict|::MAX_CHECKED_VALUES -> 0,
+                |checked_verdict|::moved_into_local_at(verdict, source - 1u64) != 0u32 -> 0,
+                consume && (|checked_verdict|::moved_into_argument_at(verdict, source - 1u64) as u64) != first + 1u64 -> 0,
+                !consume && |checked_verdict|::moved_into_argument_at(verdict, source - 1u64) != 0u32 -> 0,
                 _ -> {
                     let place: |projection|::Place = workspace.value_places[source - 1];
                     match place.storage == storage && place.access == |declaration|::ACCESS_OWNED {

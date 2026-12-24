@@ -201,16 +201,15 @@ public machine test_suffix_refuses_unrelated_bounds()
     };
     let count: u64 = work.lowered.inst_count as u64;
     let slot: u64 = suffix_slot(@work, count);
-    transition slot < work.verdict.window_origin.length {
+    transition slot < |checks|::MAX_CHECKED_VALUES {
         false -> {
             crash Trap;
         },
         true -> {
-            let original: u32 = work.verdict.window_origin[slot].collection;
-            work.verdict.window_origin[slot].collection = 0;
+            let original: |checks|::WindowOrigin = |checks|::window_origin_at(@work.verdict, slot);
+            |checks|::set_window_origin(@mutable work.verdict, slot, |checks|::WindowOrigin { collection: 0u32, start: original.start });
             refuse(@work);
-            work.verdict.window_origin[slot].collection = original;
-            work.verdict.window_origin[slot].start = 0;
+            |checks|::set_window_origin(@mutable work.verdict, slot, |checks|::WindowOrigin { collection: original.collection, start: 0u32 });
             refuse(@work);
         }
     }
@@ -221,9 +220,9 @@ public machine test_suffix_refuses_unrelated_bounds()
     ) -> u64
         terminates by count {
         transition {
-            count == 0 || count > work.verdict.window_origin.length -> work.verdict.window_origin.length,
-            work.verdict.window_origin[count - 1].start != 0 -> count - 1,
-            _ -> suffix_slot(work, count - 1)
+            count == 0 || count > |checks|::MAX_CHECKED_VALUES -> |checks|::MAX_CHECKED_VALUES,
+            |checks|::window_origin_at(@work.verdict, count - 1u64).start != 0u32 -> count - 1u64,
+            _ -> suffix_slot(work, count - 1u64)
         }
     }
 

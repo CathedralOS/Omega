@@ -100,9 +100,9 @@ machine emit_integer_site(
     mutable rhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_b, right, @workspace.input, @workspace.changed_homes[..], state.first_op);
     // Translate only the exact pair established at this use. An
     // independent operand range cannot authorize a correlated proof.
-    match safety == |structural|::OP_EXACT_INTEGER_ADD && slot < verdict.bounded_sum.length {
+    match safety == |structural|::OP_EXACT_INTEGER_ADD && slot < |checked_verdict|::MAX_CHECKED_VALUES {
         true -> {
-            let sum: |checked_verdict|::BoundedSum = verdict.bounded_sum[slot];
+            let sum: |checked_verdict|::BoundedSum = |checked_verdict|::bounded_sum_at(verdict, slot);
             match sum.left == instruction.arg_a && sum.right == instruction.arg_b {
                 true -> {
                     rhs_fact.fits_with = left;
@@ -112,9 +112,9 @@ machine emit_integer_site(
         },
         false -> {}
     };
-    match safety == |structural|::OP_EXACT_INTEGER_SUBTRACT && slot < verdict.operand_order.length {
+    match safety == |structural|::OP_EXACT_INTEGER_SUBTRACT && slot < |checked_verdict|::MAX_CHECKED_VALUES {
         true -> {
-            let order: |checked_verdict|::ValueOrder = verdict.operand_order[slot];
+            let order: |checked_verdict|::ValueOrder = |checked_verdict|::operand_order_at(verdict, slot);
             match order.lower == instruction.arg_b && order.upper == instruction.arg_a {
                 true -> {
                     rhs_fact.at_most_value = left;

@@ -1828,16 +1828,20 @@ machine check_index_bounds(
                                 _ -> {}
                             };
                         },
-                        site == 0 || site > verdict.index_minimum_length.length ->
+                        site == 0 || site > |cverdict|::MAX_CHECKED_VALUES ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, index_val),
                         _ -> {
                             match guarded || relative {
                                 true -> {
-                                    verdict.guarded_index[site - 1] = |cverdict|::GuardedIndex { collection: collection_val, index: index_val };
+                                    |cverdict|::set_guarded_index(
+                                        verdict,
+                                        site - 1u64,
+                                        |cverdict|::GuardedIndex { collection: collection_val, index: index_val }
+                                    );
                                 },
                                 false -> {}
                             };
-                            verdict.index_minimum_length[site - 1] = minimum;
+                            |cverdict|::set_index_minimum_length(verdict, site - 1u64, minimum);
                             |check_workspace|::record_discharged_obligation(verdict);
                         }
                     };

@@ -644,7 +644,7 @@ machine unwrap_literal_source(
                 transition {
                     row.op == |lpir|::OP_CONST_BYTES || row.op == |lpir|::OP_ARRAY_INIT -> current,
                     // An earlier checked domain addition preserves these bytes. The next predicate is checked independently.
-                    row.op == |lpir|::OP_CAST && row.arg_b == 0 && row.imm_u64 != 0 && current <= verdict.literal_domain.length && (verdict.literal_domain[current - 1] as u64) == row.imm_u64 && row.arg_a > 0 && (row.arg_a as u64) < current && program.insts[(row.arg_a as u64) - 1].type_id == row.type_id ->
+                    row.op == |lpir|::OP_CAST && row.arg_b == 0 && row.imm_u64 != 0 && current <= |cverdict|::MAX_CHECKED_VALUES && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && row.arg_a > 0 && (row.arg_a as u64) < current && program.insts[(row.arg_a as u64) - 1].type_id == row.type_id ->
                         step(program, verdict, row.arg_a as u64, current - 1),
                     row.op == |lpir|::OP_BORROW && row.arg_b == |lowered_types|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                         step(program, verdict, row.arg_a as u64, current - 1u64),
@@ -1000,9 +1000,9 @@ machine trace_byte_predicates(
                         required,
                         remaining - 1u32
                     ),
-                row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= verdict.literal_domain.length && (verdict.literal_domain[current - 1u64] as u64) == row.imm_u64 && row.imm_u64 <= facts.domain_predicates.length && byte_mask_implies(facts.domain_predicates[row.imm_u64 - 1u64].byte_mask, windowed, required) ->
+                row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= |cverdict|::MAX_CHECKED_VALUES && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && row.imm_u64 <= facts.domain_predicates.length && byte_mask_implies(facts.domain_predicates[row.imm_u64 - 1u64].byte_mask, windowed, required) ->
                     true,
-                row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= verdict.literal_domain.length && (verdict.literal_domain[current - 1u64] as u64) == row.imm_u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 != 0u64 && current <= |cverdict|::MAX_CHECKED_VALUES && (|cverdict|::literal_domain_at(verdict, current - 1u64) as u64) == row.imm_u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                     trace_byte_predicates(
                         program,
                         facts,

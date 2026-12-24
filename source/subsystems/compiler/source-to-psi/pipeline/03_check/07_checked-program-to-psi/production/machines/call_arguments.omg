@@ -9,6 +9,7 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
+use {checked_program}/checked_program_verdict.omg as checked_verdict;
 use production/machines/callbacks.omg;
 
 public data Formals [copy] {
@@ -57,7 +58,7 @@ public machine append(
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
     places: @[|projection|::Place],
-    moves: @[u32],
+    moves: @|checked_verdict|::SparseU32MoveTable,
     input: @mutable |codec|::CanonicalPublishInput,
     rows: Arguments,
     index: u64
@@ -89,7 +90,7 @@ public machine append(
                 !|types|::accepts_call_argument(typed, ty, program.insts[slot].type_id) -> false,
                 declare && (!|codec|::has_room(input, order, input.boundary_param_order.length) || order >= input.boundary_param_order.length) -> false,
                 primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
-                !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < moves.length && (moves[slot] as u64) == source +| 1, input) ->
+                !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < |checked_verdict|::MAX_CHECKED_VALUES && (|checked_verdict|::moved_into_argument_in(moves, slot) as u64) == source +| 1, input) ->
                     false,
                 _ -> {
                     match declare && order < input.boundary_param_order.length {
@@ -295,7 +296,7 @@ public machine direct(
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
     places: @[|projection|::Place],
-    moves: @[u32],
+    moves: @|checked_verdict|::SparseU32MoveTable,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Emitted
     requires slot < program.insts.length {

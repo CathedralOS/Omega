@@ -74,7 +74,8 @@ machine emit_element_view(
         a == 0 || a > slot || (!subslice && inst.imm_u64 != 0) -> invalid,
         length && (b != 0 || inst.type_id != |typed_table|::TYPE_U64) -> invalid,
         predicate && |typed_table|::boolean_width(@typed.pool, inst.type_id) != 8 -> invalid,
-        bounded && (inst.imm_u64 > slot || slot >= verdict.window_end.length || verdict.window_end[slot] as u64 != inst.imm_u64) -> invalid,
+        bounded && (inst.imm_u64 > slot || slot >= |checked_verdict|::MAX_CHECKED_VALUES || (|checked_verdict|::window_end_at(verdict, slot) as u64) != inst.imm_u64) ->
+            invalid,
         _ -> {
             let src_ty: u32 = program.insts[a - 1].type_id;
             let array_subslice: bool8 = subslice && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, src_ty)) == |typed_table|::TY_KIND_ARRAY;
@@ -205,7 +206,7 @@ machine emit_element_view(
                                     );
                                     // Translate the checked relation only for the exact reloads
                                     // at this read. The upper operand is the adjacent measurement.
-                                    let guard: |checked_verdict|::GuardedIndex = verdict.guarded_index[slot];
+                                    let guard: |checked_verdict|::GuardedIndex = |checked_verdict|::guarded_index_at(verdict, slot);
                                     let limit: u64 = match read && (declared != 0 || byte) && guard.collection == inst.arg_a && guard.index == inst.arg_b {
                                         true -> measured.id,
                                         false -> 0
@@ -214,7 +215,7 @@ machine emit_element_view(
                                         prefix != 0 && (!read || !byte || prefix > slot || limit == 0) -> invalid,
                                         tag == 0 || (predicate && !byte) || (!length && !byte && element == 0) -> invalid,
                                         mutable_subslice && source.access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
-                                        read && record == 0 && (|projection|::whole(source) == 0 || (verdict.index_minimum_length[slot] == 0 && limit == 0)) ->
+                                        read && record == 0 && (|projection|::whole(source) == 0 || (|checked_verdict|::index_minimum_length_at(verdict, slot) == 0u64 && limit == 0)) ->
                                             invalid,
                                         read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
                                         projected && (!read || record == 0 || path.root != slot || path.count == 0 || workspace.value_places[slot].storage != record || workspace.needs_value[slot]) ->
@@ -251,7 +252,7 @@ machine emit_element_view(
                                                         scalar,
                                                         path,
                                                         bound,
-                                                        verdict.index_minimum_length[slot],
+                                                        |checked_verdict|::index_minimum_length_at(verdict, slot),
                                                         limit,
                                                         output,
                                                         index,
@@ -284,7 +285,7 @@ machine emit_element_view(
                                             };
                                             let extent: |facts|::OperandFact = |facts|::OperandFact {
                                                 has_bounds: true,
-                                                lo_mag: verdict.index_minimum_length[slot],
+                                                lo_mag: |checked_verdict|::index_minimum_length_at(verdict, slot),
                                                 hi_mag: 18446744073709551615,
                                                 ..
                                             };
@@ -340,9 +341,9 @@ machine emit_element_view(
                                                     };
                                                     // A window can end at the source length. Its checked relation
                                                     // belongs to all three operands, including an omitted endpoint.
-                                                    let origin: |checked_verdict|::WindowOrigin = verdict.window_origin[slot];
+                                                    let origin: |checked_verdict|::WindowOrigin = |checked_verdict|::window_origin_at(verdict, slot);
                                                     let guarded_subslice: bool8 = origin.collection != 0 && origin.collection == inst.arg_a && origin.start == inst.arg_b
-                                                        && verdict.window_end[slot] as u64 == inst.imm_u64;
+                                                        && (|checked_verdict|::window_end_at(verdict, slot) as u64) == inst.imm_u64;
                                                     |suffix|::view_subslice_guarded(
                                                         @mutable workspace.input,
                                                         work_state.machine_id,
@@ -423,10 +424,10 @@ machine emit_prefix_length(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> |block_state|::MachineBlockState {
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
-    transition prefix > 0 && prefix <= slot && prefix <= verdict.window_end.length {
+    transition prefix > 0 && prefix <= slot && prefix <= |checked_verdict|::MAX_CHECKED_VALUES {
         false -> invalid,
         true -> {
-            let endpoint: u64 = verdict.window_end[prefix - 1] as u64;
+            let endpoint: u64 = |checked_verdict|::window_end_at(verdict, prefix - 1u64) as u64;
             let definition: u64 = endpoint -| 1;
             transition endpoint > 0 && endpoint < prefix && definition < workspace.val_remap.length && definition < workspace.val_types.length
                     && slot < workspace.val_remap.length && slot < workspace.val_types.length {
@@ -460,7 +461,7 @@ machine emit_byte_prefix(
         instruction.op == |lowered_ir|::OP_COLLECTION_WINDOW && instruction.imm_u64 != 0 -> {
             let end: u64 = instruction.imm_u64;
             transition {
-                slot >= verdict.window_end.length || verdict.window_end[slot] as u64 != end -> invalid,
+                slot >= |checked_verdict|::MAX_CHECKED_VALUES || (|checked_verdict|::window_end_at(verdict, slot) as u64) != end -> invalid,
                 source == 0 || source > slot || source > program.insts.length || source > workspace.value_places.length -> invalid,
                 start == 0 || start > slot || start > program.insts.length -> invalid,
                 end == 0 || end > slot -> invalid,
