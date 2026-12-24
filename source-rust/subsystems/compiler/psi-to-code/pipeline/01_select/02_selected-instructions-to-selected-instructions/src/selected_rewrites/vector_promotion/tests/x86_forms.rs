@@ -196,11 +196,12 @@ fn shifts_and_byte_loops_require_their_own_probe_and_stop_at_the_join() {
             .into_iter()
             .enumerate()
             .map(|(index, (kind, key))| {
+                let row = environment.constraint(key).unwrap();
                 instruction(
                     SelectedInstructionId(10 * block.id.0 + index as u32),
                     kind,
-                    environment.constraint(key).unwrap(),
-                    &registers,
+                    row,
+                    &registers[..row.operands.len()],
                 )
             })
             .collect();
