@@ -87,22 +87,14 @@ machine mixed_integer(
         true -> signed,
         false -> zero
     };
-    |word|::append(
-        program,
-        |selected|::SelectedInstructionEntry {
-            opcode: |selected|::SEL_OP_MOV_IMM64,
-            register_class: |selected|::SEL_REG_CLASS_GPR64,
-            destination_vreg: (zero) as u16,
-            ..
-        }
-    ) && registers(program, sign, first, second, combine, true) && registers(program, raw, left, right, predicate, false) && registers(
-        program,
-        result,
-        sign,
-        raw,
-        combine,
-        false
-    )
+    let zero_inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+        opcode: |selected|::SEL_OP_MOV_IMM64,
+        register_class: |selected|::SEL_REG_CLASS_GPR64,
+        destination_vreg: (zero) as u16,
+        ..
+    };
+    |word|::append(program, @zero_inst) && registers(program, sign, first, second, combine, true) && registers(program, raw, left, right, predicate, false)
+        && registers(program, result, sign, raw, combine, false)
 }
 
 public machine
@@ -125,46 +117,42 @@ machine compare(
         false -> false,
         true -> {
             match program.target_arch == |selected|::SEL_ARCH_ALPHA {
-                true ->
-                    |word|::append(
-                        program,
-                        |selected|::SelectedInstructionEntry {
-                            opcode: match opcode == |selected|::SEL_OP_CMP_RR {
-                                true -> |selected|::SEL_OP_ALPHA_COMPARE_RR,
-                                false -> |selected|::SEL_OP_ALPHA_COMPARE_RI
-                            },
-                            register_class: |selected|::SEL_REG_CLASS_GPR64,
-                            source_left_vreg: left as u16,
-                            source_right_vreg: right as u16,
-                            destination_vreg: result as u16,
-                            immediate_value: immediate,
-                            auxiliary_kind: materialize,
-                            ..
-                        }
-                    ),
-                false ->
-                    |word|::append(
-                        program,
-                        |selected|::SelectedInstructionEntry {
-                            opcode: opcode,
-                            register_class: |selected|::SEL_REG_CLASS_FLAGS,
-                            source_left_vreg: left as u16,
-                            source_right_vreg: right as u16,
-                            immediate_value: immediate,
-                            writes_flags: true,
-                            ..
-                        }
-                    ) && |word|::append(
-                        program,
-                        |selected|::SelectedInstructionEntry {
-                            opcode: |selected|::SEL_OP_MAT_BOOL,
-                            register_class: |selected|::SEL_REG_CLASS_GPR64,
-                            destination_vreg: result as u16,
-                            auxiliary_kind: materialize,
-                            reads_flags: true,
-                            ..
-                        }
-                    )
+                true -> {
+                    let alpha_cmp: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                        opcode: match opcode == |selected|::SEL_OP_CMP_RR {
+                            true -> |selected|::SEL_OP_ALPHA_COMPARE_RR,
+                            false -> |selected|::SEL_OP_ALPHA_COMPARE_RI
+                        },
+                        register_class: |selected|::SEL_REG_CLASS_GPR64,
+                        source_left_vreg: left as u16,
+                        source_right_vreg: right as u16,
+                        destination_vreg: result as u16,
+                        immediate_value: immediate,
+                        auxiliary_kind: materialize,
+                        ..
+                    };
+                    |word|::append(program, @alpha_cmp)
+                },
+                false -> {
+                    let cmp_inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                        opcode: opcode,
+                        register_class: |selected|::SEL_REG_CLASS_FLAGS,
+                        source_left_vreg: left as u16,
+                        source_right_vreg: right as u16,
+                        immediate_value: immediate,
+                        writes_flags: true,
+                        ..
+                    };
+                    let mat_inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                        opcode: |selected|::SEL_OP_MAT_BOOL,
+                        register_class: |selected|::SEL_REG_CLASS_GPR64,
+                        destination_vreg: result as u16,
+                        auxiliary_kind: materialize,
+                        reads_flags: true,
+                        ..
+                    };
+                    |word|::append(program, @cmp_inst) && |word|::append(program, @mat_inst)
+                }
             }
         }
     }

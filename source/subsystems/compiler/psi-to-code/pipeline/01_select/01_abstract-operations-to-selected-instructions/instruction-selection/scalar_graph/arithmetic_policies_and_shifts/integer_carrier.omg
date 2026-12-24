@@ -17,30 +17,41 @@ public machine normalization(
     )
 }
 
-// Emit a single transfer with the same declared sign and width as the
-// input, whether it came from a call, conversion or arithmetic result.
-public machine transfer(
+// Emit a single transfer directly into `program.instructions` with the same
+// declared sign and width as the input, avoiding an intermediate 64 B return copy.
+public machine append_transfer(
+    program: @mutable |selected|::SelectedInstructionProgram,
     source: u64,
     result: u64,
     ty: u8,
     register_class: u8
-) -> |selected|::SelectedInstructionEntry
+) -> bool8
     requires source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS {
-    let bits: u16 = |ir|::integer_bits(ty);
-    let signed: bool8 = |ir|::signed_integer(ty);
-    mutable inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
-        opcode: |selected|::SEL_OP_COPY_I64,
-        register_class: register_class,
-        destination_vreg: result as u16,
-        source_left_vreg: source as u16,
-        ..
-    };
-    transition bits > 0 && bits < 64 {
-        false -> inst,
+    let at: u64 = program.instruction_count;
+    transition at < program.instructions.length {
+        false -> false,
         true -> {
-            let width: u8 = bits as u8;
-            |selected|::set_extension(@mutable inst, width, signed);
-            inst
+            let bits: u16 = |ir|::integer_bits(ty);
+            let signed: bool8 = |ir|::signed_integer(ty);
+            program.instructions[at] = |selected|::SelectedInstructionEntry {
+                opcode: |selected|::SEL_OP_COPY_I64,
+                register_class: register_class,
+                destination_vreg: result as u16,
+                source_left_vreg: source as u16,
+                ..
+            };
+            match bits > 0 && bits < 64 {
+                true -> |selected|::set_extension(@mutable program.instructions[at], bits as u8, signed),
+                false -> {}
+            };
+            program.instruction_count = at + 1;
+            match program.vreg_count <= result {
+                true -> {
+                    program.vreg_count = result + 1;
+                },
+                false -> {}
+            };
+            true
         }
     }
 }
@@ -51,9 +62,12 @@ machine extend(
     result: u64,
     ty: u8
 ) -> bool8 {
-    source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS && append(
+    source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS && append_transfer(
         program,
-        transfer(source, result, ty, |selected|::SEL_REG_CLASS_GPR64)
+        source,
+        result,
+        ty,
+        |selected|::SEL_REG_CLASS_GPR64
     )
 }
 
@@ -79,7 +93,7 @@ public machine normalize(
 
 public machine normalized_result(
     program: @mutable |selected|::SelectedInstructionProgram,
-    instruction: |selected|::SelectedInstructionEntry,
+    instruction: @|selected|::SelectedInstructionEntry,
     ty: u8,
     narrow: bool8,
     temp: u64
@@ -89,23 +103,23 @@ public machine normalized_result(
         !narrow || bits == 0 || bits == 64 -> append(program, instruction),
         temp >= |selected|::MAX_SELECTED_VREGS -> false,
         _ -> {
-            mutable raw: |selected|::SelectedInstructionEntry = instruction;
+            mutable raw: |selected|::SelectedInstructionEntry = $instruction;
             raw.destination_vreg = (temp) as u16;
-            append(program, raw) && extend(program, temp, (instruction.destination_vreg as u64), ty)
+            append(program, @raw) && extend(program, temp, (instruction.destination_vreg as u64), ty)
         }
     }
 }
 
 public machine append(
     program: @mutable |selected|::SelectedInstructionProgram,
-    instruction: |selected|::SelectedInstructionEntry
+    instruction: @|selected|::SelectedInstructionEntry
 ) -> bool8 {
     let at: u64 = program.instruction_count;
     let dst: u64 = (instruction.destination_vreg as u64);
     transition at < program.instructions.length && dst < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
-            program.instructions[at] = instruction;
+            program.instructions[at] = $instruction;
             program.instruction_count = at + 1;
             let op_bit: u8 = match {
                 instruction.opcode == |selected|::SEL_OP_CALL_DIRECT -> |selected|::SEL_BATCH_FLAG_DIRECT_CALL,

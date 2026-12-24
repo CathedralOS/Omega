@@ -34,7 +34,7 @@ machine clamp_saturating_word(
             physical.destination_vreg = (raw) as u16;
             let zero: u64 = raw + 1;
             let maximum: u64 = |policies|::saturation_maximum(signed, bits);
-            transition |word|::append(program, physical) && constant(program, zero, 0) {
+            transition |word|::append(program, @physical) && constant(program, zero, 0) {
                 false -> false,
                 true ->
                     match signed {
@@ -61,15 +61,18 @@ machine constant(
     result: u64,
     value: u64
 ) -> bool8 {
-    result < |selected|::MAX_SELECTED_VREGS && |word|::append(
-        program,
-        |selected|::SelectedInstructionEntry {
-            opcode: |selected|::SEL_OP_MOV_IMM64,
-            destination_vreg: result as u16,
-            immediate_value: value,
-            ..
+    match result < |selected|::MAX_SELECTED_VREGS {
+        false -> false,
+        true -> {
+            let inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                opcode: |selected|::SEL_OP_MOV_IMM64,
+                destination_vreg: result as u16,
+                immediate_value: value,
+                ..
+            };
+            |word|::append(program, @inst)
         }
-    )
+    }
 }
 
 machine binary(
@@ -79,16 +82,19 @@ machine binary(
     left: u64,
     right: u64
 ) -> bool8 {
-    result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS && |word|::append(
-        program,
-        |selected|::SelectedInstructionEntry {
-            opcode: opcode,
-            destination_vreg: result as u16,
-            source_left_vreg: left as u16,
-            source_right_vreg: right as u16,
-            ..
+    match result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS {
+        false -> false,
+        true -> {
+            let inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                opcode: opcode,
+                destination_vreg: result as u16,
+                source_left_vreg: left as u16,
+                source_right_vreg: right as u16,
+                ..
+            };
+            |word|::append(program, @inst)
         }
-    )
+    }
 }
 
 machine choose_bound(
