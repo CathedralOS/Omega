@@ -752,10 +752,26 @@ impl ParsedSourceBatch {
     }
 }
 
+/// Whether `syntax` names a float type or writes a float literal.
+pub(crate) fn syntax_uses_floats(syntax: &SyntaxTrees) -> bool {
+    syntax
+        .type_references
+        .iter_type_references()
+        .any(|(_, node)| {
+            node.as_named()
+                .is_some_and(|name| matches!(name.as_str(syntax), "f32" | "f64"))
+        })
+        || syntax
+            .expressions
+            .iter_expressions()
+            .any(|(_, node)| matches!(node, syntax_trees::expression::ExpressionNode::Float(_)))
+}
+
 #[derive(Debug)]
 pub struct RetainedSourceParse {
     unit: syntax_trees::ParsedUnit,
     summary: OnceLock<RetainedParseSummary>, // Populated lazily on first summary query for in-process reuse.
+    uses_floats: OnceLock<bool>, // Whether this file names a float type or literal; depends only on `unit`.
 }
 
 impl Clone for RetainedSourceParse {
@@ -767,6 +783,7 @@ impl Clone for RetainedSourceParse {
         Self {
             unit: self.unit.clone(),
             summary,
+            uses_floats: self.uses_floats.clone(),
         }
     }
 }
@@ -800,7 +817,16 @@ impl RetainedSourceParse {
         Self {
             unit,
             summary: OnceLock::new(),
+            uses_floats: OnceLock::new(),
         }
+    }
+
+    /// Whether this file needs the implicit float catalog. Every Build of an
+    /// invocation shares the toolchain's parses, so one scan answers them all.
+    pub(crate) fn uses_floats(&self) -> bool {
+        *self
+            .uses_floats
+            .get_or_init(|| syntax_uses_floats(&self.unit.syntax))
     }
 
     pub(crate) fn source(&self) -> &Arc<str> {

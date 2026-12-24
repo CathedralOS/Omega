@@ -29,6 +29,7 @@ mod parsed_files;
 mod parsed_unit_table;
 mod toolchain_store;
 pub use import_advisories::FileImportAdvisories;
+pub(crate) use parsed_files::syntax_uses_floats;
 pub use parsed_files::{
     ParsedSourceBatch, ParsedSourceSummary, RetainedSourceParse, SourceImport, SourceImportTarget,
     SourceItems, SourceSyntax,

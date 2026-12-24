@@ -82,23 +82,70 @@ impl ParsedStageSources {
         })
     }
 
+    fn require_selected_roots(&self, primary: SourceId) -> Result<(), Vec<Diagnostic>> {
+        if self.files.source_is_selected(primary)
+            && self
+                .roots
+                .iter()
+                .all(|id| self.files.source_is_selected(*id))
+        {
+            return Ok(());
+        }
+        Err(vec![
+            Diagnostic::error("stage root is outside its selected sources")
+                .with_refusal_kind(DriverRefusalKind::UnselectedStageRoot),
+        ])
+    }
+
+    /// Every root item with the tree that owns its text and its admitted source.
+    /// Deferred files are read from their retained parse, so a caller that needs
+    /// only names and spans does not copy each file into one forest. The item's
+    /// own span still carries the retained parse's private source ID; use the
+    /// returned ID instead.
+    pub fn root_items(
+        &self,
+        primary: SourceId,
+    ) -> Result<
+        impl Iterator<
+            Item = (
+                Option<SourceId>,
+                &syntax_trees::SyntaxTrees,
+                &syntax_trees::item::Item,
+            ),
+        >,
+        Vec<Diagnostic>,
+    > {
+        self.require_selected_roots(primary)?;
+        let deferred = self
+            .syntax
+            .deferred
+            .iter()
+            .map(|file| match file.unit.parsed_unit() {
+                Ok(parsed) => Ok((file.id, &parsed.syntax)),
+                Err(reason) => Err(vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
+                ]),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let materialized: &syntax_trees::SyntaxTrees = &self.syntax.trees;
+        Ok(materialized
+            .root_items()
+            .map(move |item| (None, materialized, item))
+            .chain(deferred.into_iter().flat_map(|(source, syntax)| {
+                syntax
+                    .root_items()
+                    .map(move |item| (Some(source), syntax, item))
+            })))
+    }
+
     /// Convert parsed stage sources directly into an additive side-table pipeline
     /// request over frozen `SyntaxTrees`, bypassing `SymbolResolvedTrees` and `TypedTrees`.
     pub fn into_side_table_request(
         mut self,
         primary: SourceId,
     ) -> Result<crate::driver::side_table_pipeline::SideTablePipelineRequest, Vec<Diagnostic>> {
-        if !self.files.source_is_selected(primary)
-            || self
-                .roots
-                .iter()
-                .any(|id| !self.files.source_is_selected(*id))
-        {
-            return Err(vec![
-                Diagnostic::error("stage root is outside its selected sources")
-                    .with_refusal_kind(DriverRefusalKind::UnselectedStageRoot),
-            ]);
-        }
+        self.require_selected_roots(primary)?;
         self.syntax.set_primary_source(primary);
         if !self.syntax.deferred.is_empty() {
             self.syntax
@@ -159,9 +206,55 @@ mod tests {
             ))
         );
 
+        assert!(parsed.root_items(unselected).is_err());
+
+        // Reading retained parses in place names the same declarations at the
+        // same admitted spans as the assembled forest.
+        let named = |syntax: &syntax_trees::SyntaxTrees, item: &syntax_trees::item::Item| {
+            let machine = item.as_machine().expect("the fixture declares machines");
+            (
+                machine.name.as_str(syntax).to_owned(),
+                machine.name.source_span(),
+            )
+        };
+        let deferred = ParsedStageSources::parse_using(
+            Arc::clone(&parsed.files),
+            vec![entry_id],
+            Vec::new(),
+            |input, syntax, timings| {
+                let retained = SourceInput(input.0.clone())
+                    .into_parsed_units(timings)?
+                    .into_iter()
+                    .map(|unit| Some(Arc::new(unit)))
+                    .collect();
+                input.append_reusing_arcs(syntax, timings, retained)
+            },
+        )
+        .expect("retained stage sources parse cleanly");
+        assert!(!deferred.syntax.deferred.is_empty());
+        let in_place: Vec<_> = deferred
+            .root_items(entry_id)
+            .expect("selected primary source")
+            .map(|(source, syntax, item)| {
+                let (name, span) = named(syntax, item);
+                (
+                    name,
+                    source_text::SourceSpan::new(source.unwrap_or(span.source_id), span.span),
+                )
+            })
+            .collect();
+
         let request = parsed
             .into_side_table_request(entry_id)
             .expect("selected primary source builds side-table request");
+        let assembled = &request.resolution.syntax;
+        assert_eq!(
+            in_place,
+            assembled
+                .root_items()
+                .map(|item| named(assembled, item))
+                .collect::<Vec<_>>()
+        );
         let checked = crate::driver::side_table_pipeline::check_syntax_via_side_tables(request)
             .expect("side-table request checks cleanly without TypedTrees");
         assert!(checked.checked.checked_instruction_count() > 0);

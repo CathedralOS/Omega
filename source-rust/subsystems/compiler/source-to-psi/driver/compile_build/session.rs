@@ -244,7 +244,7 @@ impl BuildStageSource {
             let script = &unit.unit.parsed_unit().ok()?.syntax;
             if !script.roots.mathematical_definitions.is_empty()
                 || !script.roots.constant_extent_probes.is_empty()
-                || super::prelude::needs_float_operations(script)
+                || unit.unit.uses_floats()
             {
                 return None;
             }
