@@ -1689,12 +1689,13 @@ pub(super) fn close_call_site(
                                                             })
                                                             .copied()
                                                             .or_else(|| {
-                                                                let const_val = syntax
-                                                                    .root_item_handles()
+                                                                let const_val = index
+                                                                    .catalog()
+                                                                    .consts
                                                                     .iter()
-                                                                    .find_map(|&h| {
+                                                                    .find_map(|record| {
                                                                         let Item::Const(c) =
-                                                                            syntax.items.item(h)
+                                                                            syntax.items.item(record.item)
                                                                         else {
                                                                             return None;
                                                                         };
@@ -1703,13 +1704,8 @@ pub(super) fn close_call_site(
                                                                         {
                                                                             return None;
                                                                         }
-                                                                        let sym = resolved
-                                                                            .item_symbol(
-                                                                                dense_index,
-                                                                                h,
-                                                                            )?;
                                                                         prepared.symbol_const_value(
-                                                                            sym.raw(),
+                                                                            record.symbol_id,
                                                                         )
                                                                     })?;
                                                                 let cid = prepared

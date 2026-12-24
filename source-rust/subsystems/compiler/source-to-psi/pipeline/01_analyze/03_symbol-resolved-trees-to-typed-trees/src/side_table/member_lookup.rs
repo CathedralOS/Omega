@@ -820,6 +820,28 @@ impl<'input> SideTableTyper<'input> {
         self.top_level_machines.get(index)
     }
 
+    pub(super) fn root_machine_by_symbol(&self, symbol: SymbolId) -> Option<&'input Machine> {
+        if let Some(registered) = self.registered_machine(symbol) {
+            return Some(registered.declaration);
+        }
+        // Attached methods are stored in `attached_methods` instead of
+        // `top_level_machines`; skip scanning when `symbol` is not attached.
+        self.resolved.attached_owner(symbol)?;
+        self.ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find_map(|item| {
+                if self.resolved.item_symbol(self.dense_index, item) != Some(symbol) {
+                    return None;
+                }
+                let Item::Machine(machine) = self.ast.items.item(item) else {
+                    return None;
+                };
+                Some(machine)
+            })
+    }
+
     fn installed_machine(&self, kind: IntrinsicDeclaration) -> Option<(SymbolId, TypeId)> {
         let mut matching = self
             .resolved

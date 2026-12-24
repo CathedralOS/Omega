@@ -17,14 +17,22 @@ pub fn complete_dependent_constants(
         {
             index.consts.push(ConstDeclRecord {
                 symbol_id: symbol.raw(),
+                item,
                 initializer: constant.value(),
             });
             if prepared.symbol_const_id(symbol.raw()).is_none() {
                 prepared.set_const_eval_state(symbol.raw(), ConstEvalState::Unvisited);
             }
+        } else if matches!(syntax.items.item(item), Item::Trait(_))
+            && let Some(symbol) = resolved.item_symbol(dense_index, item)
+        {
+            index.trait_items.push((symbol.raw(), item));
         }
     }
     index.consts.sort_unstable_by_key(|record| record.symbol_id);
+    index
+        .trait_items
+        .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
     evaluate_all_constants(syntax, dense_index, resolved, typed, &index, prepared);
 }
 
@@ -147,23 +155,20 @@ fn extent_result(
                 index.machine_syntax(syntax, index.machine_by_symbol(symbol.raw())?)?
             }
             [owner, method] => {
-                let mut traits = syntax
-                    .root_item_handles()
-                    .iter()
-                    .copied()
-                    .filter_map(|handle| {
+                let mut traits = index.catalog().trait_items.iter().copied().filter_map(
+                    |(requirement, handle)| {
                         let Item::Trait(definition) = syntax.items.item(handle) else {
                             return None;
                         };
                         (definition.is_boundary
                             && definition.name.as_str(syntax) == owner.as_str(syntax))
-                        .then_some((handle, definition))
-                    });
-                let (handle, definition) = traits.next()?;
+                        .then_some((requirement, definition))
+                    },
+                );
+                let (requirement, definition) = traits.next()?;
                 if traits.next().is_some() || !definition.type_parameters.is_empty() {
                     return None;
                 }
-                let requirement = resolved.item_symbol(dense, handle)?.raw();
                 let mut selected = providers
                     .iter()
                     .filter(|row| row.requirement_symbol_id == requirement);
