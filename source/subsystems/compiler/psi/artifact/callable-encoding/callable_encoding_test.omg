@@ -3,7 +3,7 @@
 use machine_declarations.omg as md;
 use contracts.omg as ct;
 use result_and_proof_evidence.omg as ec;
-use callable_encoding_entrypoints.omg as cee;
+use callable_encoding.omg as cee;
 
 public trait PsiCallableEncodingTests {
     machine run()

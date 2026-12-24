@@ -1,5 +1,8 @@
-// Canonical facade entrypoints for the psi_publication_records package.
-// Wires all 3 sibling modules (checked_program_entry, machine_provenance, published_entry).
+// Entry point for `psi/artifact/publication`.
+// Directory map:
+// - `checked_program_entry.omg`: checked program entry descriptors
+// - `machine_provenance.omg`: machine provenance records
+// - `published_entry.omg`: published entry receipts and summaries
 
 use checked_program_entry.omg as cpe;
 use machine_provenance.omg as mp;

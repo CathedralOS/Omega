@@ -1,6 +1,6 @@
 use evidence.omg as ev;
 use signatures.omg as sig;
-use evidence_and_signatures_entrypoints.omg as ep;
+use evidence_and_signatures.omg as ep;
 
 public trait EvidenceAndSignaturesTests {
     machine run()

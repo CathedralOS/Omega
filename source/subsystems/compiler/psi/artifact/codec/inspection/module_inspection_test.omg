@@ -36,7 +36,7 @@ use envelope.omg as env;
 use inspection/inspection_records.omg as records;
 use inspection/module_inspection.omg as mi;
 use inspection/scalar_inspection.omg as si;
-use codec_entrypoints.omg as codec_ep;
+use codec.omg as codec_ep;
 
 public data ModuleInspectionTestBufs {
     semantic: [u8; 4096];

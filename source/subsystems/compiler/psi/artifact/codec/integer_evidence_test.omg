@@ -1,5 +1,5 @@
 use integer_evidence.omg as evidence;
-use codec_entrypoints.omg as cep;
+use codec.omg as cep;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;

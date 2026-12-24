@@ -1,7 +1,9 @@
-// Parent facade wiring all 3 direct modules (`contracts`, `machine_declarations`,
-// `result_and_proof_evidence`) and child subpackages (`catalogs`,
-// `evidence_and_signatures`, `reach_and_proof_declarations`) into
-// `psi_callable_encoding`.
+// Entry point for `psi/artifact/callable-encoding`.
+// Directory map:
+// - `contracts.omg`: callable contract wire codecs
+// - `machine_declarations.omg`: machine declaration encoding
+// - `result_and_proof_evidence.omg`: result and proof evidence codecs
+// - `catalogs/`, `evidence_and_signatures/`, `reach_and_proof_declarations/`: child subpackages
 
 use {psi_callable_encoding_catalogs}/catalogs.omg as cat;
 use {psi_callable_encoding_evidence_signatures}/evidence.omg as ev;

@@ -1,5 +1,8 @@
-// Opcode selection for block_wire/storage_operations.rs. Records with a
-// StructuralArgument share its codec in the parent artifact wire package.
+// Entry point for `psi/artifact/wire/codecs/storage/storage_operations`
+// (opcode selection for `block_wire/storage_operations.rs`).
+// Directory map:
+// - `storage_operations.omg`: store and optional-step opcode selection
+// - `place_operations.omg`: place operation wire encoding and decoding
 public const OK: u32 = 0u32;
 public const ERR_STREAMING_REQUIRES_REPLACE: u32 = 10u32;
 public const ERR_INVALID_DISPOSITION: u32 = 11u32;

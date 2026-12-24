@@ -1,3 +1,8 @@
+// Entry point for `psi/artifact/callable-encoding/evidence_and_signatures`.
+// Directory map:
+// - `evidence.omg`: lane kind and evidence wire decoders
+// - `signatures.omg`: signature reader and primitive wire helpers
+
 use evidence.omg as ev;
 use signatures.omg as sig;
 
