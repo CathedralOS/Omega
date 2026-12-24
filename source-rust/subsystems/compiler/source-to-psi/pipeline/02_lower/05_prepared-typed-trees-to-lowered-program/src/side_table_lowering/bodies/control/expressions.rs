@@ -2471,11 +2471,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     )
                     && let Some(measure) =
                         crate::declaration_selection::CollectionMeasure::from_authored_spelling(
-                            if member_name == "len" {
-                                "length"
-                            } else {
-                                member_name.as_str()
-                            },
+                            member_name.as_str(),
                         )
                 {
                     let len_type = result_type.unwrap_or_else(|| {

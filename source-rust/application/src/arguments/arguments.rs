@@ -186,37 +186,43 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
         Some("packages") => parse_packages_subsystem(arguments),
         Some("psi") => parse_psi_subsystem(arguments),
         Some("source") => return source::parse(arguments),
-        Some("build") if arguments.remaining.front().is_some_and(|flag| flag == "--list-profiles") => {
-            arguments.next_value();
-            let path = take_value(arguments, "--list-profiles")?;
-            if arguments.next_argument().is_some() {
-                return Err("usage: omega build --list-profiles <root.omg>".to_owned().into());
-            }
-            Ok(Invocation::ListProfiles(path.into()))
-        }
-        Some("build") => finish_subcommand(
-            compile::parse_source(arguments, true).and_then(|request| {
-                if let Some(arguments) = request.as_ref() {
-                    if arguments.check_only {
-                        return Err(
-                            "use omega --check to check source without building an artifact".into(),
-                        );
-                    }
-                    if arguments
-                        .root_path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
-                    {
-                        return Err(
-                            "omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>".into(),
-                        );
-                    }
+        Some("build") => {
+            let next = arguments.next_argument();
+            if next.as_deref().is_some_and(|flag| flag == "--list-profiles") {
+                let path = take_value(arguments, "--list-profiles")?;
+                if arguments.next_argument().is_some() {
+                    return Err("usage: omega build --list-profiles <root.omg>".to_owned().into());
                 }
-                Ok(request)
-            }),
-            compile::USAGE,
-            Invocation::Compile,
-        ),
+                return Ok(Invocation::ListProfiles(path.into()));
+            }
+            if let Some(token) = next {
+                arguments.remaining.push_front(token);
+            }
+            finish_subcommand(
+                compile::parse_source(arguments, true).and_then(|request| {
+                    if let Some(arguments) = request.as_ref() {
+                        if arguments.check_only {
+                            return Err(
+                                "use omega --check to check source without building an artifact"
+                                    .into(),
+                            );
+                        }
+                        if arguments
+                            .root_path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+                        {
+                            return Err(
+                                "omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>".into(),
+                            );
+                        }
+                    }
+                    Ok(request)
+                }),
+                compile::USAGE,
+                Invocation::Compile,
+            )
+        }
         Some("run") => {
             finish_subcommand(run::parse_arguments(arguments), run::USAGE, Invocation::Run)
         }

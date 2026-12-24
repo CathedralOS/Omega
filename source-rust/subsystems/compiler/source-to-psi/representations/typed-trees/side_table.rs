@@ -1166,7 +1166,7 @@ impl TypePool {
     /// and untyped numeric literal materialization).
     #[inline]
     pub fn types_compatible(&self, expected: TypeId, actual: TypeId) -> bool {
-        if expected == actual || actual == TypeId::NEVER || expected == TypeId::NEVER {
+        if expected == actual || actual == TypeId::NEVER {
             return true;
         }
         matches!(

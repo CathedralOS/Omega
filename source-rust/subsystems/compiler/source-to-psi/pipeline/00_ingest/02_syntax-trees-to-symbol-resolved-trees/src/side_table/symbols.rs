@@ -688,10 +688,6 @@ const STANDARD_BUILTIN_TYPES: &[&str] = &[
     "AtomicI16",
     "AtomicI32",
     "AtomicI64",
-    "AtomicI128",
-    "AtomicAddress",
-    "AtomicUsize",
-    "AtomicIsize",
     "MachineControl",
 ];
 

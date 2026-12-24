@@ -119,8 +119,13 @@ fn validate_carrier(
         .iter()
         .find(|ty| ty.id == id)
         .ok_or("quotient carrier storage is absent")?;
-    if declaration.owns_linear_claim {
-        return Err("quotient carrier owns a linear obligation");
+    if declaration.owns_linear_claim
+        || declaration.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+        || declaration.nominal_cleanup.is_some()
+        || declaration.descriptor_cleanup
+        || declaration.no_code_affine_cleanup
+    {
+        return Err("quotient carrier owns an affine, linear, or cleanup obligation");
     }
     active.push(id);
     let has_custody = |fields: &[StructuralFieldDeclaration]| {

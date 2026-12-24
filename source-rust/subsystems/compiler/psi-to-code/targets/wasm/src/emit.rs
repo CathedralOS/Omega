@@ -89,9 +89,13 @@ pub(crate) fn emit_wasm_module(
     // 3. Emit foreign exports (`ForeignExport::WasmExport` / `SharedLibrary` exports).
     let is_component_target = request.target_profile == TargetProfile::Wasm32WasiP2;
     for spec in &foreign_exports {
-        if let Some(meta) = fn_metas.get(&spec.machine_id)
-            && exported_names.insert(spec.export_name.clone())
-        {
+        if let Some(meta) = fn_metas.get(&spec.machine_id) {
+            if !exported_names.insert(spec.export_name.clone()) {
+                return Err(vec![Diagnostic::error(format!(
+                    "duplicate WebAssembly export name `{}`",
+                    spec.export_name
+                ))]);
+            }
             let exported_func_idx = request
                 .plan
                 .functions
@@ -172,15 +176,18 @@ pub(crate) fn emit_wasm_module(
                 locals,
                 body,
             });
-            if exported_names.insert("wasi:cli/run@0.2.0#run".to_string()) {
-                exports.push(Export {
-                    name: "wasi:cli/run@0.2.0#run".to_string(),
-                    kind: ExportKind::Func,
-                    index: run_func_idx,
-                });
-                exported_symbols.push("wasi:cli/run@0.2.0#run".to_string());
-                has_run_export = true;
+            if !exported_names.insert("wasi:cli/run@0.2.0#run".to_string()) {
+                return Err(vec![Diagnostic::error(
+                    "duplicate WebAssembly export name `wasi:cli/run@0.2.0#run`",
+                )]);
             }
+            exports.push(Export {
+                name: "wasi:cli/run@0.2.0#run".to_string(),
+                kind: ExportKind::Func,
+                index: run_func_idx,
+            });
+            exported_symbols.push("wasi:cli/run@0.2.0#run".to_string());
+            has_run_export = true;
         } else {
             let start_type_idx = intern_type_vec(
                 &mut types,
@@ -211,14 +218,17 @@ pub(crate) fn emit_wasm_module(
                 locals,
                 body,
             });
-            if exported_names.insert("_start".to_string()) {
-                exports.push(Export {
-                    name: "_start".to_string(),
-                    kind: ExportKind::Func,
-                    index: start_func_idx,
-                });
-                exported_symbols.push("_start".to_string());
+            if !exported_names.insert("_start".to_string()) {
+                return Err(vec![Diagnostic::error(
+                    "duplicate WebAssembly export name `_start`",
+                )]);
             }
+            exports.push(Export {
+                name: "_start".to_string(),
+                kind: ExportKind::Func,
+                index: start_func_idx,
+            });
+            exported_symbols.push("_start".to_string());
         }
     }
 
@@ -232,14 +242,17 @@ pub(crate) fn emit_wasm_module(
             crate::wasm::component::cabi_realloc::build_cabi_realloc_function(cabi_type_idx);
         let cabi_func_idx = imported_count + functions.len() as u32;
         functions.push(cabi_fn);
-        if exported_names.insert("cabi_realloc".to_string()) {
-            exports.push(Export {
-                name: "cabi_realloc".to_string(),
-                kind: ExportKind::Func,
-                index: cabi_func_idx,
-            });
-            exported_symbols.push("cabi_realloc".to_string());
+        if !exported_names.insert("cabi_realloc".to_string()) {
+            return Err(vec![Diagnostic::error(
+                "duplicate WebAssembly export name `cabi_realloc`",
+            )]);
         }
+        exports.push(Export {
+            name: "cabi_realloc".to_string(),
+            kind: ExportKind::Func,
+            index: cabi_func_idx,
+        });
+        exported_symbols.push("cabi_realloc".to_string());
         crate::wasm::component::wit::prepare_wit_exports(
             &foreign_exports,
             request.plan,
