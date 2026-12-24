@@ -440,9 +440,10 @@ impl BodyLowerer<'_, '_> {
         let mut place =
             self.lower_collection_selection(collection, selection, result_type, source)?;
         self.bind_collection_contract(handle, &mut place)?;
-        match access {
-            Some(access) => self.borrow_selection(collection, access, place, result_type, source),
-            None => Ok(place),
+        if let Some(access) = access {
+            self.borrow_selection(collection, access, place, result_type, source)
+        } else {
+            Ok(place)
         }
     }
 

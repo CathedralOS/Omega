@@ -2376,8 +2376,11 @@ fn resolve_asm_authority(
     Option<semantic_vocabulary::ServiceId>,
 )> {
     use super::context::IntrinsicService;
+    if matches!(authority, AsmAuthorityRequirement::None) {
+        return Ok((None, None));
+    }
     match authority {
-        AsmAuthorityRequirement::None => Ok((None, None)),
+        AsmAuthorityRequirement::None => unreachable!(),
         AsmAuthorityRequirement::PortIo => {
             let (reach, id) =
                 resolve_single_asm_service(lowerer, IntrinsicService::PortIo, source)?;

@@ -1502,7 +1502,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .collect()
                 })
                 .unwrap_or_default(),
-            _ => return Ok(()),
+            syntax_trees::types::TypeReferenceNode::Reference { .. }
+            | syntax_trees::types::TypeReferenceNode::Constrained { .. }
+            | syntax_trees::types::TypeReferenceNode::FixedArray { .. }
+            | syntax_trees::types::TypeReferenceNode::Slice { .. }
+            | syntax_trees::types::TypeReferenceNode::Callable { .. }
+            | syntax_trees::types::TypeReferenceNode::ConstExpression(_)
+            | syntax_trees::types::TypeReferenceNode::Named(_)
+            | syntax_trees::types::TypeReferenceNode::SomeOpening(_)
+            | syntax_trees::types::TypeReferenceNode::Unit => return Ok(()),
         };
         if dest_lifetimes.len() != data_def.lifetime_parameters.len() {
             return Ok(());

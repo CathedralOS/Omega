@@ -1037,11 +1037,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             } else {
                 &[]
             };
-        let (include_erased, runtime_value_access) = match primitive {
-            Intrinsic::InspectRecordFields => (true, None),
-            Intrinsic::VisitRuntimeFields => (false, Some(language_core::ReferenceAccess::Shared)),
+        let Some((include_erased, runtime_value_access)) = (match primitive {
+            Intrinsic::InspectRecordFields => Some((true, None)),
+            Intrinsic::VisitRuntimeFields => {
+                Some((false, Some(language_core::ReferenceAccess::Shared)))
+            }
             Intrinsic::VisitRuntimeFieldsMut => {
-                (false, Some(language_core::ReferenceAccess::Mutable))
+                Some((false, Some(language_core::ReferenceAccess::Mutable)))
             }
             Intrinsic::VisitActiveFields | Intrinsic::VisitActiveFieldsMut => {
                 let access = if primitive == Intrinsic::VisitActiveFieldsMut {
@@ -1052,7 +1054,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 self.lower_active_visit(expr_handle, call, static_args, access, out)?;
                 return Ok(true);
             }
-            _ => return Ok(false),
+            _ => None,
+        }) else {
+            return Ok(false);
         };
         if static_args.len() < 2 {
             return Err(refuse(
@@ -1406,6 +1410,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(intrinsic) = self.context.resolved.sealed_boundary_intrinsic(sym) else {
             return Ok(None);
         };
+        if !matches!(
+            intrinsic,
+            symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::ActivationTryClaim
+                | symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::ActivationClaimRelease
+                | symbol_resolved_trees::side_table::SealedBoundaryIntrinsic::ActivationClaimBytes
+        ) {
+            return Ok(None);
+        }
         let arg_handles: Vec<ExpressionHandle> = self
             .context
             .syntax
@@ -1551,7 +1563,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     },
                 }))
             }
-            _ => Ok(None),
+            _ => unreachable!("non-claim intrinsics returned Ok(None) above"),
         }
     }
 
@@ -1613,15 +1625,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let Some(sym) = target_symbol else {
             return Ok(None);
         };
-        let operation = match self.context.resolved.sealed_boundary_intrinsic(sym) {
-            Some(SealedBoundaryIntrinsic::NativeBorrowSharedAt) => NativeBorrow::SharedAt,
-            Some(SealedBoundaryIntrinsic::NativeBorrowMutableAt) => NativeBorrow::MutableAt,
-            Some(SealedBoundaryIntrinsic::NativeBorrowSharedSliceAt) => NativeBorrow::SharedSliceAt,
-            Some(SealedBoundaryIntrinsic::NativeBorrowMutableSliceAt) => {
-                NativeBorrow::MutableSliceAt
+        let Some(operation) = (match self.context.resolved.sealed_boundary_intrinsic(sym) {
+            Some(SealedBoundaryIntrinsic::NativeBorrowSharedAt) => Some(NativeBorrow::SharedAt),
+            Some(SealedBoundaryIntrinsic::NativeBorrowMutableAt) => Some(NativeBorrow::MutableAt),
+            Some(SealedBoundaryIntrinsic::NativeBorrowSharedSliceAt) => {
+                Some(NativeBorrow::SharedSliceAt)
             }
-            Some(SealedBoundaryIntrinsic::NativeBorrowUpgrade) => NativeBorrow::Upgrade,
-            _ => return Ok(None),
+            Some(SealedBoundaryIntrinsic::NativeBorrowMutableSliceAt) => {
+                Some(NativeBorrow::MutableSliceAt)
+            }
+            Some(SealedBoundaryIntrinsic::NativeBorrowUpgrade) => Some(NativeBorrow::Upgrade),
+            _ => None,
+        }) else {
+            return Ok(None);
         };
         let Some(item_handle) = self.context.item_for_symbol(sym.raw()) else {
             return Ok(None);
@@ -2521,19 +2537,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if _bits.is_err() {
                 return Ok(None);
             }
-            let compact = match field_name {
-                "minimum" => int_ty.minimum_value(),
-                "maximum" => int_ty.maximum_value(),
-                _ => return Ok(None),
+            let (compact, big) = if field_name == "minimum" {
+                (int_ty.minimum_value(), int_ty.minimum_big())
+            } else if field_name == "maximum" {
+                (int_ty.maximum_value(), int_ty.maximum_big())
+            } else {
+                return Ok(None);
             };
             let kind = if let Some(val) = compact {
                 ExpressionKind::Integer(val)
             } else {
-                let big = match field_name {
-                    "minimum" => int_ty.minimum_big(),
-                    "maximum" => int_ty.maximum_big(),
-                    _ => return Ok(None),
-                };
                 let Some(big) = big else {
                     return Ok(None);
                 };
@@ -2594,39 +2607,39 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             _ => (false, false, false, is_ref_qualified, 0u64),
         };
         let expr = match field_name {
-            "integer" => Expression {
+            "integer" => Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::Boolean(is_int),
                 result: Some(bool_ty),
                 source,
-            },
-            "signed" => Expression {
+            }),
+            "signed" => Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::Boolean(is_signed),
                 result: Some(bool_ty),
                 source,
-            },
-            "fixed_width" => Expression {
+            }),
+            "fixed_width" => Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::Boolean(is_fixed),
                 result: Some(bool_ty),
                 source,
-            },
-            "qualified" => Expression {
+            }),
+            "qualified" => Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::Boolean(is_qual),
                 result: Some(bool_ty),
                 source,
-            },
-            "width_bits" => Expression {
+            }),
+            "width_bits" => Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(width_bits))),
                 result: Some(u64_ty),
                 source,
-            },
-            _ => return Ok(None),
+            }),
+            _ => None,
         };
-        Ok(Some(expr))
+        Ok(expr)
     }
 
     pub(super) fn expression_semantic_domain(

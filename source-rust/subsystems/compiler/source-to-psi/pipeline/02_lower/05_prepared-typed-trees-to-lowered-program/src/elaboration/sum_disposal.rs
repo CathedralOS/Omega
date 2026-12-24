@@ -143,10 +143,8 @@ fn machine_may_need_case_cleanup(machine: &TerminalMachine, type_has: Option<&[b
         let Some(ty) = machine.structural_place_type(place.id) else {
             return true;
         };
-        type_has
-            .get((ty.get() as usize).wrapping_sub(1))
-            .copied()
-            .unwrap_or(true)
+        // Conservatively assume disposal may be required when the type index is absent.
+        type_has.get((ty.get() as usize).wrapping_sub(1)).copied() != Some(false)
     })
 }
 

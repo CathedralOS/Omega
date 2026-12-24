@@ -202,10 +202,8 @@ fn propagate_claim_bearing_types_bfs(
 }
 
 fn type_flag(flags: &[bool], ty: StructuralTypeId) -> bool {
-    flags
-        .get((ty.get() as usize).wrapping_sub(1))
-        .copied()
-        .unwrap_or(true)
+    // Conservatively assume claims may be produced when the type index is absent.
+    flags.get((ty.get() as usize).wrapping_sub(1)).copied() != Some(false)
 }
 
 /// Conservative static check for whether `machine` can produce any non-empty

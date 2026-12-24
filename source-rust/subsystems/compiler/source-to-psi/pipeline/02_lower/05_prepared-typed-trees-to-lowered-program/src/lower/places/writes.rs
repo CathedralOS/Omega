@@ -827,16 +827,13 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| self.internal("a primitive store has no declared root"))?
             .1;
         for step in steps {
-            match *step {
-                Step::Referent { owner } => {
-                    let StorageShape::Reference { referent, .. } = self.record_type(owner)?.shape
-                    else {
-                        return Ok(false);
-                    };
-                    carrier = referent;
-                }
-                _ => return Ok(false),
-            }
+            let Step::Referent { owner } = *step else {
+                return Ok(false);
+            };
+            let StorageShape::Reference { referent, .. } = self.record_type(owner)?.shape else {
+                return Ok(false);
+            };
+            carrier = referent;
         }
         if self
             .records

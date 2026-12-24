@@ -4158,12 +4158,15 @@ impl<'a> SideTableContext<'a> {
         } else {
             return Ok(None);
         };
+        let Some(lowered_value_type) = lowered_value_type else {
+            return Ok(None);
+        };
         let subject = match lowered_value_type {
-            Some(ValueType::Record(record_id, _, _)) => record_id,
-            Some(ValueType::Scalar(scalar_type, _)) => {
+            ValueType::Record(record_id, _, _) => record_id,
+            ValueType::Scalar(scalar_type, _) => {
                 self.intern_scalar_element_record(scalar_type, Qualification::NONE)
             }
-            Some(ValueType::Rigid(_)) | None => return Ok(None),
+            ValueType::Rigid(_) => return Ok(None),
         };
         let app_id = self.intern_layout_observation(machine_id, subject, measurement)?;
         Ok(Some(app_id))

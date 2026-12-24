@@ -821,10 +821,15 @@ pub(super) fn project_state_result(
                 };
                 match &arm.patterns[0].pattern {
                     syntax_trees::expression::MatchPattern::Value(pat_expr) => {
-                        match context.syntax.expressions.expression(*pat_expr) {
-                            ExpressionNode::Boolean(true) => true_target = Some(target_expr),
-                            ExpressionNode::Boolean(false) => false_target = Some(target_expr),
-                            _ => return Ok(None),
+                        let ExpressionNode::Boolean(flag) =
+                            context.syntax.expressions.expression(*pat_expr)
+                        else {
+                            return Ok(None);
+                        };
+                        if *flag {
+                            true_target = Some(target_expr);
+                        } else {
+                            false_target = Some(target_expr);
                         }
                     }
                     syntax_trees::expression::MatchPattern::Wildcard => {
@@ -834,7 +839,7 @@ pub(super) fn project_state_result(
                             false_target = Some(target_expr);
                         }
                     }
-                    _ => return Ok(None),
+                    syntax_trees::expression::MatchPattern::Destructure(_) => return Ok(None),
                 }
             }
             let (Some(on_true), Some(on_false)) = (true_target, false_target) else {
@@ -882,7 +887,15 @@ pub(super) fn project_state_result(
             };
             Ok(Some(combined))
         }
-        _ => Ok(None),
+        StatementNode::Assembly(_)
+        | StatementNode::RootBinding(_)
+        | StatementNode::AssemblyFact(_)
+        | StatementNode::Assignment(_)
+        | StatementNode::Call(_)
+        | StatementNode::ProofOutputBindingStatement(_)
+        | StatementNode::LocalData(_)
+        | StatementNode::Transition(_)
+        | StatementNode::AuthoredAssembly(_) => Ok(None),
     }
 }
 
@@ -1578,10 +1591,12 @@ pub(super) fn float_projection(
     else {
         return Ok(None);
     };
-    let format = match intrinsic_expression(context, expression) {
-        Some(IntrinsicDeclaration::FloatProjection32) => IeeeFloatFormat::Binary32,
-        Some(IntrinsicDeclaration::FloatProjection64) => IeeeFloatFormat::Binary64,
-        _ => return Ok(None),
+    let Some(format) = (match intrinsic_expression(context, expression) {
+        Some(IntrinsicDeclaration::FloatProjection32) => Some(IeeeFloatFormat::Binary32),
+        Some(IntrinsicDeclaration::FloatProjection64) => Some(IeeeFloatFormat::Binary64),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     let expected = ScalarType::IeeeFloat(format);
     let (term, actual) = lower_scalar_term(context, scope, *argument, Some(expected))?;
@@ -2039,7 +2054,10 @@ pub(super) fn collect_record_identity_propositions(
                     return Ok(false);
                 }
             }
-            _ => return Ok(false),
+            ValueType::Rigid(_)
+            | ValueType::Scalar(ScalarType::Callable(_) | ScalarType::BooleanBits(_), _) => {
+                return Ok(false);
+            }
         }
     }
     Ok(true)

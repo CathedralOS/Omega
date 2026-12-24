@@ -791,7 +791,9 @@ impl BodyLowerer<'_, '_> {
                 );
                 ValueType::Scalar(ScalarType::Callable(selected), qualification)
             }
-            _ => return Ok(stored),
+            ValueType::Scalar(..) | ValueType::Rigid(_) => {
+                return Ok(stored);
+            }
         };
         if !self
             .context

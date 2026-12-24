@@ -1152,9 +1152,10 @@ impl Lowering<'_> {
                 for statement in statements {
                     continuing!(self.statement(statement));
                 }
-                match value {
-                    Some(value) => self.expression(value),
-                    None => Ok(Reached::Value(Value::Unit)),
+                if let Some(value) = value {
+                    self.expression(value)
+                } else {
+                    Ok(Reached::Value(Value::Unit))
                 }
             }
             ExpressionKind::SavedSubject(capture) => {

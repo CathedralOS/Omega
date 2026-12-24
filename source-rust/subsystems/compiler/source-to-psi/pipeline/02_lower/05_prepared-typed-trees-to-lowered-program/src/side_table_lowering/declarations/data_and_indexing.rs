@@ -753,12 +753,15 @@ pub(super) fn math_def_is_non_scalar_predicate(
     }
     params.iter().any(|&param_handle| {
         let param = syntax.items.mathematical_parameter(param_handle);
-        match syntax.items.mathematical_type(param.ty) {
-            syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) => context
+        if let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
+            syntax.items.mathematical_type(param.ty)
+        {
+            context
                 .type_reference_type(*type_ref)
                 .and_then(|ty| super::super::contracts::scalar_type_from_type_id(context, ty))
-                .is_none(),
-            _ => true,
+                .is_none()
+        } else {
+            true
         }
     })
 }
