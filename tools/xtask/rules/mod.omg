@@ -1220,7 +1220,10 @@ machine load_task_boards(
         false -> LoadBoardsOutcome::Ok { list: move list },
         true ->
             match blocks? read_repo_file_text(repo_root, board_name(entry_slot_index)) {
-                GitTextOutcome::Failed { error_message } -> LoadBoardsOutcome::Failed { list: move list, error_message: move error_message },
+        GitTextOutcome::Failed { error_message } -> {
+            |byte_helpers|::buffer_release(move error_message);
+            blocks? load_task_boards(repo_root, entry_slot_index + 1, move list)
+        },
                 GitTextOutcome::Ok { buffer as text } -> {
                     let next_list: |dyn|::StringList = match |dyn|::string_list_push_buffer(move list, @text) {
                         |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
@@ -2044,11 +2047,18 @@ machine check_tasks_and_pr_metadata(
         GitTextOutcome::Failed { error_message } -> {
             |byte_helpers|::buffer_release(move error_message);
             match blocks? show_git_file(repo_root, "HEAD", |board|::tasks_board()) {
-                GitTextOutcome::Failed { error_message as fallback_error } ->
-                    FinalCheckOutcome::Failed {
-                        violations: move violations,
-                        error_message: move fallback_error
-                    },
+                GitTextOutcome::Failed { error_message as fallback_error } -> {
+                    |byte_helpers|::buffer_release(move fallback_error);
+                    blocks? finish_pr_metadata(
+                        repo_root,
+                        arguments,
+                        has_title,
+                        title_index,
+                        has_body_file,
+                        body_file_index,
+                        move violations
+                    )
+                },
                 GitTextOutcome::Ok { buffer as head_tasks } ->
                     blocks? finish_tasks_and_metadata(
                         repo_root,
@@ -2084,12 +2094,29 @@ machine finish_tasks_and_metadata(
     let safe_ht_length: u64 = |byte_helpers|::min_u64(head_tasks.length, ht_view.length);
     let violations_step_one: |dyn|::StringList = |board|::tasks_board_violations(@ht_view[0..safe_ht_length], move violations);
     |byte_helpers|::buffer_release(move head_tasks);
+    blocks? finish_pr_metadata(repo_root, arguments, has_title, title_index, has_body_file, body_file_index, move violations_step_one)
+}
+
+machine finish_pr_metadata(
+    repo_root: @[u8],
+    arguments: @|dyn|::StringList,
+    has_title: bool8,
+    title_index: u64,
+    has_body_file: bool8,
+    body_file_index: u64,
+    violations: |dyn|::StringList
+) -> FinalCheckOutcome
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let args_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
     let violations_step_two: |dyn|::StringList = match has_title {
-        false -> move violations_step_one,
+        false -> move violations,
         true -> {
             let t_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(arguments, title_index, args_text_view.length);
-            blocks? check_title_arg(repo_root, @args_text_view[t_span.start..t_span.end_offset], move violations_step_one)
+            blocks? check_title_arg(repo_root, @args_text_view[t_span.start..t_span.end_offset], move violations)
         }
     };
     let violations_step_three: |dyn|::StringList = match has_body_file {

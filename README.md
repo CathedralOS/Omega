@@ -548,7 +548,7 @@ development hosts.
 | Work on the Rust compiler | [Rust implementation](source-rust/README.md) |
 | Read the self-hosted compiler sources | [Product source](source/README.md) |
 | Understand bootstrap and trust | [Bootstrap](bootstrap/README.md) |
-| Discuss a language change | [Proposals](wiki/proposals/README.md) · [Open decisions](OWNER_QUESTIONS.md) |
+| Discuss a language change | [Proposals](wiki/proposals/README.md) · [GitHub Issues](https://github.com/CathedralOS/Omega/issues) |
 
 ### Installation &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 

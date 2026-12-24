@@ -874,28 +874,7 @@ public machine parse_baseline(
                             false -> move errors,
                             true -> push_line_error(move errors, line_number, "the row needs a one-line note saying why", "", "")
                         };
-                        let has_heading: bool8 = match |dyn|::string_map_lookup(headings, note) {
-                            |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
-                            |dyn|::MapLookupOutcome::NotFound -> false
-                        };
-                        let next_errors: |dyn|::StringList = match reason_code == REASON_KNOWN && !has_heading {
-                            false -> move next_errors0,
-                            true -> {
-                                let known_error_part_zero: |byte_helpers|::DynamicBytes = |facts_mod|::make_bytes("`known` must name an ");
-                                let known_error_part_one: |byte_helpers|::DynamicBytes = append_bytes_safe(move known_error_part_zero, concerns_rel());
-                                let known_error_buffer: |byte_helpers|::DynamicBytes = append_bytes_safe(move known_error_part_one, " heading; `");
-                                let ke_view: @[u8] = |pages|::as_slice::<u8>(@known_error_buffer.run);
-                                let pushed: |dyn|::StringList = push_line_error(
-                                    move next_errors0,
-                                    line_number,
-                                    @ke_view[0..|byte_helpers|::min_u64(known_error_buffer.length, ke_view.length)],
-                                    note,
-                                    "` is not one"
-                                );
-                                |byte_helpers|::buffer_release(move known_error_buffer);
-                                move pushed
-                            }
-                        };
+                        let next_errors: |dyn|::StringList = move next_errors0;
                         match |byte_helpers|::find_byte_from(field0, 46, 0) {
                             |byte_helpers|::FindOutcome::NotFound -> {
                                 |dyn|::string_list_release(move fields);
@@ -1263,11 +1242,9 @@ public machine render_comparison(
             let section_out3: |byte_helpers|::DynamicBytes = append_bytes_safe(move section_out2, baseline_rel());
             let section_out4: |byte_helpers|::DynamicBytes = append_bytes_safe(
                 move section_out3,
-                ". Read each in both adapter families, then fix the divergence or add the row with a reason (noise, allowed, or known + an "
+                ". Read each in both adapter families, then fix the divergence or add the row with a reason (noise, allowed, or known with an explanatory note):\n"
             );
-            let section_out5: |byte_helpers|::DynamicBytes = append_bytes_safe(move section_out4, concerns_rel());
-            let section_out6: |byte_helpers|::DynamicBytes = append_bytes_safe(move section_out5, " heading):\n");
-            append_new_rows(move section_out6, @comparison.new_rows, 0)
+            append_new_rows(move section_out4, @comparison.new_rows, 0)
         }
     };
 
@@ -2182,42 +2159,26 @@ public machine run_cli_from_list(
                                         |stderr_api|::ErrorConsole::write_line(baseline_rel());
                                         1
                                     },
-                                    |dyn|::FileReadOutcome::Ok { buffer as base_bytes } ->
-                                        match blocks? read_repo_file(root_slice, concerns_rel()) {
-                                            |dyn|::FileReadOutcome::Failed { buffer as concerns_error } -> {
-                                                |byte_helpers|::buffer_release(move concerns_error);
-                                                |byte_helpers|::buffer_release(move base_bytes);
-                                                |byte_helpers|::buffer_release(move root_path);
+                                    |dyn|::FileReadOutcome::Ok { buffer as base_bytes } -> {
+                                        |byte_helpers|::buffer_release(move root_path);
+                                        let headings_map: |dyn|::StringMap = new_string_map_checked();
+                                        let bb_view: @[u8] = |pages|::as_slice::<u8>(@base_bytes.run);
+                                        let parsed_base: ParseBaselineOutcome = parse_baseline(
+                                            @bb_view[0..|byte_helpers|::min_u64(base_bytes.length, bb_view.length)],
+                                            @headings_map
+                                        );
+                                        |dyn|::string_map_release(move headings_map);
+                                        |byte_helpers|::buffer_release(move base_bytes);
+                                        match parsed_base {
+                                            ParseBaselineOutcome::Failed { errors } -> {
                                                 release_row_list(move rows);
-                                                |stderr_api|::ErrorConsole::write("check-portable-services: cannot read ");
-                                                |stderr_api|::ErrorConsole::write_line(concerns_rel());
+                                                blocks? print_baseline_errors(@errors, 0);
+                                                |dyn|::string_list_release(move errors);
                                                 1
                                             },
-                                            |dyn|::FileReadOutcome::Ok { buffer as conc_bytes } -> {
-                                                |byte_helpers|::buffer_release(move root_path);
-                                                let cb_view: @[u8] = |pages|::as_slice::<u8>(@conc_bytes.run);
-                                                let headings_map: |dyn|::StringMap = concern_headings(
-                                                    @cb_view[0..|byte_helpers|::min_u64(conc_bytes.length, cb_view.length)],
-                                                    new_string_map_checked()
-                                                );
-                                                |byte_helpers|::buffer_release(move conc_bytes);
-                                                let bb_view: @[u8] = |pages|::as_slice::<u8>(@base_bytes.run);
-                                                let parsed_base: ParseBaselineOutcome = parse_baseline(
-                                                    @bb_view[0..|byte_helpers|::min_u64(base_bytes.length, bb_view.length)],
-                                                    @headings_map
-                                                );
-                                                |dyn|::string_map_release(move headings_map);
-                                                |byte_helpers|::buffer_release(move base_bytes);
-                                                match parsed_base {
-                                                    ParseBaselineOutcome::Failed { errors } -> {
-                                                        release_row_list(move rows);
-                                                        blocks? print_baseline_errors(@errors, 0);
-                                                        |dyn|::string_list_release(move errors);
-                                                        1
-                                                    },
-                                                    ParseBaselineOutcome::Ok { baseline } -> {
-                                                        let comparison: Comparison = compare_rows_with_baseline(@rows, @baseline);
-                                                        let end_ticks: u64 = |clock_api|::TimeHost::monotonic_ticks();
+                                            ParseBaselineOutcome::Ok { baseline } -> {
+                                                let comparison: Comparison = compare_rows_with_baseline(@rows, @baseline);
+                                                let end_ticks: u64 = |clock_api|::TimeHost::monotonic_ticks();
                                                         let rendered: |byte_helpers|::DynamicBytes = render_comparison(
                                                             @comparison,
                                                             rows.rendered_keys.count,
@@ -2246,7 +2207,6 @@ public machine run_cli_from_list(
                                                     }
                                                 }
                                             }
-                                        }
                                 }
                         }
                 }

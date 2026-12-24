@@ -7,8 +7,8 @@
 #   noise    how a family talks to its OS (layout offsets, flag words, access
 #            masks, helper bounds, OS limits); the call means the same thing.
 #   allowed  a difference the portable contract permits, such as Unsupported.
-#   known    a real divergence; the note is the exact OWNER_CODE_CONCERNS.md
-#            heading that queues it. Fixing it removes the heading and the rows.
+#   known    a real divergence; the note briefly explains the divergence or
+#            tracks the open GitHub issue. Fixing it removes the rows.
 # Spec: wiki/spec/build/platform_services.md#three-layers
 Clock.sleep | clamp narrow_u32_to_i32_wrapping | linux_x86_64,macos_arm64,macos_x86_64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time
 Clock.sleep | const sleep(..2147483647..) | windows_x86_64,windows_arm64 | noise | each family splits u32 maximum to fit its wait call (INFINITE on Windows, i32 poll on POSIX); all wait the full time

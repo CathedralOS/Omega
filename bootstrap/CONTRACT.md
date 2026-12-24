@@ -61,8 +61,8 @@ product Omega language (Stage 1+) or match only specific files or AST shapes.
 
 **Hard ceiling on Stage 0:** Adding new Omega language features, static proof
 or borrow checkers, or `SUBSET.md` widenings to `bootstrap/omega/compiler/` is
-design-blocked and requires an explicit owner ruling in
-[OWNER_QUESTIONS_BOOTSTRAP.md](../OWNER_QUESTIONS_BOOTSTRAP.md). Conservative
+design-blocked and requires an explicit owner ruling (surface directly to the
+owners or open a GitHub issue). Conservative
 authoring and simplifying `source/` (especially keeping `alpha_main.omg`
 isolated from hosted-only `PageStorage`/`PageBuffer`/generic declarations) are
 preferred over widening Epsilon; two full, independent Omega implementations

@@ -34,8 +34,8 @@ binding in Stage 1+ (`omega0`, `omega`, and the Rust comparator).
 surface supported by `bootstrap/omega/compiler/`, widening
 [SUBSET.md](omega/SUBSET.md), or adding static proof, bounds, termination, or
 borrow checkers in Epsilon is **not** delegated. Any such expansion requires an
-explicit owner ruling in
-[OWNER_QUESTIONS_BOOTSTRAP.md](../OWNER_QUESTIONS_BOOTSTRAP.md). Stage 0 is a
+explicit owner ruling (surface directly to the owners or open a GitHub
+issue). Stage 0 is a
 check-light, sound-lowering compiler: it parses unmodified Omega contract and
 termination annotations, performs the resolution and type/layout analysis
 required to emit sound Alpha code, and delegates full static proof and safety
@@ -161,8 +161,8 @@ fate. Continue viable alternatives and independent work.
 Make engineering and architectural decisions autonomously within this mandate.
 Record unresolved changes to required semantics, trust claims, the goal itself,
 or **any proposal to widen `bootstrap/omega/SUBSET.md` or add new language
-features or static proof/checker rules to `bootstrap/omega/compiler/`** in
-[OWNER_QUESTIONS_BOOTSTRAP.md](../OWNER_QUESTIONS_BOOTSTRAP.md), with
+features or static proof/checker rules to `bootstrap/omega/compiler/`** by
+surfacing them directly to the owners or opening a GitHub issue, with
 evidence (including why `source/` cannot stay within the frozen subset),
 alternatives and a recommendation. Routine architecture choices, removing
 redundant Stage-0 checker bloat, simplifying `source/` to fit the subset,

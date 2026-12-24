@@ -3,7 +3,7 @@
 #
 # Host commands and tests use these paths to find stage sources and fixtures.
 
-if [ -z "${OMEGA_REPO_ROOT:-}" ] || [ ! -f "$OMEGA_REPO_ROOT/TASKS_BOOTSTRAP.md" ]; then
+if [ -z "${OMEGA_REPO_ROOT:-}" ] || [ ! -f "$OMEGA_REPO_ROOT/bootstrap/CONTRACT.md" ]; then
   echo "bootstrap paths: OMEGA_REPO_ROOT is not an Omega repository root" >&2
   return 2
 fi
