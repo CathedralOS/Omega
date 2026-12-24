@@ -41,6 +41,9 @@ const GENERAL_CALLEE_MAX_BLOCKS: usize = 16;
 const SINGLE_SITE_CALLEE_MAX_OPS: usize = 200;
 const SINGLE_SITE_CALLEE_MAX_BLOCKS: usize = 32;
 const CALLER_MAX_OPS: usize = 4096;
+/// Refuse to inline any callee whose non-parameter local places total more than
+/// 4 KiB so cold fallback buffers never hoist giant stack probes into hot callers.
+const MAX_INLINED_CALLEE_FRAME_BYTES: u64 = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InlineMode {
@@ -52,6 +55,7 @@ enum InlineMode {
 #[derive(Debug, Clone, Copy, Default)]
 struct CalleeInlineFacts {
     op_count: Option<usize>,
+    local_frame_bytes: Option<u64>,
     is_simd_or_bitop: Option<bool>,
     sound: Option<bool>,
 }
@@ -61,6 +65,12 @@ impl CalleeInlineFacts {
         *self
             .op_count
             .get_or_insert_with(|| function_op_count(callee))
+    }
+
+    fn local_frame_bytes(&mut self, callee: &AbstractFunction) -> u64 {
+        *self
+            .local_frame_bytes
+            .get_or_insert_with(|| callee_local_frame_bytes(callee))
     }
 
     fn is_simd_or_bitop(&mut self, callee: &AbstractFunction) -> bool {
@@ -79,6 +89,12 @@ impl CalleeInlineFacts {
         let ops = self.op_count(callee);
         let blocks = callee.blocks.len();
         if caller_ops + ops > CALLER_MAX_OPS {
+            return false;
+        }
+        if mode == InlineMode::Off {
+            return false;
+        }
+        if self.local_frame_bytes(callee) > MAX_INLINED_CALLEE_FRAME_BYTES {
             return false;
         }
         match mode {
@@ -296,8 +312,10 @@ pub(crate) fn inline_acyclic_calls(
         let is_simd = is_simd_or_bitop_function(caller);
         let sound = !excluded_machines.contains_key(&caller.machine)
             && callee_is_sound_to_inline(caller, lowering_facts);
+        let frame_bytes = callee_local_frame_bytes(caller);
         Some(CalleeInlineFacts {
             op_count: Some(ops),
+            local_frame_bytes: Some(frame_bytes),
             is_simd_or_bitop: Some(is_simd),
             sound: Some(sound),
         })
@@ -589,6 +607,20 @@ fn function_op_count(function: &AbstractFunction) -> usize {
         .iter()
         .map(|block| block.operations.len())
         .sum()
+}
+
+fn callee_local_frame_bytes(function: &AbstractFunction) -> u64 {
+    let mut total: u64 = 0;
+    for fact in &function.place_facts {
+        let is_parameter = function
+            .structural_parameters
+            .iter()
+            .any(|param| param.place == fact.place);
+        if !is_parameter {
+            total = total.saturating_add(u64::from(fact.byte_size));
+        }
+    }
+    total
 }
 
 fn is_simd_or_bitop_function(function: &AbstractFunction) -> bool {
@@ -5464,5 +5496,95 @@ mod tests {
             &roots,
             &types,
         ));
+    }
+
+    #[test]
+    fn inline_budget_rejects_large_callee_local_frames() {
+        let u32_ty = test_support::ty(1);
+        let buf_ty = test_support::ty(2);
+        let make_place_fact =
+            |place_id: u64, ty: StructuralTypeId, byte_size: u32, escapes_address: bool| {
+                abstract_operations::PlaceFact {
+                    place: test_support::place(place_id),
+                    structural_type: ty,
+                    byte_size,
+                    alignment: 8,
+                    reg_class: abstract_operations::PlaceRegisterClass::Aggregate,
+                    escapes_address,
+                }
+            };
+        let make_callee = |params: Vec<StructuralParameterDeclaration>,
+                           place_facts: Vec<abstract_operations::PlaceFact>,
+                           is_simd: bool| {
+            let mut ops = Vec::new();
+            if is_simd {
+                ops.push(AbstractOperation::IntegerBitOp {
+                    psi_operation: test_support::op(1),
+                    result: test_support::val(2),
+                    scalar_type: test_support::u32_type(),
+                    operation: semantic_vocabulary::ScalarBitOperation::CountOnes,
+                    operand: test_support::val(1),
+                });
+            }
+            ops.push(AbstractOperation::ReturnUnit {
+                psi_edge: test_support::edge(1),
+                cleanup_actions: Vec::new(),
+            });
+            let mut function =
+                test_support::function_with_body(params, vec![test_support::entry(1, ops)]);
+            function.place_facts = place_facts;
+            function
+        };
+
+        // Negative: tiny 1-block cold fallback with a 64 KiB local buffer must NOT inline
+        // under either `FullAcyclic` or `SimdLeavesOnly`.
+        let fallback_64k = make_callee(
+            Vec::new(),
+            vec![make_place_fact(1, buf_ty, 65_536, false)],
+            true,
+        );
+        let mut facts = CalleeInlineFacts::default();
+        assert!(!facts.within_budget(&fallback_64k, 1, InlineMode::FullAcyclic, 4));
+        assert!(!facts.within_budget(&fallback_64k, 1, InlineMode::SimdLeavesOnly, 4));
+        assert_eq!(facts.local_frame_bytes(&fallback_64k), 65_536);
+
+        // Boundary: 4096 B passes, 4097 B fails.
+        let at_limit = make_callee(
+            Vec::new(),
+            vec![make_place_fact(1, buf_ty, 4_096, false)],
+            false,
+        );
+        assert!(CalleeInlineFacts::default().within_budget(
+            &at_limit,
+            1,
+            InlineMode::FullAcyclic,
+            4
+        ));
+        let over_limit = make_callee(
+            Vec::new(),
+            vec![make_place_fact(1, buf_ty, 4_097, false)],
+            false,
+        );
+        assert!(!CalleeInlineFacts::default().within_budget(
+            &over_limit,
+            1,
+            InlineMode::FullAcyclic,
+            4
+        ));
+
+        // Positive: a 64 KiB borrowed parameter does NOT count as callee local frame growth.
+        let mut borrowed_param = test_support::parameter_at(10, buf_ty);
+        borrowed_param.access = StructuralAccess::SharedBorrow;
+        let borrows_large = make_callee(
+            vec![borrowed_param],
+            vec![
+                make_place_fact(10, buf_ty, 65_536, true),
+                make_place_fact(11, u32_ty, 64, false),
+            ],
+            false,
+        );
+        let mut borrow_facts = CalleeInlineFacts::default();
+        assert_eq!(borrow_facts.local_frame_bytes(&borrows_large), 64);
+        assert!(borrow_facts.within_budget(&borrows_large, 1, InlineMode::FullAcyclic, 4));
     }
 }
