@@ -170,6 +170,7 @@ pub(super) fn emit_functions(
         crate::pgo_layout::PgoProfile::empty()
     };
     let emit_one = |scratch: &mut crate::post_alloc_opt::PostAllocScratch,
+                    pgo_scratch: &mut crate::pgo_layout::PgoScratch,
                     (index, (function, controls)): (
         usize,
         (
@@ -222,12 +223,13 @@ pub(super) fn emit_functions(
             None
         };
         let mut resolved_controls = if run_pgo_layout {
-            crate::pgo_layout::reorder_function_fragment(
+            crate::pgo_layout::reorder_function_fragment_with_scratch(
                 &mut fragment,
                 &mut frame.epilogues,
                 source.target.architecture,
                 controls,
                 &pgo_profile,
+                pgo_scratch,
             )?
         } else {
             crate::pgo_layout::ResolvedControls::unchanged(controls)
@@ -297,6 +299,7 @@ pub(super) fn emit_functions(
         Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original))
     };
     let mut scratch = crate::post_alloc_opt::PostAllocScratch::default();
+    let mut pgo_scratch = crate::pgo_layout::PgoScratch::default();
     let mut fragments = FunctionFragmentEmissionPlan {
         psi: source.psi,
         work_schedule: source.work_schedule,
@@ -318,7 +321,8 @@ pub(super) fn emit_functions(
         .zip(&program.control_alternatives[..])
         .enumerate()
     {
-        let (fragment, frame, branch_origins, original) = emit_one(&mut scratch, item)?;
+        let (fragment, frame, branch_origins, original) =
+            emit_one(&mut scratch, &mut pgo_scratch, item)?;
         if let Some(origins) = branch_origins {
             branches.push(origins);
         }
@@ -443,135 +447,169 @@ fn emit_function_from_selected(
                 &row.bytes,
                 index + 1 == resolved_block.instructions.len(),
             )?;
-            let callee = instruction.kind.machine_callee();
-            let foreign =
-                if let selected_instructions::SelectedInstructionKind::NormalizedForeignCall {
-                    boundary,
-                    ordinal,
-                } = instruction.kind
+            let has_any_fixup = row.internal_machine_fixup.is_some()
+                || row.normalized_foreign_call_fixup.is_some()
+                || row.image_address_fixup.is_some();
+            let (internal_machine_fixup, normalized_foreign_call_fixup, image_address_fixup) =
+                if !has_any_fixup
+                    && matches!(
+                        control,
+                        machine_code::FunctionFragmentControlProvenance::None
+                    )
                 {
-                    Some((boundary, ordinal))
-                } else {
-                    None
-                };
-            let image_reference =
-                if let selected_instructions::SelectedInstructionKind::ImageAddress { reference } =
-                    instruction.kind
-                {
-                    Some(reference)
-                } else {
-                    None
-                };
-            let import_free =
-                encoding_admission::fragment_origins::FunctionOriginCursor::import_free_for(
-                    selected,
-                    instruction,
-                )?;
-            let internal_machine_fixup = match (row.internal_machine_fixup(), callee) {
-                (None, None) => None,
-                (Some(fixup), Some(callee))
-                    if fixup.state
-                        == SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1
-                        && fixup.callee == callee
-                        && row.branch.is_none() =>
-                {
-                    let translate = |field: u16| {
-                        offset
-                            .checked_add(u64::from(field))
-                            .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)
-                    };
-                    Some(Box::new(FunctionFragmentInternalMachineFixup {
-                        kind: fixup.kind,
-                        state: FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
-                        callee,
-                        opcode_function_offset: translate(fixup.opcode_row_offset)?,
-                        patch_function_offset: translate(fixup.patch_row_offset)?,
-                        reference_function_offset: translate(fixup.reference_row_offset)?,
-                        patch_byte_width: fixup.patch_byte_width,
-                        addend: fixup.addend,
-                    }))
-                }
-                _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
-            };
-            let normalized_foreign_call_fixup = if import_free {
-                if row.normalized_foreign_call_fixup.is_some()
-                    || row.internal_machine_fixup.is_some()
-                    || row.branch.is_some()
-                {
-                    return Err(ResolvedFragmentEmissionError::RootMismatch.into());
-                }
-                None
-            } else {
-                match (row.normalized_foreign_call_fixup.as_ref(), foreign) {
-                    (None, None) => None,
-                    (Some(fixup), Some((boundary, ordinal)))
-                        if fixup.boundary == boundary
-                            && fixup.ordinal == ordinal
-                            && row.branch.is_none() =>
+                    if matches!(
+                        instruction.kind,
+                        selected_instructions::SelectedInstructionKind::ImageAddress { .. }
+                            | selected_instructions::SelectedInstructionKind::NormalizedForeignCall { .. }
+                    ) || instruction.kind.machine_callee().is_some()
                     {
-                        let translate = |field: u16| {
-                            offset
-                                .checked_add(u64::from(field))
-                                .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)
-                        };
-                        let callbacks = fixup
-                            .callbacks
-                            .iter()
-                            .map(|callback| {
-                                Ok(machine_code::FunctionFragmentCallbackMaterialization {
-                                    destination: callback.destination.clone(),
-                                    code_function_offset: translate(callback.code_row_offset)?,
-                                    code_byte_count: u64::from(callback.code_byte_count),
-                                    encoding: match callback.encoding {
-                                        machine_code::SelectedFormCallbackMaterializationEncoding::X86_64Relative32 {
-                                            patch_row_offset,
-                                        } => machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
-                                            patch_function_offset: translate(patch_row_offset)?,
-                                        },
-                                        machine_code::SelectedFormCallbackMaterializationEncoding::Aarch64PageAddress {
-                                            page_patch_row_offset,
-                                            page_offset_patch_row_offset,
-                                        } => machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
-                                            page_patch_function_offset: translate(page_patch_row_offset)?,
-                                            page_offset_patch_function_offset: translate(
-                                                page_offset_patch_row_offset,
-                                            )?,
-                                        },
-                                    },
-                                })
-                            })
-                            .collect::<Result<Vec<_>, ResolvedFragmentEmissionError>>()?;
-                        Some(Box::new(FunctionFragmentNormalizedForeignCallFixup {
-                            kind: fixup.kind,
-                            state: fragment_call_state(fixup.state),
-                            boundary,
-                            ordinal,
-                            opcode_function_offset: translate(fixup.opcode_row_offset)?,
-                            patch_function_offset: translate(fixup.patch_row_offset)?,
-                            reference_function_offset: translate(fixup.reference_row_offset)?,
-                            patch_byte_width: fixup.patch_byte_width,
-                            addend: fixup.addend,
-                            callbacks,
-                        }))
+                        return Err(ResolvedFragmentEmissionError::RootMismatch.into());
                     }
-                    _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
-                }
-            };
-            let image_address_fixup = match (row.image_address_fixup(), image_reference) {
-                (None, None) => None,
-                (Some(fixup), Some(reference))
-                    if fixup.reference == reference && row.branch.is_none() =>
-                {
-                    Some(Box::new(machine_code::FunctionFragmentImageAddressFixup {
-                        reference,
-                        fields: fixup
-                            .fields
-                            .shifted(offset)
-                            .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)?,
-                    }))
-                }
-                _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
-            };
+                    (None, None, None)
+                } else {
+                    let callee = instruction.kind.machine_callee();
+                    let foreign = if let selected_instructions::SelectedInstructionKind::NormalizedForeignCall {
+                        boundary,
+                        ordinal,
+                    } = instruction.kind
+                    {
+                        Some((boundary, ordinal))
+                    } else {
+                        None
+                    };
+                    let image_reference =
+                        if let selected_instructions::SelectedInstructionKind::ImageAddress {
+                            reference,
+                        } = instruction.kind
+                        {
+                            Some(reference)
+                        } else {
+                            None
+                        };
+                    let import_free = if foreign.is_some() {
+                        encoding_admission::fragment_origins::FunctionOriginCursor::import_free_for(
+                            selected,
+                            instruction,
+                        )?
+                    } else {
+                        false
+                    };
+                    let internal_machine_fixup = match (row.internal_machine_fixup(), callee) {
+                        (None, None) => None,
+                        (Some(fixup), Some(callee))
+                            if fixup.state
+                                == SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1
+                                && fixup.callee == callee
+                                && row.branch.is_none() =>
+                        {
+                            let translate = |field: u16| {
+                                offset
+                                    .checked_add(u64::from(field))
+                                    .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)
+                            };
+                            Some(Box::new(FunctionFragmentInternalMachineFixup {
+                                kind: fixup.kind,
+                                state:
+                                    FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
+                                callee,
+                                opcode_function_offset: translate(fixup.opcode_row_offset)?,
+                                patch_function_offset: translate(fixup.patch_row_offset)?,
+                                reference_function_offset: translate(fixup.reference_row_offset)?,
+                                patch_byte_width: fixup.patch_byte_width,
+                                addend: fixup.addend,
+                            }))
+                        }
+                        _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
+                    };
+                    let normalized_foreign_call_fixup = if import_free {
+                        if row.normalized_foreign_call_fixup.is_some()
+                            || row.internal_machine_fixup.is_some()
+                            || row.branch.is_some()
+                        {
+                            return Err(ResolvedFragmentEmissionError::RootMismatch.into());
+                        }
+                        None
+                    } else {
+                        match (row.normalized_foreign_call_fixup.as_ref(), foreign) {
+                            (None, None) => None,
+                            (Some(fixup), Some((boundary, ordinal)))
+                                if fixup.boundary == boundary
+                                    && fixup.ordinal == ordinal
+                                    && row.branch.is_none() =>
+                            {
+                                let translate = |field: u16| {
+                                    offset
+                                        .checked_add(u64::from(field))
+                                        .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)
+                                };
+                                let callbacks = fixup
+                                    .callbacks
+                                    .iter()
+                                    .map(|callback| {
+                                        Ok(machine_code::FunctionFragmentCallbackMaterialization {
+                                            destination: callback.destination.clone(),
+                                            code_function_offset: translate(
+                                                callback.code_row_offset,
+                                            )?,
+                                            code_byte_count: u64::from(callback.code_byte_count),
+                                            encoding: match callback.encoding {
+                                                machine_code::SelectedFormCallbackMaterializationEncoding::X86_64Relative32 {
+                                                    patch_row_offset,
+                                                } => machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
+                                                    patch_function_offset: translate(patch_row_offset)?,
+                                                },
+                                                machine_code::SelectedFormCallbackMaterializationEncoding::Aarch64PageAddress {
+                                                    page_patch_row_offset,
+                                                    page_offset_patch_row_offset,
+                                                } => machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
+                                                    page_patch_function_offset: translate(page_patch_row_offset)?,
+                                                    page_offset_patch_function_offset: translate(
+                                                        page_offset_patch_row_offset,
+                                                    )?,
+                                                },
+                                            },
+                                        })
+                                    })
+                                    .collect::<Result<Vec<_>, ResolvedFragmentEmissionError>>()?;
+                                Some(Box::new(FunctionFragmentNormalizedForeignCallFixup {
+                                    kind: fixup.kind,
+                                    state: fragment_call_state(fixup.state),
+                                    boundary,
+                                    ordinal,
+                                    opcode_function_offset: translate(fixup.opcode_row_offset)?,
+                                    patch_function_offset: translate(fixup.patch_row_offset)?,
+                                    reference_function_offset: translate(
+                                        fixup.reference_row_offset,
+                                    )?,
+                                    patch_byte_width: fixup.patch_byte_width,
+                                    addend: fixup.addend,
+                                    callbacks,
+                                }))
+                            }
+                            _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
+                        }
+                    };
+                    let image_address_fixup = match (row.image_address_fixup(), image_reference) {
+                        (None, None) => None,
+                        (Some(fixup), Some(reference))
+                            if fixup.reference == reference && row.branch.is_none() =>
+                        {
+                            Some(Box::new(machine_code::FunctionFragmentImageAddressFixup {
+                                reference,
+                                fields: fixup
+                                    .fields
+                                    .shifted(offset)
+                                    .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)?,
+                            }))
+                        }
+                        _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
+                    };
+                    (
+                        internal_machine_fixup,
+                        normalized_foreign_call_fixup,
+                        image_address_fixup,
+                    )
+                };
             instructions.push(FunctionFragmentInstructionSpan {
                 instruction: row.instruction,
                 alternative: row.alternative,

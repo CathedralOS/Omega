@@ -428,7 +428,7 @@ pub(super) fn validate_branch_row(
             && source.target_edge == placed.target_edge
             && source.target_block == placed.target_block
             && source.decoded_effects == placed.decoded_effects
-            && form.footprint.encoded == placed.decoded_effects
+            && form.footprint.encoded == *placed.decoded_effects
             && valid_fallthrough
             && placed.target_offset == target
             && placed.byte_displacement == 0
@@ -495,7 +495,7 @@ pub(super) fn validate_branch_row(
         {
             return Err(RelativeBranchError::BranchBytes(candidate.instruction));
         }
-        return if form.footprint.encoded == branch.decoded_effects {
+        return if form.footprint.encoded == *branch.decoded_effects {
             Ok(())
         } else {
             Err(RelativeBranchError::BranchEffectsMismatch(
@@ -562,8 +562,8 @@ pub(super) fn validate_branch_row(
     {
         return Err(RelativeBranchError::BranchBytes(candidate.instruction));
     }
-    if form.footprint.register_reads != branch.decoded_register_reads
-        || form.footprint.encoded != branch.decoded_effects
+    if form.footprint.register_reads.as_slice() != branch.decoded_register_reads.as_ref()
+        || form.footprint.encoded != *branch.decoded_effects
     {
         return Err(RelativeBranchError::BranchEffectsMismatch(
             candidate.instruction,

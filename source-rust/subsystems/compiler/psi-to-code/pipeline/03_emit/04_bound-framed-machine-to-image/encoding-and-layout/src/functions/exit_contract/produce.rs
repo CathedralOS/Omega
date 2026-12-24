@@ -52,7 +52,7 @@ fn validate_writes_and_check_stack_direct(
     instruction: SelectedInstructionId,
     modified_callee_saved: &mut UnitSet,
     fast_restricted_low: Option<u128>,
-    clean_footprint_addrs: &mut [usize; 512],
+    clean_footprint_addrs: &mut [usize; 2048],
     check_stack_writes: bool,
 ) -> Result<bool, WholeFunctionExitContractError> {
     let mut touches_stack = false;
@@ -334,7 +334,7 @@ pub(crate) fn check_exits(
         None
     };
 
-    let mut clean_footprint_addrs = [0usize; 512];
+    let mut clean_footprint_addrs = [0usize; 2048];
     let mut enc_cursor = 0usize;
     let mut functions = Vec::with_capacity(source.functions.len());
     for (function_index, function) in source.functions.iter().enumerate() {
@@ -854,8 +854,8 @@ pub(crate) fn check_exits(
                         | machine_code::SelectedFormEncodingState::UnresolvedImageAddress {
                             ..
                         } => {
-                            let (bytes, footprint) = encoded
-                                .encoded(enc_row)
+                            let bytes = encoded.bytes(enc_row.code);
+                            let footprint = enc_footprint
                                 .ok_or(InstructionRosterMismatch(instruction.id))?;
                             if bytes != resolved_row.bytes || resolved_row.branch.is_some() {
                                 return Err(InstructionRosterMismatch(instruction.id));

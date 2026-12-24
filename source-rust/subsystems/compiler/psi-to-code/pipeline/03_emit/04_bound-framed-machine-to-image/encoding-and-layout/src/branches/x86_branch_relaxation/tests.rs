@@ -432,7 +432,7 @@ fn jump_across_branch_function(fallthrough_arm_bytes: usize) -> ResolvedSelected
                             target_block: taken,
                             target_offset: taken_offset,
                             byte_displacement: jump_displacement,
-                            decoded_effects: jump.footprint().encoded.clone(),
+                            decoded_effects: jump.footprint().encoded.clone().into(),
                         },
                     ))),
                     internal_machine_fixup: None,
@@ -541,8 +541,8 @@ fn near_conditional_block(
                     when_fallthrough_block: fallthrough.0,
                     when_fallthrough_offset: fallthrough.1,
                     byte_displacement: displacement,
-                    decoded_register_reads: vec![],
-                    decoded_effects: near.footprint().encoded.clone(),
+                    decoded_register_reads: std::sync::Arc::from([]),
+                    decoded_effects: near.footprint().encoded.clone().into(),
                 },
             ))),
             internal_machine_fixup: None,
@@ -939,9 +939,10 @@ fn a_fallthrough_that_is_not_the_next_block_is_rejected() {
 fn drifted_recorded_branch_effects_are_rejected() {
     let physical = physical();
     let mut functions = vec![function(1)];
-    conditional_branch_mut(&mut functions[0], 0, 0)
-        .decoded_effects
-        .control = MachineEncodedControlEffect::FallThroughV1;
+    std::sync::Arc::make_mut(
+        &mut conditional_branch_mut(&mut functions[0], 0, 0).decoded_effects,
+    )
+    .control = MachineEncodedControlEffect::FallThroughV1;
     assert_eq!(
         reflow_production_functions(&mut functions, physical),
         Err(OptimizedX86BranchRelaxationError::BranchEffectsMismatch(

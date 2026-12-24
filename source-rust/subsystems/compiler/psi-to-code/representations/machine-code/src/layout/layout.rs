@@ -101,7 +101,7 @@ pub struct ResolvedJumpEvidence {
     pub target_block: SelectedBlockId,
     pub target_offset: u64,
     pub byte_displacement: i64,
-    pub decoded_effects: MachineEncodedEffects,
+    pub decoded_effects: std::sync::Arc<MachineEncodedEffects>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,8 +148,8 @@ pub struct ResolvedConditionalBranchEvidence {
     pub when_fallthrough_block: SelectedBlockId,
     pub when_fallthrough_offset: u64,
     pub byte_displacement: i64, // x86-64 measures from instruction end; AArch64 measures from the branch word address
-    pub decoded_register_reads: Vec<register_model::RegisterViewId>,
-    pub decoded_effects: MachineEncodedEffects,
+    pub decoded_register_reads: std::sync::Arc<[register_model::RegisterViewId]>,
+    pub decoded_effects: std::sync::Arc<MachineEncodedEffects>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

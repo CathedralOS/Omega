@@ -259,10 +259,12 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
             when_fallthrough_block: SelectedBlockId(2),
             when_fallthrough_offset: 8,
             byte_displacement: -8,
-            decoded_register_reads: Vec::new(),
-            decoded_effects: selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                Vec::new(),
-                Vec::new(),
+            decoded_register_reads: std::sync::Arc::from([]),
+            decoded_effects: std::sync::Arc::new(
+                selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                    Vec::new(),
+                    Vec::new(),
+                ),
             ),
         },
     )));

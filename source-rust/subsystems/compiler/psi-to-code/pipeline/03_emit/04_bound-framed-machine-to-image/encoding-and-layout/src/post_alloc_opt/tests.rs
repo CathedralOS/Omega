@@ -865,11 +865,10 @@ fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
                 when_fallthrough_block: SelectedBlockId(fall),
                 when_fallthrough_offset: 0,
                 byte_displacement: 0,
-                decoded_effects: selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                    vec![],
-                    vec![],
+                decoded_effects: std::sync::Arc::new(
+                    selected_instructions::MachineEncodedEffects::fallthrough_v1(vec![], vec![]),
                 ),
-                decoded_register_reads: Vec::new(),
+                decoded_register_reads: std::sync::Arc::from([]),
             },
         )));
         row
@@ -1679,10 +1678,12 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
                 when_fallthrough_block: SelectedBlockId(2),
                 when_fallthrough_offset: 0,
                 byte_displacement: 0,
-                decoded_register_reads: Vec::new(),
-                decoded_effects: selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                    Vec::new(),
-                    Vec::new(),
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(
+                    selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                        Vec::new(),
+                        Vec::new(),
+                    ),
                 ),
             },
         );
@@ -3771,11 +3772,10 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
                 when_fallthrough_block: SelectedBlockId(fall),
                 when_fallthrough_offset: 0,
                 byte_displacement: 0,
-                decoded_effects: selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                    vec![],
-                    vec![],
+                decoded_effects: std::sync::Arc::new(
+                    selected_instructions::MachineEncodedEffects::fallthrough_v1(vec![], vec![]),
                 ),
-                decoded_register_reads: Vec::new(),
+                decoded_register_reads: std::sync::Arc::from([]),
             },
         )));
         row

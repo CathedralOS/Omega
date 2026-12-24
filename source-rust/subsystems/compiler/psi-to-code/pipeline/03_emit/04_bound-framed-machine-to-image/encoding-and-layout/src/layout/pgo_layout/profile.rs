@@ -481,6 +481,285 @@ const EMPIRICAL_UNPROFILED: u8 = 0;
 const EMPIRICAL_ZERO: u8 = 1;
 const EMPIRICAL_NONZERO: u8 = 2;
 
+/// Recycled scratch buffers for `analyze_static_into` so multi-block
+/// functions avoid per-function heap allocations.
+#[derive(Default)]
+pub(crate) struct AnalyzeScratch {
+    block_index: Vec<(SelectedBlockId, u32)>,
+    succ_offsets: Vec<u32>,
+    succ_targets: Vec<u32>,
+    state: Vec<u8>,
+    back_edges: Vec<(u32, u32)>,
+    dfs_stack: Vec<(u32, u32)>,
+    pred_offsets: Vec<u32>,
+    pred_targets: Vec<u32>,
+    loop_worklist: Vec<u32>,
+    cold_worklist: Vec<u32>,
+    warm_succ_counts: Vec<u32>,
+}
+
+/// Borrowed result view from `analyze_static_into` when reusing `PgoScratch`
+/// buffers across functions.
+pub(crate) struct StaticBranchWeights<'a> {
+    pub(crate) is_cold: &'a [bool],
+    pub(crate) in_loop: &'a [bool],
+}
+
+impl StaticBranchWeights<'_> {
+    #[inline]
+    pub(crate) fn edge_weight(&self, src: usize, dst: usize) -> u64 {
+        if src >= self.in_loop.len() || dst >= self.is_cold.len() {
+            return WEIGHT_WARM;
+        }
+        if self.is_cold[dst] {
+            WEIGHT_COLD
+        } else if self.in_loop[src] && self.in_loop[dst] {
+            WEIGHT_HOT
+        } else {
+            WEIGHT_WARM
+        }
+    }
+}
+
+/// Fill recycled `is_cold`/`in_loop` slices using static loop/cold priors
+/// when no empirical PGO profile is loaded (zero per-function heap allocation).
+pub(crate) fn analyze_static_into<'a>(
+    fragment: &FunctionFragment,
+    scratch: &mut AnalyzeScratch,
+    is_cold: &'a mut Vec<bool>,
+    in_loop: &'a mut Vec<bool>,
+) -> StaticBranchWeights<'a> {
+    let count = fragment.blocks.len();
+    is_cold.clear();
+    is_cold.resize(count, false);
+    in_loop.clear();
+    in_loop.resize(count, false);
+    if count == 0 || count >= u32::MAX as usize {
+        return StaticBranchWeights { is_cold, in_loop };
+    }
+    let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
+    if !blocks_sorted {
+        scratch.block_index.clear();
+        scratch.block_index.reserve(count);
+        for (block_pos, block) in fragment.blocks.iter().enumerate() {
+            scratch.block_index.push((block.block, block_pos as u32));
+        }
+        scratch.block_index.sort_unstable_by_key(|(id, _)| *id);
+    }
+    let index_of = |id: SelectedBlockId| -> Option<u32> {
+        if blocks_sorted {
+            let direct = id.0 as usize;
+            if fragment
+                .blocks
+                .get(direct)
+                .is_some_and(|block| block.block == id)
+            {
+                return Some(direct as u32);
+            }
+            fragment
+                .blocks
+                .binary_search_by_key(&id, |block| block.block)
+                .ok()
+                .map(|pos| pos as u32)
+        } else {
+            scratch
+                .block_index
+                .binary_search_by_key(&id, |(bid, _)| *bid)
+                .ok()
+                .map(|pos| scratch.block_index[pos].1)
+        }
+    };
+
+    scratch.succ_offsets.clear();
+    scratch.succ_offsets.reserve(count + 1);
+    scratch.succ_offsets.push(0);
+    scratch.succ_targets.clear();
+    let mut any_directly_cold = false;
+
+    for (src, block) in fragment.blocks.iter().enumerate() {
+        let mut terminated = false;
+        for row in &block.instructions {
+            if src > 0 && is_cold_control(&row.control) {
+                is_cold[src] = true;
+                any_directly_cold = true;
+            }
+            if is_exiting_control(&row.control) {
+                terminated = true;
+            }
+            if let Some(branch) = row.branch.as_deref() {
+                terminated = true;
+                match branch {
+                    FunctionFragmentBranchEvidence::Jump(jump) => {
+                        if let Some(dst) = index_of(jump.target_block) {
+                            scratch.succ_targets.push(dst);
+                        }
+                    }
+                    FunctionFragmentBranchEvidence::Conditional(cond) => {
+                        if let Some(taken) = index_of(cond.when_taken_block) {
+                            scratch.succ_targets.push(taken);
+                        }
+                        if let Some(fall) = index_of(cond.when_fallthrough_block) {
+                            scratch.succ_targets.push(fall);
+                        }
+                    }
+                }
+            }
+        }
+        if !terminated && src + 1 < count {
+            scratch.succ_targets.push((src + 1) as u32);
+        }
+        let Ok(offset) = u32::try_from(scratch.succ_targets.len()) else {
+            return StaticBranchWeights { is_cold, in_loop };
+        };
+        scratch.succ_offsets.push(offset);
+    }
+
+    if scratch.succ_targets.is_empty() {
+        return StaticBranchWeights { is_cold, in_loop };
+    }
+
+    let mut has_pred_csr = false;
+    if any_directly_cold {
+        fill_predecessor_csr_into(
+            count,
+            &scratch.succ_offsets,
+            &scratch.succ_targets,
+            &mut scratch.pred_offsets,
+            &mut scratch.pred_targets,
+        );
+        has_pred_csr = true;
+        scratch.warm_succ_counts.clear();
+        scratch.warm_succ_counts.resize(count, 0);
+        scratch.cold_worklist.clear();
+        for src in 0..count {
+            scratch.warm_succ_counts[src] =
+                scratch.succ_offsets[src + 1] - scratch.succ_offsets[src];
+            if is_cold[src] {
+                scratch.cold_worklist.push(src as u32);
+            }
+        }
+        while let Some(cold_block) = scratch.cold_worklist.pop() {
+            let start = scratch.pred_offsets[cold_block as usize] as usize;
+            let end = scratch.pred_offsets[cold_block as usize + 1] as usize;
+            for &pred in &scratch.pred_targets[start..end] {
+                let pred_idx = pred as usize;
+                let remaining = &mut scratch.warm_succ_counts[pred_idx];
+                if *remaining > 0 {
+                    *remaining -= 1;
+                    if pred_idx > 0 && !is_cold[pred_idx] && *remaining == 0 {
+                        is_cold[pred_idx] = true;
+                        scratch.cold_worklist.push(pred);
+                    }
+                }
+            }
+        }
+    }
+
+    scratch.state.clear();
+    scratch.state.resize(count, 0);
+    scratch.back_edges.clear();
+    scratch.dfs_stack.clear();
+    scratch.dfs_stack.push((0, scratch.succ_offsets[0]));
+    scratch.state[0] = 1;
+    while let Some((src_block, edge_cursor)) = scratch.dfs_stack.pop() {
+        let end_cursor = scratch.succ_offsets[src_block as usize + 1];
+        if edge_cursor < end_cursor {
+            scratch.dfs_stack.push((src_block, edge_cursor + 1));
+            let dst_block = scratch.succ_targets[edge_cursor as usize];
+            match scratch.state[dst_block as usize] {
+                0 => {
+                    scratch.state[dst_block as usize] = 1;
+                    scratch
+                        .dfs_stack
+                        .push((dst_block, scratch.succ_offsets[dst_block as usize]));
+                }
+                1 => {
+                    scratch.back_edges.push((src_block, dst_block));
+                }
+                _ => {}
+            }
+        } else {
+            scratch.state[src_block as usize] = 2;
+        }
+    }
+
+    for (cold, &visit) in is_cold.iter_mut().zip(&scratch.state) {
+        *cold |= visit == 0;
+    }
+
+    if !scratch.back_edges.is_empty() {
+        if !has_pred_csr {
+            fill_predecessor_csr_into(
+                count,
+                &scratch.succ_offsets,
+                &scratch.succ_targets,
+                &mut scratch.pred_offsets,
+                &mut scratch.pred_targets,
+            );
+        }
+        for &(tail, header) in &scratch.back_edges {
+            in_loop[header as usize] = true;
+            if !in_loop[tail as usize] {
+                in_loop[tail as usize] = true;
+                scratch.loop_worklist.clear();
+                scratch.loop_worklist.push(tail);
+                while let Some(curr) = scratch.loop_worklist.pop() {
+                    let start = scratch.pred_offsets[curr as usize] as usize;
+                    let end = scratch.pred_offsets[curr as usize + 1] as usize;
+                    for &pred_block in &scratch.pred_targets[start..end] {
+                        if !in_loop[pred_block as usize] && pred_block != header {
+                            in_loop[pred_block as usize] = true;
+                            scratch.loop_worklist.push(pred_block);
+                        }
+                    }
+                }
+            }
+        }
+        mark_loop_side_paths(
+            fragment,
+            &scratch.succ_offsets,
+            &scratch.succ_targets,
+            &scratch.pred_offsets,
+            in_loop,
+            is_cold,
+        );
+    }
+
+    StaticBranchWeights { is_cold, in_loop }
+}
+
+fn fill_predecessor_csr_into(
+    count: usize,
+    succ_offsets: &[u32],
+    succ_targets: &[u32],
+    pred_offsets: &mut Vec<u32>,
+    pred_targets: &mut Vec<u32>,
+) {
+    pred_offsets.clear();
+    pred_offsets.resize(count + 1, 0);
+    for &dst in succ_targets {
+        pred_offsets[dst as usize + 1] += 1;
+    }
+    for index in 1..=count {
+        pred_offsets[index] += pred_offsets[index - 1];
+    }
+    pred_targets.clear();
+    pred_targets.resize(succ_targets.len(), 0);
+    for src in 0..count {
+        let start = succ_offsets[src] as usize;
+        let end = succ_offsets[src + 1] as usize;
+        for &dst in &succ_targets[start..end] {
+            let slot = pred_offsets[dst as usize] as usize;
+            pred_targets[slot] = src as u32;
+            pred_offsets[dst as usize] += 1;
+        }
+    }
+    for index in (1..=count).rev() {
+        pred_offsets[index] = pred_offsets[index - 1];
+    }
+    pred_offsets[0] = 0;
+}
+
 impl FunctionBranchWeights {
     // Use sampled incoming counts where present. Keep the existing layout
     // priors for unprofiled blocks. Bound counts so aggregate cost fits u64.

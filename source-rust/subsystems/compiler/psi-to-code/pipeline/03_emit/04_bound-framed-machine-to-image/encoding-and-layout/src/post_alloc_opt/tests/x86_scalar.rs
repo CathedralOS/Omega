@@ -403,8 +403,10 @@ fn masked_field_requires_bmi2_dead_flags_and_no_retained_wraparound() {
             if flags_live { 0x1ffff } else { 0xffff },
             X86FeatureSet::from_feature(feature),
             &mut ForeignSiteSet::default(),
+            false,
             &mut Vec::new(),
             &mut Vec::new(),
+            &mut crate::post_alloc_opt::scheduler::SchedulerScratch::default(),
             None,
         );
         rows.iter()

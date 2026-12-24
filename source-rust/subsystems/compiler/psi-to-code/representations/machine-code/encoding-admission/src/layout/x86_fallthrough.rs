@@ -73,7 +73,7 @@ pub(super) fn preserves_jump(
             .get(source.instruction)
             .and_then(|forms| forms.matching(source.alternative, source.bytes.len()))
             .is_some_and(|form| {
-                form.footprint.encoded == before.decoded_effects
+                form.footprint.encoded == *before.decoded_effects
                     && form.read_target(&source.bytes, source.offset, target::Architecture::X86_64)
                         == Some(before.target_offset)
             })

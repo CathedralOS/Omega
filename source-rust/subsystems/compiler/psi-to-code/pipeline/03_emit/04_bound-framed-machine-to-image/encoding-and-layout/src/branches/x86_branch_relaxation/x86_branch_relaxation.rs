@@ -276,8 +276,8 @@ fn inspect_production_branch_with_offsets(
     if row.bytes[prefix..] != branch.byte_displacement.to_le_bytes()[..disp_width] {
         return Err(invalid(X86BranchFormError::EncodedFormMismatch));
     }
-    if template.footprint.encoded != branch.decoded_effects
-        || template.footprint.register_reads != branch.decoded_register_reads
+    if template.footprint.encoded != *branch.decoded_effects
+        || template.footprint.register_reads.as_slice() != branch.decoded_register_reads.as_ref()
     {
         return Err(OptimizedX86BranchRelaxationError::BranchEffectsMismatch(
             row.instruction,
@@ -673,8 +673,8 @@ fn commit_short_form(
                 && form.reference_offset == SHORT_WIDTH as u32
         })
         .ok_or_else(|| malformed(row.instruction))?;
-    if template.footprint.encoded != evidence.decoded_effects
-        || template.footprint.register_reads != evidence.decoded_register_reads
+    if template.footprint.encoded != *evidence.decoded_effects
+        || template.footprint.register_reads.as_slice() != evidence.decoded_register_reads.as_ref()
     {
         return Err(OptimizedX86BranchRelaxationError::BranchEffectsMismatch(
             row.instruction,
@@ -794,7 +794,7 @@ pub(super) fn reflow_production_function(
                         .get(row.instruction)
                         .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
                         .ok_or_else(|| malformed(row.instruction))?;
-                    if row.bytes.len() != 5 || template.footprint.encoded != jump.decoded_effects {
+                    if row.bytes.len() != 5 || template.footprint.encoded != *jump.decoded_effects {
                         return Err(malformed(row.instruction));
                     }
                     jump.target_offset = target;
@@ -825,7 +825,7 @@ pub(super) fn reflow_production_function(
                         .get(row.instruction)
                         .and_then(|forms| forms.matching(row.alternative, row.bytes.len()))
                         .ok_or_else(|| malformed(row.instruction))?;
-                    if template.footprint.encoded != branch.decoded_effects {
+                    if template.footprint.encoded != *branch.decoded_effects {
                         return Err(OptimizedX86BranchRelaxationError::BranchEffectsMismatch(
                             row.instruction,
                         ));

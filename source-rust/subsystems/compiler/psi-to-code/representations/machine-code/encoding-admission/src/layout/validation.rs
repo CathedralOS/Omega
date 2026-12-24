@@ -650,7 +650,7 @@ fn validate_branch(
                 || actual.target_offset != target
                 || target != instruction_offset
                 || actual.byte_displacement != 0
-                || actual.decoded_effects != machine.alternative.encoded
+                || actual.decoded_effects.as_ref() != &machine.alternative.encoded
             {
                 return Err(Error::ArtifactMismatch);
             }
@@ -660,7 +660,7 @@ fn validate_branch(
             || actual.target_edge != successor.psi_edge
             || actual.target_block != target_block
             || actual.target_offset != target
-            || actual.decoded_effects != machine.alternative.encoded
+            || actual.decoded_effects.as_ref() != &machine.alternative.encoded
             || !declared_size_matches(machine.alternative.size, candidate.bytes.len() as u64)
         {
             return Err(Error::ArtifactMismatch);
@@ -681,7 +681,7 @@ fn validate_branch(
                     &candidate.bytes,
                 )
                 .map_err(|_| Error::ArtifactMismatch)?;
-                decoded.footprint().encoded == actual.decoded_effects
+                decoded.footprint().encoded == *actual.decoded_effects
             }
             Architecture::Aarch64 => {
                 let displacement = checked_delta(target, instruction_offset)?;
@@ -695,7 +695,7 @@ fn validate_branch(
                     &candidate.bytes,
                 )
                 .map_err(|_| Error::ArtifactMismatch)?;
-                decoded.footprint().encoded == actual.decoded_effects
+                decoded.footprint().encoded == *actual.decoded_effects
             }
             Architecture::Riscv64
             | Architecture::Alpha
@@ -766,7 +766,7 @@ fn validate_branch(
         || actual.when_fallthrough_block != when_fallthrough.block
         || actual.when_fallthrough_offset != fallthrough_offset
         || actual.byte_displacement != displacement
-        || actual.decoded_effects != machine.alternative.encoded
+        || actual.decoded_effects.as_ref() != &machine.alternative.encoded
         || u64::try_from(candidate.bytes.len()).ok() != Some(branch_size)
         || (!short_branch && !declared_size_matches(machine.alternative.size, branch_size))
     {
@@ -856,8 +856,8 @@ fn validate_branch(
             }
             .map_err(|_| Error::ArtifactMismatch)?;
             let fp = decoded.footprint();
-            fp.register_reads == actual.decoded_register_reads
-                && fp.encoded == actual.decoded_effects
+            fp.register_reads.as_slice() == actual.decoded_register_reads.as_ref()
+                && fp.encoded == *actual.decoded_effects
         }
         Architecture::Aarch64 => {
             let form = if widened {
@@ -901,8 +901,8 @@ fn validate_branch(
             }
             .map_err(|_| Error::ArtifactMismatch)?;
             let fp = decoded.footprint();
-            fp.register_reads == actual.decoded_register_reads
-                && fp.encoded == actual.decoded_effects
+            fp.register_reads.as_slice() == actual.decoded_register_reads.as_ref()
+                && fp.encoded == *actual.decoded_effects
         }
         Architecture::Riscv64
         | Architecture::Alpha

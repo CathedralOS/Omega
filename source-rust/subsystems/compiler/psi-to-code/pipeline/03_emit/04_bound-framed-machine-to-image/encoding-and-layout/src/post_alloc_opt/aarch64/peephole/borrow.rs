@@ -833,7 +833,7 @@ mod tests {
                     target_block: SelectedBlockId(dst),
                     target_offset: 0,
                     byte_displacement: 0,
-                    decoded_effects: empty_effects(),
+                    decoded_effects: std::sync::Arc::new(empty_effects()),
                 }))
             };
             let cond = Some(Branch::Conditional(
@@ -847,8 +847,8 @@ mod tests {
                     when_fallthrough_block: SelectedBlockId(2),
                     when_fallthrough_offset: 0,
                     byte_displacement: 0,
-                    decoded_register_reads: Vec::new(),
-                    decoded_effects: empty_effects(),
+                    decoded_register_reads: std::sync::Arc::from([]),
+                    decoded_effects: std::sync::Arc::new(empty_effects()),
                 },
             ));
 

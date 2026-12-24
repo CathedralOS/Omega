@@ -40,7 +40,7 @@ fn elide_one_function(
         // have zero displacement from its own end; anything else signals
         // stale offsets before elision.
         if jump.byte_displacement != 0
-            || form.footprint.encoded != jump.decoded_effects
+            || form.footprint.encoded != *jump.decoded_effects
             || form.read_target(&row.bytes, row.offset, target::Architecture::X86_64)
                 != Some(jump.target_offset)
         {

@@ -32,7 +32,7 @@ use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBranchEvidence,
     FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
 };
-use scheduler::{MAX_SCHED_REGION, schedule_region_into};
+use scheduler::{MAX_SCHED_REGION, schedule_region_into_with_scratch};
 use selected_instructions::SelectedBlockId;
 use target::Architecture;
 use x86::decode::decode_x86_64;
@@ -58,6 +58,7 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
 
 #[derive(Default)]
 struct LivenessScratch {
+    id_to_idx: Vec<(SelectedBlockId, u32)>,
     succ_offsets: Vec<u32>,
     succ_targets: Vec<u32>,
     succ_seen_stamp: Vec<u32>,
@@ -82,6 +83,7 @@ pub(crate) struct PostAllocScratch {
     aarch64_words: Vec<Option<u32>>,
     forward_reload: spill_reload::ForwardReloadScratch,
     liveness: LivenessScratch,
+    sched: scheduler::SchedulerScratch,
 }
 
 pub(crate) struct PlacementContext<'a, 'controls> {
@@ -279,6 +281,7 @@ pub(crate) fn optimize_function_fragment_with_scratch(
         .map_or(target::X86FeatureSet::EMPTY, |contracts| {
             contracts.x86_deployment_features()
         });
+    let single_block = fragment.blocks.len() == 1;
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
         let block_live_out = scratch
             .liveness
@@ -299,8 +302,10 @@ pub(crate) fn optimize_function_fragment_with_scratch(
             block_live_out,
             deployment,
             &mut scratch.foreign_sites,
+            single_block,
             &mut scratch.live_after_row,
             &mut scratch.aarch64_words,
+            &mut scratch.sched,
             row_transfers,
         );
     }
@@ -483,18 +488,15 @@ fn compute_x86_64_live_in_out_into(
         return;
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
-    let id_to_idx: Vec<(SelectedBlockId, u32)> = if blocks_sorted {
-        Vec::new()
-    } else {
-        let mut pairs: Vec<(SelectedBlockId, u32)> = fragment
-            .blocks
-            .iter()
-            .enumerate()
-            .map(|(idx, block)| (block.block, idx as u32))
-            .collect();
-        pairs.sort_unstable_by_key(|&(id, _)| id);
-        pairs
-    };
+    scratch.id_to_idx.clear();
+    if !blocks_sorted {
+        scratch.id_to_idx.reserve(n);
+        for (idx, block) in fragment.blocks.iter().enumerate() {
+            scratch.id_to_idx.push((block.block, idx as u32));
+        }
+        scratch.id_to_idx.sort_unstable_by_key(|&(id, _)| id);
+    }
+    let id_to_idx = &scratch.id_to_idx;
     let index_of = |id: SelectedBlockId| -> Option<u32> {
         if blocks_sorted {
             let direct = id.0 as usize;
@@ -1091,14 +1093,18 @@ fn optimize_block(
     block_live_out: u32,
     deployment: target::X86FeatureSet,
     foreign_sites: &mut ForeignSiteSet,
+    foreign_sites_populated: bool,
     live_after_row: &mut Vec<u32>,
     aarch64_words: &mut Vec<Option<u32>>,
+    sched_scratch: &mut scheduler::SchedulerScratch,
     row_transfers: Option<&[(u32, u32)]>,
 ) -> bool {
     if rows.is_empty() {
         return false;
     }
-    foreign_sites.populate_from_rows(rows);
+    if !foreign_sites_populated {
+        foreign_sites.populate_from_rows(rows);
+    }
     let Some(first_eligible) = rows
         .iter()
         .position(|row| is_region_eligible(row, architecture, foreign_sites))
@@ -1170,6 +1176,7 @@ fn optimize_block(
             live_gpr_at_end,
             live_after_row,
             aarch64_words,
+            sched_scratch,
         );
         start = end;
     }
@@ -1185,6 +1192,7 @@ fn optimize_region(
     live_gpr_at_end: u16,
     aarch64_row_counts: &mut Vec<u32>,
     aarch64_words: &mut Vec<Option<u32>>,
+    sched_scratch: &mut scheduler::SchedulerScratch,
 ) -> bool {
     let mut changed = false;
 
@@ -1259,61 +1267,76 @@ fn optimize_region(
         changed = true;
     }
 
-    changed |= x86::peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end);
-    let mut active_indices = [0usize; MAX_SCHED_REGION];
-    let mut decoded = [DecodedInsn::BARRIER; MAX_SCHED_REGION];
-    let mut order = [0usize; MAX_SCHED_REGION];
-    let mut sub_start = 0;
-    while sub_start < region.len() {
-        let mut active_len = 0usize;
-        let mut cursor = sub_start;
-        while cursor < region.len() && active_len < MAX_SCHED_REGION {
-            if region[cursor].bytes.is_empty() {
-                cursor += 1;
-                continue;
-            }
-            let d = decode_x86_64(&region[cursor].bytes);
-            if d.is_barrier {
-                break;
-            }
-            active_indices[active_len] = cursor;
-            decoded[active_len] = d;
-            active_len += 1;
-            cursor += 1;
-        }
-        // Keep cmp/test adjacent to a branch at the region boundary.
-        if active_len > 0 && decoded[active_len - 1].writes & REG_FLAGS != 0 {
-            active_len -= 1;
-        }
-        if active_len >= 3 && schedule_region_into(&decoded[..active_len], &mut order) {
-            changed = true;
-            // Apply `new[active[k]] = old[active[order[k]]]` in place via
-            // cycle decomposition: zero heap allocations and zero deep clones.
-            let mut visited = [false; MAX_SCHED_REGION];
-            for start in 0..active_len {
-                if visited[start] || order[start] == start {
-                    visited[start] = true;
+    let carry_changed = x86::peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end);
+    changed |= carry_changed;
+    let mut sched_changed = false;
+    if region.len() >= 3 {
+        let mut active_indices = [0usize; MAX_SCHED_REGION];
+        let mut decoded = [DecodedInsn::BARRIER; MAX_SCHED_REGION];
+        let mut order = [0usize; MAX_SCHED_REGION];
+        let mut sub_start = 0;
+        while sub_start < region.len() {
+            let mut active_len = 0usize;
+            let mut cursor = sub_start;
+            while cursor < region.len() && active_len < MAX_SCHED_REGION {
+                if region[cursor].bytes.is_empty() {
+                    cursor += 1;
                     continue;
                 }
-                let mut cur = start;
-                while order[cur] != start {
-                    let next = order[cur];
-                    region.swap(active_indices[cur], active_indices[next]);
-                    visited[cur] = true;
-                    cur = next;
+                let d = decode_x86_64(&region[cursor].bytes);
+                if d.is_barrier {
+                    break;
                 }
-                visited[cur] = true;
+                active_indices[active_len] = cursor;
+                decoded[active_len] = d;
+                active_len += 1;
+                cursor += 1;
             }
+            // Keep cmp/test adjacent to a branch at the region boundary.
+            if active_len > 0 && decoded[active_len - 1].writes & REG_FLAGS != 0 {
+                active_len -= 1;
+            }
+            if active_len >= 3
+                && schedule_region_into_with_scratch(
+                    &decoded[..active_len],
+                    &mut order,
+                    sched_scratch,
+                )
+            {
+                sched_changed = true;
+                // Apply `new[active[k]] = old[active[order[k]]]` in place via
+                // cycle decomposition: zero heap allocations and zero deep clones.
+                let mut visited = [false; MAX_SCHED_REGION];
+                for start in 0..active_len {
+                    if visited[start] || order[start] == start {
+                        visited[start] = true;
+                        continue;
+                    }
+                    let mut cur = start;
+                    while order[cur] != start {
+                        let next = order[cur];
+                        region.swap(active_indices[cur], active_indices[next]);
+                        visited[cur] = true;
+                        cur = next;
+                    }
+                    visited[cur] = true;
+                }
+            }
+            sub_start = if cursor == sub_start {
+                sub_start + 1
+            } else {
+                cursor
+            };
         }
-        sub_start = if cursor == sub_start {
-            sub_start + 1
-        } else {
-            cursor
-        };
     }
+    changed |= sched_changed;
 
-    changed |= x86::peephole::forward_stack_lanes(region);
-    changed | x86::peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end)
+    let lanes_changed = x86::peephole::forward_stack_lanes(region);
+    changed |= lanes_changed;
+    if carry_changed || sched_changed || lanes_changed {
+        changed |= x86::peephole::fuse_carry(region, flags_dead_at_end, live_gpr_at_end);
+    }
+    changed
 }
 
 fn rebuild_fragment_layout(
