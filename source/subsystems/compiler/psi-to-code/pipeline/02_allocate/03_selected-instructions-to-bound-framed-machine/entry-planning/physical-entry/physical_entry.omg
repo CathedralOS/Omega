@@ -7,6 +7,7 @@
 
 use physical_stack_switch.omg as sw;
 use physical_entry_plan.omg as pe;
+use entry_stack_realization.omg as esr;
 
 public machine physical_entry_is_power_of_two(
     v: u64
@@ -33,4 +34,64 @@ public machine physical_entry_plan(
     out_scopes: @mutable [|pe|::ScopeKey]
 ) -> |pe|::PhysicalEntryPlanResult {
     |pe|::plan_physical_entry(contract, incoming, requirements, privates, out_scopes)
+}
+
+public machine physical_entry_compose_stack_realization(
+    context_count: u32,
+    domain_count: u32,
+    opaque_roster_count: u32,
+    parent_active_domain: u32,
+    has_parent_domain: bool8,
+    body_wcsu_bytes: u64,
+    epochs: @[|esr|::StackEpochRow],
+    epoch_count: u64,
+    occupancies: @[|esr|::DomainOccupancyEntry],
+    body_counts_scratch: @mutable [u32],
+    epoch_domain_sum_scratch: @mutable [u64],
+    domain_max_out: @mutable [u64]
+) -> |esr|::EntryStackCompositionResult {
+    |esr|::compose_entry_stack_realization(
+        context_count,
+        domain_count,
+        opaque_roster_count,
+        parent_active_domain,
+        has_parent_domain,
+        body_wcsu_bytes,
+        epochs,
+        epoch_count,
+        occupancies,
+        body_counts_scratch,
+        epoch_domain_sum_scratch,
+        domain_max_out
+    )
+}
+
+public machine physical_entry_resolve_provider_selected(
+    declared_disposition: u8,
+    parent_active_domain: u32,
+    has_parent_domain: bool8,
+    provisioned_domain_count: u32,
+    choices: @[|esr|::ProviderContextChoice],
+    choice_count: u64,
+    out_domains: @mutable [u32]
+) -> |esr|::ProviderResolutionResult {
+    |esr|::resolve_provider_selected_domains(
+        declared_disposition,
+        parent_active_domain,
+        has_parent_domain,
+        provisioned_domain_count,
+        choices,
+        choice_count,
+        out_domains
+    )
+}
+
+public machine physical_entry_plan_foreign_callback_stack(
+    mode: u8,
+    body_wcsu_bytes: u64,
+    entry_unwind_margin_bytes: u64,
+    provider_remaining_bytes: u64,
+    owned_stack_bytes: u64
+) -> |esr|::CallbackEntryPreflightResult {
+    |esr|::plan_foreign_callback_entry_stack(mode, body_wcsu_bytes, entry_unwind_margin_bytes, provider_remaining_bytes, owned_stack_bytes)
 }

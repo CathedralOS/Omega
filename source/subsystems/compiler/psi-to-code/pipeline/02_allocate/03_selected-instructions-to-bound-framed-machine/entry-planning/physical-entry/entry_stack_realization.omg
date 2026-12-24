@@ -1,0 +1,748 @@
+// External-entry stack composition, `EntryStack::ProviderSelected` per-context
+// resolution, and foreign callback entry stack preflight / switch decisions.
+// Implements `wiki/spec/resources/entry_stacks.md:9-78` with flat caller-owned
+// slices, zero heap allocation, and proved totality.
+
+public const REALIZE_OK: u8 = 0u8;
+public const REALIZE_ERR_UNKNOWN_CONTEXT: u8 = 1u8;
+public const REALIZE_ERR_BAD_BODY_COUNT: u8 = 2u8;
+public const REALIZE_ERR_UNRESOLVED_DOMAIN: u8 = 3u8;
+public const REALIZE_ERR_ZERO_NEST_DEPTH: u8 = 4u8;
+public const REALIZE_ERR_UNBOUNDED_NESTING: u8 = 5u8;
+public const REALIZE_ERR_OVERFLOW: u8 = 6u8;
+public const REALIZE_ERR_INCOMPLETE_OPAQUE_ROSTER: u8 = 7u8;
+public const REALIZE_ERR_DISPOSITION_MISMATCH: u8 = 8u8;
+public const REALIZE_ERR_BAD_ALIGNMENT: u8 = 9u8;
+public const REALIZE_ERR_CAPACITY: u8 = 10u8;
+public const REALIZE_ERR_BAD_STAGE: u8 = 11u8;
+public const REALIZE_ERR_CONDITIONAL_WITHOUT_RULE: u8 = 12u8;
+public const REALIZE_ERR_INSUFFICIENT_OWNED_STACK: u8 = 13u8;
+public const REALIZE_ERR_BAD_MODE: u8 = 14u8;
+
+public const EPOCH_STAGE_ENTER: u8 = 0u8;
+public const EPOCH_STAGE_BODY: u8 = 1u8;
+public const EPOCH_STAGE_EXIT: u8 = 2u8;
+
+public const NEST_MASKED: u8 = 0u8;
+public const NEST_BOUNDED: u8 = 1u8;
+public const NEST_UNBOUNDED: u8 = 2u8;
+
+public const PROV_ARCHITECTURAL: u8 = 0u8;
+public const PROV_GENERATED: u8 = 1u8;
+public const PROV_OPAQUE_ADMITTED: u8 = 2u8;
+
+public const DOMAIN_INTERRUPTED_RELATIVE: u32 = 4294967295u32;
+
+public const DISPOSITION_INTERRUPTED: u8 = 0u8;
+public const DISPOSITION_DEDICATED: u8 = 1u8;
+public const DISPOSITION_PROVIDER_SELECTED: u8 = 2u8;
+
+public const CONTEXT_CHOICE_INTERRUPTED: u8 = 0u8;
+public const CONTEXT_CHOICE_PROVISIONED: u8 = 1u8;
+
+public const CALLBACK_MODE_CONTAINED: u8 = 0u8;
+public const CALLBACK_MODE_PREFLIGHT: u8 = 1u8;
+public const CALLBACK_MODE_SWITCH_OWNED: u8 = 2u8;
+
+public const CALLBACK_OUTCOME_CONTINUE: u8 = 0u8;
+public const CALLBACK_OUTCOME_FIT: u8 = 1u8;
+public const CALLBACK_OUTCOME_UNAVAILABLE: u8 = 2u8;
+public const CALLBACK_OUTCOME_SWITCH_OWNED: u8 = 3u8;
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public data DomainOccupancyEntry [copy] {
+    domain_id: u32;
+    live_bytes: u64;
+    align_bytes: u64;
+}
+
+public data StackEpochRow [copy] {
+    context_index: u32;
+    stage: u8;
+    active_domain: u32;
+    nesting_kind: u8;
+    nesting_max_depth: u32;
+    provenance: u8;
+    occupancy_start: u32;
+    occupancy_len: u32;
+}
+
+public data EntryStackCompositionResult [copy] {
+    status: u8;
+    context_count: u32;
+    domain_count: u32;
+    saw_opaque_provenance: bool8;
+    max_total_demand: u64;
+}
+
+public data ProviderContextChoice [copy] {
+    disposition: u8;
+    choice_kind: u8;
+    provisioned_domain: u32;
+    has_target_arrival_rule: bool8;
+}
+
+public data ProviderResolutionResult [copy] {
+    status: u8;
+    resolved_count: u32;
+    all_same_domain: bool8;
+}
+
+public data CallbackEntryPreflightResult [copy] {
+    status: u8;
+    outcome: u8;
+    required_bytes: u64;
+    adds_source_crash_cause: bool8;
+}
+
+machine align_up_checked(
+    value: u64,
+    alignment: u64
+) -> u64 {
+    match alignment == 0u64 || (alignment & (alignment - 1u64)) != 0u64 {
+        true -> U64_MAX_VALUE,
+        false -> {
+            let mask: u64 = alignment - 1u64;
+            match value <= U64_MAX_VALUE - mask {
+                false -> U64_MAX_VALUE,
+                true -> (value + mask) & (U64_MAX_VALUE ^ mask)
+            }
+        }
+    }
+}
+
+machine checked_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left <= U64_MAX_VALUE - right {
+        true -> left + right,
+        false -> U64_MAX_VALUE
+    }
+}
+
+machine checked_mul_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left == 0u64 || right == 0u64 {
+        true -> 0u64,
+        false -> mul_step(left, right, 0u64, 64u64)
+    }
+
+    machine mul_step(
+        cur: u64,
+        rem: u64,
+        acc: u64,
+        steps: u64
+    ) -> u64
+        terminates by steps {
+        transition rem == 0u64 || steps == 0u64 {
+            true -> acc,
+            false -> {
+                let next_acc: u64 = match (rem & 1u64) != 0u64 {
+                    true -> checked_add_u64(acc, cur),
+                    false -> acc
+                };
+                transition next_acc == U64_MAX_VALUE && (rem & 1u64) != 0u64 {
+                    true -> U64_MAX_VALUE,
+                    false -> {
+                        let next_rem: u64 = rem >> 1u64;
+                        transition next_rem == 0u64 {
+                            true -> next_acc,
+                            false -> {
+                                let doubled: u64 = checked_add_u64(cur, cur);
+                                transition doubled == U64_MAX_VALUE {
+                                    true -> U64_MAX_VALUE,
+                                    false -> mul_step(doubled, next_rem, next_acc, steps - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine zero_u32_slice(
+    items: @mutable [u32],
+    limit_count: u64,
+    idx: u64
+)
+    requires limit_count <= items.length && idx <= limit_count
+    terminates by limit_count - idx {
+    transition idx < limit_count {
+        false -> {},
+        true -> {
+            items[idx] = 0u32;
+            zero_u32_slice(items, limit_count, idx + 1u64)
+        }
+    }
+}
+
+machine zero_u64_slice(
+    items: @mutable [u64],
+    limit_count: u64,
+    idx: u64
+)
+    requires limit_count <= items.length && idx <= limit_count
+    terminates by limit_count - idx {
+    transition idx < limit_count {
+        false -> {},
+        true -> {
+            items[idx] = 0u64;
+            zero_u64_slice(items, limit_count, idx + 1u64)
+        }
+    }
+}
+
+machine add_epoch_occupancies(
+    domain_count: u64,
+    parent_active_domain: u32,
+    has_parent_domain: bool8,
+    occupancies: @[DomainOccupancyEntry],
+    cursor: u64,
+    end_cursor: u64,
+    epoch_domain_sum: @mutable [u64]
+) -> u8
+    requires domain_count <= epoch_domain_sum.length
+    requires end_cursor <= occupancies.length && cursor <= end_cursor
+    terminates by end_cursor - cursor {
+    transition cursor < end_cursor {
+        false -> REALIZE_OK,
+        true -> {
+            let entry: DomainOccupancyEntry = occupancies[cursor];
+            let dom_resolved: u32 = match entry.domain_id == DOMAIN_INTERRUPTED_RELATIVE {
+                true -> parent_active_domain,
+                false -> entry.domain_id
+            };
+            transition (entry.domain_id == DOMAIN_INTERRUPTED_RELATIVE && !has_parent_domain) || (dom_resolved as u64) >= domain_count {
+                true -> REALIZE_ERR_UNRESOLVED_DOMAIN,
+                false -> {
+                    transition entry.align_bytes == 0u64 || (entry.align_bytes & (entry.align_bytes - 1u64)) != 0u64 {
+                        true -> REALIZE_ERR_BAD_ALIGNMENT,
+                        false -> {
+                            let dom_idx: u64 = dom_resolved as u64;
+                            let aligned_base: u64 = align_up_checked(epoch_domain_sum[dom_idx], entry.align_bytes);
+                            transition aligned_base == U64_MAX_VALUE {
+                                true -> REALIZE_ERR_OVERFLOW,
+                                false -> {
+                                    let summed: u64 = checked_add_u64(aligned_base, entry.live_bytes);
+                                    transition summed == U64_MAX_VALUE {
+                                        true -> REALIZE_ERR_OVERFLOW,
+                                        false -> {
+                                            epoch_domain_sum[dom_idx] = summed;
+                                            add_epoch_occupancies(
+                                                domain_count,
+                                                parent_active_domain,
+                                                has_parent_domain,
+                                                occupancies,
+                                                cursor + 1u64,
+                                                end_cursor,
+                                                epoch_domain_sum
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fold_epoch_into_domain_max(
+    domain_count: u64,
+    active_dom_idx: u64,
+    is_body: bool8,
+    body_wcsu_bytes: u64,
+    nest_mult: u64,
+    dom_idx: u64,
+    epoch_domain_sum: @[u64],
+    domain_max_out: @mutable [u64]
+) -> u8
+    requires domain_count <= epoch_domain_sum.length && domain_count <= domain_max_out.length
+    requires dom_idx <= domain_count
+    terminates by domain_count - dom_idx {
+    transition dom_idx < domain_count {
+        false -> REALIZE_OK,
+        true -> {
+            let base_bytes: u64 = epoch_domain_sum[dom_idx];
+            let with_body: u64 = match is_body && dom_idx == active_dom_idx {
+                true -> checked_add_u64(base_bytes, body_wcsu_bytes),
+                false -> base_bytes
+            };
+            transition is_body && dom_idx == active_dom_idx && with_body == U64_MAX_VALUE {
+                true -> REALIZE_ERR_OVERFLOW,
+                false -> {
+                    let scaled: u64 = checked_mul_u64(with_body, nest_mult);
+                    transition scaled == U64_MAX_VALUE && with_body != 0u64 {
+                        true -> REALIZE_ERR_OVERFLOW,
+                        false -> {
+                            match scaled > domain_max_out[dom_idx] {
+                                true -> {
+                                    domain_max_out[dom_idx] = scaled;
+                                },
+                                false -> {}
+                            };
+                            fold_epoch_into_domain_max(
+                                domain_count,
+                                active_dom_idx,
+                                is_body,
+                                body_wcsu_bytes,
+                                nest_mult,
+                                dom_idx + 1u64,
+                                epoch_domain_sum,
+                                domain_max_out
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_body_counts_one(
+    body_counts: @[u32],
+    context_count: u64,
+    idx: u64
+) -> bool8
+    requires context_count <= body_counts.length && idx <= context_count
+    terminates by context_count - idx {
+    transition idx < context_count {
+        false -> true,
+        true ->
+            match body_counts[idx] == 1u32 {
+                false -> false,
+                true -> verify_body_counts_one(body_counts, context_count, idx + 1u64)
+            }
+    }
+}
+
+machine max_domain_demand(
+    domain_max: @[u64],
+    domain_count: u64,
+    idx: u64,
+    best: u64
+) -> u64
+    requires domain_count <= domain_max.length && idx <= domain_count
+    terminates by domain_count - idx {
+    transition idx < domain_count {
+        false -> best,
+        true -> {
+            let next_best: u64 = match domain_max[idx] > best {
+                true -> domain_max[idx],
+                false -> best
+            };
+            max_domain_demand(domain_max, domain_count, idx + 1u64, next_best)
+        }
+    }
+}
+
+machine compose_fail(
+    status: u8
+) -> EntryStackCompositionResult {
+    EntryStackCompositionResult {
+        status: status,
+        context_count: 0u32,
+        domain_count: 0u32,
+        saw_opaque_provenance: false,
+        max_total_demand: 0u64
+    }
+}
+
+public machine compose_entry_stack_realization(
+    context_count: u32,
+    domain_count: u32,
+    opaque_roster_count: u32,
+    parent_active_domain: u32,
+    has_parent_domain: bool8,
+    body_wcsu_bytes: u64,
+    epochs: @[StackEpochRow],
+    epoch_count: u64,
+    occupancies: @[DomainOccupancyEntry],
+    body_counts_scratch: @mutable [u32],
+    epoch_domain_sum_scratch: @mutable [u64],
+    domain_max_out: @mutable [u64]
+) -> EntryStackCompositionResult {
+    let ctx_u64: u64 = context_count as u64;
+    let dom_u64: u64 = domain_count as u64;
+    transition context_count == 0u32 || domain_count == 0u32 || epoch_count == 0u64 || epoch_count > epochs.length {
+        true -> compose_fail(REALIZE_ERR_CAPACITY),
+        false -> {
+            transition ctx_u64 > body_counts_scratch.length || dom_u64 > epoch_domain_sum_scratch.length || dom_u64 > domain_max_out.length {
+                true -> compose_fail(REALIZE_ERR_CAPACITY),
+                false -> {
+                    zero_u32_slice(body_counts_scratch, ctx_u64, 0u64);
+                    zero_u64_slice(domain_max_out, dom_u64, 0u64);
+                    let walk_status: u8 = process_epochs(
+                        ctx_u64,
+                        dom_u64,
+                        parent_active_domain,
+                        has_parent_domain,
+                        body_wcsu_bytes,
+                        epochs,
+                        epoch_count,
+                        0u64,
+                        occupancies,
+                        body_counts_scratch,
+                        epoch_domain_sum_scratch,
+                        domain_max_out
+                    );
+                    transition walk_status != REALIZE_OK {
+                        true -> compose_fail(walk_status),
+                        false -> {
+                            transition !verify_body_counts_one(@body_counts_scratch[..], ctx_u64, 0u64) {
+                                true -> compose_fail(REALIZE_ERR_BAD_BODY_COUNT),
+                                false -> {
+                                    let saw_opaque: bool8 = any_opaque_epoch(epochs, epoch_count, 0u64);
+                                    transition saw_opaque && opaque_roster_count != context_count {
+                                        true -> compose_fail(REALIZE_ERR_INCOMPLETE_OPAQUE_ROSTER),
+                                        false ->
+                                            EntryStackCompositionResult {
+                                                status: REALIZE_OK,
+                                                context_count: context_count,
+                                                domain_count: domain_count,
+                                                saw_opaque_provenance: saw_opaque,
+                                                max_total_demand: max_domain_demand(@domain_max_out[..], dom_u64, 0u64, 0u64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine any_opaque_epoch(
+        rows: @[StackEpochRow],
+        count: u64,
+        idx: u64
+    ) -> bool8
+        requires count <= rows.length && idx <= count
+        terminates by count - idx {
+        transition idx < count {
+            false -> false,
+            true ->
+                match rows[idx].provenance == PROV_OPAQUE_ADMITTED {
+                    true -> true,
+                    false -> any_opaque_epoch(rows, count, idx + 1u64)
+                }
+        }
+    }
+
+    machine process_epochs(
+        ctx_count: u64,
+        dom_count: u64,
+        parent_dom: u32,
+        has_parent: bool8,
+        wcsu_bytes: u64,
+        rows: @[StackEpochRow],
+        row_count: u64,
+        idx: u64,
+        occs: @[DomainOccupancyEntry],
+        body_counts: @mutable [u32],
+        ep_sum: @mutable [u64],
+        dom_max: @mutable [u64]
+    ) -> u8
+        requires ctx_count <= body_counts.length && dom_count <= ep_sum.length && dom_count <= dom_max.length
+        requires row_count <= rows.length && idx <= row_count
+        terminates by row_count - idx {
+        transition idx < row_count {
+            false -> REALIZE_OK,
+            true -> {
+                let row: StackEpochRow = rows[idx];
+                transition (row.context_index as u64) >= ctx_count {
+                    true -> REALIZE_ERR_UNKNOWN_CONTEXT,
+                    false -> {
+                        transition row.stage > EPOCH_STAGE_EXIT {
+                            true -> REALIZE_ERR_BAD_STAGE,
+                            false -> {
+                                let resolved_active: u32 = match row.active_domain == DOMAIN_INTERRUPTED_RELATIVE {
+                                    true -> parent_dom,
+                                    false -> row.active_domain
+                                };
+                                transition (row.active_domain == DOMAIN_INTERRUPTED_RELATIVE && !has_parent) || (resolved_active as u64) >= dom_count {
+                                    true -> REALIZE_ERR_UNRESOLVED_DOMAIN,
+                                    false -> {
+                                        let nest_err: u8 = match row.nesting_kind {
+                                            0u8 -> REALIZE_OK,
+                                            1u8 ->
+                                                match row.nesting_max_depth == 0u32 {
+                                                    true -> REALIZE_ERR_ZERO_NEST_DEPTH,
+                                                    false -> REALIZE_OK
+                                                },
+                                            _ -> REALIZE_ERR_UNBOUNDED_NESTING
+                                        };
+                                        transition nest_err != REALIZE_OK {
+                                            true -> nest_err,
+                                            false -> {
+                                                let occ_start: u64 = row.occupancy_start as u64;
+                                                let occ_len: u64 = row.occupancy_len as u64;
+                                                transition occ_len > occs.length || occ_start > occs.length - occ_len {
+                                                    true -> REALIZE_ERR_CAPACITY,
+                                                    false -> {
+                                                        zero_u64_slice(ep_sum, dom_count, 0u64);
+                                                        let occ_err: u8 = add_epoch_occupancies(
+                                                            dom_count,
+                                                            parent_dom,
+                                                            has_parent,
+                                                            occs,
+                                                            occ_start,
+                                                            occ_start + occ_len,
+                                                            ep_sum
+                                                        );
+                                                        transition occ_err != REALIZE_OK {
+                                                            true -> occ_err,
+                                                            false -> {
+                                                                let is_body: bool8 = row.stage == EPOCH_STAGE_BODY;
+                                                                match is_body {
+                                                                    true -> {
+                                                                        let bc: u32 = body_counts[row.context_index as u64];
+                                                                        match bc < 4294967295u32 {
+                                                                            true -> {
+                                                                                body_counts[row.context_index as u64] = bc + 1u32;
+                                                                            },
+                                                                            false -> {}
+                                                                        };
+                                                                    },
+                                                                    false -> {}
+                                                                };
+                                                                let nest_mult: u64 = match row.nesting_kind == NEST_BOUNDED {
+                                                                    true -> row.nesting_max_depth as u64,
+                                                                    false -> 1u64
+                                                                };
+                                                                let fold_err: u8 = fold_epoch_into_domain_max(
+                                                                    dom_count,
+                                                                    resolved_active as u64,
+                                                                    is_body,
+                                                                    wcsu_bytes,
+                                                                    nest_mult,
+                                                                    0u64,
+                                                                    @ep_sum[..],
+                                                                    dom_max
+                                                                );
+                                                                transition fold_err != REALIZE_OK {
+                                                                    true -> fold_err,
+                                                                    false ->
+                                                                        process_epochs(
+                                                                            ctx_count,
+                                                                            dom_count,
+                                                                            parent_dom,
+                                                                            has_parent,
+                                                                            wcsu_bytes,
+                                                                            rows,
+                                                                            row_count,
+                                                                            idx + 1u64,
+                                                                            occs,
+                                                                            body_counts,
+                                                                            ep_sum,
+                                                                            dom_max
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_provider_selected_domains(
+    declared_disposition: u8,
+    parent_active_domain: u32,
+    has_parent_domain: bool8,
+    provisioned_domain_count: u32,
+    choices: @[ProviderContextChoice],
+    choice_count: u64,
+    out_domains: @mutable [u32]
+) -> ProviderResolutionResult {
+    transition declared_disposition > DISPOSITION_PROVIDER_SELECTED || choice_count == 0u64 || choice_count > 4294967295u64 || choice_count > choices.length
+            || choice_count > out_domains.length {
+        true -> ProviderResolutionResult {
+                status: REALIZE_ERR_DISPOSITION_MISMATCH,
+                resolved_count: 0u32,
+                all_same_domain: false
+            },
+        false ->
+            resolve_loop(
+                declared_disposition,
+                parent_active_domain,
+                has_parent_domain,
+                provisioned_domain_count,
+                choices,
+                choice_count,
+                0u64,
+                0u32,
+                false,
+                true,
+                out_domains
+            )
+    }
+
+    machine resolve_loop(
+        decl_disp: u8,
+        parent_dom: u32,
+        has_parent: bool8,
+        prov_count: u32,
+        rows: @[ProviderContextChoice],
+        count: u64,
+        idx: u64,
+        first_domain: u32,
+        have_first: bool8,
+        all_same: bool8,
+        out_doms: @mutable [u32]
+    ) -> ProviderResolutionResult
+        requires count <= 4294967295u64 && count <= rows.length && count <= out_doms.length && idx <= count
+        terminates by count - idx {
+        transition idx < count {
+            false -> ProviderResolutionResult {
+                    status: REALIZE_OK,
+                    resolved_count: count as u32,
+                    all_same_domain: all_same
+                },
+            true -> {
+                let ch: ProviderContextChoice = rows[idx];
+                transition ch.disposition != decl_disp {
+                    true -> ProviderResolutionResult {
+                            status: REALIZE_ERR_DISPOSITION_MISMATCH,
+                            resolved_count: 0u32,
+                            all_same_domain: false
+                        },
+                    false -> {
+                        let resolved: u32 = match ch.choice_kind == CONTEXT_CHOICE_INTERRUPTED {
+                            true -> parent_dom,
+                            false -> ch.provisioned_domain
+                        };
+                        let domain_bad: bool8 = (ch.choice_kind == CONTEXT_CHOICE_INTERRUPTED && !has_parent) || (ch.choice_kind == CONTEXT_CHOICE_PROVISIONED
+                            && ch.provisioned_domain >= prov_count) || ch.choice_kind > CONTEXT_CHOICE_PROVISIONED;
+                        transition domain_bad {
+                            true -> ProviderResolutionResult {
+                                    status: REALIZE_ERR_UNRESOLVED_DOMAIN,
+                                    resolved_count: 0u32,
+                                    all_same_domain: false
+                                },
+                            false -> {
+                                let next_first: u32 = match have_first {
+                                    true -> first_domain,
+                                    false -> resolved
+                                };
+                                let next_same: bool8 = all_same && (!have_first || resolved == first_domain);
+                                transition !next_same && !ch.has_target_arrival_rule {
+                                    true ->
+                                        ProviderResolutionResult {
+                                            status: REALIZE_ERR_CONDITIONAL_WITHOUT_RULE,
+                                            resolved_count: 0u32,
+                                            all_same_domain: false
+                                        },
+                                    false -> {
+                                        out_doms[idx] = resolved;
+                                        resolve_loop(
+                                            decl_disp,
+                                            parent_dom,
+                                            has_parent,
+                                            prov_count,
+                                            rows,
+                                            count,
+                                            idx + 1u64,
+                                            next_first,
+                                            true,
+                                            next_same,
+                                            out_doms
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_foreign_callback_entry_stack(
+    mode: u8,
+    body_wcsu_bytes: u64,
+    entry_unwind_margin_bytes: u64,
+    provider_remaining_bytes: u64,
+    owned_stack_bytes: u64
+) -> CallbackEntryPreflightResult {
+    let needed: u64 = checked_add_u64(body_wcsu_bytes, entry_unwind_margin_bytes);
+    transition needed == U64_MAX_VALUE {
+        true ->
+            CallbackEntryPreflightResult {
+                status: REALIZE_ERR_OVERFLOW,
+                outcome: CALLBACK_OUTCOME_UNAVAILABLE,
+                required_bytes: 0u64,
+                adds_source_crash_cause: false
+            },
+        false ->
+            match mode {
+                0u8 ->
+                    CallbackEntryPreflightResult {
+                        status: REALIZE_OK,
+                        outcome: CALLBACK_OUTCOME_CONTINUE,
+                        required_bytes: needed,
+                        adds_source_crash_cause: false
+                    },
+                1u8 ->
+                    match provider_remaining_bytes >= needed {
+                        true ->
+                            CallbackEntryPreflightResult {
+                                status: REALIZE_OK,
+                                outcome: CALLBACK_OUTCOME_FIT,
+                                required_bytes: needed,
+                                adds_source_crash_cause: false
+                            },
+                        false ->
+                            CallbackEntryPreflightResult {
+                                status: REALIZE_OK,
+                                outcome: CALLBACK_OUTCOME_UNAVAILABLE,
+                                required_bytes: needed,
+                                adds_source_crash_cause: false
+                            }
+                    },
+                2u8 ->
+                    match owned_stack_bytes >= needed {
+                        true ->
+                            CallbackEntryPreflightResult {
+                                status: REALIZE_OK,
+                                outcome: CALLBACK_OUTCOME_SWITCH_OWNED,
+                                required_bytes: needed,
+                                adds_source_crash_cause: false
+                            },
+                        false ->
+                            CallbackEntryPreflightResult {
+                                status: REALIZE_ERR_INSUFFICIENT_OWNED_STACK,
+                                outcome: CALLBACK_OUTCOME_UNAVAILABLE,
+                                required_bytes: needed,
+                                adds_source_crash_cause: false
+                            }
+                    },
+                _ ->
+                    CallbackEntryPreflightResult {
+                        status: REALIZE_ERR_BAD_MODE,
+                        outcome: CALLBACK_OUTCOME_UNAVAILABLE,
+                        required_bytes: 0u64,
+                        adds_source_crash_cause: false
+                    }
+            }
+    }
+}
