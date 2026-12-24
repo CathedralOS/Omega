@@ -431,6 +431,94 @@ fn is_trivially_satisfiable_branch(
                     .iter()
                     .any(|axiom| axiom.any_value_id(|other| other == *id));
         }
+        Proposition::LessThan(
+            semantic_vocabulary::ScalarTerm::Value {
+                id,
+                scalar_type: semantic_vocabulary::ScalarType::Integer(value_type),
+            },
+            semantic_vocabulary::ScalarTerm::Integer {
+                scalar_type: literal_type,
+                value: literal,
+            },
+        ) if value_type == literal_type => {
+            if other_assumptions_mention(*id)
+                || axioms
+                    .iter()
+                    .any(|axiom| axiom.any_value_id(|other| other == *id))
+            {
+                return false;
+            }
+            return value_type
+                .minimum_value()
+                .and_then(|min| value_type.compare(*literal, min))
+                == Some(std::cmp::Ordering::Greater);
+        }
+        Proposition::LessOrEqual(
+            semantic_vocabulary::ScalarTerm::Value {
+                id,
+                scalar_type: semantic_vocabulary::ScalarType::Integer(value_type),
+            },
+            semantic_vocabulary::ScalarTerm::Integer {
+                scalar_type: literal_type,
+                value: literal,
+            },
+        ) if value_type == literal_type => {
+            if other_assumptions_mention(*id)
+                || axioms
+                    .iter()
+                    .any(|axiom| axiom.any_value_id(|other| other == *id))
+            {
+                return false;
+            }
+            return value_type
+                .minimum_value()
+                .and_then(|min| value_type.compare(*literal, min))
+                .is_some_and(|ord| ord != std::cmp::Ordering::Less);
+        }
+        Proposition::LessThan(
+            semantic_vocabulary::ScalarTerm::Integer {
+                scalar_type: literal_type,
+                value: literal,
+            },
+            semantic_vocabulary::ScalarTerm::Value {
+                id,
+                scalar_type: semantic_vocabulary::ScalarType::Integer(value_type),
+            },
+        ) if value_type == literal_type => {
+            if other_assumptions_mention(*id)
+                || axioms
+                    .iter()
+                    .any(|axiom| axiom.any_value_id(|other| other == *id))
+            {
+                return false;
+            }
+            return value_type
+                .maximum_value()
+                .and_then(|max| value_type.compare(*literal, max))
+                == Some(std::cmp::Ordering::Less);
+        }
+        Proposition::LessOrEqual(
+            semantic_vocabulary::ScalarTerm::Integer {
+                scalar_type: literal_type,
+                value: literal,
+            },
+            semantic_vocabulary::ScalarTerm::Value {
+                id,
+                scalar_type: semantic_vocabulary::ScalarType::Integer(value_type),
+            },
+        ) if value_type == literal_type => {
+            if other_assumptions_mention(*id)
+                || axioms
+                    .iter()
+                    .any(|axiom| axiom.any_value_id(|other| other == *id))
+            {
+                return false;
+            }
+            return value_type
+                .maximum_value()
+                .and_then(|max| value_type.compare(*literal, max))
+                .is_some_and(|ord| ord != std::cmp::Ordering::Greater);
+        }
         Proposition::StructuralCaseMembership { .. } => {
             let mut mentioned = false;
             seed_proposition.visit_value_ids(|value| {

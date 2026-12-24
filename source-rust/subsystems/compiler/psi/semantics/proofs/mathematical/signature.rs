@@ -149,18 +149,34 @@ impl Signature {
     }
 
     /// Creates a delta signature backed by this flat signature's immutable
-    /// declaration vector so checking a short proof evidence record tail never clones
-    /// the shared prefix declarations.
-    pub(crate) fn fork_delta(&self, extra_capacity: usize) -> Self {
+    /// declaration vector, reusing `buffer` so checking a short proof evidence
+    /// record tail avoids per-obligation `Vec<Declaration>` heap allocation.
+    pub(crate) fn fork_delta_reusing(
+        &self,
+        mut buffer: Vec<Declaration>,
+        extra_capacity: usize,
+    ) -> Self {
         debug_assert!(self.base.is_none(), "fork_delta requires a flat signature");
+        buffer.clear();
+        if buffer.capacity() < extra_capacity {
+            buffer.reserve(extra_capacity - buffer.len());
+        }
         Self {
             base: Some(Arc::clone(&self.declarations)),
             base_len: self.declarations.len(),
-            declarations: Arc::new(Vec::with_capacity(extra_capacity)),
+            declarations: Arc::new(buffer),
             constructors: Arc::clone(&self.constructors),
             recursors: Arc::clone(&self.recursors),
             checked: self.checked,
         }
+    }
+
+    /// Reclaims the local delta declaration buffer when this signature is the
+    /// sole remaining owner of its delta tail.
+    pub(crate) fn reclaim_delta_declarations(self) -> Vec<Declaration> {
+        let mut buffer = Arc::try_unwrap(self.declarations).unwrap_or_default();
+        buffer.clear();
+        buffer
     }
 
     /// Returns a checked prefix of length `len`, preserving all admitted
@@ -352,6 +368,7 @@ pub fn check_signature_with_attribution(
         budget,
         &mut scratch.stack,
         &mut scratch.inferred,
+        &mut scratch.verified_sort_tys,
     )
 }
 
@@ -362,6 +379,7 @@ pub(crate) fn check_signature_with_cache(
     inferred: &mut crate::typing::InferredTypes,
 ) -> Result<Signature, SignatureCheckError> {
     let mut pending = crate::typing::JudgmentStack::new();
+    let mut verified_sort_tys = arena::EpochMarks::new(0);
     check_from(
         arena,
         Signature::new(),
@@ -370,6 +388,7 @@ pub(crate) fn check_signature_with_cache(
         budget,
         &mut pending,
         inferred,
+        &mut verified_sort_tys,
     )
 }
 
@@ -389,6 +408,7 @@ pub(crate) fn check_signature_extension_with_scratch(
         budget,
         &mut scratch.stack,
         &mut scratch.inferred,
+        &mut scratch.verified_sort_tys,
     )
 }
 
@@ -420,6 +440,7 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
             budget,
             &mut scratch.stack,
             &mut scratch.inferred,
+            &mut scratch.verified_sort_tys,
         );
     }
     let base_position = checked.len();
@@ -427,17 +448,18 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
     let mut context = Context::empty().with_signature(checked);
     context.set_checked_environment(checked_sig);
     context.signature_mut().reserve(extra_declarations.len());
-    let mut verified_sort_ty: Option<TermHandle> = None;
+    scratch.verified_sort_tys.clear_and_resize(arena.len() + 1);
     for (offset, declaration) in extra_declarations.iter().enumerate() {
         let position = base_position + offset;
         context.set_level_arity(declaration.level_arity);
         let formed = (|| {
             if declaration.level_arity == 0 {
-                // Appending declarations preserves the well-sortedness of an
-                // already-checked type handle, so consecutive assumptions
-                // sharing the same type (such as `Open(MathValue)` `Integer`
-                // declarations) skip `clear_scoped()` and sort inference.
-                if declaration.body.is_none() && verified_sort_ty == Some(declaration.ty) {
+                // Appending declarations preserves the well-sortedness of any
+                // already-checked type handle in this arena, so assumptions
+                // sharing a previously verified type skip `clear_scoped()` and
+                // sort inference even when declaration types alternate.
+                let ty_index = declaration.ty.arena_index();
+                if declaration.body.is_none() && scratch.verified_sort_tys.is_marked(ty_index) {
                     return Ok::<_, CoreError>(());
                 }
                 scratch.inferred.clear_scoped();
@@ -449,7 +471,9 @@ pub(crate) fn check_signature_extension_delta_with_scratch(
                     budget,
                     &mut scratch.inferred,
                 )?;
-                verified_sort_ty = Some(declaration.ty);
+                if (ty_index as usize) < scratch.verified_sort_tys.len() {
+                    scratch.verified_sort_tys.mark(ty_index);
+                }
                 if let Some(body) = declaration.body {
                     crate::typing::check_formed_with_stack(
                         arena,
@@ -504,9 +528,11 @@ pub fn extend_signature(
         budget,
         &mut scratch.stack,
         &mut scratch.inferred,
+        &mut scratch.verified_sort_tys,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_from(
     arena: &mut TermArena,
     signature: Signature,
@@ -515,6 +541,7 @@ fn check_from(
     budget: &mut Budget,
     pending: &mut crate::typing::JudgmentStack,
     inferred: &mut crate::typing::InferredTypes,
+    verified_sort_tys: &mut arena::EpochMarks,
 ) -> Result<Signature, SignatureCheckError> {
     let checked_sig = signature.is_checked();
     let mut context = Context::empty().with_signature(signature);
@@ -524,7 +551,7 @@ fn check_from(
             .signature_mut()
             .reserve(declarations.len() - position);
     }
-    let mut verified_sort_ty: Option<TermHandle> = None;
+    verified_sort_tys.clear_and_resize(arena.len() + 1);
     while position < declarations.len() {
         let declaration = &declarations[position];
         match declaration.kind {
@@ -532,7 +559,8 @@ fn check_from(
                 context.set_level_arity(declaration.level_arity);
                 let formed = (|| {
                     if declaration.level_arity == 0 {
-                        if declaration.body.is_none() && verified_sort_ty == Some(declaration.ty) {
+                        let ty_index = declaration.ty.arena_index();
+                        if declaration.body.is_none() && verified_sort_tys.is_marked(ty_index) {
                             return Ok::<_, CoreError>(());
                         }
                         inferred.clear_scoped();
@@ -544,7 +572,9 @@ fn check_from(
                             budget,
                             inferred,
                         )?;
-                        verified_sort_ty = Some(declaration.ty);
+                        if (ty_index as usize) < verified_sort_tys.len() {
+                            verified_sort_tys.mark(ty_index);
+                        }
                         if let Some(body) = declaration.body {
                             crate::typing::check_formed_with_stack(
                                 arena,
@@ -594,7 +624,7 @@ fn check_from(
                     num_constructors,
                     budget,
                 )?;
-                verified_sort_ty = None;
+                verified_sort_tys.clear();
                 position += consumed;
             }
             DeclarationKind::Constructor { .. } | DeclarationKind::Recursor { .. } => {

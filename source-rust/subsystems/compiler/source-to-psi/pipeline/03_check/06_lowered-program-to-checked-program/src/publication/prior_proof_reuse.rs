@@ -313,17 +313,45 @@ fn capture_module_rank_comparisons(module: &TerminalModule) -> Option<CsrTable<u
 /// with zero intermediate heap allocations.
 struct Blake3Write {
     hasher: blake3::Hasher,
+    buffer: Vec<u8>,
 }
+
+const BLAKE3_WRITE_FLUSH_BYTES: usize = 4096;
 
 impl Blake3Write {
     fn new(domain: &[u8]) -> Self {
         let mut hasher = blake3::Hasher::new();
         hasher.update(&(domain.len() as u64).to_le_bytes());
         hasher.update(domain);
-        Self { hasher }
+        Self {
+            hasher,
+            buffer: Vec::with_capacity(BLAKE3_WRITE_FLUSH_BYTES),
+        }
     }
 
-    fn finish(self) -> [u8; 32] {
+    #[inline]
+    fn flush_buffer(&mut self) {
+        if !self.buffer.is_empty() {
+            self.hasher.update(&self.buffer);
+            self.buffer.clear();
+        }
+    }
+
+    #[inline]
+    fn update_bytes(&mut self, bytes: &[u8]) {
+        if bytes.len() >= BLAKE3_WRITE_FLUSH_BYTES {
+            self.flush_buffer();
+            self.hasher.update(bytes);
+            return;
+        }
+        if self.buffer.len() + bytes.len() > BLAKE3_WRITE_FLUSH_BYTES {
+            self.flush_buffer();
+        }
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    fn finish(mut self) -> [u8; 32] {
+        self.flush_buffer();
         *self.hasher.finalize().as_bytes()
     }
 
@@ -340,28 +368,31 @@ impl Blake3Write {
     }
 
     fn update_u64(&mut self, value: u64) {
-        self.hasher.update(&value.to_le_bytes());
+        self.update_bytes(&value.to_le_bytes());
     }
 
     fn update_usize(&mut self, value: usize) {
-        self.hasher.update(&(value as u64).to_le_bytes());
+        self.update_bytes(&(value as u64).to_le_bytes());
     }
 }
 
 impl std::fmt::Write for Blake3Write {
+    #[inline]
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
-        self.hasher.update(text.as_bytes());
+        self.update_bytes(text.as_bytes());
         Ok(())
     }
 }
 
 impl io::Write for Blake3Write {
+    #[inline]
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.hasher.update(bytes);
+        self.update_bytes(bytes);
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        self.flush_buffer();
         Ok(())
     }
 }
@@ -415,20 +446,38 @@ fn compute_declarations_digest(
     writer.finish()
 }
 
-fn compute_machine_abi_hash(machine: &TerminalMachine) -> u64 {
-    let mut writer = Blake3Write::new(b"omega-tier6a-machine-abi-v1\0");
-    writer.update_u64(machine.id.get());
-    writer.update_debug(&machine.attachment);
+fn compute_machine_abi_hash(machine: &TerminalMachine, wire_buf: &mut Vec<u8>) -> u64 {
+    let mut writer = Blake3Write::new(b"omega-tier6a-machine-abi-v2\0");
+    if terminal_codec::encode_machine_header_for_digest(machine, wire_buf).is_ok() {
+        writer.update_bytes(&[1]);
+        writer.update_usize(wire_buf.len());
+        writer.update_bytes(wire_buf);
+    } else {
+        writer.update_bytes(&[0]);
+        writer.update_u64(machine.id.get());
+        writer.update_debug(&machine.attachment);
+        writer.update_debug(&machine.contract);
+        writer.update_debug(&machine.assembly_target_requirement);
+    }
     writer.update_debug(&machine.ranked_scc);
-    writer.update_debug(&machine.contract);
-    writer.update_debug(&machine.assembly_target_requirement);
     writer.update_debug(&machine.call_formations);
     writer.finish_u64()
 }
 
-fn compute_machine_content_sha256(machine: &TerminalMachine, tables: &MachineTables) -> [u8; 32] {
-    let mut writer = Blake3Write::new(b"omega-tier6a-machine-content-v1\0");
-    writer.update_debug(machine);
+fn compute_machine_content_sha256(
+    machine: &TerminalMachine,
+    tables: &MachineTables,
+    wire_buf: &mut Vec<u8>,
+) -> [u8; 32] {
+    let mut writer = Blake3Write::new(b"omega-tier6a-machine-content-v2\0");
+    if terminal_codec::encode_machine_for_digest(machine, wire_buf).is_ok() {
+        writer.update_bytes(&[1]);
+        writer.update_usize(wire_buf.len());
+        writer.update_bytes(wire_buf);
+    } else {
+        writer.update_bytes(&[0]);
+        writer.update_debug(machine);
+    }
     writer.update_debug(tables);
     writer.finish()
 }
@@ -601,6 +650,7 @@ pub(crate) fn plan_and_capture_prior_proof(
     let mut id_to_slot: DirectProbeTable<u64, u32> =
         DirectProbeTable::with_capacity(machine_count.saturating_mul(2).max(16));
 
+    let mut wire_buf: Vec<u8> = Vec::with_capacity(4096);
     for (slot, machine) in module.machines.iter().enumerate() {
         let Some(tables) = elaboration.tables.machines.get(machine.id) else {
             let plan = prior.map(|_| build_full_recheck_plan(machine_count));
@@ -611,8 +661,8 @@ pub(crate) fn plan_and_capture_prior_proof(
             return (plan, None);
         };
         let _ = id_to_slot.insert(machine.id.get(), slot_u32);
-        let abi_hash = compute_machine_abi_hash(machine);
-        let content_digest = compute_machine_content_sha256(machine, tables);
+        let abi_hash = compute_machine_abi_hash(machine, &mut wire_buf);
+        let content_digest = compute_machine_content_sha256(machine, tables, &mut wire_buf);
         let Ok(obligations_len) = u32::try_from(tables.obligations.len()) else {
             let plan = prior.map(|_| build_full_recheck_plan(machine_count));
             return (plan, None);

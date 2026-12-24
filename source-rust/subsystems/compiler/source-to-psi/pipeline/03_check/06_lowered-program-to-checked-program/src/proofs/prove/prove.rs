@@ -959,6 +959,11 @@ pub(crate) struct Prover<'a> {
     /// A case branch shares its parent's step budget; a top-level prover
     /// gives each goal it is asked for a fresh one.
     branch: bool,
+    /// True once `Fact::share_proof_cells(&mut self.facts)` has promoted inline
+    /// proof cells on this prover, avoiding O(facts) rescans on sibling branches.
+    proof_cells_shared: bool,
+    /// True when `equations` includes any `ScalarTerm::Application` equation.
+    has_application_equations: bool,
     /// The budget the last top-level goal was given.
     step_limit: usize,
     /// Optional seed subjects for advisory unreachable-branch `Falsehood`
@@ -1792,6 +1797,12 @@ impl<'a> Prover<'a> {
                         .partition_point(|(key, _)| key.is_fallback()),
                 );
         }
+        let has_application_equations = equations.iter().any(|&fact_idx| {
+            matches!(
+                facts[fact_idx].proposition(),
+                Proposition::Equal(ScalarTerm::Application { .. }, _)
+            )
+        });
         let mode = activity.mode();
         Self {
             mode,
@@ -1858,6 +1869,120 @@ impl<'a> Prover<'a> {
             remaining_steps: PROOF_STEP_BUDGET,
             steps_exhausted: false,
             branch: is_branch,
+            proof_cells_shared: false,
+            has_application_equations,
+            step_limit: PROOF_STEP_BUDGET,
+            advisory_seed_subjects: None,
+            speculative_step_limit: None,
+            data_subjects: &[],
+        }
+    }
+
+    /// Fast incremental child-branch constructor when `premises` cannot define
+    /// any new equation, discharge any existing implication, or normalize under
+    /// `parent.definitions`. Skips `Known::prepare` and `ExactFacts::new`
+    /// completely by extending `parent.facts` and merging only the tail keys.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::proofs::prove) fn prepare_fast_branch(
+        context: &'a PropositionContext,
+        assumptions: Assumptions<'a>,
+        axioms: &'a [Proposition],
+        values: ProofValues<'a>,
+        facts: Vec<Fact<'a>>,
+        parent_exact_facts: &ExactFacts,
+        parent_len: usize,
+        equations: Vec<usize>,
+        definitions: ValueRows<Option<usize>>,
+        arrival_equations: Vec<usize>,
+        arrival_definitions: ValueRows<Option<usize>>,
+        has_application_equations: bool,
+        activity: &'a mut ProofSearchActivity,
+    ) -> Self {
+        activity.started = activity.started.saturating_add(1);
+        let exact_facts = ExactFacts::extend_from_parent(parent_exact_facts, &facts, parent_len);
+        #[cfg(test)]
+        {
+            activity.exact_fact_work.prepared_facts = activity
+                .exact_fact_work
+                .prepared_facts
+                .saturating_add(facts.len());
+            activity.exact_fact_work.prepared_fallback_facts = activity
+                .exact_fact_work
+                .prepared_fallback_facts
+                .saturating_add(
+                    exact_facts
+                        .positions
+                        .partition_point(|(key, _)| key.is_fallback()),
+                );
+        }
+        let mode = activity.mode();
+        Self {
+            mode,
+            activity,
+            context,
+            assumptions,
+            normalized_premises: crate::known::NormalizedPremises::default(),
+            axioms,
+            values,
+            facts,
+            exact_facts,
+            width_binders: std::cell::OnceCell::new(),
+            implications: std::cell::OnceCell::new(),
+            float_integer_equalities: std::cell::OnceCell::new(),
+            literal_landings: std::cell::OnceCell::new(),
+            float_meaning_index: std::cell::OnceCell::new(),
+            equations,
+            definitions,
+            arrival_equations,
+            arrival_definitions,
+            transport: crate::known::TransportInputs::default(),
+            bounds: None,
+            scoped_bounds: CandidateMap::default(),
+            bound_facts: std::cell::OnceCell::new(),
+            bound_search_depth: 0,
+            bound_hit_in_progress: false,
+            prewarming_bounds: false,
+            order_contradiction: std::cell::OnceCell::new(),
+            fact_relations: std::cell::OnceCell::new(),
+            integer_relation_facts: std::cell::OnceCell::new(),
+            facts_bounding: std::array::from_fn(|_| CandidateMap::default()),
+            arithmetic_image_table: std::array::from_fn(|_| CandidateMap::default()),
+            order_graph: std::cell::OnceCell::new(),
+            contradiction_result: None,
+            linear_system: std::cell::OnceCell::new(),
+            translated_order_facts: None,
+            linear_only_system: std::cell::OnceCell::new(),
+            linear_order_premises: std::cell::OnceCell::new(),
+            case_split: true,
+            remaining_case_combinations: CASE_COMBINATION_BUDGET - 1,
+            case_combinations_exhausted: false,
+            in_transport_at: None,
+            in_landed_transport: false,
+            in_landed_denotation: false,
+            conjunction_spent_combinations: false,
+            found_scalar_counterexample: false,
+            child_counterexample_for_goal: false,
+            subgoal_case_exhausted: false,
+            active_cuts: Vec::new(),
+            initial_active_cuts: 0,
+            active_goals: Vec::new(),
+            active_goal_hit_mask: 0,
+            active_goal_hit_overflow: false,
+            failed_goals: std::array::from_fn(|_| CandidateMap::default()),
+            unit_disjunction_state: Vec::new(),
+            scoped_failed_head: Vec::new(),
+            scoped_failed_nodes: Vec::new(),
+            scoped_failed_live: 0,
+            refuting: false,
+            slack_search: false,
+            interior_sum_search: false,
+            landing_depth: 0,
+            subgoal_landing_truncated: false,
+            remaining_steps: PROOF_STEP_BUDGET,
+            steps_exhausted: false,
+            branch: true,
+            proof_cells_shared: false,
+            has_application_equations,
             step_limit: PROOF_STEP_BUDGET,
             advisory_seed_subjects: None,
             speculative_step_limit: None,
@@ -2290,24 +2415,25 @@ impl<'a> Prover<'a> {
         if let Some(proof) = self.direct_leaf_proof(goal) {
             return Ok(proof);
         }
+        // A verified concrete scalar assignment satisfying all hypotheses
+        // mathematically proves `Falsehood` is unprovable under any sound
+        // derivation; check it before `prove_direct`, case splitting, and
+        // contradiction search so reachable advisory branches exit immediately.
+        let has_disjunctions = !self.bound_facts().all_disjunctions().is_empty();
+        let has_ce = if has_disjunctions {
+            self.has_scalar_counterexample(goal)
+        } else {
+            self.has_fast_scalar_counterexample(goal)
+        };
+        if has_ce {
+            self.found_scalar_counterexample = true;
+            return Err("scalar counterexample");
+        }
         self.active_goals.push(Proposition::Falsehood);
         let direct = self.prove_direct(goal);
         if let Ok(proof) = direct {
             self.active_goals.pop();
             return Ok(proof);
-        }
-        let has_disjunctions = !self.bound_facts().all_disjunctions().is_empty();
-        if has_disjunctions || self.facts.len() >= 6 {
-            let has_ce = if has_disjunctions {
-                self.has_scalar_counterexample(goal)
-            } else {
-                self.has_fast_scalar_counterexample(goal)
-            };
-            if has_ce {
-                self.found_scalar_counterexample = true;
-                self.active_goals.pop();
-                return direct;
-            }
         }
         if self.case_split && has_disjunctions {
             let saved_seed = self.advisory_seed_subjects.take();

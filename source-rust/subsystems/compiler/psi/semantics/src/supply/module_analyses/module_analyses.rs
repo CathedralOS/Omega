@@ -552,7 +552,7 @@ impl DescriptorRowFamily {
             self.invalidate_slots(slots);
             return;
         }
-        self.identity = RowFamilyIdentity::next();
+        let mut any_changed = false;
         let mut new_defs: Vec<crate::descriptor_lifetimes::DescriptorLocation> = Vec::new();
         for &slot in slots {
             let Some(entry) = self.by_slot.get_mut(slot) else {
@@ -560,9 +560,10 @@ impl DescriptorRowFamily {
             };
             let Some(machine) = module.machines.get(slot) else {
                 *entry = OnceLock::new();
+                any_changed = true;
                 continue;
             };
-            let patched = (|| -> Option<()> {
+            let patched = (|| -> Option<bool> {
                 let Ok(shared) = entry.get_mut()? else {
                     return None;
                 };
@@ -572,6 +573,7 @@ impl DescriptorRowFamily {
                 if row.id != machine.id {
                     return None;
                 }
+                let mut machine_changed = false;
                 for block in &machine.blocks {
                     let position = (block.id, u32::try_from(block.operations.len()).ok()?);
                     let step = row.flow.get_mut(&position)?;
@@ -608,15 +610,28 @@ impl DescriptorRowFamily {
                             }
                             new_defs.dedup();
                         }
-                        edge.definitions.clone_from(&new_defs);
+                        if edge.definitions != new_defs {
+                            edge.definitions.clone_from(&new_defs);
+                            machine_changed = true;
+                        }
                     }
                 }
-                shared.entry_state = OnceLock::new();
-                Some(())
+                if machine_changed {
+                    shared.entry_state = OnceLock::new();
+                }
+                Some(machine_changed)
             })();
-            if patched.is_none() {
-                *entry = OnceLock::new();
+            match patched {
+                Some(true) => any_changed = true,
+                Some(false) => {}
+                None => {
+                    *entry = OnceLock::new();
+                    any_changed = true;
+                }
             }
+        }
+        if any_changed {
+            self.identity = RowFamilyIdentity::next();
         }
     }
 }

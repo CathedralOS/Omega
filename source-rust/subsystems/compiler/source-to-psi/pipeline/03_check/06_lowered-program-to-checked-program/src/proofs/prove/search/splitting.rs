@@ -1199,64 +1199,214 @@ impl<'a> Prover<'a> {
         // as `refute_branch_assumption`). Pad those active slots before pushing
         // `premise` so `Known` assigns `Origin::Assumption` indices that match
         // the kernel's assumption stack.
+        let base_assumption_index =
+            assumptions.original.len() + assumptions.local.len() + assumptions.scoped_depth;
         assumptions
             .local
             .resize(assumptions.local.len() + assumptions.scoped_depth, &TRUTH);
         assumptions.scoped_depth = 0;
         assumptions.local.extend_from_slice(premises);
-        crate::known::Fact::share_proof_cells(&mut self.facts);
-        let mut branch = Prover::prepare(
-            self.context,
-            assumptions,
-            self.axioms,
-            self.values,
-            self.activity,
-            Some((
-                &self.facts,
-                &self.normalized_premises,
-                self.definitions.family(),
-            )),
-        );
-        branch.speculative_step_limit = self.speculative_step_limit;
-        branch.mode = self.mode;
-        branch.case_split = self.case_split;
-        branch.refuting = self.refuting;
-        branch.data_subjects = self.data_subjects;
-        branch.remaining_case_combinations = self.remaining_case_combinations;
-        branch.case_combinations_exhausted = self.case_combinations_exhausted;
-        branch.remaining_steps = self.remaining_steps;
-        branch.steps_exhausted = self.steps_exhausted;
-        branch.advisory_seed_subjects = self.advisory_seed_subjects.clone();
-        branch.speculative_step_limit = self.speculative_step_limit;
-        branch.interior_sum_search = self.interior_sum_search;
-        branch.landing_depth = self.landing_depth;
-        branch.in_landed_transport = self.in_landed_transport;
-        // The parent resumes after this branch. Nested cuts are popped by
-        // split on both a successful proof and a failed alternative.
-        // Widths depend only on the identical value environment. Lend the lazy
-        // index to the child while the parent is suspended, including on failure.
-        branch.width_binders = std::mem::take(&mut self.width_binders);
-        branch.active_cuts = std::mem::take(&mut self.active_cuts);
-        branch.initial_active_cuts = branch.active_cuts.len();
-        let proof = branch.prove(goal);
-        self.active_cuts = branch.active_cuts;
-        self.width_binders = branch.width_binders;
-        self.remaining_case_combinations = branch.remaining_case_combinations;
-        self.case_combinations_exhausted = branch.case_combinations_exhausted;
-        self.subgoal_case_exhausted |= branch.subgoal_case_exhausted;
-        self.subgoal_landing_truncated |= branch.subgoal_landing_truncated;
-        self.remaining_steps = branch.remaining_steps;
-        self.steps_exhausted = branch.steps_exhausted;
+        if !self.proof_cells_shared {
+            crate::known::Fact::share_proof_cells(&mut self.facts);
+            self.proof_cells_shared = true;
+        }
+        let fast_branch_eligible = !self.has_application_equations && {
+            let mut eligible = true;
+            let mut stack: Vec<&Proposition> = Vec::with_capacity(premises.len());
+            for &premise in premises {
+                stack.push(premise);
+            }
+            while let Some(part) = stack.pop() {
+                match part {
+                    Proposition::Conjunction(parts) => {
+                        for conjunct in parts {
+                            stack.push(conjunct);
+                        }
+                    }
+                    Proposition::Equal(..)
+                    | Proposition::IntegerMathEqual(..)
+                    | Proposition::Implication { .. }
+                    | Proposition::DeclarationIdentity(_) => {
+                        eligible = false;
+                        break;
+                    }
+                    Proposition::Truth
+                    | Proposition::Falsehood
+                    | Proposition::Atom(_)
+                    | Proposition::CpuSupports(_)
+                    | Proposition::LessThan(..)
+                    | Proposition::LessOrEqual(..)
+                    | Proposition::IntegerMathLessThan(..)
+                    | Proposition::IntegerMathLessOrEqual(..)
+                    | Proposition::IeeeFloatComparison { .. }
+                    | Proposition::ScalarIeeeFloatComparison { .. }
+                    | Proposition::StructuralCaseMembership { .. }
+                    | Proposition::Disjunction(_)
+                    | Proposition::ContentConservation(_)
+                    | Proposition::FloatIntegerConversion(_)
+                    | Proposition::IeeeFloatIntegerExact { .. }
+                    | Proposition::IntegerIeeeFloatExact { .. }
+                    | Proposition::IsMere(_)
+                    | Proposition::Squash(_)
+                    | Proposition::Boxed(_)
+                    | Proposition::Universal { .. }
+                    | Proposition::PortWritten { .. }
+                    | Proposition::ModelSpecificWritten { .. } => {
+                        if part.any_value_id(|id| {
+                            self.definitions.get(id).copied().flatten().is_some()
+                        }) || crate::known::Known::premise_needs_closed_normalization(part)
+                            || self.implications().positions.iter().any(|&(_, imp_idx)| {
+                                matches!(
+                                    self.facts[imp_idx].proposition(),
+                                    Proposition::Implication { premise, .. }
+                                        if premise.as_ref() == part
+                                )
+                            })
+                        {
+                            eligible = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            eligible
+        };
+        let (
+            proof,
+            found_ce,
+            child_equations_len,
+            child_contradiction_result,
+            child_steps_exhausted,
+            child_landing_truncated,
+            child_case_exhausted,
+            child_subgoal_case_exhausted,
+            child_remaining_cases,
+            child_remaining_steps,
+            returned_active_cuts,
+            returned_width_binders,
+        ) = if fast_branch_eligible {
+            let parent_len = self.facts.len();
+            let mut child_facts: Vec<Fact<'_>> =
+                Vec::with_capacity(parent_len + premises.len() + 4);
+            for fact in &self.facts {
+                child_facts.push(fact.clone_shared());
+            }
+            crate::known::Known::append_branch_premises(
+                premises,
+                base_assumption_index,
+                &mut child_facts,
+            );
+            let width_binders = std::mem::take(&mut self.width_binders);
+            let active_cuts = std::mem::take(&mut self.active_cuts);
+            let mut branch = Prover::prepare_fast_branch(
+                self.context,
+                assumptions,
+                self.axioms,
+                self.values,
+                child_facts,
+                &self.exact_facts,
+                parent_len,
+                self.equations.clone(),
+                self.definitions.clone(),
+                self.arrival_equations.clone(),
+                self.arrival_definitions.clone(),
+                self.has_application_equations,
+                self.activity,
+            );
+            branch.speculative_step_limit = self.speculative_step_limit;
+            branch.mode = self.mode;
+            branch.case_split = self.case_split;
+            branch.refuting = self.refuting;
+            branch.data_subjects = self.data_subjects;
+            branch.remaining_case_combinations = self.remaining_case_combinations;
+            branch.case_combinations_exhausted = self.case_combinations_exhausted;
+            branch.remaining_steps = self.remaining_steps;
+            branch.steps_exhausted = self.steps_exhausted;
+            branch.advisory_seed_subjects = self.advisory_seed_subjects.clone();
+            branch.interior_sum_search = self.interior_sum_search;
+            branch.landing_depth = self.landing_depth;
+            branch.in_landed_transport = self.in_landed_transport;
+            branch.width_binders = width_binders;
+            branch.active_cuts = active_cuts;
+            branch.initial_active_cuts = branch.active_cuts.len();
+            let proof = branch.prove(goal);
+            (
+                proof,
+                branch.found_scalar_counterexample,
+                branch.equations.len(),
+                branch.contradiction_result,
+                branch.steps_exhausted,
+                branch.subgoal_landing_truncated,
+                branch.case_combinations_exhausted,
+                branch.subgoal_case_exhausted,
+                branch.remaining_case_combinations,
+                branch.remaining_steps,
+                branch.active_cuts,
+                branch.width_binders,
+            )
+        } else {
+            let mut branch = Prover::prepare(
+                self.context,
+                assumptions,
+                self.axioms,
+                self.values,
+                self.activity,
+                Some((
+                    &self.facts,
+                    &self.normalized_premises,
+                    self.definitions.family(),
+                )),
+            );
+            branch.speculative_step_limit = self.speculative_step_limit;
+            branch.mode = self.mode;
+            branch.case_split = self.case_split;
+            branch.refuting = self.refuting;
+            branch.data_subjects = self.data_subjects;
+            branch.remaining_case_combinations = self.remaining_case_combinations;
+            branch.case_combinations_exhausted = self.case_combinations_exhausted;
+            branch.remaining_steps = self.remaining_steps;
+            branch.steps_exhausted = self.steps_exhausted;
+            branch.advisory_seed_subjects = self.advisory_seed_subjects.clone();
+            branch.interior_sum_search = self.interior_sum_search;
+            branch.landing_depth = self.landing_depth;
+            branch.in_landed_transport = self.in_landed_transport;
+            branch.width_binders = std::mem::take(&mut self.width_binders);
+            branch.active_cuts = std::mem::take(&mut self.active_cuts);
+            branch.initial_active_cuts = branch.active_cuts.len();
+            let proof = branch.prove(goal);
+            (
+                proof,
+                branch.found_scalar_counterexample,
+                branch.equations.len(),
+                branch.contradiction_result,
+                branch.steps_exhausted,
+                branch.subgoal_landing_truncated,
+                branch.case_combinations_exhausted,
+                branch.subgoal_case_exhausted,
+                branch.remaining_case_combinations,
+                branch.remaining_steps,
+                branch.active_cuts,
+                branch.width_binders,
+            )
+        };
+        self.active_cuts = returned_active_cuts;
+        self.width_binders = returned_width_binders;
+        self.remaining_case_combinations = child_remaining_cases;
+        self.case_combinations_exhausted = child_case_exhausted;
+        self.subgoal_case_exhausted |= child_subgoal_case_exhausted;
+        self.subgoal_landing_truncated |= child_landing_truncated;
+        self.remaining_steps = child_remaining_steps;
+        self.steps_exhausted = child_steps_exhausted;
         if proof.is_err()
             && self.contradiction_result.is_none()
-            && matches!(branch.contradiction_result, Some(None))
-            && !branch.steps_exhausted
-            && !branch.subgoal_landing_truncated
-            && branch.equations.len() == self.equations.len()
+            && matches!(child_contradiction_result, Some(None))
+            && !child_steps_exhausted
+            && !child_landing_truncated
+            && child_equations_len == self.equations.len()
         {
             self.contradiction_result = Some(None);
         }
-        (proof, branch.found_scalar_counterexample)
+        (proof, found_ce)
     }
 
     /// `goal` from an alternative that contradicts what is known: chained

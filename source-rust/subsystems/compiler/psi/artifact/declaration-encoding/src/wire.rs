@@ -81,6 +81,16 @@ impl Writer {
         }
     }
 
+    /// Checking-identity writer reusing an existing backing buffer.
+    pub fn checking_identity_with_bytes(mut bytes: Vec<u8>) -> Self {
+        bytes.clear();
+        Self {
+            bytes,
+            role: EncodingRole::CheckingIdentity,
+            closed_types: ClosedTypeSink::default(),
+        }
+    }
+
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(capacity),
