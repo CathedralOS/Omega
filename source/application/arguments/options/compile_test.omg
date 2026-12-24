@@ -386,10 +386,18 @@ public machine test_wired_build_flags_and_refusal_twins()
 
     // Negative twin: --no-opt combined with --disable-optimization.
     options.disabled_opt_count = 1;
+    options.disabled_opt_arg_indices[0] = 9u64;
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::NoOptWithDisableOptimization),
         _ -> assert_true(false)
     };
+    options.no_opt = false;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } ->
+            assert_true(request.disabled_opt_count == 1u64 && request.disabled_opt_arg_indices[0] == 9u64 && !request.disabled_opt_overflow),
+        _ -> assert_true(false)
+    };
+    options.no_opt = true;
     options.disabled_opt_count = 0;
 
     // Negative twin: test selectors and work budget require --tests or --compare-tests.

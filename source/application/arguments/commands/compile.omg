@@ -392,7 +392,15 @@ machine accept_build_value(
                     options.psi.path_index = index;
                 },
                 BuildValue::DisableOptimization -> {
-                    options.disabled_opt_count = options.disabled_opt_count +| 1u64;
+                    match options.disabled_opt_count < |compile|::MAX_DISABLED_OPT_ARGS {
+                        true -> {
+                            options.disabled_opt_arg_indices[options.disabled_opt_count] = index;
+                            options.disabled_opt_count = options.disabled_opt_count +| 1u64;
+                        },
+                        false -> {
+                            options.disabled_opt_overflow = true;
+                        }
+                    };
                 },
                 BuildValue::Profile -> {
                     options.profile_arg_index = index;
