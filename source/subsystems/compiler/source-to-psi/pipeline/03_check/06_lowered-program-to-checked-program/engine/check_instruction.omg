@@ -2963,14 +2963,51 @@ machine branch_proves_field_cast_fits(
 
     machine matches_pure_field(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         base_val: u32,
         field_idx: u32,
         cand: u32
     ) -> bool8 {
         let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, cand);
-        let eff: u64 = match unwrapped != 0u32 {
+        let eff0: u64 = match unwrapped != 0u32 {
             true -> unwrapped as u64,
             false -> cand as u64
+        };
+        let eff: u64 = match eff0 > 0u64 && eff0 <= program.insts.length && program.insts[eff0 - 1u64].op == |lpir|::OP_CAST && program.insts[eff0 - 1u64].imm_u64 == 0u64
+                && program.insts[eff0 - 1u64].arg_b == 0u32 {
+            true -> {
+                let cast_row: |lpir|::LoweredInst = program.insts[eff0 - 1u64];
+                let inner_id: u64 = cast_row.arg_a as u64;
+                match inner_id > 0u64 && inner_id <= program.insts.length {
+                    false -> eff0,
+                    true -> {
+                        let inner_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[inner_id - 1u64].type_id as u32);
+                        let dst_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, cast_row.type_id as u32);
+                        let both_int: bool8 = |lowered_types|::type_kind(@facts.pool, inner_carrier) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_kind(
+                            @facts.pool,
+                            dst_carrier
+                        ) == |lowered_types|::TY_KIND_INT;
+                        let in_w: u32 = |lowered_types|::type_data_b(@facts.pool, inner_carrier);
+                        let dst_w: u32 = |lowered_types|::type_data_b(@facts.pool, dst_carrier);
+                        let in_s: bool8 = |scalar_facts|::int_type_is_signed(facts, inner_carrier);
+                        let dst_s: bool8 = |scalar_facts|::int_type_is_signed(facts, dst_carrier);
+                        let lossless: bool8 = both_int && (((eff0 - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[eff0 - 1u64])
+                            || inner_carrier == dst_carrier || (in_w > 0u32 && dst_w > in_w && (!in_s || dst_s)));
+                        match lossless {
+                            true -> {
+                                let inner_u: u32 = |branch_bounds|::unique_immutable_init(program, cast_row.arg_a);
+                                match inner_u != 0u32 {
+                                    true -> inner_u as u64,
+                                    false -> inner_id
+                                }
+                            },
+                            false -> eff0
+                        }
+                    }
+                }
+            },
+            false -> eff0
         };
         eff > 0u64 && eff <= program.insts.length && program.insts[eff - 1u64].op == |lpir|::OP_FIELD_READ && program.insts[eff - 1u64].imm_u64 == 0u64
             && program.insts[eff - 1u64].arg_b == field_idx && same_pure_base(program, base_val, program.insts[eff - 1u64].arg_a)
@@ -2992,8 +3029,8 @@ machine branch_proves_field_cast_fits(
         transition yes == no {
             true -> acc,
             false -> {
-                let l_hit: bool8 = matches_pure_field(program, base_val, field_idx, lhs);
-                let r_hit: bool8 = matches_pure_field(program, base_val, field_idx, rhs);
+                let l_hit: bool8 = matches_pure_field(program, facts, verdict, base_val, field_idx, lhs);
+                let r_hit: bool8 = matches_pure_field(program, facts, verdict, base_val, field_idx, rhs);
                 transition l_hit == r_hit {
                     true -> acc,
                     false -> {

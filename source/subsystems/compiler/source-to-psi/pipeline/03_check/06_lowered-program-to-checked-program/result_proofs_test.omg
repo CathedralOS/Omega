@@ -9363,3 +9363,103 @@ public machine test_result_upper_bound_sentinel_twins()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// Dominating negated cast guard `!((s.count as u64) > 16)` narrows subsequent
+// `(s.count as u64)` used as fixed-array window end `@arr[..s.count as u64]`:
+//   mode 0 (positive): guard `> 16`, window on `[u8; 16]` -> ADMITS
+//   mode 1 (negative): guard `> 17`, window on `[u8; 16]` -> REFUSES INDEX_OUT_OF_BOUNDS
+//   mode 2 (negative): guard checks field 1 (`s.other as u64 > 16`), window uses field 0 -> REFUSES INDEX_OUT_OF_BOUNDS
+machine build_field_cast_window_narrow_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    |fixture_types|::seed(@mutable program.types);
+    program.types.pool.lengths[0] = |types|::FixedArrayLength::Literal { value: 16u64 };
+    program.types.pool.length_count = 1u32;
+    let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 65u32, 0u32, 0u32);
+    let arr_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_U8, 1u32, 0u32);
+    let ref_arr_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr_ty, |types|::REF_ACCESS_SHARED, 0u32);
+    let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_ty, |types|::REF_ACCESS_SHARED, 0u32);
+    |ir|::set_record_at(program, 64u64, |ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    program.types.sym_types[189] = test_type_u16(|types|::TYPE_U32);
+    program.types.sym_types[190] = test_type_u16(|types|::TYPE_U32);
+    program.fields[0] = |ir|::SourceField { symbol: 190u32, type_id: |types|::TYPE_U32, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 191u32, type_id: |types|::TYPE_U32, .. };
+    program.field_count = 2u64;
+
+    let p_rec: u32 = |ir|::append_local(program, 1u32, rec_ty, true, false);
+    let p_arr: u32 = |ir|::append_local(program, 2u32, ref_arr_ty, true, false);
+    let guard_field: u32 = match mode == 2u8 {
+        true -> 1u32,
+        false -> 0u32
+    };
+    let guard_limit: u64 = match mode == 1u8 {
+        true -> 17u64,
+        false -> 16u64
+    };
+
+    let b_entry: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, rec_ty, p_rec, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, ref_arr_ty, p_arr, 0u32, 0u64);
+    let v_r1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, rec_ty, p_rec, 0u32, 0u64);
+    let v_f1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_FIELD_READ, |types|::TYPE_U32, v_r1, guard_field, 0u64);
+    let v_c1: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_CAST, |types|::TYPE_U64, v_f1, 0u32, 0u64);
+    let v_lim: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, guard_limit);
+    let v_gt: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_GT, |types|::TYPE_BOOL, v_c1, v_lim, 0u64);
+
+    let b_bail: u32 = |ir|::append_block(program);
+    let v_z: u32 = |ir|::append_inst(program, b_bail, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_bail, |ir|::TERM_RETURN, v_z, 0u32, 0u32, 0u32);
+
+    let b_ok: u32 = |ir|::append_block(program);
+    let v_r2: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, rec_ty, p_rec, 0u32, 0u64);
+    let v_f2: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_FIELD_READ, |types|::TYPE_U32, v_r2, 0u32, 0u64);
+    let v_c2: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_CAST, |types|::TYPE_U64, v_f2, 0u32, 0u64);
+    let v_arr: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_LOAD_LOCAL, ref_arr_ty, p_arr, 0u32, 0u64);
+    let v_zero: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let v_win: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_COLLECTION_WINDOW, ref_slice_ty, v_arr, v_zero, v_c2 as u64);
+    let v_len: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_win, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_ok, |ir|::TERM_RETURN, v_len, 0u32, 0u32, 0u32);
+
+    |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, v_gt, 0u32, b_bail, b_ok);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b_entry,
+        block_start: 0u32,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_field_cast_window_narrow_twins()
+    satisfies CaseEnsuresAndCfgTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+
+    // Positive twin: `!((s.count as u64) > 16)` proves `@arr[..s.count as u64]` on `[u8; 16]`.
+    build_field_cast_window_narrow_program(@mutable program, 0u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: `!((s.count as u64) > 17)` exceeds `[u8; 16]` -> refuses OOB.
+    build_field_cast_window_narrow_program(@mutable program, 1u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    // Negative twin 2: guarding a different field `s.other` must not prove `s.count` -> refuses OOB.
+    build_field_cast_window_narrow_program(@mutable program, 2u8);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
