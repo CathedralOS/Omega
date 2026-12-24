@@ -16,9 +16,6 @@ public const PROJECTION_FRAGMENT_OUT_OF_RANGE: u8 = 8u8;
 public const PROJECTION_READ_FAILED: u8 = 9u8;
 public const PROJECTION_STAGE_FAILED: u8 = 10u8;
 
-public const MAX_PROJECTION_FRAGMENTS: u64 = 8u64;
-public const MAX_GEOMETRY_FRAGMENTS: u64 = 16u64;
-
 public data BitMaskOutcome [copy] {
     valid: bool8;
     mask: u64;
@@ -32,19 +29,6 @@ public data AggregateGeometryFragment [copy] {
     bit_length: u8;
     is_tag_byte: bool8;
     addressable_cell: bool8;
-}
-
-public data AggregateProjectionPlan [copy] {
-    stored_scalar_type: u8;
-    logical_scalar_type: u8;
-    shared: bool8;
-    fragments: [|ps|::PrimitiveStorageFragment; 8];
-    fragment_count: u64;
-}
-
-public data AggregateProjectionOutcome [copy] {
-    status: u8;
-    plan: AggregateProjectionPlan;
 }
 
 public data ProjectionBitsOutcome [copy] {
@@ -79,14 +63,6 @@ public machine bit_mask_u64(
                 }
             }
     }
-}
-
-public machine empty_projection_plan(
-) -> AggregateProjectionPlan {
-    mutable plan: AggregateProjectionPlan;
-    plan.stored_scalar_type = |ps|::SCALAR_TYPE_U64;
-    plan.logical_scalar_type = |ps|::SCALAR_TYPE_U64;
-    plan
 }
 
 machine shift_left_u64_bits(
@@ -471,49 +447,6 @@ public machine aggregate_projection_storage_into(
     }
 }
 
-// Mirrors `aggregate_projection_storage`: validates byte width, clips overlapping
-// geometry fragments to `[byte_offset * 8, (byte_offset + byte_length) * 8)`,
-// rejects writes through tag bytes, and enforces complete bit coverage.
-public machine aggregate_projection_storage(
-    stored_scalar_type: u8,
-    logical_scalar_type: u8,
-    byte_offset: u64,
-    byte_length: u64,
-    writing: bool8,
-    geometry_fragments: @[AggregateGeometryFragment],
-    geometry_count: u64
-) -> AggregateProjectionOutcome {
-    match geometry_count > geometry_fragments.length || geometry_count > MAX_GEOMETRY_FRAGMENTS {
-        true -> AggregateProjectionOutcome {
-                status: PROJECTION_CAPACITY_EXCEEDED,
-                plan: empty_projection_plan()
-            },
-        false -> {
-            mutable plan: AggregateProjectionPlan = empty_projection_plan();
-            let outcome: SliceProjectionPlanOutcome = aggregate_projection_storage_into(
-                stored_scalar_type,
-                logical_scalar_type,
-                byte_offset,
-                byte_length,
-                writing,
-                geometry_fragments,
-                geometry_count,
-                @mutable plan.fragments[..]
-            );
-            match outcome.status != PROJECTION_OK {
-                true -> AggregateProjectionOutcome { status: outcome.status, plan: empty_projection_plan() },
-                false -> {
-                    plan.stored_scalar_type = outcome.stored_scalar_type;
-                    plan.logical_scalar_type = outcome.logical_scalar_type;
-                    plan.shared = outcome.shared;
-                    plan.fragment_count = outcome.fragment_count;
-                    AggregateProjectionOutcome { status: PROJECTION_OK, plan: plan }
-                }
-            }
-        }
-    }
-}
-
 machine read_and_assemble_fragments_slice_loop(
     fragments: @[|ps|::PrimitiveStorageFragment],
     fragment_count: u64,
@@ -576,27 +509,6 @@ public machine read_storage_projection_slices(
                 false -> ProjectionReadOutcome { status: PROJECTION_SCALAR_MISMATCH, raw_bits: 0u64 }
             }
         }
-    }
-}
-
-// Mirrors `read_storage_projection`: reads each fragment cell, assembles bits
-// via `projection_bits`, and validates against `expected_scalar_type`.
-public machine read_storage_projection(
-    plan: @AggregateProjectionPlan,
-    cells: @|ps|::PrimitiveStorageCells,
-    expected_scalar_type: u8
-) -> ProjectionReadOutcome {
-    match plan.fragment_count > MAX_PROJECTION_FRAGMENTS || cells.cell_count > |ps|::MAX_STORAGE_CELLS {
-        true -> ProjectionReadOutcome { status: PROJECTION_FRAGMENT_OUT_OF_RANGE, raw_bits: 0u64 },
-        false ->
-            read_storage_projection_slices(
-                plan.stored_scalar_type,
-                @plan.fragments[..],
-                plan.fragment_count,
-                @cells.cells[..],
-                cells.cell_count,
-                expected_scalar_type
-            )
     }
 }
 
@@ -678,24 +590,6 @@ public machine pending_storage_value_slices(
                 }
             }
         }
-    }
-}
-
-// Mirrors `pending_storage_value`: checks staged writes in reverse order so
-// the most recent pending write shadows backing storage, applying `encoding`.
-public machine pending_storage_value(
-    writes: @|ps|::PrimitiveStorageWrites,
-    cells: @|ps|::PrimitiveStorageCells,
-    endpoint: |ps|::PrimitiveStorageEndpointRecord,
-    encoding: |ps|::PrimitiveStorageEncoding
-) -> PendingValueOutcome {
-    match writes.write_count > |ps|::MAX_STAGED_WRITES || cells.cell_count > |ps|::MAX_STORAGE_CELLS {
-        true -> PendingValueOutcome {
-                status: PROJECTION_READ_FAILED,
-                from_staged_write: false,
-                raw_bits: 0u64
-            },
-        false -> pending_storage_value_slices(@writes.entries[..], writes.write_count, @cells.cells[..], cells.cell_count, endpoint, encoding)
     }
 }
 
@@ -861,45 +755,5 @@ public machine stage_projection_slices(
                         }
                     }
             }
-    }
-}
-
-// Mirrors `stage_projection`: splices `value_bits` into each fragment of `plan`
-// (skipping reads on full-width overwrites and honoring prior staged writes for
-// partial overwrites) and stages each resulting fragment write atomically.
-public machine stage_projection(
-    writes: @mutable |ps|::PrimitiveStorageWrites,
-    cells: @|ps|::PrimitiveStorageCells,
-    plan: @AggregateProjectionPlan,
-    value_bits: u64,
-    value_scalar_type: u8,
-    guest_mutable: bool8,
-    array_length: u64
-) -> u8 {
-    match writes.write_count > |ps|::MAX_STAGED_WRITES || cells.cell_count > |ps|::MAX_STORAGE_CELLS || plan.fragment_count > MAX_PROJECTION_FRAGMENTS {
-        true -> PROJECTION_STAGE_FAILED,
-        false -> {
-            let outcome: SliceStageOutcome = stage_projection_slices(
-                @mutable writes.entries[..],
-                writes.write_count,
-                @cells.cells[..],
-                cells.cell_count,
-                plan.stored_scalar_type,
-                plan.logical_scalar_type,
-                @plan.fragments[..],
-                plan.fragment_count,
-                value_bits,
-                value_scalar_type,
-                guest_mutable,
-                array_length
-            );
-            match outcome.status == PROJECTION_OK {
-                true -> {
-                    writes.write_count = outcome.write_count;
-                },
-                false -> {}
-            };
-            outcome.status
-        }
     }
 }
