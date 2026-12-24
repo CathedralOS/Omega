@@ -45,6 +45,7 @@ machine order(
                     at_least(edge),
                 edge.less && |argument_order|::guarded(program, branches, history, dominators, inst.arg_b, false, inst.arg_a, false, false) -> at_least(edge),
                 subtracts_remainder(program, inst, left, rhs) -> |bounds|::Order { greater: true, .. },
+                subtracts_unsigned_quotient(program, facts, verdict, history, inst, is_signed, rhs) -> |bounds|::Order { greater: true, equal: true, .. },
                 |guards|::proves_arithmetic_relation(block_idx, program, history, machine_idx, inst, program.guard_count) -> at_least(edge),
                 edge.less && sub_chain_at_most_upper(program, verdict, inst.type_id as u32, rhs, inst.arg_a, |bounds|::unique_immutable_init(program, inst.arg_a), |bounds|::stable_local(program, inst.arg_a), 6u64) ->
                     at_least(edge),
@@ -175,6 +176,28 @@ machine subtracts_remainder(
             let divisor: u32 = |bounds|::stable_local(program, row.arg_b);
             row.op == |ir|::OP_MOD && row.type_id == inst.type_id && (row.arg_b == inst.arg_a || (divisor != |ir|::LOCAL_NONE && left.delta == 0i128
                 && divisor == left.local))
+        }
+    }
+}
+
+// For any unsigned integer x and divisor d >= 1, floor(x / d) <= x so x - (x / d)
+// cannot underflow (equality holds when x == 0 or d == 1).
+machine subtracts_unsigned_quotient(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    inst: |ir|::LoweredInst,
+    is_signed: bool8,
+    rhs: u32
+) -> bool8 {
+    transition is_signed || rhs == 0u32 || (rhs as u64) > program.insts.length {
+        true -> false,
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[(rhs - 1u32) as u64];
+            let divisor_ok: bool8 = row.op == |ir|::OP_DIV && row.imm_u64 == 0u64 && row.type_id == inst.type_id && row.arg_b > 0u32 && (row.arg_b as u64) <= |checks|::MAX_CHECKED_VALUES
+                && |checks|::range_known_at(verdict, (row.arg_b as u64) - 1u64) && |checks|::value_range_at(verdict, (row.arg_b as u64) - 1u64).minimum >= 1i128;
+            divisor_ok && same_sub_expr(program, facts, history, row.arg_a, inst.arg_a)
         }
     }
 }
