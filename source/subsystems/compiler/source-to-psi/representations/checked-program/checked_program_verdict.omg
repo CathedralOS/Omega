@@ -6,6 +6,14 @@
 // Each one-based lowered instruction ID has a verdict row. The Stage 06
 // capacity tests check the final ID across both representation packages.
 public const MAX_CHECKED_VALUES: u64 = 1572864u64;
+public const MAX_CHECKED_MACHINES: u64 = 65536u64;
+
+// Compact bitmask constants matching `core_vocabulary::UnsafeAtomSet` bit layout.
+public const UNSAFE_ATOM_BIT_RAW_MEMORY_READ: u8 = 1u8;
+public const UNSAFE_ATOM_BIT_RAW_MEMORY_WRITE: u8 = 2u8;
+public const UNSAFE_ATOM_BIT_BORROW_MUTABILITY_UPGRADE: u8 = 4u8;
+public const UNSAFE_ATOM_BIT_FOREIGN_CODE_EXECUTION: u8 = 8u8;
+public const UNSAFE_ATOM_ALL_BITS_MASK: u8 = 15u8;
 
 // Fail-closed Stage 06 lowered-form checker refusal kinds.
 public const CHECK_REFUSAL_NONE: u8 = 0u8;
@@ -329,6 +337,11 @@ public data CheckedProgramVerdict {
     literal_domain: SparseU32LiteralDomainTable;
     calls: CheckedCalls;
     progress_calls: SparseProgressCallTable;
+    // Per-machine direct and transitive `UnsafeAtomSet` bitmasks (low 4 bits).
+    // Populated only for admitted verdicts; zeroed on verdict reset.
+    machine_unsafe_atoms_count: u32;
+    machine_direct_unsafe_atoms: [u8; MAX_CHECKED_MACHINES];
+    machine_unsafe_atoms: [u8; MAX_CHECKED_MACHINES];
     refusal: CheckRefusal;
 }
 
@@ -403,11 +416,42 @@ machine clear_exact_arithmetic_proved(
     verdict.exact_arithmetic_proved = zero_value::<[bool8; MAX_CHECKED_VALUES]>();
 }
 
+machine clear_machine_direct_unsafe_atoms(
+    verdict: @mutable CheckedProgramVerdict
+) {
+    verdict.machine_direct_unsafe_atoms = zero_value::<[u8; MAX_CHECKED_MACHINES]>();
+}
+
+machine clear_machine_unsafe_atoms(
+    verdict: @mutable CheckedProgramVerdict
+) {
+    verdict.machine_unsafe_atoms = zero_value::<[u8; MAX_CHECKED_MACHINES]>();
+}
+
+machine clear_machine_unsafe_atoms_prefix(
+    verdict: @mutable CheckedProgramVerdict,
+    machine_slot: u64,
+    machine_limit: u64
+)
+    requires machine_limit <= MAX_CHECKED_MACHINES && machine_slot <= machine_limit
+    terminates by machine_limit - machine_slot {
+    transition machine_slot < machine_limit {
+        false -> {},
+        true -> {
+            verdict.machine_direct_unsafe_atoms[machine_slot] = 0u8;
+            verdict.machine_unsafe_atoms[machine_slot] = 0u8;
+            clear_machine_unsafe_atoms_prefix(verdict, machine_slot + 1u64, machine_limit)
+        }
+    }
+}
+
 machine clear_all_value_columns(
     verdict: @mutable CheckedProgramVerdict
 ) {
     clear_ranges(verdict);
     clear_exact_arithmetic_proved(verdict);
+    clear_machine_direct_unsafe_atoms(verdict);
+    clear_machine_unsafe_atoms(verdict);
     clear_all_sparse_tables(verdict);
 }
 
@@ -473,9 +517,10 @@ machine init_checked_verdict_with_extent(
     // initializer. Inspect its header before discarding the previous result.
     let was_initialized: bool8 = verdict.initialized;
     let previous_extent: ValueExtent = verdict.exposed_values;
+    let previous_machine_count: u64 = verdict.machine_unsafe_atoms_count as u64;
     let reused: bool8 = was_initialized || extent_is_known(previous_extent) || verdict.admitted || verdict.refusal.kind != CHECK_REFUSAL_NONE
         || verdict.checked_machine_count != 0 || verdict.checked_block_count != 0 || verdict.checked_inst_count != 0 || verdict.discharged_obligations != 0
-        || verdict.unproved_obligations != 0 || verdict.calls.count != 0 || has_sparse_state(verdict);
+        || verdict.unproved_obligations != 0 || verdict.calls.count != 0 || previous_machine_count != 0u64 || has_sparse_state(verdict);
     verdict.initialized = true;
     verdict.admitted = false;
     verdict.checked_machine_count = 0u32;
@@ -484,6 +529,7 @@ machine init_checked_verdict_with_extent(
     verdict.discharged_obligations = 0u32;
     verdict.unproved_obligations = 0;
     verdict.calls.count = 0;
+    verdict.machine_unsafe_atoms_count = 0u32;
     verdict.exposed_values = match next_extent {
         ValueExtent::Unknown -> ValueExtent::Unknown,
         ValueExtent::Rows { count } -> ValueExtent::Rows { count: clamp_value_count(count) }
@@ -508,6 +554,13 @@ machine init_checked_verdict_with_extent(
                             match count < MAX_CHECKED_VALUES {
                                 true -> {
                                     clear_value_prefix(verdict, 0u64, count);
+                                    match previous_machine_count <= MAX_CHECKED_MACHINES {
+                                        true -> clear_machine_unsafe_atoms_prefix(verdict, 0u64, previous_machine_count),
+                                        false -> {
+                                            clear_machine_direct_unsafe_atoms(verdict);
+                                            clear_machine_unsafe_atoms(verdict);
+                                        }
+                                    };
                                     clear_all_sparse_tables(verdict);
                                 },
                                 false -> clear_all_value_columns(verdict)
@@ -1663,6 +1716,84 @@ machine store_wide_range(
             verdict.range_hi[slot] = 0u32;
             verdict.wide_ranges.overflowed = true;
             record_refusal(verdict, CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
+        }
+    }
+}
+
+// Direct unsafe atom bitmask reached by `machine_slot` (low 4 bits).
+// Fails closed to zero when the verdict is unadmitted or out of range.
+public machine machine_direct_unsafe_atoms_at(
+    verdict: @CheckedProgramVerdict,
+    machine_slot: u64
+) -> u8 {
+    match is_admitted(verdict) && machine_slot < (verdict.machine_unsafe_atoms_count as u64) && machine_slot < MAX_CHECKED_MACHINES {
+        true -> verdict.machine_direct_unsafe_atoms[machine_slot] & UNSAFE_ATOM_ALL_BITS_MASK,
+        false -> 0u8
+    }
+}
+
+// Transitive unsafe atom bitmask reachable from `machine_slot` across calls
+// and selected boundary providers (low 4 bits). Fails closed when unadmitted.
+public machine machine_unsafe_atoms_at(
+    verdict: @CheckedProgramVerdict,
+    machine_slot: u64
+) -> u8 {
+    match is_admitted(verdict) && machine_slot < (verdict.machine_unsafe_atoms_count as u64) && machine_slot < MAX_CHECKED_MACHINES {
+        true -> verdict.machine_unsafe_atoms[machine_slot] & UNSAFE_ATOM_ALL_BITS_MASK,
+        false -> 0u8
+    }
+}
+
+// Union of exported unsafe atom bitmasks across every checked machine slot.
+// Fails closed to zero when the verdict is unadmitted.
+public machine program_unsafe_atoms_union(
+    verdict: @CheckedProgramVerdict
+) -> u8 {
+    let limit: u64 = verdict.machine_unsafe_atoms_count as u64;
+    transition is_admitted(verdict) && limit <= MAX_CHECKED_MACHINES {
+        false -> 0u8,
+        true -> union_loop(verdict, 0u64, limit, 0u8)
+    }
+
+    machine union_loop(
+        target: @CheckedProgramVerdict,
+        machine_slot: u64,
+        limit: u64,
+        accumulated: u8
+    ) -> u8
+        requires limit <= MAX_CHECKED_MACHINES && machine_slot <= limit
+        terminates by limit - machine_slot {
+        transition machine_slot < limit {
+            false -> accumulated & UNSAFE_ATOM_ALL_BITS_MASK,
+            true -> {
+                let next_bits: u8 = (accumulated | target.machine_unsafe_atoms[machine_slot]) & UNSAFE_ATOM_ALL_BITS_MASK;
+                union_loop(target, machine_slot + 1u64, limit, next_bits)
+            }
+        }
+    }
+}
+
+// Record direct and transitive unsafe atom bitmasks for `machine_slot`.
+public machine set_machine_unsafe_atoms(
+    verdict: @mutable CheckedProgramVerdict,
+    machine_slot: u64,
+    direct_bits: u8,
+    transitive_bits: u8
+) {
+    transition machine_slot < MAX_CHECKED_MACHINES {
+        false -> {},
+        true -> {
+            let masked_direct: u8 = direct_bits & UNSAFE_ATOM_ALL_BITS_MASK;
+            let masked_transitive: u8 = (transitive_bits | masked_direct) & UNSAFE_ATOM_ALL_BITS_MASK;
+            verdict.machine_direct_unsafe_atoms[machine_slot] = masked_direct;
+            verdict.machine_unsafe_atoms[machine_slot] = masked_transitive;
+            let needed_count: u64 = machine_slot + 1u64;
+            match needed_count >(verdict.machine_unsafe_atoms_count as u64) {
+                true -> {
+                    verdict.machine_unsafe_atoms_count = needed_count as u32;
+                },
+                false -> {}
+            }
         }
     }
 }

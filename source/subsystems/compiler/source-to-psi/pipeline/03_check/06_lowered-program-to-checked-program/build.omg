@@ -7,6 +7,7 @@ use entry_observations_test.omg as observation_tests;
 use fact_dag_test.omg as fact_dag_tests;
 use proof_read_deps_test.omg as proof_read_dep_tests;
 use stage06_wiring_test.omg as wiring_tests;
+use unsafe_atoms_test.omg as unsafe_atom_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -72,4 +73,5 @@ machine build(
     _ = builder.tests.group::<|check_tests|::LoanRetirementTests::run>();
     _ = builder.tests.group::<|check_tests|::ResultLowerBoundCheckTests::run>();
     _ = builder.tests.group::<|check_tests|::ArrayLengthRequiresTests::run>();
+    _ = builder.tests.group::<|unsafe_atom_tests|::UnsafeAtomExportTests::run>();
 }

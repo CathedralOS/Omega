@@ -10,6 +10,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
 use {stage06_effects}/crashes.omg as s6_crash;
+use {stage06_proof_search}/fact_tables.omg as s6_search;
 
 // Per-machine CFG limit; decoupled from the program-wide block pool so
 // `MachineCheckWorkspace` stays compact when scaling `MAX_LOWERED_BLOCKS`.
@@ -24,6 +25,7 @@ const MAX_BLOCK_LOCAL_SLOTS: u64 = 524288u64;
 public const MAX_FACT_NODES: u64 = 512u64;
 public const MAX_FACT_PROBE_SLOTS: u64 = 1024u64;
 public const MAX_ESTABLISHED_EMBEDS: u64 = 128u64;
+public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |s6_search|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
 public const VAL_ATOM_NONE: u8 = 0u8;
 public const VAL_ATOM_LOCAL: u8 = 1u8;
 public const VAL_ATOM_VALUE: u8 = 2u8;
@@ -86,6 +88,8 @@ public data CrashContract [copy] {
 public data MachineCheckWorkspace {
     calls: |call_progress|::CallGraph;
     deadlock: |deadlock_graph|::MachineSync;
+    // Caller-configured proof index-expansion term budget (`0` means default).
+    proof_index_expansion_terms: u64;
     unproved_count: u64;
     first_unproved: |cverdict|::CheckRefusal;
     pending_fields: |field_restoration|::Pending;
@@ -1159,4 +1163,13 @@ machine record_discharged_obligation(
         },
         false -> {}
     };
+}
+
+public machine effective_proof_index_expansion_terms(
+    workspace: @MachineCheckWorkspace
+) -> u64 {
+    match workspace.proof_index_expansion_terms > 0u64 {
+        true -> workspace.proof_index_expansion_terms,
+        false -> DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+    }
 }

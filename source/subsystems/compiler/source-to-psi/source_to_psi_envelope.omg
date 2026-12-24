@@ -591,14 +591,26 @@ public data Stage06Scratch {
     machine: |stage06_check|::MachineCheckScratch;
 }
 
+public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |stage06_check|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
+
+public machine check_lowered_in_with_policy(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    scratch: @mutable Stage06Scratch,
+    index_expansion_terms: u64,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    |stage06_check|::check_lowered_program_in_with_policy(program, @mutable scratch.machine, index_expansion_terms, verdict);
+    |stage06_check|::is_admitted(verdict)
+}
+
 public machine check_lowered_in(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
     scratch: @mutable Stage06Scratch,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool8 {
-    |stage06_check|::check_lowered_program_in(program, @mutable scratch.machine, verdict);
-    |stage06_check|::is_admitted(verdict)
+    check_lowered_in_with_policy(program, typed, scratch, DEFAULT_PROOF_INDEX_EXPANSION_TERMS, verdict)
 }
 
 // Page-backed demand-zero Stage 06 entry point. Fails closed (never falls back
@@ -653,10 +665,11 @@ public data Stage06PriorDepResult [copy] {
     item_count: u32;
 }
 
-public machine check_lowered_in_with_prior_and_deps(
+public machine check_lowered_in_with_prior_deps_and_policy(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
     scratch: @mutable Stage06Scratch,
+    index_expansion_terms: u64,
     prior_reused_mask: @[u8],
     prior_abi_rev_row_count: u32,
     prior_abi_rev_item_count: u32,
@@ -667,9 +680,10 @@ public machine check_lowered_in_with_prior_and_deps(
     rev_cursors: @mutable [u32],
     rev_items: @mutable [u32]
 ) -> Stage06PriorDepResult {
-    let dep: |stage06_check|::PriorDepCheckResult = |stage06_check|::check_lowered_program_in_with_prior_and_deps_raw(
+    let dep: |stage06_check|::PriorDepCheckResult = |stage06_check|::check_lowered_program_in_with_prior_and_deps_raw_with_policy(
         program,
         @mutable scratch.machine,
+        index_expansion_terms,
         prior_reused_mask,
         prior_abi_rev_row_count,
         prior_abi_rev_item_count,
@@ -686,6 +700,37 @@ public machine check_lowered_in_with_prior_and_deps(
         row_count: dep.row_count,
         item_count: dep.item_count
     }
+}
+
+public machine check_lowered_in_with_prior_and_deps(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    scratch: @mutable Stage06Scratch,
+    prior_reused_mask: @[u8],
+    prior_abi_rev_row_count: u32,
+    prior_abi_rev_item_count: u32,
+    prior_abi_rev_offsets: @[u32],
+    prior_abi_rev_items: @[u32],
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    rev_offsets: @mutable [u32],
+    rev_cursors: @mutable [u32],
+    rev_items: @mutable [u32]
+) -> Stage06PriorDepResult {
+    check_lowered_in_with_prior_deps_and_policy(
+        program,
+        typed,
+        scratch,
+        DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+        prior_reused_mask,
+        prior_abi_rev_row_count,
+        prior_abi_rev_item_count,
+        prior_abi_rev_offsets,
+        prior_abi_rev_items,
+        verdict,
+        rev_offsets,
+        rev_cursors,
+        rev_items
+    )
 }
 
 public data LoweredProofDigests [copy] {
