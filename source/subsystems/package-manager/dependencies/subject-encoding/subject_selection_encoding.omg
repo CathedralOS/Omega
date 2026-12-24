@@ -470,7 +470,7 @@ machine encode_root_request_body(
                                             let r0: u64 = |fs|::encoder_bytes_bounded(enc, root.primary_len, root.primary_fill, limits.maximum_request_bytes);
                                             transition (r0 != |fs|::ENC_OK) {
                                                 true -> r0,
-                                                false -> |fs|::encoder_fixed_fill(enc, 4u64, root.digest_byte)
+                                                false -> |fs|::encoder_fixed_fill(enc, 32u64, root.digest_byte)
                                             }
                                         }
                                     }
