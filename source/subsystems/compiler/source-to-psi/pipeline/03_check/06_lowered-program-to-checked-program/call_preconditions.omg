@@ -1835,6 +1835,8 @@ machine prove_param_byte_predicates(
 
 machine same_window_bound(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     left: u32,
     right: u32
@@ -1848,8 +1850,17 @@ machine same_window_bound(
     let same_const: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot <= verdict.ranges.length && right_slot <= verdict.ranges.length
         && verdict.ranges[left_slot - 1u64].known && verdict.ranges[right_slot - 1u64].known && verdict.ranges[left_slot - 1u64].minimum == verdict.ranges[left_slot - 1u64].maximum
         && verdict.ranges[right_slot - 1u64].minimum == verdict.ranges[right_slot - 1u64].maximum && verdict.ranges[left_slot - 1u64].minimum == verdict.ranges[right_slot - 1u64].minimum;
+    let same_proj: bool8 = left_init != 0u32 && right_init != 0u32 && |projection_bounds|::same_path_with_types(
+        program,
+        facts,
+        @workspace.history,
+        left_init,
+        right_init,
+        0u64,
+        program.insts.length
+    );
     left != 0u32 && right != 0u32 && (left == right || (left_init != 0u32 && left_init == right_init) || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)
-        || same_const)
+        || same_const || same_proj)
 }
 
 machine matches_window_length(
@@ -1869,16 +1880,16 @@ machine matches_window_length(
             let has_start: bool8 = win.arg_b != 0u32;
             let has_end: bool8 = win.imm_u64 > 0u64 && win.imm_u64 <= program.insts.length;
             transition {
-                !has_start && has_end -> same_window_bound(program, verdict, scalar_val, win.imm_u64 as u32),
+                !has_start && has_end -> same_window_bound(program, facts, workspace, verdict, scalar_val, win.imm_u64 as u32),
                 !has_start -> false,
                 scalar_init == 0u64 || scalar_init > program.insts.length || (scalar_init - 1u64) >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[scalar_init - 1u64] ->
                     false,
                 _ -> {
                     let sub: |lpir|::LoweredInst = program.insts[scalar_init - 1u64];
                     let is_exact_sub: bool8 = sub.op == |lpir|::OP_SUB && (sub.imm_u64 == 0u64 || sub.imm_u64 == 3u64) && sub.type_id == |lowered_types|::TYPE_U64;
-                    let start_matches: bool8 = is_exact_sub && same_window_bound(program, verdict, sub.arg_b, win.arg_b);
+                    let start_matches: bool8 = is_exact_sub && same_window_bound(program, facts, workspace, verdict, sub.arg_b, win.arg_b);
                     match has_end {
-                        true -> start_matches && same_window_bound(program, verdict, sub.arg_a, win.imm_u64 as u32),
+                        true -> start_matches && same_window_bound(program, facts, workspace, verdict, sub.arg_a, win.imm_u64 as u32),
                         false -> {
                             let lhs_init: u64 = |branch_bounds|::unique_immutable_init(program, sub.arg_a) as u64;
                             start_matches && lhs_init > 0u64 && lhs_init <= program.insts.length && program.insts[lhs_init - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
