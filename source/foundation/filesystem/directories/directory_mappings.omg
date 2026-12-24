@@ -14,9 +14,6 @@ public const MAP_ERR_PERMISSION_DENIED: u8 = 3u8;
 public const MAP_ERR_IS_A_DIRECTORY: u8 = 4u8;
 public const MAP_ERR_CAPACITY: u8 = 5u8;
 
-public const MAX_MOUNTS: u64 = 16u64;
-public const PATH_POOL_CAP: u64 = 512u64;
-
 public data MountEntry [copy] {
     guest_start: u64;
     guest_len: u64;
@@ -27,13 +24,6 @@ public data MountEntry [copy] {
 public data DirectoryMappingsHeader [copy] {
     count: u64;
     pool_used: u64;
-}
-
-public data DirectoryMappings [copy] {
-    count: u64;
-    pool_used: u64;
-    entries: [MountEntry; 16];
-    pool: [u8; 512];
 }
 
 public data ResolveResult [copy] {
@@ -50,27 +40,11 @@ public machine mappings_empty_header(
     DirectoryMappingsHeader { count: 0u64, pool_used: 0u64 }
 }
 
-public machine mappings_header_of(
-    m: @DirectoryMappings
-) -> DirectoryMappingsHeader
-    reaches none {
-    DirectoryMappingsHeader { count: m.count, pool_used: m.pool_used }
-}
-
-public machine mappings_empty(
-) -> DirectoryMappings
-    reaches none {
-    mutable m: DirectoryMappings;
-    m.count = 0u64;
-    m.pool_used = 0u64;
-    m
-}
-
-public machine mappings_is_empty(
-    m: @DirectoryMappings
+public machine mappings_header_is_empty(
+    h: @DirectoryMappingsHeader
 ) -> bool8
     reaches none {
-    m.count == 0u64
+    h.count == 0u64
 }
 
 // Validates UTF-8 byte sequence (RFC 3629).
@@ -388,23 +362,6 @@ public machine mappings_insert_slice(
     }
 }
 
-// Mirrors `DirectoryMappings::insert`: validates canonical absolute guest path,
-// rejects duplicates, and keeps mounts sorted in canonical byte order.
-public machine mappings_insert(
-    m: @mutable DirectoryMappings,
-    guest: @[u8],
-    backing_id: u64,
-    access: u8,
-    reject_colon: bool8
-) -> u8
-    reaches none {
-    mutable h: DirectoryMappingsHeader = mappings_header_of(m);
-    let st: u8 = mappings_insert_slice(@mutable h, @mutable m.entries[..], @mutable m.pool[..], guest, backing_id, access, reject_colon);
-    m.count = h.count;
-    m.pool_used = h.pool_used;
-    st
-}
-
 // Unbounded caller-slice mirror of `DirectoryMappings::resolve_entry`: longest-prefix mount match over sorted mounts.
 public machine mappings_resolve_entry_slice(
     h: @DirectoryMappingsHeader,
@@ -541,17 +498,6 @@ public machine mappings_resolve_entry_slice(
     }
 }
 
-// Mirrors `DirectoryMappings::resolve_entry`: longest-prefix mount match over sorted mounts.
-public machine mappings_resolve_entry(
-    m: @DirectoryMappings,
-    path: @[u8],
-    reject_colon: bool8
-) -> ResolveResult
-    reaches none {
-    let h: DirectoryMappingsHeader = mappings_header_of(m);
-    mappings_resolve_entry_slice(@h, @m.entries[..], @m.pool[..], path, reject_colon)
-}
-
 // Unbounded caller-slice mirror of `DirectoryMappings::resolve_file`: rejects empty relative suffix (`IsADirectory`).
 public machine mappings_resolve_file_slice(
     h: @DirectoryMappingsHeader,
@@ -576,17 +522,6 @@ public machine mappings_resolve_file_slice(
                 false -> res
             }
     }
-}
-
-// Mirrors `DirectoryMappings::resolve_file`: rejects empty relative suffix (`IsADirectory`).
-public machine mappings_resolve_file(
-    m: @DirectoryMappings,
-    path: @[u8],
-    reject_colon: bool8
-) -> ResolveResult
-    reaches none {
-    let h: DirectoryMappingsHeader = mappings_header_of(m);
-    mappings_resolve_file_slice(@h, @m.entries[..], @m.pool[..], path, reject_colon)
 }
 
 machine trim_trailing_slashes(
@@ -815,49 +750,6 @@ public machine mappings_remount_slice(
                     }
                 }
             }
-        }
-    }
-}
-
-// Mirrors `DirectoryMappings::remount`: re-roots `from` at `to` with `new_root_backing_id`,
-// refuses ReadWrite escalation over ReadOnly, and preserves all descendant mounts with
-// read-only attenuation when `access == ACCESS_READ_ONLY`.
-public machine mappings_remount(
-    src: @DirectoryMappings,
-    from: @[u8],
-    to: @[u8],
-    access: u8,
-    new_root_backing_id: u64,
-    reject_colon: bool8,
-    dst: @mutable DirectoryMappings
-) -> u8
-    reaches none {
-    let src_h: DirectoryMappingsHeader = mappings_header_of(src);
-    mutable staged: DirectoryMappings = mappings_empty();
-    mutable staged_h: DirectoryMappingsHeader = mappings_empty_header();
-    mutable scratch_path: [u8; 512];
-    let st: u8 = mappings_remount_slice(
-        @src_h,
-        @src.entries[..],
-        @src.pool[..],
-        from,
-        to,
-        access,
-        new_root_backing_id,
-        reject_colon,
-        @mutable staged_h,
-        @mutable staged.entries[..],
-        @mutable staged.pool[..],
-        @mutable scratch_path[..]
-    );
-    match st != MAP_OK {
-        true -> st,
-        false -> {
-            dst.count = staged_h.count;
-            dst.pool_used = staged_h.pool_used;
-            dst.entries = staged.entries;
-            dst.pool = staged.pool;
-            MAP_OK
         }
     }
 }

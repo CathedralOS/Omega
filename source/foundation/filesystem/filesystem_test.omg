@@ -46,104 +46,281 @@ machine require_true(
 public machine test_remount_attenuation_and_shadowing()
     satisfies FilesystemTests::run
     crashes? Trap {
-    mutable incoming: |dm|::DirectoryMappings = |dm|::mappings_empty();
-    require_true(|dm|::mappings_is_empty(@incoming));
-    require_true(|dm|::mappings_insert(@mutable incoming, "/", 1u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
-    require_true(!|dm|::mappings_is_empty(@incoming));
-    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/headers", 2u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/bin", 3u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk-next", 4u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
+    mutable incoming_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
+    mutable incoming_entries: [|dm|::MountEntry; 16];
+    mutable incoming_pool: [u8; 512];
+    require_true(|dm|::mappings_header_is_empty(@incoming_h));
+    require_true(|dm|::mappings_insert_slice(
+        @mutable incoming_h,
+        @mutable incoming_entries[..],
+        @mutable incoming_pool[..],
+        "/",
+        1u64,
+        |dm|::ACCESS_READ_WRITE,
+        false
+    ) == |dm|::MAP_OK);
+    require_true(!|dm|::mappings_header_is_empty(@incoming_h));
+    require_true(|dm|::mappings_insert_slice(
+        @mutable incoming_h,
+        @mutable incoming_entries[..],
+        @mutable incoming_pool[..],
+        "/sdk/headers",
+        2u64,
+        |dm|::ACCESS_READ_WRITE,
+        false
+    ) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(
+        @mutable incoming_h,
+        @mutable incoming_entries[..],
+        @mutable incoming_pool[..],
+        "/sdk/bin",
+        3u64,
+        |dm|::ACCESS_READ_ONLY,
+        false
+    ) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(
+        @mutable incoming_h,
+        @mutable incoming_entries[..],
+        @mutable incoming_pool[..],
+        "/sdk-next",
+        4u64,
+        |dm|::ACCESS_READ_WRITE,
+        false
+    ) == |dm|::MAP_OK);
     // Multi-mount predecessor fast path and hyphenated sibling fallback (`'-' < '/'`).
-    let pred_hit: |dm|::ResolveResult = |dm|::mappings_resolve_file(@incoming, "/sdk/headers/a.h", false);
+    let pred_hit: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@incoming_h, @incoming_entries[..], @incoming_pool[..], "/sdk/headers/a.h", false);
     require_true(pred_hit.status == |dm|::MAP_OK && pred_hit.backing_id == 2u64 && pred_hit.rel_start == 13u64 && pred_hit.rel_len == 3u64);
-    let sibling_fallback: |dm|::ResolveResult = |dm|::mappings_resolve_file(@incoming, "/sdk/other/file", false);
+    let sibling_fallback: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(
+        @incoming_h,
+        @incoming_entries[..],
+        @incoming_pool[..],
+        "/sdk/other/file",
+        false
+    );
     require_true(sibling_fallback.status == |dm|::MAP_OK && sibling_fallback.backing_id == 1u64 && sibling_fallback.rel_start == 1u64 && sibling_fallback.rel_len == 14u64);
     // Duplicate guest mount rejected.
-    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/bin", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_ALREADY_EXISTS);
+    require_true(|dm|::mappings_insert_slice(
+        @mutable incoming_h,
+        @mutable incoming_entries[..],
+        @mutable incoming_pool[..],
+        "/sdk/bin",
+        9u64,
+        |dm|::ACCESS_READ_ONLY,
+        false
+    ) == |dm|::MAP_ERR_ALREADY_EXISTS);
     // Non-canonical guest mounts rejected.
-    require_true(|dm|::mappings_insert(@mutable incoming, "relative", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_INVALID_INPUT);
-    require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/../etc", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(|dm|::mappings_insert_slice(
+        @mutable incoming_h,
+        @mutable incoming_entries[..],
+        @mutable incoming_pool[..],
+        "relative",
+        9u64,
+        |dm|::ACCESS_READ_ONLY,
+        false
+    ) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(|dm|::mappings_insert_slice(
+        @mutable incoming_h,
+        @mutable incoming_entries[..],
+        @mutable incoming_pool[..],
+        "/sdk/../etc",
+        9u64,
+        |dm|::ACCESS_READ_ONLY,
+        false
+    ) == |dm|::MAP_ERR_INVALID_INPUT);
 
     // Remount `/sdk` at `/` read-only -> keeps root (1), `/headers` (2), `/bin` (3); excludes `/sdk-next` (4).
-    mutable child: |dm|::DirectoryMappings = |dm|::mappings_empty();
-    require_true(|dm|::mappings_remount(@incoming, "/sdk", "/", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable child) == |dm|::MAP_OK);
-    require_true(child.count == 3u64);
+    mutable child_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
+    mutable child_entries: [|dm|::MountEntry; 16];
+    mutable child_pool: [u8; 512];
+    mutable scratch: [u8; 512];
+    require_true(|dm|::mappings_remount_slice(
+        @incoming_h,
+        @incoming_entries[..],
+        @incoming_pool[..],
+        "/sdk",
+        "/",
+        |dm|::ACCESS_READ_ONLY,
+        1u64,
+        false,
+        @mutable child_h,
+        @mutable child_entries[..],
+        @mutable child_pool[..],
+        @mutable scratch[..]
+    ) == |dm|::MAP_OK);
+    require_true(child_h.count == 3u64);
 
-    let root_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/root", false);
+    let root_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@child_h, @child_entries[..], @child_pool[..], "/root", false);
     require_true(root_resolution.status == |dm|::MAP_OK && root_resolution.backing_id == 1u64 && root_resolution.access == |dm|::ACCESS_READ_ONLY
         && root_resolution.rel_start == 1u64 && root_resolution.rel_len == 4u64);
 
-    let headers_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/headers/name", false);
+    let headers_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@child_h, @child_entries[..], @child_pool[..], "/headers/name", false);
     require_true(headers_resolution.status == |dm|::MAP_OK && headers_resolution.backing_id == 2u64 && headers_resolution.access == |dm|::ACCESS_READ_ONLY
         && headers_resolution.rel_start == 9u64 && headers_resolution.rel_len == 4u64);
 
-    let bin_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file(@child, "/bin/tool", false);
+    let bin_resolution: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@child_h, @child_entries[..], @child_pool[..], "/bin/tool", false);
     require_true(bin_resolution.status == |dm|::MAP_OK && bin_resolution.backing_id == 3u64 && bin_resolution.access == |dm|::ACCESS_READ_ONLY
         && bin_resolution.rel_start == 5u64 && bin_resolution.rel_len == 4u64);
 
     // Attempting to escalate read-only child to read-write is refused.
-    mutable escalated: |dm|::DirectoryMappings = |dm|::mappings_empty();
-    require_true(|dm|::mappings_remount(@child, "/", "/rw", |dm|::ACCESS_READ_WRITE, 1u64, false, @mutable escalated) == |dm|::MAP_ERR_PERMISSION_DENIED);
+    mutable escalated_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
+    mutable escalated_entries: [|dm|::MountEntry; 16];
+    mutable escalated_pool: [u8; 512];
+    require_true(|dm|::mappings_remount_slice(
+        @child_h,
+        @child_entries[..],
+        @child_pool[..],
+        "/",
+        "/rw",
+        |dm|::ACCESS_READ_WRITE,
+        1u64,
+        false,
+        @mutable escalated_h,
+        @mutable escalated_entries[..],
+        @mutable escalated_pool[..],
+        @mutable scratch[..]
+    ) == |dm|::MAP_ERR_PERMISSION_DENIED);
     // Unknown access tags must be rejected by both insert and remount.
-    require_true(|dm|::mappings_insert(@mutable escalated, "/bad", 1u64, 2u8, false) == |dm|::MAP_ERR_INVALID_INPUT);
-    require_true(|dm|::mappings_remount(@child, "/", "/bad", 2u8, 1u64, false, @mutable escalated) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(|dm|::mappings_insert_slice(@mutable escalated_h, @mutable escalated_entries[..], @mutable escalated_pool[..], "/bad", 1u64, 2u8, false) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(|dm|::mappings_remount_slice(
+        @child_h,
+        @child_entries[..],
+        @child_pool[..],
+        "/",
+        "/bad",
+        2u8,
+        1u64,
+        false,
+        @mutable escalated_h,
+        @mutable escalated_entries[..],
+        @mutable escalated_pool[..],
+        @mutable scratch[..]
+    ) == |dm|::MAP_ERR_INVALID_INPUT);
 
     // Remount `/` at `/again` read-only -> preserves all 3 mounts under `/again`.
-    mutable same_root: |dm|::DirectoryMappings = |dm|::mappings_empty();
-    require_true(|dm|::mappings_remount(@child, "/", "/again", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable same_root) == |dm|::MAP_OK);
-    require_true(same_root.count == 3u64);
-    let remounted_bin: |dm|::ResolveResult = |dm|::mappings_resolve_entry(@same_root, "/again/bin", false);
+    mutable same_root_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
+    mutable same_root_entries: [|dm|::MountEntry; 16];
+    mutable same_root_pool: [u8; 512];
+    require_true(|dm|::mappings_remount_slice(
+        @child_h,
+        @child_entries[..],
+        @child_pool[..],
+        "/",
+        "/again",
+        |dm|::ACCESS_READ_ONLY,
+        1u64,
+        false,
+        @mutable same_root_h,
+        @mutable same_root_entries[..],
+        @mutable same_root_pool[..],
+        @mutable scratch[..]
+    ) == |dm|::MAP_OK);
+    require_true(same_root_h.count == 3u64);
+    let remounted_bin: |dm|::ResolveResult = |dm|::mappings_resolve_entry_slice(@same_root_h, @same_root_entries[..], @same_root_pool[..], "/again/bin", false);
     require_true(remounted_bin.status == |dm|::MAP_OK && remounted_bin.backing_id == 3u64 && remounted_bin.rel_len == 0u64);
     // Resolving a mount root as a file -> MAP_ERR_IS_A_DIRECTORY.
-    require_true(|dm|::mappings_resolve_file(@same_root, "/again/bin", false).status == |dm|::MAP_ERR_IS_A_DIRECTORY);
+    require_true(|dm|::mappings_resolve_file_slice(@same_root_h, @same_root_entries[..], @same_root_pool[..], "/again/bin", false).status == |dm|::MAP_ERR_IS_A_DIRECTORY);
     // Path outside `/again` -> MAP_ERR_PERMISSION_DENIED.
-    require_true(|dm|::mappings_resolve_file(@same_root, "/other/file", false).status == |dm|::MAP_ERR_PERMISSION_DENIED);
+    require_true(|dm|::mappings_resolve_file_slice(@same_root_h, @same_root_entries[..], @same_root_pool[..], "/other/file", false).status == |dm|::MAP_ERR_PERMISSION_DENIED);
     // Parent traversal rejected.
-    require_true(|dm|::mappings_resolve_file(@incoming, "/sdk/../file", false).status == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(|dm|::mappings_resolve_file_slice(@incoming_h, @incoming_entries[..], @incoming_pool[..], "/sdk/../file", false).status == |dm|::MAP_ERR_INVALID_INPUT);
     // Windows colon check rejects `C:foo` when enabled.
     require_true(|dm|::valid_components("a/b/c", true));
     require_true(!|dm|::valid_components("a/C:foo", true));
     require_true(!|dm|::valid_components("a\\b", false));
 
     // Full 16-mount binary search saturation (first, middle, last, missing, capacity).
-    mutable full: |dm|::DirectoryMappings = |dm|::mappings_empty();
-    require_true(|dm|::mappings_insert(@mutable full, "/m08", 8u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m00", 1u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m15", 16u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m04", 5u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m12", 13u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m02", 3u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m06", 7u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m10", 11u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m14", 15u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m01", 2u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m03", 4u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m05", 6u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m07", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m09", 10u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m11", 12u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m13", 14u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_insert(@mutable full, "/m16", 17u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_CAPACITY);
-    let hit_first: |dm|::ResolveResult = |dm|::mappings_resolve_file(@full, "/m00/f", false);
+    mutable full_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
+    mutable full_entries: [|dm|::MountEntry; 16];
+    mutable full_pool: [u8; 512];
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m08", 8u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m00", 1u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m15", 16u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m04", 5u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m12", 13u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m02", 3u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m06", 7u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m10", 11u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m14", 15u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m01", 2u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m03", 4u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m05", 6u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m07", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m09", 10u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m11", 12u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m13", 14u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_insert_slice(@mutable full_h, @mutable full_entries[..], @mutable full_pool[..], "/m16", 17u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_CAPACITY);
+    let hit_first: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@full_h, @full_entries[..], @full_pool[..], "/m00/f", false);
     require_true(hit_first.status == |dm|::MAP_OK && hit_first.backing_id == 1u64);
-    let hit_mid: |dm|::ResolveResult = |dm|::mappings_resolve_file(@full, "/m07/f", false);
+    let hit_mid: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@full_h, @full_entries[..], @full_pool[..], "/m07/f", false);
     require_true(hit_mid.status == |dm|::MAP_OK && hit_mid.backing_id == 9u64);
-    let hit_last: |dm|::ResolveResult = |dm|::mappings_resolve_file(@full, "/m15/f", false);
+    let hit_last: |dm|::ResolveResult = |dm|::mappings_resolve_file_slice(@full_h, @full_entries[..], @full_pool[..], "/m15/f", false);
     require_true(hit_last.status == |dm|::MAP_OK && hit_last.backing_id == 16u64);
-    require_true(|dm|::mappings_resolve_file(@full, "/m99/f", false).status == |dm|::MAP_ERR_PERMISSION_DENIED);
+    require_true(|dm|::mappings_resolve_file_slice(@full_h, @full_entries[..], @full_pool[..], "/m99/f", false).status == |dm|::MAP_ERR_PERMISSION_DENIED);
 
-    // Failed remount (invalid destination, descendant pool overflow, or invalid src.count) must leave dst untouched.
-    mutable preserved: |dm|::DirectoryMappings = |dm|::mappings_empty();
-    require_true(|dm|::mappings_insert(@mutable preserved, "/keep", 42u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
-    require_true(|dm|::mappings_remount(@child, "/", "relative", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable preserved) == |dm|::MAP_ERR_INVALID_INPUT);
-    require_true(preserved.count == 1u64 && |dm|::mappings_resolve_file(@preserved, "/keep/x", false).backing_id == 42u64);
+    // Failed remount (invalid destination, descendant pool overflow, or invalid src_h.count) must leave dst_h untouched.
+    mutable preserved_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
+    mutable preserved_entries: [|dm|::MountEntry; 16];
+    mutable preserved_pool: [u8; 512];
+    require_true(|dm|::mappings_insert_slice(
+        @mutable preserved_h,
+        @mutable preserved_entries[..],
+        @mutable preserved_pool[..],
+        "/keep",
+        42u64,
+        |dm|::ACCESS_READ_ONLY,
+        false
+    ) == |dm|::MAP_OK);
+    require_true(|dm|::mappings_remount_slice(
+        @child_h,
+        @child_entries[..],
+        @child_pool[..],
+        "/",
+        "relative",
+        |dm|::ACCESS_READ_ONLY,
+        1u64,
+        false,
+        @mutable preserved_h,
+        @mutable preserved_entries[..],
+        @mutable preserved_pool[..],
+        @mutable scratch[..]
+    ) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(preserved_h.count == 1u64 && |dm|::mappings_resolve_file_slice(@preserved_h, @preserved_entries[..], @preserved_pool[..], "/keep/x", false).backing_id == 42u64);
     let long_dest: [u8; 180] = "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    require_true(|dm|::mappings_remount(@child, "/", @long_dest[..], |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable preserved) == |dm|::MAP_ERR_CAPACITY);
-    require_true(preserved.count == 1u64 && |dm|::mappings_resolve_file(@preserved, "/keep/x", false).backing_id == 42u64);
-    mutable bad_src: |dm|::DirectoryMappings = child;
-    bad_src.count = |dm|::MAX_MOUNTS + 1u64;
-    require_true(|dm|::mappings_remount(@bad_src, "/", "/ok", |dm|::ACCESS_READ_ONLY, 1u64, false, @mutable preserved) == |dm|::MAP_ERR_INVALID_INPUT);
-    require_true(preserved.count == 1u64 && |dm|::mappings_resolve_file(@preserved, "/keep/x", false).backing_id == 42u64);
+    mutable overflow_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
+    mutable overflow_entries: [|dm|::MountEntry; 16];
+    mutable overflow_pool: [u8; 512];
+    require_true(|dm|::mappings_remount_slice(
+        @child_h,
+        @child_entries[..],
+        @child_pool[..],
+        "/",
+        @long_dest[..],
+        |dm|::ACCESS_READ_ONLY,
+        1u64,
+        false,
+        @mutable overflow_h,
+        @mutable overflow_entries[..],
+        @mutable overflow_pool[..],
+        @mutable scratch[..]
+    ) == |dm|::MAP_ERR_CAPACITY);
+    require_true(overflow_h.count == 0u64 && overflow_h.pool_used == 0u64);
+    mutable bad_src_h: |dm|::DirectoryMappingsHeader = child_h;
+    bad_src_h.count = 17u64;
+    require_true(|dm|::mappings_remount_slice(
+        @bad_src_h,
+        @child_entries[..],
+        @child_pool[..],
+        "/",
+        "/ok",
+        |dm|::ACCESS_READ_ONLY,
+        1u64,
+        false,
+        @mutable preserved_h,
+        @mutable preserved_entries[..],
+        @mutable preserved_pool[..],
+        @mutable scratch[..]
+    ) == |dm|::MAP_ERR_INVALID_INPUT);
+    require_true(preserved_h.count == 1u64 && |dm|::mappings_resolve_file_slice(@preserved_h, @preserved_entries[..], @preserved_pool[..], "/keep/x", false).backing_id == 42u64);
 }
 
 public machine test_record_file_and_publication_custody()
@@ -1014,10 +1191,12 @@ public machine test_directory_mappings_unbounded_slices()
         @mutable scratch[0u64..10u64]
     ) == |dm|::MAP_ERR_CAPACITY);
 
-    // Legacy 16-mount fixed table fails closed on 17th mount.
-    mutable legacy: |dm|::DirectoryMappings = |dm|::mappings_empty();
-    fill_legacy_16(@mutable legacy, 0u64);
-    require_true(|dm|::mappings_insert(@mutable legacy, "/m16", 16u64, |dm|::ACCESS_READ_ONLY, true) == |dm|::MAP_ERR_CAPACITY);
+    // Tight 16-mount caller slice fails closed on 17th mount.
+    mutable tight_h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
+    mutable tight_entries: [|dm|::MountEntry; 16];
+    mutable tight_pool: [u8; 512];
+    fill_tight_16(@mutable tight_h, @mutable tight_entries[..], @mutable tight_pool[..], 0u64);
+    require_true(|dm|::mappings_insert_slice(@mutable tight_h, @mutable tight_entries[..], @mutable tight_pool[..], "/m16", 16u64, |dm|::ACCESS_READ_ONLY, true) == |dm|::MAP_ERR_CAPACITY);
 
     machine insert_40_descendants(
         h: @mutable |dm|::DirectoryMappingsHeader,
@@ -1041,8 +1220,10 @@ public machine test_directory_mappings_unbounded_slices()
         }
     }
 
-    machine fill_legacy_16(
-        m: @mutable |dm|::DirectoryMappings,
+    machine fill_tight_16(
+        h: @mutable |dm|::DirectoryMappingsHeader,
+        entries: @mutable [|dm|::MountEntry],
+        pool: @mutable [u8],
         i: u64
     )
         requires i <= 16u64
@@ -1053,8 +1234,8 @@ public machine test_directory_mappings_unbounded_slices()
                 mutable p: [u8; 4] = "/m00";
                 p[2u64] = (48u64 + (i / 10u64)) as u8;
                 p[3u64] = (48u64 + (i % 10u64)) as u8;
-                require_true(|dm|::mappings_insert(m, @p[..], i, |dm|::ACCESS_READ_ONLY, true) == |dm|::MAP_OK);
-                fill_legacy_16(m, i + 1u64)
+                require_true(|dm|::mappings_insert_slice(h, entries, pool, @p[..], i, |dm|::ACCESS_READ_ONLY, true) == |dm|::MAP_OK);
+                fill_tight_16(h, entries, pool, i + 1u64)
             },
             _ -> {}
         }
