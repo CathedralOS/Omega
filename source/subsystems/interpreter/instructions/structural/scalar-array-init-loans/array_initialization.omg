@@ -289,21 +289,6 @@ machine fixed_array_indices_cover_extent_step(
     }
 }
 
-// Mirrors the zero-alloc `u64` bitmask coverage fast path in
-// `ArrayInitialization::initialized` for fixed arrays of length <= 64.
-public machine fixed_array_indices_cover_extent(
-    observed_indices: @[u64],
-    entry_count: u64,
-    array_length: u64
-) -> FixedArrayIndexCoverage
-    requires entry_count <= observed_indices.length
-    requires array_length <= 64u64 {
-    transition (array_length == 0u64) {
-        true -> FixedArrayIndexCoverage { malformed: entry_count > 0u64, covered: false },
-        false -> fixed_array_indices_cover_extent_step(observed_indices, entry_count, array_length, 0u64, 0u64, 0u64)
-    }
-}
-
 machine clear_bool_scratch_loop(
     seen: @mutable [bool8],
     count: u64,

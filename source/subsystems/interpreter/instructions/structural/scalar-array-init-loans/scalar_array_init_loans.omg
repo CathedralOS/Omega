@@ -11,16 +11,6 @@ use array_loans.omg as al;
 use ieee_binary16.omg as f16;
 use scalar_array_snapshots.omg as snapshots;
 
-public machine fixed_array_indices_cover_extent(
-    observed_indices: @[u64],
-    entry_count: u64,
-    array_length: u64
-) -> |ai|::FixedArrayIndexCoverage
-    requires entry_count <= observed_indices.length
-    requires array_length <= 64u64 {
-    |ai|::fixed_array_indices_cover_extent(observed_indices, entry_count, array_length)
-}
-
 public machine borrowed_array_memberships_match(
     param_access: u64,
     param_whole: u64,
