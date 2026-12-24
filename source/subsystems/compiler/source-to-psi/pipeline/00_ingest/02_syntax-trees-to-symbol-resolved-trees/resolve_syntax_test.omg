@@ -429,12 +429,7 @@ public machine test_refinement_membership_requires_the_complete_parent_path()
         mutable signatures: |machines|::MachinePage;
         mutable parameters: |machines|::ParameterPage;
         let test: |exprs|::TableMembershipExpression = |exprs|::TableMembershipExpression { value: make_handle(0), domain: path, .. };
-        let expression: |rel|::PageHandle = |exprs|::insert(
-            @mutable tables.expressions,
-            1u32,
-            |rel|::SyntaxSourceSpan { .. },
-            |exprs|::ExpressionNode::Membership { expression: test }
-        );
+        let expression: |rel|::PageHandle = |exprs|::insert_membership(@mutable tables.expressions, 1u32, |rel|::SyntaxSourceSpan { .. }, test);
         |resolver|::resolve_expression(source, tables, @signatures, @parameters, expression, |resolver|::ROOT_SYMBOL, resolved)
     }
 }

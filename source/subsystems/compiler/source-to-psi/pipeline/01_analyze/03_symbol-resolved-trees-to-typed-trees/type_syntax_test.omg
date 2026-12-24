@@ -1758,9 +1758,9 @@ public machine test_expression_results_use_original_slots()
     };
     let reference: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_BOOL, |tside|::REF_ACCESS_SHARED, 0);
     let name_node: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Name { .. };
-    |finish|::record_expression_result(@mutable typed, 0, @literal, |tside|::TYPE_BOOL);
-    |finish|::record_expression_result(@mutable typed, last, @borrow, reference);
-    |finish|::record_expression_result(@mutable typed, 1, @name_node, |tside|::TYPE_NONE);
+    |finish|::record_expression_result(@mutable typed, 0, literal, |tside|::TYPE_BOOL);
+    |finish|::record_expression_result(@mutable typed, last, borrow, reference);
+    |finish|::record_expression_result(@mutable typed, 1, name_node, |tside|::TYPE_NONE);
     require_ok(typed.expr_types[0] == |tside|::TYPE_BOOL && typed.expr_result_routes[0] == (|tq_res|::ROUTE_BUILTIN_BOOL as u8));
     require_ok(typed.expr_types[last] == reference && typed.expr_result_routes[last] == (|tq_res|::ROUTE_WRAP_REFERENCE as u8));
     require_ok(typed.expr_types[1] == |tside|::TYPE_NONE && typed.metrics.typed_expressions == 2);
@@ -4168,28 +4168,31 @@ public machine test_quotient_lift_and_define_call_typing_twins()
 }
 
 machine addition_chain_leaf(
+    exprs_table: @mutable |exprs|::ExpressionTable
 ) -> |exprs|::ExpressionNode {
-    |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1i64), .. }
+    |exprs|::ExpressionNode::Integer {
+        slot: |exprs|::store_integer(exprs_table, |numbers|::int_lit_from_value(1i64), |rel|::SyntaxSpan { .. }, 0u64)
+    }
 }
 
 machine build_right_deep_add_chain_step(
-    nodes: @mutable [|exprs|::ExpressionNode],
+    exprs_table: @mutable |exprs|::ExpressionTable,
     idx: u64,
     leaf_count: u64
 )
-    requires leaf_count >= 2u64, leaf_count <= 600u64, idx < leaf_count, nodes.length >= 1200u64
+    requires leaf_count >= 2u64, leaf_count <= 600u64, idx < leaf_count
     terminates by leaf_count - idx {
     transition idx == 0u64 {
         true -> {
-            nodes[0] = addition_chain_leaf();
-            build_right_deep_add_chain_step(nodes, 1u64, leaf_count)
+            exprs_table.nodes[0] = addition_chain_leaf(exprs_table);
+            build_right_deep_add_chain_step(exprs_table, 1u64, leaf_count)
         },
         false -> {
             let prev_root: u64 = idx + idx - 2u64;
             let lit_slot: u64 = idx + idx - 1u64;
             let bin_slot: u64 = idx + idx;
-            nodes[lit_slot] = addition_chain_leaf();
-            nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
+            exprs_table.nodes[lit_slot] = addition_chain_leaf(exprs_table);
+            exprs_table.nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
                 expression: |exprs|::TableBinaryExpression {
                     left: make_handle(lit_slot),
                     right: make_handle(prev_root),
@@ -4199,7 +4202,7 @@ machine build_right_deep_add_chain_step(
                 }
             };
             transition idx + 1u64 < leaf_count {
-                true -> build_right_deep_add_chain_step(nodes, idx + 1u64, leaf_count),
+                true -> build_right_deep_add_chain_step(exprs_table, idx + 1u64, leaf_count),
                 false -> {}
             }
         }
@@ -4207,23 +4210,23 @@ machine build_right_deep_add_chain_step(
 }
 
 machine build_left_deep_add_chain_step(
-    nodes: @mutable [|exprs|::ExpressionNode],
+    exprs_table: @mutable |exprs|::ExpressionTable,
     idx: u64,
     leaf_count: u64
 )
-    requires leaf_count >= 2u64, leaf_count <= 600u64, idx < leaf_count, nodes.length >= 1200u64
+    requires leaf_count >= 2u64, leaf_count <= 600u64, idx < leaf_count
     terminates by leaf_count - idx {
     transition idx == 0u64 {
         true -> {
-            nodes[0] = addition_chain_leaf();
-            build_left_deep_add_chain_step(nodes, 1u64, leaf_count)
+            exprs_table.nodes[0] = addition_chain_leaf(exprs_table);
+            build_left_deep_add_chain_step(exprs_table, 1u64, leaf_count)
         },
         false -> {
             let prev_root: u64 = idx + idx - 2u64;
             let lit_slot: u64 = idx + idx - 1u64;
             let bin_slot: u64 = idx + idx;
-            nodes[lit_slot] = addition_chain_leaf();
-            nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
+            exprs_table.nodes[lit_slot] = addition_chain_leaf(exprs_table);
+            exprs_table.nodes[bin_slot] = |exprs|::ExpressionNode::Binary {
                 expression: |exprs|::TableBinaryExpression {
                     left: make_handle(prev_root),
                     right: make_handle(lit_slot),
@@ -4233,7 +4236,7 @@ machine build_left_deep_add_chain_step(
                 }
             };
             transition idx + 1u64 < leaf_count {
-                true -> build_left_deep_add_chain_step(nodes, idx + 1u64, leaf_count),
+                true -> build_left_deep_add_chain_step(exprs_table, idx + 1u64, leaf_count),
                 false -> {}
             }
         }
@@ -4245,8 +4248,8 @@ public machine test_extent_operands_must_belong_to_the_current_generation()
     crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = addition_chain_leaf();
-    tables.expressions.nodes[1] = addition_chain_leaf();
+    tables.expressions.nodes[0] = addition_chain_leaf(@mutable tables.expressions);
+    tables.expressions.nodes[1] = addition_chain_leaf(@mutable tables.expressions);
     mutable right: |rel|::PageHandle = make_handle(1);
     right.generation = right.generation +% 1;
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
@@ -4300,7 +4303,7 @@ public machine test_closed_extents_follow_page_dependencies()
     crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    build_right_deep_add_chain_step(@mutable tables.expressions.nodes[..], 0, 70);
+    build_right_deep_add_chain_step(@mutable tables.expressions, 0, 70);
     tables.expressions.count = 139;
     require_ok(
         match |type_declarations|::closed_extent(@tables.expressions, make_handle(138)) {
@@ -4466,7 +4469,7 @@ public machine test_literals_into_and_contract_operands_into_exceed_512_and_fail
     // `visit` pops `pending[top - 1]` = left child first, so a left-deep chain of 520 leaves
     // keeps all 520 right leaves live on `pending` (depth 520 > legacy 512 cap).
     let leaf_count: u64 = 520u64;
-    build_left_deep_add_chain_step(@mutable tables.expressions.nodes[..], 0u64, leaf_count);
+    build_left_deep_add_chain_step(@mutable tables.expressions, 0u64, leaf_count);
     tables.expressions.count = 1039u64;
     let root: |rel|::PageHandle = make_handle(1038u64);
 
@@ -5818,9 +5821,11 @@ public machine test_cross_page_plain_scalar_field_comparison_twins()
     // Switch to another module (mod_b) where mod_a's syntax page is no longer active.
     resolved.active_module = mod_b;
     tables.expressions.count = 2;
-    let member_node: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Member {
-        value: |exprs|::TableMemberExpression { receiver: make_handle(0), member: make_ident(0, 10), .. }
-    };
+    let member_slot: u32 = |exprs|::store_member(
+        @mutable tables.expressions,
+        |exprs|::TableMemberExpression { receiver: make_handle(0), member: make_ident(0, 10), .. }
+    );
+    let member_node: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Member { slot: member_slot };
     tables.expressions.nodes[0] = member_node;
     tables.expressions.nodes[1] = member_node;
     typed.member_fields[0] = field_sym;

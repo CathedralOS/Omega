@@ -58,29 +58,29 @@ machine make_span(
 }
 
 machine make_uint_node(
+    exprs_table: @mutable |exprs|::ExpressionTable,
     magnitude: u64
 ) -> |exprs|::ExpressionNode {
     |exprs|::ExpressionNode::Integer {
-        value: |numbers|::IntegerLiteral {
-            magnitude: magnitude,
-            landing: |numbers|::IntegerLanding { .. },
-            is_large: false,
-            radix: 10u8,
-            negative: false,
-            has_landing: false
-        },
-        digits: |rel|::SyntaxSpan { .. },
-        spelling_end: 0u64
+        slot: |exprs|::store_integer(
+            exprs_table,
+            |numbers|::IntegerLiteral {
+                magnitude: magnitude,
+                landing: |numbers|::IntegerLanding { .. },
+                is_large: false,
+                radix: 10u8,
+                negative: false,
+                has_landing: false
+            },
+            |rel|::SyntaxSpan { .. },
+            0u64
+        )
     }
 }
 
 machine make_name_node(
 ) -> |exprs|::ExpressionNode {
-    |exprs|::ExpressionNode::Name {
-        name: |ids|::ident_missing(),
-        members: |rel|::PageHandleSpan { .. },
-        application: |exprs|::StaticSymbolApplication { .. }
-    }
+    |exprs|::ExpressionNode::Name { members: |rel|::PageHandleSpan { .. }, extra: 0u32 }
 }
 
 machine prepare_one_constant(
@@ -112,10 +112,10 @@ public machine test_const_eval_arithmetic_and_chaining()
 
     // Put the sum A * 3 + 12 at the last expression ID the parser can issue.
     let last: u64 = tables.expressions.nodes.length - 1;
-    tables.expressions.nodes[0] = make_uint_node(10u64);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 10u64);
     tables.expressions.nodes[1] = make_name_node();
     resolved.expr_syms[1] = sym_alpha;
-    tables.expressions.nodes[2] = make_uint_node(3u64);
+    tables.expressions.nodes[2] = make_uint_node(@mutable tables.expressions, 3u64);
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(1u64),
@@ -125,7 +125,7 @@ public machine test_const_eval_arithmetic_and_chaining()
             negation: false
         }
     };
-    tables.expressions.nodes[4] = make_uint_node(12u64);
+    tables.expressions.nodes[4] = make_uint_node(@mutable tables.expressions, 12u64);
     tables.expressions.nodes[last] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(3u64),
@@ -187,8 +187,8 @@ public machine test_exact_shifts_use_the_value_width_before_folding()
         let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 1);
         mutable tables: |trees|::SyntaxTreeTables;
         |trees|::clear(@mutable tables);
-        tables.expressions.nodes[0] = make_uint_node(value);
-        tables.expressions.nodes[1] = make_uint_node(count);
+        tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, value);
+        tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, count);
         tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
             expression: |exprs|::TableBinaryExpression {
                 left: make_handle(0),
@@ -227,8 +227,8 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
     |trees|::clear(@mutable tables);
 
     // 0..2: 10 / 0
-    tables.expressions.nodes[0] = make_uint_node(10u64);
-    tables.expressions.nodes[1] = make_uint_node(0u64);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 10u64);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 0u64);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(0u64),
@@ -239,8 +239,8 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
         }
     };
     // 3..5: MAX_U64 + 1
-    tables.expressions.nodes[3] = make_uint_node(18446744073709551615u64);
-    tables.expressions.nodes[4] = make_uint_node(1u64);
+    tables.expressions.nodes[3] = make_uint_node(@mutable tables.expressions, 18446744073709551615u64);
+    tables.expressions.nodes[4] = make_uint_node(@mutable tables.expressions, 1u64);
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(3u64),
@@ -251,7 +251,7 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
         }
     };
     // 6..8: MAX_U64 * 2
-    tables.expressions.nodes[6] = make_uint_node(2u64);
+    tables.expressions.nodes[6] = make_uint_node(@mutable tables.expressions, 2u64);
     tables.expressions.nodes[7] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(3u64),
@@ -303,7 +303,7 @@ public machine test_complement_uses_the_unsigned_width()
     let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 1);
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = make_uint_node(1);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 1);
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Unary {
         expression: |exprs|::TableUnaryExpression {
             operator: |exprs|::UnaryOperator::BitwiseNot,
@@ -321,7 +321,7 @@ public machine test_complement_uses_the_unsigned_width()
     let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
     require_ok(value.kind == |pside|::CONST_UINT && value.u64_val == 254);
 
-    tables.expressions.nodes[0] = make_uint_node(256);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 256);
     |prep|::init_prepared_side_table(@mutable prepared);
     prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared));
@@ -341,8 +341,8 @@ public machine test_signed_difference_and_named_operands()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     // A = 0 - 1. B = A * 128.
-    tables.expressions.nodes[0] = make_uint_node(0);
-    tables.expressions.nodes[1] = make_uint_node(1);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 0);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 1);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(0),
@@ -354,7 +354,7 @@ public machine test_signed_difference_and_named_operands()
     };
     tables.expressions.nodes[3] = make_name_node();
     resolved.expr_syms[3] = first;
-    tables.expressions.nodes[4] = make_uint_node(128);
+    tables.expressions.nodes[4] = make_uint_node(@mutable tables.expressions, 128);
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(3),
@@ -394,7 +394,7 @@ public machine test_signed_difference_and_named_operands()
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
         slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-10), |rel|::SyntaxSpan { .. }, 0)
     };
-    tables.expressions.nodes[1] = make_uint_node(52);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 52);
     let difference: |exprs|::ExpressionNode = tables.expressions.nodes[2];
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
@@ -411,8 +411,8 @@ public machine test_signed_difference_and_named_operands()
     |prep|::init_prepared_side_table(@mutable prepared);
     prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, first).u64_val == 42);
-    tables.expressions.nodes[0] = make_uint_node(50);
-    tables.expressions.nodes[1] = make_uint_node(8);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 50);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 8);
     tables.expressions.nodes[2] = difference;
     typed.expr_types[0] = unsigned;
     typed.expr_types[1] = unsigned;
@@ -420,8 +420,8 @@ public machine test_signed_difference_and_named_operands()
     |prep|::init_prepared_side_table(@mutable prepared);
     prepare_one_constant(@tables, @resolved, @typed, a, first, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && |pside|::get_sym_const(@prepared, first).u64_val == 42);
-    tables.expressions.nodes[0] = make_uint_node(0);
-    tables.expressions.nodes[1] = make_uint_node(1);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 0);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 1);
     typed.expr_types[0] = |tside|::TYPE_NONE;
     typed.expr_types[1] = |tside|::TYPE_NONE;
     typed.expr_types[2] = |tside|::TYPE_UNTYPED_INT;
@@ -445,7 +445,7 @@ public machine test_signed_difference_and_named_operands()
             typed.sym_types[(first - 1) as u64] = |tside|::TYPE_I64;
         }
     };
-    tables.expressions.nodes[1] = make_uint_node(9223372036854775808u64);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 9223372036854775808u64);
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Integer {
         slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-1), |rel|::SyntaxSpan { .. }, 0)
     };
@@ -473,7 +473,7 @@ public machine test_comparison_checks_each_integer_carrier()
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
         slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(-1), |rel|::SyntaxSpan { .. }, 0)
     };
-    tables.expressions.nodes[1] = make_uint_node(256);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 256);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(0),
@@ -495,14 +495,14 @@ public machine test_comparison_checks_each_integer_carrier()
     require_ok(|prep|::is_ok(@prepared) && value.kind == |pside|::CONST_BOOL && value.bool_val);
 
     // A wide right operand cannot rescue an oversized u8 on the left.
-    tables.expressions.nodes[0] = make_uint_node(256);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 256);
     typed.expr_types[0] = |tside|::TYPE_U8;
     |prep|::init_prepared_side_table(@mutable prepared);
     prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 
     // An anonymous right operand must also fit the left operand's u8.
-    tables.expressions.nodes[0] = make_uint_node(255);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 255);
     typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
     |prep|::init_prepared_side_table(@mutable prepared);
     prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
@@ -514,7 +514,7 @@ public machine test_comparison_checks_each_integer_carrier()
     prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 
-    tables.expressions.nodes[1] = make_uint_node(254);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 254);
     |prep|::init_prepared_side_table(@mutable prepared);
     prepare_one_constant(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
     let folded: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
@@ -539,10 +539,10 @@ public machine test_const_eval_dependency_group_and_cycles()
     |trees|::clear(@mutable tables);
 
     // Positive: SECOND = FIRST + 5 (declared before FIRST = 37)
-    tables.expressions.nodes[0] = make_uint_node(37u64);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 37u64);
     tables.expressions.nodes[1] = make_name_node();
     resolved.expr_syms[1] = sym_first;
-    tables.expressions.nodes[2] = make_uint_node(5u64);
+    tables.expressions.nodes[2] = make_uint_node(@mutable tables.expressions, 5u64);
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(1u64),
@@ -631,8 +631,8 @@ public machine test_index_constant_after_reusing_its_syntax_page()
     let array: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, array_name, true, 0, 0, 1);
     let item: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, item_name, true, 1, 2, 3);
     tables.expressions.count = 3;
-    tables.expressions.nodes[0] = make_uint_node(7);
-    tables.expressions.nodes[1] = make_uint_node(42);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 7);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 42);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
     tables.expressions.handle_count = 2;
     tables.expressions.expression_handles[0] = make_handle(0);
@@ -646,7 +646,7 @@ public machine test_index_constant_after_reusing_its_syntax_page()
     resolved.active_module = 2;
     resolved.expr_syms[0] = array;
     tables.expressions.nodes[0] = make_name_node();
-    tables.expressions.nodes[1] = make_uint_node(1);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 1);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Indexed {
         expression: |exprs|::TableIndexedExpression { collection: make_handle(0), index: make_handle(1) }
     };
@@ -887,8 +887,8 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     // Expr 4: Name(entry state), Expr 5: Call entry(10, 20)
     // Expr 6: Call add_pair(10) [arity mismatch]
     // Expr 7: Name(ghost), Expr 8: Call ghost() [unresolved target]
-    tables.expressions.nodes[0] = make_uint_node(10u64);
-    tables.expressions.nodes[1] = make_uint_node(20u64);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 10u64);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 20u64);
     tables.expressions.nodes[2] = make_name_node();
     resolved.expr_syms[2] = target_sym;
     tables.expressions.expression_handles[0] = make_handle(0u64);
@@ -1565,8 +1565,8 @@ public machine test_domain_predicate_prepares_the_selected_membership()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.type_references.argument_count = 2;
-    tables.expressions.nodes[0] = make_uint_node(4);
-    tables.expressions.nodes[1] = make_uint_node(7);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 4);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 7);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Membership {
         slot: |exprs|::store_membership(
             @mutable tables.expressions,
@@ -1603,7 +1603,7 @@ public machine test_domain_predicate_prepares_the_selected_membership()
             require_ok(prepared.expr_const[0].kind == |pside|::CONST_UINT && prepared.expr_const[0].u64_val == 4);
             require_ok(prepared.expr_const[1].kind == |pside|::CONST_UINT && prepared.expr_const[1].u64_val == 7);
 
-            tables.expressions.nodes[1] = make_uint_node(256);
+            tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 256);
             |prep|::init_prepared_side_table(@mutable prepared);
             |prep|::prepare_predicates(
                 selected_domain,
@@ -1616,7 +1616,7 @@ public machine test_domain_predicate_prepares_the_selected_membership()
             );
             require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW && prepared.refusal.related_symbol == binder);
 
-            tables.expressions.nodes[1] = make_uint_node(7);
+            tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 7);
             typed.domain_predicates[domain_slot].indices.count = 0;
             |prep|::init_prepared_side_table(@mutable prepared);
             |prep|::prepare_predicates(
@@ -1684,8 +1684,8 @@ public machine test_indexed_scalar_entry_keeps_the_declared_bound()
         }
     };
     typed.fact_values[0] = make_handle(2);
-    tables.expressions.nodes[3] = make_uint_node(4);
-    tables.expressions.nodes[4] = make_uint_node(3);
+    tables.expressions.nodes[3] = make_uint_node(@mutable tables.expressions, 4);
+    tables.expressions.nodes[4] = make_uint_node(@mutable tables.expressions, 3);
     tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
         slot: |exprs|::store_cast(
             @mutable tables.expressions,
@@ -1717,11 +1717,11 @@ public machine test_indexed_scalar_entry_keeps_the_declared_bound()
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && prepared.expr_const[3].u64_val == 4 && prepared.expr_const[5].kind == |pside|::CONST_NONE);
-    tables.expressions.nodes[4] = make_uint_node(4);
+    tables.expressions.nodes[4] = make_uint_node(@mutable tables.expressions, 4);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
-    tables.expressions.nodes[4] = make_uint_node(3);
+    tables.expressions.nodes[4] = make_uint_node(@mutable tables.expressions, 3);
     tables.type_references.arguments[1].generation = 2;
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
@@ -1910,7 +1910,7 @@ public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers(
 
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = make_uint_node(1u64);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 1u64);
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Unary {
         expression: |exprs|::TableUnaryExpression {
             operator: |exprs|::UnaryOperator::Dereference,
@@ -1993,8 +1993,8 @@ public machine test_wide_array_prepares_all_siblings_before_the_parent()
     mutable clauses: |machines|::ClausePage;
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
-    tables.expressions.nodes[0] = make_uint_node(42);
-    tables.expressions.nodes[1] = make_uint_node(99);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 42);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 99);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 1024) };
     tables.expressions.count = 3;
     typed.expr_types[0] = |tside|::TYPE_U64;
@@ -2133,7 +2133,7 @@ public machine test_anonymous_sum_widens_past_the_small_walk()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.text.sources[0].generation = 1;
-    tables.expressions.nodes[0] = make_uint_node(1);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 1);
     typed.expr_types[0] = |tside|::TYPE_UNTYPED_INT;
     mutable prepared: |pside|::PreparedSyntaxSideTable;
 
@@ -2181,8 +2181,8 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     mutable prepared: |pside|::PreparedSyntaxSideTable;
 
     // (7 / 2 * 2) as u8. Only the product can be stored as an integer.
-    tables.expressions.nodes[0] = make_uint_node(7);
-    tables.expressions.nodes[1] = make_uint_node(2);
+    tables.expressions.nodes[0] = make_uint_node(@mutable tables.expressions, 7);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 2);
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(0),
@@ -2192,7 +2192,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
             ..
         }
     };
-    tables.expressions.nodes[3] = make_uint_node(2);
+    tables.expressions.nodes[3] = make_uint_node(@mutable tables.expressions, 2);
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(2),
@@ -2251,7 +2251,7 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     prepare_one_constant(@tables, @resolved, @typed, constant, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
 
-    tables.expressions.nodes[1] = make_uint_node(0);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 0);
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
@@ -2802,7 +2802,7 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     resolved.expr_syms[0] = step_sym;
     typed.expr_types[0] = alias_ty;
     typed.expr_types[1] = |tside|::TYPE_U64;
-    tables.expressions.nodes[2] = make_uint_node(1u64);
+    tables.expressions.nodes[2] = make_uint_node(@mutable tables.expressions, 1u64);
     typed.expr_types[2] = |tside|::TYPE_U64;
     tables.expressions.expression_handles[0] = make_handle(2u64);
     tables.expressions.handle_count = 1u32;
@@ -2831,8 +2831,8 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
 
     // Expr 5: 3, Expr 6: 4, Expr 7: 3 + 4, TypeRef 0: ConstExpression(7)
     // Expr 8: take_const, Expr 9: take_const::<3 + 4>()
-    tables.expressions.nodes[5] = make_uint_node(3u64);
-    tables.expressions.nodes[6] = make_uint_node(4u64);
+    tables.expressions.nodes[5] = make_uint_node(@mutable tables.expressions, 3u64);
+    tables.expressions.nodes[6] = make_uint_node(@mutable tables.expressions, 4u64);
     tables.expressions.nodes[7] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             operator: |exprs|::BinaryOperator::Add,
@@ -3699,7 +3699,7 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
     // Expr 5: `Token { .. } as +Issued` (pure nominal data domain)
     // Expr 6: `Token { .. } as -Issued` (domain removal)
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Float { .. };
-    tables.expressions.nodes[1] = make_uint_node(7u64);
+    tables.expressions.nodes[1] = make_uint_node(@mutable tables.expressions, 7u64);
     tables.expressions.fields[0] = |exprs|::TableStructLiteralField { value: make_handle(1u64), .. };
     tables.expressions.field_count = 1u32;
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::StructLiteral {
@@ -3932,7 +3932,7 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
             }
         )
     };
-    tables.expressions.nodes[2] = make_uint_node(1u64);
+    tables.expressions.nodes[2] = make_uint_node(@mutable tables.expressions, 1u64);
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(1u64),
@@ -4117,8 +4117,8 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
     // 15: true, 16: 8u64, 17: 9u64, 18: 8u64 + 9u64, 19: configure callee,
     // 20: configure::<true, (8u64 + 9u64)>(), 21: configure::<runtime_local, (8u64 + 9u64)>()
     tables.expressions.nodes[15] = |exprs|::ExpressionNode::Boolean { value: true };
-    tables.expressions.nodes[16] = make_uint_node(8u64);
-    tables.expressions.nodes[17] = make_uint_node(9u64);
+    tables.expressions.nodes[16] = make_uint_node(@mutable tables.expressions, 8u64);
+    tables.expressions.nodes[17] = make_uint_node(@mutable tables.expressions, 9u64);
     tables.expressions.nodes[18] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(16u64),
