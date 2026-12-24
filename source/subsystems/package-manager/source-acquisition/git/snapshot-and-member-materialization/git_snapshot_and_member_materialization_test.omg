@@ -33,41 +33,13 @@ machine assert_true(
 public machine test_destination_components_and_snapshot_plan()
     satisfies GitSnapshotAndMemberMaterializationTests::run
     crashes? Trap {
-    let normal_only: [u64; 8] = [
-        |gsmm|::COMP_NORMAL,
-        |gsmm|::COMP_NORMAL,
-        |gsmm|::COMP_NORMAL,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let with_parent: [u64; 8] = [
-        |gsmm|::COMP_NORMAL,
-        |gsmm|::COMP_PARENT_DIR,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let with_root: [u64; 8] = [
-        |gsmm|::COMP_ROOT_DIR,
-        |gsmm|::COMP_NORMAL,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_true(|gsmm|::check_git_destination_components(@normal_only, 3u64));
-    assert_true(!|gsmm|::check_git_destination_components(@normal_only, 0u64));
-    assert_true(!|gsmm|::check_git_destination_components(@normal_only, 9u64));
-    assert_true(!|gsmm|::check_git_destination_components(@with_parent, 2u64));
-    assert_true(!|gsmm|::check_git_destination_components(@with_root, 2u64));
+    let normal_only: [u64; 3] = [|gsmm|::COMP_NORMAL, |gsmm|::COMP_NORMAL, |gsmm|::COMP_NORMAL];
+    let with_parent: [u64; 2] = [|gsmm|::COMP_NORMAL, |gsmm|::COMP_PARENT_DIR];
+    let with_root: [u64; 2] = [|gsmm|::COMP_ROOT_DIR, |gsmm|::COMP_NORMAL];
+    assert_true(|gsmm|::check_git_destination_components_slice(@normal_only[..]));
+    assert_true(!|gsmm|::check_git_destination_components_slice(@normal_only[0u64..0u64]));
+    assert_true(!|gsmm|::check_git_destination_components_slice(@with_parent[..]));
+    assert_true(!|gsmm|::check_git_destination_components_slice(@with_root[..]));
 
     // Reuse existing concrete directory releases blobs before verification
     let reused: |gsmm|::GitSnapshotPlan = |gsmm|::plan_git_snapshot_resolution(true, true, true, true, true);
@@ -89,26 +61,21 @@ public machine test_destination_components_and_snapshot_plan()
 public machine test_captured_git_snapshot_shape_verification()
     satisfies GitSnapshotAndMemberMaterializationTests::run
     crashes? Trap {
-    let dirs: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let blank_leaf: |gsmm|::ExpectedLeaf = |gsmm|::ExpectedLeaf { path_id: 0u64, kind: 0u64, executable: false };
-    let leaves: [|gsmm|::ExpectedLeaf; 8] = [
+    let dirs: [u64; 2] = [10u64, 20u64];
+    let leaves: [|gsmm|::ExpectedLeaf; 3] = [
         |gsmm|::ExpectedLeaf { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
         |gsmm|::ExpectedLeaf { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
         |gsmm|::ExpectedLeaf {
             path_id: 30u64,
             kind: |gsmm|::KIND_SYMLINK,
             executable: false
-        },
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf
+        }
     ];
-    let blank_cap: |gsmm|::CapturedNode = |gsmm|::CapturedNode { path_id: 0u64, kind: 0u64, executable: false };
+    mutable seen_dirs: [bool8; 2];
+    mutable seen_leaves: [bool8; 3];
 
     // Exact match
-    let good_cap: [|gsmm|::CapturedNode; 8] = [
+    let good_cap: [|gsmm|::CapturedNode; 5] = [
         |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
         |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
         |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
@@ -117,18 +84,21 @@ public machine test_captured_git_snapshot_shape_verification()
             path_id: 30u64,
             kind: |gsmm|::KIND_SYMLINK,
             executable: false
-        },
-        blank_cap,
-        blank_cap,
-        blank_cap
+        }
     ];
-    let ok: |gsmm|::ShapeVerifyOutcome = |gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @leaves, 3u64, @good_cap, 5u64);
+    let ok: |gsmm|::ShapeVerifyOutcome = |gsmm|::verify_captured_snapshot_shape_in_slice(
+        @dirs[..],
+        @leaves[..],
+        @good_cap[..],
+        @mutable seen_dirs[..],
+        @mutable seen_leaves[..]
+    );
     assert_eq_u64(ok.status, |gsmm|::SHAPE_OK);
     assert_eq_u64(ok.matched_dirs, 2u64);
     assert_eq_u64(ok.matched_leaves, 3u64);
 
     // Wrong executable bit rejected
-    let bad_exec: [|gsmm|::CapturedNode; 8] = [
+    let bad_exec: [|gsmm|::CapturedNode; 5] = [
         |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
         |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: true },
         |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
@@ -137,55 +107,55 @@ public machine test_captured_git_snapshot_shape_verification()
             path_id: 30u64,
             kind: |gsmm|::KIND_SYMLINK,
             executable: false
-        },
-        blank_cap,
-        blank_cap,
-        blank_cap
+        }
     ];
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @leaves, 3u64, @bad_exec, 5u64).status, |gsmm|::SHAPE_ERR_FILE_MODE_OR_KIND);
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_in_slice(@dirs[..], @leaves[..], @bad_exec[..], @mutable seen_dirs[..], @mutable seen_leaves[..]).status,
+        |gsmm|::SHAPE_ERR_FILE_MODE_OR_KIND
+    );
 
     // Missing expected entry rejected
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @leaves, 3u64, @good_cap, 4u64).status, |gsmm|::SHAPE_ERR_MISSING_ENTRIES);
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_in_slice(@dirs[..], @leaves[..], @good_cap[0u64..4u64], @mutable seen_dirs[..], @mutable seen_leaves[..]).status,
+        |gsmm|::SHAPE_ERR_MISSING_ENTRIES
+    );
 
     // Duplicate directory rejected
-    let dup_dir: [|gsmm|::CapturedNode; 8] = [
+    let dup_dir: [|gsmm|::CapturedNode; 2] = [
         |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
-        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
-        blank_cap,
-        blank_cap,
-        blank_cap,
-        blank_cap,
-        blank_cap,
-        blank_cap
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false }
     ];
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @leaves, 3u64, @dup_dir, 2u64).status, |gsmm|::SHAPE_ERR_UNDECLARED_DIR);
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_in_slice(@dirs[..], @leaves[..], @dup_dir[..], @mutable seen_dirs[..], @mutable seen_leaves[..]).status,
+        |gsmm|::SHAPE_ERR_UNDECLARED_DIR
+    );
 
-    // Unknown captured kind, out-of-range count, unsorted expected_dirs, and invalid expected leaf kind fail closed
-    let bad_kind_cap: [|gsmm|::CapturedNode; 8] = [
+    // Unknown captured kind, undersized scratch, unsorted expected_dirs, and invalid expected leaf kind fail closed
+    let bad_kind_cap: [|gsmm|::CapturedNode; 5] = [
         |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
         |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
         |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
         |gsmm|::CapturedNode { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
-        |gsmm|::CapturedNode { path_id: 30u64, kind: 99u64, executable: false },
-        blank_cap,
-        blank_cap,
-        blank_cap
+        |gsmm|::CapturedNode { path_id: 30u64, kind: 99u64, executable: false }
     ];
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @leaves, 3u64, @bad_kind_cap, 5u64).status, |gsmm|::SHAPE_ERR_INVALID_INPUT);
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@dirs, 9u64, @leaves, 3u64, @good_cap, 5u64).status, |gsmm|::SHAPE_ERR_INVALID_INPUT);
-    let unsorted_dirs: [u64; 8] = [20u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@unsorted_dirs, 2u64, @leaves, 3u64, @good_cap, 5u64).status, |gsmm|::SHAPE_ERR_INVALID_INPUT);
-    let bad_expected_leaves: [|gsmm|::ExpectedLeaf; 8] = [
-        |gsmm|::ExpectedLeaf { path_id: 11u64, kind: |gsmm|::KIND_DIR, executable: false },
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf
-    ];
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @bad_expected_leaves, 1u64, @good_cap, 5u64).status, |gsmm|::SHAPE_ERR_INVALID_INPUT);
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_in_slice(@dirs[..], @leaves[..], @bad_kind_cap[..], @mutable seen_dirs[..], @mutable seen_leaves[..]).status,
+        |gsmm|::SHAPE_ERR_INVALID_INPUT
+    );
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_in_slice(@dirs[..], @leaves[..], @good_cap[..], @mutable seen_dirs[0u64..1u64], @mutable seen_leaves[..]).status,
+        |gsmm|::SHAPE_ERR_INVALID_INPUT
+    );
+    let unsorted_dirs: [u64; 2] = [20u64, 10u64];
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_in_slice(@unsorted_dirs[..], @leaves[..], @good_cap[..], @mutable seen_dirs[..], @mutable seen_leaves[..]).status,
+        |gsmm|::SHAPE_ERR_INVALID_INPUT
+    );
+    let bad_expected_leaves: [|gsmm|::ExpectedLeaf; 1] = [|gsmm|::ExpectedLeaf { path_id: 11u64, kind: |gsmm|::KIND_DIR, executable: false }];
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_in_slice(@dirs[..], @bad_expected_leaves[..], @good_cap[..], @mutable seen_dirs[..], @mutable seen_leaves[..]).status,
+        |gsmm|::SHAPE_ERR_INVALID_INPUT
+    );
 }
 
 public machine test_member_repository_namespace_isolation_and_metadata_match()
@@ -215,26 +185,21 @@ public machine test_member_repository_namespace_isolation_and_metadata_match()
 public machine test_zero_clone_cursor_shape_verification()
     satisfies GitSnapshotAndMemberMaterializationTests::run
     crashes? Trap {
-    let dirs: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let blank_leaf: |gsmm|::ExpectedLeaf = |gsmm|::ExpectedLeaf { path_id: 0u64, kind: 0u64, executable: false };
-    let leaves: [|gsmm|::ExpectedLeaf; 8] = [
+    let dirs: [u64; 2] = [10u64, 20u64];
+    let leaves: [|gsmm|::ExpectedLeaf; 3] = [
         |gsmm|::ExpectedLeaf { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
         |gsmm|::ExpectedLeaf { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
         |gsmm|::ExpectedLeaf {
             path_id: 30u64,
             kind: |gsmm|::KIND_SYMLINK,
             executable: false
-        },
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf
+        }
     ];
-    let blank_cap: |gsmm|::CapturedNode = |gsmm|::CapturedNode { path_id: 0u64, kind: 0u64, executable: false };
+    mutable seen_dirs: [bool8; 2];
+    mutable seen_leaves: [bool8; 3];
 
     // Sorted capture hits O(1) cursor fast path for all 5 entries with 0 fallback searches and 0 clones.
-    let sorted_cap: [|gsmm|::CapturedNode; 8] = [
+    let sorted_cap: [|gsmm|::CapturedNode; 5] = [
         |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
         |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
         |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
@@ -243,12 +208,15 @@ public machine test_zero_clone_cursor_shape_verification()
             path_id: 30u64,
             kind: |gsmm|::KIND_SYMLINK,
             executable: false
-        },
-        blank_cap,
-        blank_cap,
-        blank_cap
+        }
     ];
-    let fast_out: |gsmm|::CursorShapeOutcome = |gsmm|::verify_captured_snapshot_shape_with_cursor(@dirs, 2u64, @leaves, 3u64, @sorted_cap, 5u64);
+    let fast_out: |gsmm|::CursorShapeOutcome = |gsmm|::verify_captured_snapshot_shape_with_cursor_in_slice(
+        @dirs[..],
+        @leaves[..],
+        @sorted_cap[..],
+        @mutable seen_dirs[..],
+        @mutable seen_leaves[..]
+    );
     assert_eq_u64(fast_out.status, |gsmm|::SHAPE_OK);
     assert_eq_u64(fast_out.matched_dirs, 2u64);
     assert_eq_u64(fast_out.matched_leaves, 3u64);
@@ -257,7 +225,7 @@ public machine test_zero_clone_cursor_shape_verification()
     assert_eq_u64(fast_out.dir_path_clones, 0u64);
 
     // Reversed capture succeeds via fallback searches.
-    let reversed_cap: [|gsmm|::CapturedNode; 8] = [
+    let reversed_cap: [|gsmm|::CapturedNode; 5] = [
         |gsmm|::CapturedNode {
             path_id: 30u64,
             kind: |gsmm|::KIND_SYMLINK,
@@ -266,53 +234,62 @@ public machine test_zero_clone_cursor_shape_verification()
         |gsmm|::CapturedNode { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
         |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
         |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
-        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
-        blank_cap,
-        blank_cap,
-        blank_cap
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false }
     ];
-    let rev_out: |gsmm|::CursorShapeOutcome = |gsmm|::verify_captured_snapshot_shape_with_cursor(@dirs, 2u64, @leaves, 3u64, @reversed_cap, 5u64);
+    let rev_out: |gsmm|::CursorShapeOutcome = |gsmm|::verify_captured_snapshot_shape_with_cursor_in_slice(
+        @dirs[..],
+        @leaves[..],
+        @reversed_cap[..],
+        @mutable seen_dirs[..],
+        @mutable seen_leaves[..]
+    );
     assert_eq_u64(rev_out.status, |gsmm|::SHAPE_OK);
     assert_eq_u64(rev_out.fallback_searches, 5u64);
 
     // Duplicate directory rejected even after cursor advances.
-    let dup_dir: [|gsmm|::CapturedNode; 8] = [
+    let dup_dir: [|gsmm|::CapturedNode; 2] = [
         |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
-        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
-        blank_cap,
-        blank_cap,
-        blank_cap,
-        blank_cap,
-        blank_cap,
-        blank_cap
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false }
     ];
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape_with_cursor(@dirs, 2u64, @leaves, 3u64, @dup_dir, 2u64).status, |gsmm|::SHAPE_ERR_UNDECLARED_DIR);
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_with_cursor_in_slice(@dirs[..], @leaves[..], @dup_dir[..], @mutable seen_dirs[..], @mutable seen_leaves[..]).status,
+        |gsmm|::SHAPE_ERR_UNDECLARED_DIR
+    );
 
-    // Unknown captured kind, out-of-range counts, and unsorted expected leaves fail closed in cursor verifier
-    let bad_kind_cap: [|gsmm|::CapturedNode; 8] = [
+    // Unknown captured kind, undersized scratch, and unsorted expected leaves fail closed in cursor verifier
+    let bad_kind_cap: [|gsmm|::CapturedNode; 5] = [
         |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
         |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
         |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
         |gsmm|::CapturedNode { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
-        |gsmm|::CapturedNode { path_id: 30u64, kind: 99u64, executable: false },
-        blank_cap,
-        blank_cap,
-        blank_cap
-    ];
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape_with_cursor(@dirs, 2u64, @leaves, 3u64, @bad_kind_cap, 5u64).status, |gsmm|::SHAPE_ERR_INVALID_INPUT);
-    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape_with_cursor(@dirs, 2u64, @leaves, 3u64, @sorted_cap, 9u64).status, |gsmm|::SHAPE_ERR_INVALID_INPUT);
-    let unsorted_leaves: [|gsmm|::ExpectedLeaf; 8] = [
-        |gsmm|::ExpectedLeaf { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
-        |gsmm|::ExpectedLeaf { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf,
-        blank_leaf
+        |gsmm|::CapturedNode { path_id: 30u64, kind: 99u64, executable: false }
     ];
     assert_eq_u64(
-        |gsmm|::verify_captured_snapshot_shape_with_cursor(@dirs, 2u64, @unsorted_leaves, 2u64, @sorted_cap, 5u64).status,
+        |gsmm|::verify_captured_snapshot_shape_with_cursor_in_slice(@dirs[..], @leaves[..], @bad_kind_cap[..], @mutable seen_dirs[..], @mutable seen_leaves[..]).status,
+        |gsmm|::SHAPE_ERR_INVALID_INPUT
+    );
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_with_cursor_in_slice(
+            @dirs[..],
+            @leaves[..],
+            @sorted_cap[..],
+            @mutable seen_dirs[..],
+            @mutable seen_leaves[0u64..2u64]
+        ).status,
+        |gsmm|::SHAPE_ERR_INVALID_INPUT
+    );
+    let unsorted_leaves: [|gsmm|::ExpectedLeaf; 2] = [
+        |gsmm|::ExpectedLeaf { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
+        |gsmm|::ExpectedLeaf { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false }
+    ];
+    assert_eq_u64(
+        |gsmm|::verify_captured_snapshot_shape_with_cursor_in_slice(
+            @dirs[..],
+            @unsorted_leaves[..],
+            @sorted_cap[..],
+            @mutable seen_dirs[..],
+            @mutable seen_leaves[..]
+        ).status,
         |gsmm|::SHAPE_ERR_INVALID_INPUT
     );
 }
