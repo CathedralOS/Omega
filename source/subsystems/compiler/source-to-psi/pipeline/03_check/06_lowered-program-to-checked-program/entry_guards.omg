@@ -1087,7 +1087,8 @@ public machine admits(
                     call,
                     lower,
                     upper
-                )),
+                )) || (upper_prefix == 0 && guard.carrier == |types|::TYPE_U64 && lower.field != 0 && upper.field != 0 && lower.local == upper.local
+                    && !lower.is_length && !upper.is_length && call_result_record_peer_order_holds(program, facts, call, lower, upper)),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && (|result_field_limit|::argument_bound(
                     program,
@@ -4284,4 +4285,45 @@ machine call_result_field_order_holds(
     upper: |ir|::GuardSubject
 ) -> bool8 {
     call_result_field_values_ordered(program, facts, actual(program, call, lower), actual(program, call, upper), upper.is_length)
+}
+
+machine call_result_record_peer_order_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    call: |ir|::LoweredInst,
+    lower: |ir|::GuardSubject,
+    upper: |ir|::GuardSubject
+) -> bool8 {
+    let rec_arg: u32 = actual(program, call, lower);
+    let producer: u32 = |bounds|::unique_immutable_init(program, rec_arg);
+    let prev_call: |ir|::LoweredInst = instruction(program, producer);
+    let cid: u64 = match producer != 0u32 && prev_call.op == |ir|::OP_CALL {
+        true -> |ir|::find_machine_by_spec(program, prev_call.arg_a) as u64,
+        false -> 0u64
+    };
+    transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length || program.residual_ensures[cid - 1u64]
+            || lower.field == 0u32 || upper.field == 0u32 {
+        true -> false,
+        false -> {
+            let callee_slot: u64 = cid - 1u64;
+            let callee: |ir|::LoweredMachine = program.machines[callee_slot];
+            let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                true -> program.ensures_field_bound_count,
+                false -> program.ensures_field_bounds.length
+            };
+            callee.return_type == prev_call.type_id && (scan_call_result_field_direct(
+                program,
+                facts,
+                callee_slot,
+                prev_call,
+                lower.field - 1u32,
+                0u32,
+                false,
+                true,
+                upper.field - 1u32,
+                0u64,
+                limit
+            ) || scan_call_result_field_peer(program, facts, callee_slot, prev_call, lower.field - 1u32, 0u32, false, true, upper.field - 1u32, 0u64, limit))
+        }
+    }
 }
