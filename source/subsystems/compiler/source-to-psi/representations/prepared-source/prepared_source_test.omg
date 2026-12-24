@@ -5,8 +5,6 @@ use constant_reads.omg as cr;
 use prepared_syntax_side_table.omg as pst;
 
 public data PreparedTestBufs {
-    prepared: |ps|::PreparedTypedTrees;
-    resolved: |val|::ResolvedConstants;
     side_table: |pst|::PreparedSyntaxSideTable;
 }
 
@@ -16,6 +14,11 @@ public machine with_prepared_bufs<const Test: PreparedTestFn>()
     crashes? Trap {
     mutable bufs: PreparedTestBufs;
     Test(@mutable bufs);
+}
+
+public trait PreparedValuesTests {
+    machine run()
+        crashes? Trap;
 }
 
 public trait PreparedSourceTests {
@@ -75,10 +78,8 @@ machine make_view(
     }
 }
 
-public machine test_entry_application_and_prepared_snapshot(
-    bufs: @mutable PreparedTestBufs
-)
-    satisfies PreparedSourceTests::run
+public machine test_entry_application_and_prepared_snapshot()
+    satisfies PreparedValuesTests::run
     crashes? Trap {
     let issuer: |ps|::PreparationIssuer = |ps|::PreparationIssuer { seal: 1u8 };
     let view: |val|::ProgramValidationView = make_view(42u64);
@@ -92,28 +93,62 @@ public machine test_entry_application_and_prepared_snapshot(
     let dummy_vals: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 999u64, value_kind: |val|::VAL_CONSTANT, constant_symbol: sym(1u32, 1u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_consts: empty_extras() }];
     let dummy_decls: [|val|::ConstDeclEntry; 1] = [|val|::ConstDeclEntry { handle: 1u32, symbol: sym(1u32, 1u32) }];
 
+    mutable wanted_scratch: [|val|::SymbolKey; 4];
+    mutable found_scratch: [bool8; 4];
+    mutable out_constants: [u32; 4];
+    mutable out_entries: [|ps|::EntryBinding; 4];
+    mutable out_schemas: [|ps|::DomainSchema; 4];
+    mutable summary: |ps|::PreparedTypedTreesSummary;
+    mutable resolved_summary: |val|::ResolvedConstantsSummary;
+
     // Empty values succeeds and retains entries + domain schemas.
-    let st_ok: u8 = |ps|::prepared_new(issuer, @view, @dummy_vals[0u64..0u64], @dummy_decls[0u64..0u64], @entries[..], @schemas[..], @mutable bufs.prepared);
+    let st_ok: u8 = |ps|::prepared_new_into(
+        issuer,
+        @view,
+        @dummy_vals[0u64..0u64],
+        @dummy_decls[0u64..0u64],
+        @entries[..],
+        @schemas[..],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable out_entries[..],
+        @mutable out_schemas[..],
+        @mutable summary
+    );
     require_ok(st_ok == |val|::PREP_OK);
-    let found_entry: |ps|::OptSymbolKey = |ps|::prepared_entry_for_application(@bufs.prepared, e_app);
+    let found_entry: |ps|::OptSymbolKey = |ps|::prepared_entry_for_application_slice(@out_entries[..], summary.entry_count, e_app);
     require_ok(found_entry.found && found_entry.symbol.arena_index == 12u32);
-    require_ok(bufs.prepared.domain_schema_count == 1u64);
+    require_ok(summary.domain_schema_count == 1u64);
 
     // Foreign value inputs are refused.
-    let st_foreign: u8 = |ps|::prepared_new(
+    let st_foreign: u8 = |ps|::prepared_new_into(
         issuer,
         @view,
         @dummy_vals[..],
         @dummy_decls[..],
         @entries[0u64..0u64],
         @schemas[0u64..0u64],
-        @mutable bufs.prepared
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable out_entries[..],
+        @mutable out_schemas[..],
+        @mutable summary
     );
     require_ok(st_foreign == |val|::PREP_ERR_FOREIGN_VALUE_INPUTS);
 
     // Invalid static argument is refused.
     let bad_static: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 42u64, value_kind: |val|::VAL_STATIC_ARGUMENT, constant_symbol: sym(0u32, 0u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_consts: empty_extras() }];
-    require_ok(|val|::resolve_constant_inputs(@view, @bad_static[..], @dummy_decls[0u64..0u64], @mutable bufs.resolved) == |val|::PREP_ERR_INVALID_STATIC_ARG);
+    require_ok(|val|::resolve_constant_inputs_into(
+        @view,
+        @bad_static[..],
+        @dummy_decls[0u64..0u64],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable resolved_summary
+    ) == |val|::PREP_ERR_INVALID_STATIC_ARG);
 
     // Deferred static argument requires matching single evaluation context.
     mutable view_def: |val|::ProgramValidationView = make_view(42u64);
@@ -126,15 +161,29 @@ public machine test_entry_application_and_prepared_snapshot(
         evaluation_expression: 9u32
     };
     let good_deferred: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 42u64, value_kind: |val|::VAL_STATIC_ARGUMENT, constant_symbol: sym(0u32, 0u32), owner: sym(8u32, 1u32), site: 4u32, expression: 9u32, carrier: 6u32, targets: |val|::TARGET_DEFERRED, extra_const_count: 0u64, extra_consts: empty_extras() }];
-    require_ok(|val|::resolve_constant_inputs(@view_def, @good_deferred[..], @dummy_decls[0u64..0u64], @mutable bufs.resolved) == |val|::PREP_OK);
+    require_ok(|val|::resolve_constant_inputs_into(
+        @view_def,
+        @good_deferred[..],
+        @dummy_decls[0u64..0u64],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable resolved_summary
+    ) == |val|::PREP_OK);
     view_def.recipes[0u64].context_count = 2u64;
-    require_ok(|val|::resolve_constant_inputs(@view_def, @good_deferred[..], @dummy_decls[0u64..0u64], @mutable bufs.resolved) == |val|::PREP_ERR_DEFERRED_CONTEXT_LOST);
+    require_ok(|val|::resolve_constant_inputs_into(
+        @view_def,
+        @good_deferred[..],
+        @dummy_decls[0u64..0u64],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_constants[..],
+        @mutable resolved_summary
+    ) == |val|::PREP_ERR_DEFERRED_CONTEXT_LOST);
 }
 
-public machine test_constant_inputs_streaming_dedup_and_order(
-    bufs: @mutable PreparedTestBufs
-)
-    satisfies PreparedSourceTests::run
+public machine test_constant_inputs_streaming_dedup_and_order()
+    satisfies PreparedValuesTests::run
     crashes? Trap {
     let view: |val|::ProgramValidationView = make_view(77u64);
     let decls: [|val|::ConstDeclEntry; 4] = [
@@ -173,23 +222,41 @@ public machine test_constant_inputs_streaming_dedup_and_order(
             extra_consts: empty_extras()
         }
     ];
-    let st: u8 = |val|::resolve_constant_inputs(@view, @vals[..], @decls[..], @mutable bufs.resolved);
+    mutable wanted_scratch: [|val|::SymbolKey; 8];
+    mutable found_scratch: [bool8; 8];
+    mutable out_handles: [u32; 8];
+    mutable summary: |val|::ResolvedConstantsSummary;
+
+    let st: u8 = |val|::resolve_constant_inputs_into(
+        @view,
+        @vals[..],
+        @decls[..],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_handles[..],
+        @mutable summary
+    );
     require_ok(st == |val|::PREP_OK);
-    require_ok(bufs.resolved.count == 2u64);
+    require_ok(summary.count == 2u64);
     // Output handles are deduplicated and ordered by symbol key (10, 30).
-    require_ok(bufs.resolved.handles[0u64] == 10u32 && bufs.resolved.handles[1u64] == 30u32);
+    require_ok(out_handles[0u64] == 10u32 && out_handles[1u64] == 30u32);
 
     // Missing demanded constant fails closed.
     let missing_vals: [|val|::ValueInputs; 1] = [|val|::ValueInputs { source_identity: 77u64, value_kind: |val|::VAL_CONSTANT, constant_symbol: sym(99u32, 1u32), owner: sym(0u32, 0u32), site: 0u32, expression: 0u32, carrier: 0u32, targets: |val|::TARGET_NONE, extra_const_count: 0u64, extra_consts: empty_extras() }];
-    require_ok(|val|::resolve_constant_inputs(@view, @missing_vals[..], @decls[..], @mutable bufs.resolved) == |val|::PREP_ERR_MISSING_DEMANDED_CONSTANT);
+    require_ok(|val|::resolve_constant_inputs_into(
+        @view,
+        @missing_vals[..],
+        @decls[..],
+        @mutable wanted_scratch[..],
+        @mutable found_scratch[..],
+        @mutable out_handles[..],
+        @mutable summary
+    ) == |val|::PREP_ERR_MISSING_DEMANDED_CONSTANT);
 }
 
-public machine test_constant_reads_toolchain_literal_filter(
-    bufs: @mutable PreparedTestBufs
-)
-    satisfies PreparedSourceTests::run
+public machine test_constant_reads_toolchain_literal_filter()
+    satisfies PreparedValuesTests::run
     crashes? Trap {
-    let _p: u64 = bufs.prepared.source_identity;
     let tc_file: |cr|::SourceFileMeta = |cr|::SourceFileMeta {
         origin: |cr|::ORIGIN_TOOLCHAIN,
         has_package_identity: false,
@@ -258,6 +325,8 @@ public machine test_constant_reads_toolchain_literal_filter(
         }
     ];
     let children: [u64; 3] = [0u64, 1u64, 3u64];
+    mutable stack_scratch: [u64; 8];
+    mutable visited_scratch: [u8; 8];
 
     let tc_const: |cr|::ConstReadDesc = |cr|::ConstReadDesc {
         handle: 1u32,
@@ -269,21 +338,21 @@ public machine test_constant_reads_toolchain_literal_filter(
         has_authored_initializer: true,
         initializer_expr: 2u64
     };
-    require_ok(|cr|::should_omit_constant_read(@tc_const, @exprs[..], @children[..]));
+    require_ok(|cr|::should_omit_constant_read_with_scratch(@tc_const, @exprs[..], @children[..], @mutable stack_scratch[..], @mutable visited_scratch[..]));
 
     // User constant is retained.
     mutable u_const: |cr|::ConstReadDesc = tc_const;
     u_const.source_file = user_file;
-    require_ok(!|cr|::should_omit_constant_read(@u_const, @exprs[..], @children[..]));
+    require_ok(!|cr|::should_omit_constant_read_with_scratch(@u_const, @exprs[..], @children[..], @mutable stack_scratch[..], @mutable visited_scratch[..]));
 
     // Pending target observation or zero_omitted_fields struct literal is retained.
     mutable pend_const: |cr|::ConstReadDesc = tc_const;
     pend_const.pending_target_observation = true;
-    require_ok(!|cr|::should_omit_constant_read(@pend_const, @exprs[..], @children[..]));
+    require_ok(!|cr|::should_omit_constant_read_with_scratch(@pend_const, @exprs[..], @children[..], @mutable stack_scratch[..], @mutable visited_scratch[..]));
 
     mutable zom_const: |cr|::ConstReadDesc = tc_const;
     zom_const.initializer_expr = 4u64;
-    require_ok(!|cr|::should_omit_constant_read(@zom_const, @exprs[..], @children[..]));
+    require_ok(!|cr|::should_omit_constant_read_with_scratch(@zom_const, @exprs[..], @children[..], @mutable stack_scratch[..], @mutable visited_scratch[..]));
 }
 
 public machine test_default_specialization_distinguishes_identical_provider_arguments(
@@ -541,13 +610,9 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
     require_ok(bufs.side_table.open_call_last[0] == 0 && bufs.side_table.open_call_last[last_caller] == 0);
 }
 
-public machine test_wired_finite_family_roster_membership_and_refusals(
-    bufs: @mutable PreparedTestBufs
-)
-    satisfies PreparedSourceTests::run
+public machine test_wired_finite_family_roster_membership_and_refusals()
+    satisfies PreparedValuesTests::run
     crashes? Trap {
-    require_ok(bufs.prepared.entry_count <= |ps|::MAX_ENTRIES);
-
     // 1. Positive: valid 3-entry roster admits present values and rejects absent or past-count values.
     mutable roster: |ff|::FiniteFamilyRoster;
     roster.count = 3u64;
@@ -572,10 +637,8 @@ public machine test_wired_finite_family_roster_membership_and_refusals(
     require_ok(!|ps|::prepared_finite_family_contains(@roster, 8u64));
 }
 
-public machine test_wired_all_prepared_source_entrypoints(
-    _bufs: @mutable PreparedTestBufs
-)
-    satisfies PreparedSourceTests::run
+public machine test_wired_all_prepared_source_entrypoints()
+    satisfies PreparedValuesTests::run
     crashes? Trap {
     let meta: |cr|::SourceFileMeta = |cr|::SourceFileMeta {
         origin: |cr|::ORIGIN_TOOLCHAIN,
@@ -671,10 +734,8 @@ machine poison_visited_scratch(
     }
 }
 
-public machine test_constant_reads_unbounded_scratch_exceeds_legacy_cap(
-    _bufs: @mutable PreparedTestBufs
-)
-    satisfies PreparedSourceTests::run
+public machine test_constant_reads_unbounded_scratch_exceeds_legacy_cap()
+    satisfies PreparedValuesTests::run
     crashes? Trap {
     // 72 expressions: root array literal (0) referencing 71 literal leaves (1..71) (> legacy 64 cap).
     mutable exprs: [|cr|::ExprNodeDesc; 72];
@@ -709,10 +770,6 @@ public machine test_constant_reads_unbounded_scratch_exceeds_legacy_cap(
 
     mutable stack_scratch: [u64; 72];
     mutable visited_scratch: [u8; 72];
-
-    // Negative twins: legacy 64-capped wrappers fail closed on the 72-expr tree.
-    require_ok(!|cr|::is_pure_literal_initializer(@exprs[..], @children[..], 0u64));
-    require_ok(!|cr|::should_omit_constant_read(@read_desc, @exprs[..], @children[..]));
 
     // Negative twins: undersized stack (70 slots for 71 children) and undersized visited (71 bytes) fail closed.
     require_ok(!|cr|::is_pure_literal_initializer_with_scratch(
@@ -822,10 +879,8 @@ machine verify_sorted_constant_handles(
     }
 }
 
-public machine test_prepared_source_values_and_snapshot_unbounded_slices(
-    bufs: @mutable PreparedTestBufs
-)
-    satisfies PreparedSourceTests::run
+public machine test_prepared_source_values_and_snapshot_unbounded_slices()
+    satisfies PreparedValuesTests::run
     crashes? Trap {
     let issuer: |ps|::PreparationIssuer = |ps|::PreparationIssuer { seal: 1u8 };
     let view: |val|::ProgramValidationView = make_view(88u64);
@@ -847,10 +902,6 @@ public machine test_prepared_source_values_and_snapshot_unbounded_slices(
     mutable out_schemas: [|ps|::DomainSchema; 40];
     mutable resolved_summary: |val|::ResolvedConstantsSummary;
     mutable prepared_summary: |ps|::PreparedTypedTreesSummary;
-
-    // Negative twins: legacy 64/32-capped wrappers fail closed with CAPACITY_EXCEEDED.
-    require_ok(|val|::resolve_constant_inputs(@view, @values[..], @const_decls[..], @mutable bufs.resolved) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
-    require_ok(|ps|::prepared_new(issuer, @view, @values[..], @const_decls[..], @entries[..], @schemas[..], @mutable bufs.prepared) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
 
     // Negative twins: undersized scratch/output slices fail closed.
     require_ok(|val|::resolve_constant_inputs_into(
