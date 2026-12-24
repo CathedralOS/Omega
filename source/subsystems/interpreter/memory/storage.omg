@@ -513,11 +513,35 @@ public machine path_equal_loop(
     }
 }
 
+machine path_equal_ref_loop(
+    a: @PathKey,
+    b: @PathKey,
+    i: u64
+) -> bool8
+    requires i <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - i {
+    transition i >= (a.len as u64) || i >= MAX_PATH_DEPTH {
+        true -> true,
+        false ->
+            match path_tag(a.tags, i) == path_tag(b.tags, i) && a.ids[i] == b.ids[i] {
+                false -> false,
+                true -> path_equal_ref_loop(a, b, i + 1u64)
+            }
+    }
+}
+
+public machine path_equal_ref(
+    a: @PathKey,
+    b: @PathKey
+) -> bool8 {
+    a.len == b.len && path_equal_ref_loop(a, b, 0u64)
+}
+
 public machine path_equal(
     a: PathKey,
     b: PathKey
 ) -> bool8 {
-    a.len == b.len && path_equal_loop(a, b, 0u64)
+    path_equal_ref(@a, @b)
 }
 
 // ============================================================================
@@ -990,7 +1014,7 @@ machine mix_u64_limbs(
 }
 
 machine hash_path_ids_loop(
-    path: PathKey,
+    path: @PathKey,
     index: u64,
     limit: u64,
     hash: u64
@@ -1005,7 +1029,7 @@ machine hash_path_ids_loop(
 
 machine hash_root_path(
     root_id: u64,
-    path: PathKey,
+    path: @PathKey,
     mask: u64
 ) -> u64
     ensures result <= mask {
@@ -1023,11 +1047,26 @@ machine cell_slots_clear_loop(
 )
     requires index <= CELL_INDEX_SLOTS && slots.length >= CELL_INDEX_SLOTS
     terminates by CELL_INDEX_SLOTS - index {
-    match index == CELL_INDEX_SLOTS {
-        true -> {},
-        false -> {
+    transition index <= CELL_INDEX_SLOTS - 8u64 {
+        true -> {
             slots[index] = 0u16;
-            cell_slots_clear_loop(slots, index + 1u64)
+            slots[index + 1u64] = 0u16;
+            slots[index + 2u64] = 0u16;
+            slots[index + 3u64] = 0u16;
+            slots[index + 4u64] = 0u16;
+            slots[index + 5u64] = 0u16;
+            slots[index + 6u64] = 0u16;
+            slots[index + 7u64] = 0u16;
+            cell_slots_clear_loop(slots, index + 8u64)
+        },
+        false -> {
+            transition index < CELL_INDEX_SLOTS {
+                true -> {
+                    slots[index] = 0u16;
+                    cell_slots_clear_loop(slots, index + 1u64)
+                },
+                false -> {}
+            }
         }
     }
 }
@@ -1056,7 +1095,7 @@ machine cell_slot_insert_one(
     vm: @mutable InterpreterState,
     entry_index: u64,
     root_id: u64,
-    path: PathKey
+    path: @PathKey
 )
     requires entry_index < MAX_LEAF_CELLS {
     match root_id == 0u64 {
@@ -1080,7 +1119,10 @@ machine cell_slots_fill_loop(
         false -> {
             let root_id: u64 = vm.cells[index].root_id;
             match root_id != 0u64 {
-                true -> cell_slot_insert_one(vm, index, root_id, vm.cells[index].path),
+                true -> {
+                    let slot_pos: u64 = hash_root_path(root_id, @vm.cells[index].path, CELL_INDEX_MASK);
+                    cell_slot_place_loop(vm, index, slot_pos, 0u64);
+                },
                 false -> {}
             };
             cell_slots_fill_loop(vm, index + 1u64, count)
@@ -1102,7 +1144,7 @@ machine rebuild_cell_slots(
 machine cell_probe_loop(
     vm: @InterpreterState,
     root_id: u64,
-    path: PathKey,
+    path: @PathKey,
     count: u64,
     slot_pos: u64,
     step: u64
@@ -1117,7 +1159,7 @@ machine cell_probe_loop(
                 true -> IndexLookupResult { found: false, index: 0u64 },
                 false -> {
                     let candidate: u64 = encoded - 1u64;
-                    match candidate < count && vm.cells[candidate].root_id == root_id && path_equal(vm.cells[candidate].path, path) {
+                    match candidate < count && vm.cells[candidate].root_id == root_id && path_equal_ref(@vm.cells[candidate].path, path) {
                         true -> IndexLookupResult { found: true, index: candidate },
                         false -> cell_probe_loop(vm, root_id, path, count, (slot_pos + 1u64) & CELL_INDEX_MASK, step + 1u64)
                     }
@@ -1130,7 +1172,7 @@ machine cell_probe_loop(
 machine cell_find_loop(
     vm: @InterpreterState,
     root_id: u64,
-    path: PathKey,
+    path: @PathKey,
     idx: u64,
     count: u64
 ) -> IndexLookupResult
@@ -1139,7 +1181,7 @@ machine cell_find_loop(
     transition idx >= count {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match vm.cells[idx].root_id == root_id && path_equal(vm.cells[idx].path, path) {
+            match vm.cells[idx].root_id == root_id && path_equal_ref(@vm.cells[idx].path, path) {
                 true -> IndexLookupResult { found: true, index: idx },
                 false -> cell_find_loop(vm, root_id, path, idx + 1u64, count)
             }
@@ -1155,10 +1197,10 @@ machine cell_lookup_fast(
     requires count <= MAX_LEAF_CELLS {
     match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.cell_index_dirty && vm.cell_indexed_count == count {
         true -> {
-            let slot_pos: u64 = hash_root_path(root_id, path, CELL_INDEX_MASK);
-            cell_probe_loop(vm, root_id, path, count, slot_pos, 0u64)
+            let slot_pos: u64 = hash_root_path(root_id, @path, CELL_INDEX_MASK);
+            cell_probe_loop(vm, root_id, @path, count, slot_pos, 0u64)
         },
-        false -> cell_find_loop(vm, root_id, path, 0u64, count)
+        false -> cell_find_loop(vm, root_id, @path, 0u64, count)
     }
 }
 
@@ -1256,7 +1298,7 @@ machine append_leaf(
                 true ->
                     match !vm.cell_index_dirty && vm.cell_indexed_count == count {
                         true -> {
-                            cell_slot_insert_one(vm, count, value.root_id, value.path);
+                            cell_slot_insert_one(vm, count, value.root_id, @value.path);
                             vm.cell_indexed_count = next_count;
                         },
                         false -> rebuild_cell_slots(vm, next_count)
@@ -1367,7 +1409,7 @@ machine case_slot_insert_one(
     match root_id == 0u64 {
         true -> {},
         false -> {
-            let slot_pos: u64 = hash_root_path(root_id, path, CASE_INDEX_MASK);
+            let slot_pos: u64 = hash_root_path(root_id, @path, CASE_INDEX_MASK);
             case_slot_place_loop(vm, entry_index, slot_pos, 0u64);
         }
     }
@@ -1422,7 +1464,7 @@ machine case_probe_loop(
                 true -> IndexLookupResult { found: false, index: 0u64 },
                 false -> {
                     let candidate: u64 = encoded - 1u64;
-                    match candidate < count && vm.cases[candidate].root_id == root_id && path_equal(vm.cases[candidate].path, path) {
+                    match candidate < count && vm.cases[candidate].root_id == root_id && path_equal_ref(@vm.cases[candidate].path, @path) {
                         true -> IndexLookupResult { found: true, index: candidate },
                         false -> case_probe_loop(vm, root_id, path, count, (slot_pos + 1u64) & CASE_INDEX_MASK, step + 1u64)
                     }
@@ -1444,7 +1486,7 @@ machine case_find_loop(
     transition idx >= count {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match vm.cases[idx].root_id == root_id && path_equal(vm.cases[idx].path, path) {
+            match vm.cases[idx].root_id == root_id && path_equal_ref(@vm.cases[idx].path, @path) {
                 true -> IndexLookupResult { found: true, index: idx },
                 false -> case_find_loop(vm, root_id, path, idx + 1u64, count)
             }
@@ -1460,7 +1502,7 @@ machine case_lookup_fast(
     requires count <= MAX_CASE_CELLS {
     match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.case_index_dirty && vm.case_indexed_count == count {
         true -> {
-            let slot_pos: u64 = hash_root_path(root_id, path, CASE_INDEX_MASK);
+            let slot_pos: u64 = hash_root_path(root_id, @path, CASE_INDEX_MASK);
             case_probe_loop(vm, root_id, path, count, slot_pos, 0u64)
         },
         false -> case_find_loop(vm, root_id, path, 0u64, count)
@@ -4231,7 +4273,7 @@ machine byte_field_slot_insert_one(
     match root_id == 0u64 {
         true -> {},
         false -> {
-            let slot_pos: u64 = hash_root_path(root_id, path, BYTE_FIELD_INDEX_MASK);
+            let slot_pos: u64 = hash_root_path(root_id, @path, BYTE_FIELD_INDEX_MASK);
             byte_field_slot_place_loop(vm, entry_index, slot_pos, 0u64);
         }
     }
@@ -4286,7 +4328,7 @@ machine byte_field_probe_loop(
                 true -> IndexLookupResult { found: false, index: 0u64 },
                 false -> {
                     let candidate: u64 = encoded - 1u64;
-                    match candidate < count && vm.byte_fields[candidate].root_id == root_id && path_equal(vm.byte_fields[candidate].path, path) {
+                    match candidate < count && vm.byte_fields[candidate].root_id == root_id && path_equal_ref(@vm.byte_fields[candidate].path, @path) {
                         true -> IndexLookupResult { found: true, index: candidate },
                         false -> byte_field_probe_loop(vm, root_id, path, count, (slot_pos + 1u64) & BYTE_FIELD_INDEX_MASK, step + 1u64)
                     }
@@ -4305,7 +4347,7 @@ machine byte_field_lookup_fast(
     requires count <= MAX_BYTE_FIELDS {
     match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.byte_field_index_dirty && vm.byte_field_indexed_count == count {
         true -> {
-            let slot_pos: u64 = hash_root_path(root_id, path, BYTE_FIELD_INDEX_MASK);
+            let slot_pos: u64 = hash_root_path(root_id, @path, BYTE_FIELD_INDEX_MASK);
             byte_field_probe_loop(vm, root_id, path, count, slot_pos, 0u64)
         },
         false -> byte_field_find_loop(vm, root_id, path, false, 0u64, count)
@@ -4557,7 +4599,7 @@ machine find_tracked_path_loop(
     transition cursor >= count {
         true -> false,
         false ->
-            match roots[cursor] == root_id && path_equal(paths[cursor], path) {
+            match roots[cursor] == root_id && path_equal_ref(@paths[cursor], @path) {
                 true -> true,
                 false -> find_tracked_path_loop(roots, paths, root_id, path, cursor + 1u64, count)
             }
