@@ -1,32 +1,34 @@
 // Defines `FunctionFragmentObjectArtifactError`, its `Display` formatting, and `From`
 // conversions from `installation_admission` and `published_object` error types.
 
+use std::sync::Arc;
+
 #[derive(Debug)]
 pub enum FunctionFragmentObjectArtifactError {
-    PhysicalSourceObservation(String),
+    PhysicalSourceObservation(Arc<str>),
     CallableInvocation {
-        detail: String,
+        detail: Arc<str>,
     },
     Source(published_object::RelocationFreeObjectContainerError),
     Unsupported(&'static str),
     UnaccountedOperation {
         machine: semantic_vocabulary::MachineId,
         operation_ordinal: usize,
-        operation_description: String,
+        operation_description: Arc<str>,
     },
     Mismatch(&'static str),
     PrivateEntryRecipeConflict {
         identity: function_identity::MachineFunctionIdentity,
-        detail: String,
+        detail: Arc<str>,
     },
     InstalledRelativeBranches {
         machine: semantic_vocabulary::MachineId,
-        source: String,
+        source: Arc<str>,
     },
     InstalledFaultSurface {
         machine: semantic_vocabulary::MachineId,
         instruction: selected_instructions::SelectedInstructionId,
-        detail: String,
+        detail: Arc<str>,
     },
     InstalledMemorySource {
         machine: semantic_vocabulary::MachineId,
@@ -36,12 +38,12 @@ pub enum FunctionFragmentObjectArtifactError {
     InstallationHelperReference {
         machine: semantic_vocabulary::MachineId,
         operation: semantic_vocabulary::OperationId,
-        detail: String,
+        detail: Arc<str>,
     },
     InstallationResultDefinition {
         machine: semantic_vocabulary::MachineId,
         operation: semantic_vocabulary::OperationId,
-        detail: String,
+        detail: Arc<str>,
     },
     StructuralSourceHome {
         machine: semantic_vocabulary::MachineId,
@@ -53,7 +55,7 @@ pub enum FunctionFragmentObjectArtifactError {
         operation: semantic_vocabulary::OperationId,
         argument: Option<usize>,
         reason: &'static str,
-        detail: Option<String>,
+        detail: Option<Arc<str>>,
     },
     PrivateFunctions(crate::ObjectStackError),
     ForeignCalls(published_object::ForeignCallPlacementError),

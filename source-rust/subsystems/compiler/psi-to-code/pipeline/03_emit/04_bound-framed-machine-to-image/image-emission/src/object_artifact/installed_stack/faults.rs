@@ -113,7 +113,7 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
         .physical
         .faults
         .as_ref()
-        .map_err(|detail| Error::PhysicalSourceObservation(detail.clone()))?;
+        .map_err(|detail| Error::PhysicalSourceObservation(detail.as_str().into()))?;
     if origins.psi != body.psi()
         || origins.entry != body.compiled_root_entry()
         || origins.target != body.target()
@@ -150,7 +150,7 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
             body.entry(),
             execution.entry().entry().inbound().state.preemption,
         )
-        .map_err(Error::PhysicalSourceObservation)?
+        .map_err(|detail| Error::PhysicalSourceObservation(detail.into()))?
         .require_without_floating_state()?;
     let placed_lookup = UniqueMachineLookup::new(body.functions(), placed_function_machine);
     let layout_lookup =
@@ -178,7 +178,7 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
             .check_installed_branches(function.machine, function_bytes)
             .map_err(|source| Error::InstalledRelativeBranches {
                 machine: function.machine,
-                source,
+                source: source.into(),
             })?;
         let layout_function = layout_lookup.unique(
             function.machine,
@@ -231,7 +231,8 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
                 detail: format!(
                     "{reason}; selected={:?}, encoded={effects:?}",
                     instruction.selected_kind
-                ),
+                )
+                .into(),
             };
             if let machine_code::fault_origins::FaultOperation::Call(target) = instruction.operation
             {
