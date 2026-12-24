@@ -3194,3 +3194,123 @@ public machine run_recursive_planning_chain(
         }
     }
 }
+
+// Exact `Build::validate(builder, @registered/@binding)` admission and
+// idempotent subject-set widening (`wiki/spec/build/validation_subjects.md`).
+public const VAL_HANDLE_REGISTRATION: u8 = 0u8;
+public const VAL_HANDLE_INPUT_BINDING: u8 = 1u8;
+
+public const VAL_SUBJECT_OK: u8 = 0u8;
+public const VAL_SUBJECT_ERR_NOT_ROOT: u8 = 1u8;
+public const VAL_SUBJECT_ERR_EXPIRED_ACTIVATION: u8 = 2u8;
+public const VAL_SUBJECT_ERR_INVALID_HANDLE_KIND: u8 = 3u8;
+public const VAL_SUBJECT_ERR_MISSING_INSTANCE: u8 = 4u8;
+public const VAL_SUBJECT_ERR_PURPOSE_MISMATCH: u8 = 5u8;
+public const VAL_SUBJECT_ERR_CAPACITY: u8 = 6u8;
+
+public data ValidationSubjectEntry [copy] {
+    handle_kind: u8;
+    owning_activation_id: u64;
+    is_root_activation: bool8;
+    resolved_instance_id: u64;
+    purpose: u8;
+    profile_or_target: u8;
+}
+
+public data ValidationSubjectMergeResult [copy] {
+    status: u8;
+    count: u64;
+    added_new: bool8;
+}
+
+machine validation_subject_exists(
+    existing: @[ValidationSubjectEntry],
+    count: u64,
+    candidate: ValidationSubjectEntry,
+    index: u64
+) -> bool8
+    requires count <= existing.length && index <= count
+    terminates by count - index {
+    transition index < count {
+        false -> false,
+        true -> {
+            let row: ValidationSubjectEntry = existing[index];
+            match row.resolved_instance_id == candidate.resolved_instance_id && row.purpose == candidate.purpose && row.profile_or_target == candidate.profile_or_target {
+                true -> true,
+                false -> validation_subject_exists(existing, count, candidate, index + 1u64)
+            }
+        }
+    }
+}
+
+/// Admits one `Build::validate` request for either a `DependencyRegistration`
+/// (product library) or incoming `PackageBinding` (build-host library).
+/// Deduplicates by resolved `(instance_id, purpose, profile_or_target)` so
+/// matching aliases across purpose scopes stay distinct and transitive
+/// dependencies are never promoted automatically.
+public machine register_validation_subject(
+    existing: @mutable [ValidationSubjectEntry],
+    count: @mutable u64,
+    current_activation_id: u64,
+    candidate: ValidationSubjectEntry
+) -> ValidationSubjectMergeResult {
+    let n: u64 = $count;
+    match !candidate.is_root_activation {
+        true -> ValidationSubjectMergeResult { status: VAL_SUBJECT_ERR_NOT_ROOT, count: n, added_new: false },
+        false ->
+            match candidate.owning_activation_id == 0u64 || candidate.owning_activation_id != current_activation_id {
+                true -> ValidationSubjectMergeResult {
+                        status: VAL_SUBJECT_ERR_EXPIRED_ACTIVATION,
+                        count: n,
+                        added_new: false
+                    },
+                false ->
+                    match candidate.handle_kind > VAL_HANDLE_INPUT_BINDING {
+                        true -> ValidationSubjectMergeResult {
+                                status: VAL_SUBJECT_ERR_INVALID_HANDLE_KIND,
+                                count: n,
+                                added_new: false
+                            },
+                        false ->
+                            match candidate.resolved_instance_id == 0u64 {
+                                true -> ValidationSubjectMergeResult {
+                                        status: VAL_SUBJECT_ERR_MISSING_INSTANCE,
+                                        count: n,
+                                        added_new: false
+                                    },
+                                false ->
+                                    match (candidate.handle_kind == VAL_HANDLE_INPUT_BINDING && candidate.purpose != DEPENDENCY_PURPOSE_BUILD)
+                                            || (candidate.handle_kind == VAL_HANDLE_REGISTRATION && candidate.purpose != DEPENDENCY_PURPOSE_PRODUCT) {
+                                        true -> ValidationSubjectMergeResult {
+                                                status: VAL_SUBJECT_ERR_PURPOSE_MISMATCH,
+                                                count: n,
+                                                added_new: false
+                                            },
+                                        false ->
+                                            match n > existing.length {
+                                                true -> ValidationSubjectMergeResult { status: VAL_SUBJECT_ERR_CAPACITY, count: n, added_new: false },
+                                                false ->
+                                                    match validation_subject_exists(@existing[0u64..n], n, candidate, 0u64) {
+                                                        true -> ValidationSubjectMergeResult { status: VAL_SUBJECT_OK, count: n, added_new: false },
+                                                        false ->
+                                                            match n == existing.length {
+                                                                true ->
+                                                                    ValidationSubjectMergeResult {
+                                                                        status: VAL_SUBJECT_ERR_CAPACITY,
+                                                                        count: n,
+                                                                        added_new: false
+                                                                    },
+                                                                false -> {
+                                                                    existing[n] = candidate;
+                                                                    $count = n + 1u64;
+                                                                    ValidationSubjectMergeResult { status: VAL_SUBJECT_OK, count: n + 1u64, added_new: true }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

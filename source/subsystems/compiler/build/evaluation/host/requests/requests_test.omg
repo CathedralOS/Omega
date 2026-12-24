@@ -177,18 +177,7 @@ public machine test_workspace_catalogs_and_dependency_options()
     satisfies BuildHostRequestsTests::run
     crashes? Trap {
     let pool: [u8; 12] = [
-        97u8,
-        112u8,
-        112u8,
-        47u8,
-        108u8,
-        105u8,
-        98u8,
-        47u8,
-        116u8,
-        111u8,
-        111u8,
-        108u8
+        97u8, 112u8, 112u8, 47u8, 108u8, 105u8, 98u8, 47u8, 116u8, 111u8, 111u8, 108u8
     ];
     let sp_app: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 3u64 };
     let sp_lib: |wc|::PathSpan = |wc|::PathSpan { offset: 4u64, len: 3u64 };
@@ -836,4 +825,79 @@ public machine test_wired_all_host_requests_entrypoints()
     // 4. workspace_catalogs.omg (fail-closed empty members)
     let empty_members: [|wc|::WorkspaceMemberEntry; 0] = [];
     require_true(|hre|::host_req_lookup_snapshot_index(@empty_members[..], 0u64, 1u64, 2u64) == |wc|::NO_PRIOR_MEMBER);
+}
+
+public machine test_delegated_programs_remap_and_filesystem_scope()
+    satisfies BuildHostRequestsTests::run
+    crashes? Trap {
+    // "/tools/packer" (0..13), "/tools" (0..6), "/sdk" (13..17), "/tools2/packer" (17..31), "/missing" (31..39)
+    let pool: [u8; 39] = [
+        47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 112u8, 97u8, 99u8, 107u8, 101u8, 114u8, 47u8, 115u8, 100u8, 107u8, 47u8, 116u8, 111u8, 111u8, 108u8,
+        115u8, 50u8, 47u8, 112u8, 97u8, 99u8, 107u8, 101u8, 114u8, 47u8, 109u8, 105u8, 115u8, 115u8, 105u8, 110u8, 103u8
+    ];
+    let packer: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 13u64 };
+    let tools_dir: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 6u64 };
+    let sdk_dir: |wc|::PathSpan = |wc|::PathSpan { offset: 13u64, len: 4u64 };
+    let tools2_packer: |wc|::PathSpan = |wc|::PathSpan { offset: 17u64, len: 14u64 };
+    let missing: |wc|::PathSpan = |wc|::PathSpan { offset: 31u64, len: 8u64 };
+
+    let parent: [|opts|::DelegatedProgramGrant; 2] = [
+        |opts|::DelegatedProgramGrant {
+            logical_path: packer,
+            executable_digest_lo: 11u64,
+            executable_digest_hi: 22u64,
+            max_timeout_ms: 5000u64,
+            read_only_mapping: false
+        },
+        |opts|::DelegatedProgramGrant {
+            logical_path: tools2_packer,
+            executable_digest_lo: 33u64,
+            executable_digest_hi: 44u64,
+            max_timeout_ms: 5000u64,
+            read_only_mapping: true
+        }
+    ];
+    let remaps: [|opts|::DirectoryRemapSpan; 1] = [|opts|::DirectoryRemapSpan { from_span: tools_dir, to_span: sdk_dir }];
+    let ok_paths: [|wc|::PathSpan; 1] = [packer];
+    let ok_timeouts: [u64; 1] = [2000u64];
+    mutable out_grants: [|opts|::RemappedProgramGrant; 2];
+    let ok_res: |opts|::DelegatedProgramValidationResult = |opts|::validate_and_remap_delegated_programs(
+        @pool[..],
+        @ok_paths[..],
+        @ok_timeouts[..],
+        @parent[..],
+        @remaps[..],
+        @mutable out_grants[..]
+    );
+    require_true(ok_res.status == |opts|::DELEG_OK && ok_res.count == 1u64 && out_grants[0u64].remap_to.offset == 13u64 && out_grants[0u64].executable_digest_lo == 11u64);
+
+    // Parent missing grant rejects.
+    let miss_paths: [|wc|::PathSpan; 1] = [missing];
+    require_true(|opts|::validate_and_remap_delegated_programs(@pool[..], @miss_paths[..], @ok_timeouts[..], @parent[..], @remaps[..], @mutable out_grants[..]).status == |opts|::DELEG_ERR_PARENT_MISSING_GRANT);
+
+    // Read-only mapping conveys no launch grant.
+    let ro_paths: [|wc|::PathSpan; 1] = [tools2_packer];
+    require_true(|opts|::validate_and_remap_delegated_programs(@pool[..], @ro_paths[..], @ok_timeouts[..], @parent[..], @remaps[..], @mutable out_grants[..]).status == |opts|::DELEG_ERR_READ_ONLY_NOT_EXECUTABLE);
+
+    // Timeout exceeding parent ceiling rejects.
+    let too_long: [u64; 1] = [9000u64];
+    require_true(|opts|::validate_and_remap_delegated_programs(@pool[..], @ok_paths[..], @too_long[..], @parent[..], @remaps[..], @mutable out_grants[..]).status == |opts|::DELEG_ERR_TIMEOUT_EXCEEDS_PARENT);
+
+    // Segment boundary check: "/tools" remap must NOT remap "/tools2/packer".
+    let parent_exec2: [|opts|::DelegatedProgramGrant; 1] = [|opts|::DelegatedProgramGrant { logical_path: tools2_packer, executable_digest_lo: 33u64, executable_digest_hi: 44u64, max_timeout_ms: 5000u64, read_only_mapping: false }];
+    let no_remap_res: |opts|::DelegatedProgramValidationResult = |opts|::validate_and_remap_delegated_programs(
+        @pool[..],
+        @ro_paths[..],
+        @ok_timeouts[..],
+        @parent_exec2[..],
+        @remaps[..],
+        @mutable out_grants[..]
+    );
+    require_true(no_remap_res.status == |opts|::DELEG_OK && out_grants[0u64].remap_from.len == 0u64);
+
+    // Filesystem delegation scope checks.
+    require_true(|opts|::validate_filesystem_delegation_scope(false, |opts|::FS_SCOPE_READ_ONLY, false, true, false) == |opts|::FS_DELEG_OK);
+    require_true(|opts|::validate_filesystem_delegation_scope(false, |opts|::FS_SCOPE_SUBTREE, true, true, false) == |opts|::FS_DELEG_ERR_WIDENS_WRITABILITY);
+    require_true(|opts|::validate_filesystem_delegation_scope(true, |opts|::FS_SCOPE_SUBTREE, true, false, false) == |opts|::FS_DELEG_ERR_ESCAPES_PARENT_ROOT);
+    require_true(|opts|::validate_filesystem_delegation_scope(false, |opts|::FS_SCOPE_SNAPSHOT, false, true, true) == |opts|::FS_DELEG_ERR_SNAPSHOT_CLAIMS_HOST);
 }

@@ -130,3 +130,35 @@ public machine admit_and_settle_providers(
         }
     }
 }
+
+public machine bp_validate_accept_boundary_grant(
+    grant: |provider_selections|::BoundaryTrustGrant,
+    current_activation_id: u64
+) -> u8 {
+    |provider_selections|::validate_accept_boundary_grant(grant, current_activation_id)
+}
+
+public machine bp_validate_await_provider_readiness(
+    current_activation_id: u64,
+    activation_id: u64,
+    requirement_id: u64,
+    impl_id: u64,
+    has_selected_provider: bool8,
+    selected_impl_id: u64
+) -> u8 {
+    |provider_selections|::validate_await_provider_readiness(
+        current_activation_id,
+        activation_id,
+        requirement_id,
+        impl_id,
+        has_selected_provider,
+        selected_impl_id
+    )
+}
+
+public machine bp_validate_export_provider_specs(
+    exports: @[|provider_selections|::ExportedProviderSpec],
+    target_profile: u8
+) -> |provider_selections|::ProviderExportValidationResult {
+    |provider_selections|::validate_export_provider_specs(exports, target_profile)
+}

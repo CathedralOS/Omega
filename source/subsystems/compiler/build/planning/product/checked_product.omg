@@ -561,3 +561,393 @@ public machine checked_product_into_native_program(
         false -> checked_product_outgoing_operations_program(state, rows, target)
     }
 }
+
+// ---------------------------------------------------------------------------
+// Wire compatibility (`Build::require_wire_compatibility`), opaque representation
+// selection (`Build::select_representation`), and required-artifact lifecycle
+// (`Build::require_artifact` / `Build::artifact_only`).
+// ---------------------------------------------------------------------------
+
+public const WIRE_COMPAT_OK: u8 = 0u8;
+public const WIRE_COMPAT_ERR_SCHEMA_MISMATCH: u8 = 1u8;
+public const WIRE_COMPAT_ERR_SUBJECT_MISMATCH: u8 = 2u8;
+public const WIRE_COMPAT_ERR_VERSION_OUT_OF_RANGE: u8 = 3u8;
+public const WIRE_COMPAT_ERR_LAYOUT_MISMATCH: u8 = 4u8;
+
+public const LIFECYCLE_INERT: u8 = 0u8;
+public const LIFECYCLE_CLEANUP_OWNING: u8 = 1u8;
+public const LIFECYCLE_UNKNOWN: u8 = 2u8;
+
+public const REPR_OK: u8 = 0u8;
+public const REPR_ERR_LOOKALIKE_TRAIT: u8 = 1u8;
+public const REPR_ERR_FOREIGN_TARGET: u8 = 2u8;
+public const REPR_ERR_INVALID_ACTIVATION: u8 = 3u8;
+public const REPR_ERR_DUPLICATE_SELECTION: u8 = 4u8;
+public const REPR_ERR_NON_INERT_LIFECYCLE: u8 = 5u8;
+public const REPR_ERR_CARRIER_HAS_CLEANUP: u8 = 6u8;
+public const REPR_ERR_COPY_MISMATCH: u8 = 7u8;
+public const REPR_ERR_MISSING_DEMAND_SELECTION: u8 = 8u8;
+
+public const ARTIFACT_STATE_UNREQUIRED: u8 = 0u8;
+public const ARTIFACT_STATE_REQUIRED: u8 = 1u8;
+public const ARTIFACT_STATE_COMPLETED: u8 = 2u8;
+public const ARTIFACT_STATE_FAILED: u8 = 3u8;
+
+public const ARTIFACT_OK: u8 = 0u8;
+public const ARTIFACT_ERR_CAPACITY: u8 = 1u8;
+public const ARTIFACT_ERR_DUPLICATE_REQUIRE: u8 = 2u8;
+public const ARTIFACT_ERR_NOT_REQUIRED: u8 = 3u8;
+public const ARTIFACT_ERR_ALREADY_COMPLETED: u8 = 4u8;
+public const ARTIFACT_ERR_STICKY_FAILED: u8 = 5u8;
+public const ARTIFACT_ERR_ONLY_HAS_EXEC_ROOT: u8 = 6u8;
+public const ARTIFACT_ERR_ONLY_HAS_PROVIDER_SELECTION: u8 = 7u8;
+public const ARTIFACT_ERR_ONLY_NEEDS_COMPLETED_ARTIFACT: u8 = 8u8;
+public const ARTIFACT_ERR_ONLY_PENDING_OR_FAILED: u8 = 9u8;
+
+public data WireCompatibilityDemand [copy] {
+    schema_id: u64;
+    subject_hash: u64;
+    min_major: u32;
+    max_major: u32;
+    require_exact_layout: bool8;
+}
+
+public data OpaqueRepresentationSelection [copy] {
+    opaque_decl_id: u64;
+    conformance_id: u64;
+    carrier_id: u64;
+    target_profile: u8;
+    activation_id: u64;
+    is_compiler_owned_trait: bool8;
+    lifecycle_role: u8;
+    carrier_has_cleanup: bool8;
+    opaque_is_copyable: bool8;
+    carrier_is_copyable: bool8;
+    source_site_id: u32;
+}
+
+public data RepresentationValidationResult [copy] {
+    status: u8;
+    failing_index: u64;
+}
+
+public data RequiredArtifactRow [copy] {
+    artifact_id: u64;
+    state: u8;
+    content_digest_lo: u64;
+    content_digest_hi: u64;
+}
+
+public machine check_wire_compatibility(
+    demand: WireCompatibilityDemand,
+    candidate_schema_id: u64,
+    candidate_subject_hash: u64,
+    candidate_major: u32,
+    exact_layout_matches: bool8
+) -> u8
+    reaches none {
+    match demand.schema_id == 0u64 || demand.schema_id != candidate_schema_id {
+        true -> WIRE_COMPAT_ERR_SCHEMA_MISMATCH,
+        false ->
+            match demand.subject_hash != candidate_subject_hash {
+                true -> WIRE_COMPAT_ERR_SUBJECT_MISMATCH,
+                false ->
+                    match candidate_major < demand.min_major || candidate_major > demand.max_major {
+                        true -> WIRE_COMPAT_ERR_VERSION_OUT_OF_RANGE,
+                        false ->
+                            match demand.require_exact_layout && !exact_layout_matches {
+                                true -> WIRE_COMPAT_ERR_LAYOUT_MISMATCH,
+                                false -> WIRE_COMPAT_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine repr_dup_prior(
+    selections: @[OpaqueRepresentationSelection],
+    current_index: u64,
+    prior_index: u64
+) -> bool8
+    requires current_index < selections.length && prior_index <= current_index
+    terminates by current_index - prior_index {
+    transition prior_index < current_index {
+        false -> false,
+        true ->
+            match selections[prior_index].opaque_decl_id == selections[current_index].opaque_decl_id {
+                true -> true,
+                false -> repr_dup_prior(selections, current_index, prior_index + 1u64)
+            }
+    }
+}
+
+machine validate_repr_selections_loop(
+    selections: @[OpaqueRepresentationSelection],
+    active_activation_id: u64,
+    target_profile: u8,
+    index: u64
+) -> RepresentationValidationResult
+    requires index <= selections.length
+    terminates by selections.length - index {
+    transition index < selections.length {
+        false -> RepresentationValidationResult { status: REPR_OK, failing_index: 0u64 },
+        true -> {
+            let sel: OpaqueRepresentationSelection = selections[index];
+            match !sel.is_compiler_owned_trait {
+                true -> RepresentationValidationResult { status: REPR_ERR_LOOKALIKE_TRAIT, failing_index: index },
+                false ->
+                    match sel.activation_id == 0u64 || sel.activation_id != active_activation_id {
+                        true -> RepresentationValidationResult { status: REPR_ERR_INVALID_ACTIVATION, failing_index: index },
+                        false ->
+                            match sel.target_profile != target_profile {
+                                true -> RepresentationValidationResult { status: REPR_ERR_FOREIGN_TARGET, failing_index: index },
+                                false ->
+                                    match repr_dup_prior(selections, index, 0u64) {
+                                        true -> RepresentationValidationResult { status: REPR_ERR_DUPLICATE_SELECTION, failing_index: index },
+                                        false ->
+                                            match sel.lifecycle_role != LIFECYCLE_INERT {
+                                                true -> RepresentationValidationResult { status: REPR_ERR_NON_INERT_LIFECYCLE, failing_index: index },
+                                                false ->
+                                                    match sel.carrier_has_cleanup {
+                                                        true -> RepresentationValidationResult { status: REPR_ERR_CARRIER_HAS_CLEANUP, failing_index: index },
+                                                        false ->
+                                                            match sel.opaque_is_copyable && !sel.carrier_is_copyable {
+                                                                true -> RepresentationValidationResult { status: REPR_ERR_COPY_MISMATCH, failing_index: index },
+                                                                false ->
+                                                                    validate_repr_selections_loop(
+                                                                        selections,
+                                                                        active_activation_id,
+                                                                        target_profile,
+                                                                        index + 1u64
+                                                                    )
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine find_repr_for_opaque(
+    selections: @[OpaqueRepresentationSelection],
+    opaque_decl_id: u64,
+    index: u64
+) -> bool8
+    requires index <= selections.length
+    terminates by selections.length - index {
+    transition index < selections.length {
+        false -> false,
+        true ->
+            match selections[index].opaque_decl_id == opaque_decl_id {
+                true -> true,
+                false -> find_repr_for_opaque(selections, opaque_decl_id, index + 1u64)
+            }
+    }
+}
+
+machine check_repr_demands_loop(
+    selections: @[OpaqueRepresentationSelection],
+    required_by_value_opaques: @[u64],
+    index: u64
+) -> RepresentationValidationResult
+    requires index <= required_by_value_opaques.length
+    terminates by required_by_value_opaques.length - index {
+    transition index < required_by_value_opaques.length {
+        false -> RepresentationValidationResult { status: REPR_OK, failing_index: 0u64 },
+        true ->
+            match find_repr_for_opaque(selections, required_by_value_opaques[index], 0u64) {
+                true -> check_repr_demands_loop(selections, required_by_value_opaques, index + 1u64),
+                false -> RepresentationValidationResult {
+                        status: REPR_ERR_MISSING_DEMAND_SELECTION,
+                        failing_index: index
+                    }
+            }
+    }
+}
+
+/// Validates every explicit `Build::select_representation` row (even unused ones)
+/// and ensures every runtime by-value opaque demand has a valid selection
+/// (`wiki/spec/build/opaque_representations.md`).
+public machine validate_opaque_representation_selections(
+    selections: @[OpaqueRepresentationSelection],
+    required_by_value_opaques: @[u64],
+    active_activation_id: u64,
+    target_profile: u8
+) -> RepresentationValidationResult {
+    let sel_res: RepresentationValidationResult = validate_repr_selections_loop(selections, active_activation_id, target_profile, 0u64);
+    match sel_res.status != REPR_OK {
+        true -> sel_res,
+        false -> check_repr_demands_loop(selections, required_by_value_opaques, 0u64)
+    }
+}
+
+machine find_artifact_row(
+    rows: @[RequiredArtifactRow],
+    count: u64,
+    artifact_id: u64,
+    index: u64
+) -> u64
+    requires count <= rows.length && index <= count
+    ensures result <= count
+    terminates by count - index {
+    transition index < count {
+        false -> count,
+        true ->
+            match rows[index].artifact_id == artifact_id {
+                true -> index,
+                false -> find_artifact_row(rows, count, artifact_id, index + 1u64)
+            }
+    }
+}
+
+public machine require_artifact_transition(
+    rows: @mutable [RequiredArtifactRow],
+    count: @mutable u64,
+    artifact_id: u64
+) -> u8 {
+    let n: u64 = $count;
+    match n > rows.length {
+        true -> ARTIFACT_ERR_CAPACITY,
+        false -> {
+            let found: u64 = find_artifact_row(@rows[0u64..n], n, artifact_id, 0u64);
+            match found < n {
+                true -> ARTIFACT_ERR_DUPLICATE_REQUIRE,
+                false ->
+                    match n == rows.length {
+                        true -> ARTIFACT_ERR_CAPACITY,
+                        false -> {
+                            rows[n] = RequiredArtifactRow {
+                                artifact_id: artifact_id,
+                                state: ARTIFACT_STATE_REQUIRED,
+                                content_digest_lo: 0u64,
+                                content_digest_hi: 0u64
+                            };
+                            $count = n + 1u64;
+                            ARTIFACT_OK
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine complete_artifact_transition(
+    rows: @mutable [RequiredArtifactRow],
+    count: u64,
+    artifact_id: u64,
+    digest_lo: u64,
+    digest_hi: u64
+) -> u8 {
+    match count > rows.length {
+        true -> ARTIFACT_ERR_CAPACITY,
+        false -> {
+            let found: u64 = find_artifact_row(@rows[0u64..count], count, artifact_id, 0u64);
+            match found >= count {
+                true -> ARTIFACT_ERR_NOT_REQUIRED,
+                false -> {
+                    let cur: RequiredArtifactRow = rows[found];
+                    match cur.state {
+                        1u8 -> {
+                            rows[found] = RequiredArtifactRow {
+                                artifact_id: cur.artifact_id,
+                                state: ARTIFACT_STATE_COMPLETED,
+                                content_digest_lo: digest_lo,
+                                content_digest_hi: digest_hi
+                            };
+                            ARTIFACT_OK
+                        },
+                        2u8 -> ARTIFACT_ERR_ALREADY_COMPLETED,
+                        3u8 -> ARTIFACT_ERR_STICKY_FAILED,
+                        _ -> ARTIFACT_ERR_NOT_REQUIRED
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fail_artifact_transition(
+    rows: @mutable [RequiredArtifactRow],
+    count: u64,
+    artifact_id: u64
+) -> u8 {
+    match count > rows.length {
+        true -> ARTIFACT_ERR_CAPACITY,
+        false -> {
+            let found: u64 = find_artifact_row(@rows[0u64..count], count, artifact_id, 0u64);
+            match found >= count {
+                true -> ARTIFACT_ERR_NOT_REQUIRED,
+                false -> {
+                    let cur: RequiredArtifactRow = rows[found];
+                    match cur.state {
+                        1u8 -> {
+                            rows[found] = RequiredArtifactRow {
+                                artifact_id: cur.artifact_id,
+                                state: ARTIFACT_STATE_FAILED,
+                                content_digest_lo: 0u64,
+                                content_digest_hi: 0u64
+                            };
+                            ARTIFACT_OK
+                        },
+                        2u8 -> ARTIFACT_ERR_ALREADY_COMPLETED,
+                        3u8 -> ARTIFACT_OK,
+                        _ -> ARTIFACT_ERR_NOT_REQUIRED
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_artifacts_for_completion(
+    rows: @[RequiredArtifactRow],
+    count: u64,
+    index: u64,
+    completed: u64
+) -> u8
+    requires count <= rows.length && index <= count && completed <= index
+    terminates by count - index {
+    transition index < count {
+        false ->
+            match completed == 0u64 {
+                true -> ARTIFACT_ERR_ONLY_NEEDS_COMPLETED_ARTIFACT,
+                false -> ARTIFACT_OK
+            },
+        true ->
+            match rows[index].state {
+                2u8 -> scan_artifacts_for_completion(rows, count, index + 1u64, completed + 1u64),
+                _ -> ARTIFACT_ERR_ONLY_PENDING_OR_FAILED
+            }
+    }
+}
+
+/// Enforces the `artifact_only` contract (`wiki/spec/build/scoped_execution.md:18`):
+/// zero executable roots, zero provider selections, zero pending/failed rows,
+/// and at least one completed required artifact.
+public machine validate_artifact_only_completion(
+    is_artifact_only: bool8,
+    executable_root_count: u64,
+    provider_selection_count: u64,
+    rows: @[RequiredArtifactRow],
+    count: u64
+) -> u8 {
+    match count > rows.length {
+        true -> ARTIFACT_ERR_CAPACITY,
+        false ->
+            match !is_artifact_only {
+                true -> ARTIFACT_OK,
+                false ->
+                    match executable_root_count > 0u64 {
+                        true -> ARTIFACT_ERR_ONLY_HAS_EXEC_ROOT,
+                        false ->
+                            match provider_selection_count > 0u64 {
+                                true -> ARTIFACT_ERR_ONLY_HAS_PROVIDER_SELECTION,
+                                false -> scan_artifacts_for_completion(rows, count, 0u64, 0u64)
+                            }
+                    }
+            }
+    }
+}

@@ -2258,3 +2258,61 @@ machine test_digest(
     digest[0] = key;
     digest
 }
+
+public machine test_accept_await_and_export_provider(
+    _bufs: @mutable BuildProvidersTestBufs
+)
+    satisfies BuildProvidersTests::run
+    crashes? Trap {
+    let ok_grant: |sel|::BoundaryTrustGrant = |sel|::BoundaryTrustGrant {
+        activation_id: 3u64,
+        subject_id: 42u64,
+        is_root_activation: true,
+        is_selected_provider_or_machine: true,
+        policy_allows: true
+    };
+    require_true(|sel|::validate_accept_boundary_grant(ok_grant, 3u64) == |sel|::BOUNDARY_OP_OK);
+    mutable bad_grant: |sel|::BoundaryTrustGrant = ok_grant;
+    bad_grant.is_root_activation = false;
+    require_true(|sel|::validate_accept_boundary_grant(bad_grant, 3u64) == |sel|::BOUNDARY_OP_ERR_NOT_ROOT);
+    require_true(|sel|::validate_accept_boundary_grant(ok_grant, 4u64) == |sel|::BOUNDARY_OP_ERR_INVALID_ACTIVATION);
+    bad_grant = ok_grant;
+    bad_grant.is_selected_provider_or_machine = false;
+    require_true(|sel|::validate_accept_boundary_grant(bad_grant, 3u64) == |sel|::BOUNDARY_OP_ERR_UNSELECTED_SUBJECT);
+    bad_grant = ok_grant;
+    bad_grant.policy_allows = false;
+    require_true(|sel|::validate_accept_boundary_grant(bad_grant, 3u64) == |sel|::BOUNDARY_OP_ERR_POLICY_DENIED);
+
+    require_true(|sel|::validate_await_provider_readiness(3u64, 3u64, 10u64, 20u64, true, 20u64) == |sel|::BOUNDARY_OP_OK);
+    require_true(|sel|::validate_await_provider_readiness(3u64, 3u64, 10u64, 20u64, false, 20u64) == |sel|::BOUNDARY_OP_ERR_AWAIT_MISSING_PROVIDER);
+    require_true(|sel|::validate_await_provider_readiness(3u64, 3u64, 10u64, 20u64, true, 21u64) == |sel|::BOUNDARY_OP_ERR_AWAIT_IMPL_MISMATCH);
+
+    let ok_exports: [|sel|::ExportedProviderSpec; 2] = [
+        |sel|::ExportedProviderSpec {
+            slot_requirement_id: 1u64,
+            provider_id: 10u64,
+            target_profile: 3u8,
+            schema_complete: true,
+            is_closed_satisfaction: true,
+            has_mutable_or_linear_leak: false
+        },
+        |sel|::ExportedProviderSpec {
+            slot_requirement_id: 2u64,
+            provider_id: 11u64,
+            target_profile: 3u8,
+            schema_complete: true,
+            is_closed_satisfaction: true,
+            has_mutable_or_linear_leak: false
+        }
+    ];
+    require_true(|sel|::validate_export_provider_specs(@ok_exports[..], 3u8).status == |sel|::BOUNDARY_OP_OK);
+    mutable bad_exports: [|sel|::ExportedProviderSpec; 2] = ok_exports;
+    bad_exports[1u64].slot_requirement_id = 1u64;
+    require_true(|sel|::validate_export_provider_specs(@bad_exports[..], 3u8).status == |sel|::BOUNDARY_OP_ERR_EXPORT_DUPLICATE_SLOT);
+    bad_exports = ok_exports;
+    bad_exports[0u64].has_mutable_or_linear_leak = true;
+    require_true(|sel|::validate_export_provider_specs(@bad_exports[..], 3u8).status == |sel|::BOUNDARY_OP_ERR_EXPORT_CUSTODY_LEAK);
+    bad_exports = ok_exports;
+    bad_exports[0u64].is_closed_satisfaction = false;
+    require_true(|sel|::validate_export_provider_specs(@bad_exports[..], 3u8).status == |sel|::BOUNDARY_OP_ERR_EXPORT_NOT_CLOSED);
+}

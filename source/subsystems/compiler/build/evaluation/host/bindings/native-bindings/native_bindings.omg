@@ -26,3 +26,34 @@ public machine snapshot_is_strictly_ordered(
 ) -> bool8 {
     |snapshot_reader|::snapshot_is_strictly_ordered(cells, count)
 }
+
+public machine import_kind_matches_target(
+    binding_kind: u8,
+    import_kind: u8,
+    target_family: u8
+) -> bool8 {
+    |locator_decoder|::import_kind_matches_target(binding_kind, import_kind, target_family)
+}
+
+public machine export_kind_matches_target(
+    export_kind: u8,
+    target_family: u8
+) -> bool8 {
+    |locator_decoder|::export_kind_matches_target(export_kind, target_family)
+}
+
+public machine validate_foreign_export_table(
+    pool: @[u8],
+    target_family: u8,
+    is_shared_library: bool8,
+    exports: @[|locator_decoder|::DecodedExportLocator]
+) -> |locator_decoder|::ExportTableValidationResult {
+    |locator_decoder|::validate_foreign_export_table(pool, target_family, is_shared_library, exports)
+}
+
+public machine validate_private_callback_slot_bindings(
+    slots: @[|locator_decoder|::PrivateCallbackSlotBinding],
+    export_count: u64
+) -> |locator_decoder|::ExportTableValidationResult {
+    |locator_decoder|::validate_private_callback_slot_bindings(slots, export_count)
+}

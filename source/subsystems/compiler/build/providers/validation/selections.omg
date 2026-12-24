@@ -1806,3 +1806,161 @@ public machine selection_matches_schema_with_trait_key(
     selection_path_matches_exact || selection_short_matches || (schema_is_trait_application && has_unique_trait_item && trait_file_selected && has_canonical_trait_key
         && canonical_trait_key_matches)
 }
+
+// Root trust grants (`Build::accept_boundary`), readiness checks
+// (`Build::await_provider`), and closed supplier exports (`Build::export_provider`)
+// (`wiki/spec/build/provider_selection.md`).
+public const BOUNDARY_OP_OK: u8 = 0u8;
+public const BOUNDARY_OP_ERR_NOT_ROOT: u8 = 1u8;
+public const BOUNDARY_OP_ERR_INVALID_ACTIVATION: u8 = 2u8;
+public const BOUNDARY_OP_ERR_UNSELECTED_SUBJECT: u8 = 3u8;
+public const BOUNDARY_OP_ERR_POLICY_DENIED: u8 = 4u8;
+public const BOUNDARY_OP_ERR_AWAIT_MISSING_PROVIDER: u8 = 5u8;
+public const BOUNDARY_OP_ERR_AWAIT_IMPL_MISMATCH: u8 = 6u8;
+public const BOUNDARY_OP_ERR_EXPORT_NOT_CLOSED: u8 = 7u8;
+public const BOUNDARY_OP_ERR_EXPORT_INCOMPLETE_SCHEMA: u8 = 8u8;
+public const BOUNDARY_OP_ERR_EXPORT_TARGET_MISMATCH: u8 = 9u8;
+public const BOUNDARY_OP_ERR_EXPORT_CUSTODY_LEAK: u8 = 10u8;
+public const BOUNDARY_OP_ERR_EXPORT_DUPLICATE_SLOT: u8 = 11u8;
+
+public data BoundaryTrustGrant [copy] {
+    activation_id: u64;
+    subject_id: u64;
+    is_root_activation: bool8;
+    is_selected_provider_or_machine: bool8;
+    policy_allows: bool8;
+}
+
+public data ExportedProviderSpec [copy] {
+    slot_requirement_id: u64;
+    provider_id: u64;
+    target_profile: u8;
+    schema_complete: bool8;
+    is_closed_satisfaction: bool8;
+    has_mutable_or_linear_leak: bool8;
+}
+
+public data ProviderExportValidationResult [copy] {
+    status: u8;
+    failing_index: u64;
+}
+
+public machine validate_accept_boundary_grant(
+    grant: BoundaryTrustGrant,
+    current_activation_id: u64
+) -> u8
+    reaches none {
+    match !grant.is_root_activation {
+        true -> BOUNDARY_OP_ERR_NOT_ROOT,
+        false ->
+            match grant.activation_id == 0u64 || grant.activation_id != current_activation_id {
+                true -> BOUNDARY_OP_ERR_INVALID_ACTIVATION,
+                false ->
+                    match grant.subject_id == 0u64 || !grant.is_selected_provider_or_machine {
+                        true -> BOUNDARY_OP_ERR_UNSELECTED_SUBJECT,
+                        false ->
+                            match !grant.policy_allows {
+                                true -> BOUNDARY_OP_ERR_POLICY_DENIED,
+                                false -> BOUNDARY_OP_OK
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_await_provider_readiness(
+    current_activation_id: u64,
+    activation_id: u64,
+    requirement_id: u64,
+    impl_id: u64,
+    has_selected_provider: bool8,
+    selected_impl_id: u64
+) -> u8
+    reaches none {
+    match activation_id == 0u64 || activation_id != current_activation_id {
+        true -> BOUNDARY_OP_ERR_INVALID_ACTIVATION,
+        false ->
+            match requirement_id == 0u64 || !has_selected_provider {
+                true -> BOUNDARY_OP_ERR_AWAIT_MISSING_PROVIDER,
+                false ->
+                    match impl_id == 0u64 || impl_id != selected_impl_id {
+                        true -> BOUNDARY_OP_ERR_AWAIT_IMPL_MISMATCH,
+                        false -> BOUNDARY_OP_OK
+                    }
+            }
+    }
+}
+
+machine export_slot_dup_prior(
+    exports: @[ExportedProviderSpec],
+    current_index: u64,
+    prior_index: u64
+) -> bool8
+    requires current_index < exports.length && prior_index <= current_index
+    terminates by current_index - prior_index {
+    transition prior_index < current_index {
+        false -> false,
+        true ->
+            match exports[prior_index].slot_requirement_id == exports[current_index].slot_requirement_id {
+                true -> true,
+                false -> export_slot_dup_prior(exports, current_index, prior_index + 1u64)
+            }
+    }
+}
+
+machine validate_export_providers_loop(
+    exports: @[ExportedProviderSpec],
+    target_profile: u8,
+    index: u64
+) -> ProviderExportValidationResult
+    requires index <= exports.length
+    terminates by exports.length - index {
+    transition index < exports.length {
+        false -> ProviderExportValidationResult { status: BOUNDARY_OP_OK, failing_index: 0u64 },
+        true -> {
+            let exp: ExportedProviderSpec = exports[index];
+            match !exp.is_closed_satisfaction || exp.provider_id == 0u64 || exp.slot_requirement_id == 0u64 {
+                true -> ProviderExportValidationResult {
+                        status: BOUNDARY_OP_ERR_EXPORT_NOT_CLOSED,
+                        failing_index: index
+                    },
+                false ->
+                    match !exp.schema_complete {
+                        true -> ProviderExportValidationResult {
+                                status: BOUNDARY_OP_ERR_EXPORT_INCOMPLETE_SCHEMA,
+                                failing_index: index
+                            },
+                        false ->
+                            match exp.target_profile != target_profile {
+                                true -> ProviderExportValidationResult {
+                                        status: BOUNDARY_OP_ERR_EXPORT_TARGET_MISMATCH,
+                                        failing_index: index
+                                    },
+                                false ->
+                                    match exp.has_mutable_or_linear_leak {
+                                        true -> ProviderExportValidationResult {
+                                                status: BOUNDARY_OP_ERR_EXPORT_CUSTODY_LEAK,
+                                                failing_index: index
+                                            },
+                                        false ->
+                                            match export_slot_dup_prior(exports, index, 0u64) {
+                                                true -> ProviderExportValidationResult {
+                                                        status: BOUNDARY_OP_ERR_EXPORT_DUPLICATE_SLOT,
+                                                        failing_index: index
+                                                    },
+                                                false -> validate_export_providers_loop(exports, target_profile, index + 1u64)
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_export_provider_specs(
+    exports: @[ExportedProviderSpec],
+    target_profile: u8
+) -> ProviderExportValidationResult {
+    validate_export_providers_loop(exports, target_profile, 0u64)
+}
