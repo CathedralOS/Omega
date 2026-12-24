@@ -5,6 +5,7 @@ use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
+use invocations/entry_guards.omg as guards;
 
 // Only a closed, straight-line forwarding specialization has exactly its
 // callback's effects. All other bodies retain their full declaration.
@@ -636,6 +637,22 @@ public machine covered_call(
                     program.param_field_bound_count
                 ) || forwards_element(program, owner, cause, root, selector, literal, program.crash_route_count))
             },
+            |ir|::CrashCondition::CpuFeatureAbsent { has_required, required_arch, required_feature, absent_arch, absent_feature } ->
+                owner != 0u32 && (|guards|::caller_cpu_guards_imply(program, owner, absent_arch, absent_feature) || (has_required && |guards|::caller_cpu_guards_exclude_arch(
+                    program,
+                    owner,
+                    required_arch
+                )) || forwards_cpu_feature_crash(
+                    program,
+                    owner,
+                    cause,
+                    has_required,
+                    required_arch,
+                    required_feature,
+                    absent_arch,
+                    absent_feature,
+                    program.crash_route_count
+                )),
             _ -> false
         }
     }
@@ -665,5 +682,133 @@ machine known_nan(
     ) -> bool8 {
         let term: |ir|::LoweredInst = instruction(program, id);
         term.op == |ir|::OP_CONST_FLOAT && term.type_id == carrier && term.imm_u64 == 0
+    }
+}
+
+machine forwards_cpu_feature_crash(
+    program: @|ir|::LoweredProgram,
+    owner: u32,
+    cause: u32,
+    has_required: bool8,
+    required_arch: u8,
+    required_feature: u8,
+    absent_arch: u8,
+    absent_feature: u8,
+    remaining: u64
+) -> bool8 {
+    match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
+        true ->
+            scan_indexed(
+                program,
+                owner,
+                cause,
+                has_required,
+                required_arch,
+                required_feature,
+                absent_arch,
+                absent_feature,
+                |ir|::first_crash_route_for_machine(program, owner),
+                program.crash_route_count
+            ),
+        false -> scan_linear(program, owner, cause, has_required, required_arch, required_feature, absent_arch, absent_feature, remaining)
+    }
+
+    machine covers_cpu_condition(
+        caller_cond: |ir|::CrashCondition,
+        has_required: bool8,
+        required_arch: u8,
+        required_feature: u8,
+        absent_arch: u8,
+        absent_feature: u8
+    ) -> bool8 {
+        match caller_cond {
+            |ir|::CrashCondition::CpuFeatureAbsent { has_required as c_has_req, required_arch as c_req_arch, required_feature as c_req_feat, absent_arch as c_abs_arch, absent_feature as c_abs_feat } ->
+                // Contrapositive: if caller crashes when !c_abs, and c_abs => abs,
+                // then !abs => !c_abs, so every callee crash also fires caller's clause.
+                (!c_has_req || (has_required && |guards|::cpu_feature_implies(required_arch, required_feature, c_req_arch, c_req_feat))) && |guards|::cpu_feature_implies(
+                    c_abs_arch,
+                    c_abs_feat,
+                    absent_arch,
+                    absent_feature
+                ),
+            _ -> false
+        }
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        cause: u32,
+        has_required: bool8,
+        required_arch: u8,
+        required_feature: u8,
+        absent_arch: u8,
+        absent_feature: u8,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool8
+        terminates by budget {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
+            true -> false,
+            false -> {
+                let route: |ir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
+                let hit: bool8 = route.machine_id == owner && route.cause == cause && covers_cpu_condition(
+                    program.crash_conditions[slot_one_based - 1u64],
+                    has_required,
+                    required_arch,
+                    required_feature,
+                    absent_arch,
+                    absent_feature
+                );
+                transition hit {
+                    true -> true,
+                    false ->
+                        scan_indexed(
+                            program,
+                            owner,
+                            cause,
+                            has_required,
+                            required_arch,
+                            required_feature,
+                            absent_arch,
+                            absent_feature,
+                            |ir|::next_crash_route_for_machine(program, slot_one_based),
+                            budget - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        cause: u32,
+        has_required: bool8,
+        required_arch: u8,
+        required_feature: u8,
+        absent_arch: u8,
+        absent_feature: u8,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0u64 || remaining > program.crash_routes.length || remaining > program.crash_conditions.length {
+            true -> false,
+            false -> {
+                let route: |ir|::LoweredCrashRoute = program.crash_routes[remaining - 1u64];
+                let hit: bool8 = route.machine_id == owner && route.cause == cause && covers_cpu_condition(
+                    program.crash_conditions[remaining - 1u64],
+                    has_required,
+                    required_arch,
+                    required_feature,
+                    absent_arch,
+                    absent_feature
+                );
+                transition hit {
+                    true -> true,
+                    false -> scan_linear(program, owner, cause, has_required, required_arch, required_feature, absent_arch, absent_feature, remaining - 1u64)
+                }
+            }
+        }
     }
 }

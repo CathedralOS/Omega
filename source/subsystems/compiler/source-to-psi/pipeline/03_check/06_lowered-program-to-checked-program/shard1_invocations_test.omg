@@ -693,3 +693,297 @@ machine check_branch_entry_multiple(
 
     run_checker(@program)
 }
+
+machine run_checker_kind(
+    program: @|ir|::LoweredProgram
+) -> u8 {
+    mutable out: |verdict|::CheckedProgramVerdict;
+    |check|::check_lowered_program(program, @mutable out);
+    out.refusal.kind
+}
+
+// ---------------------------------------------------------------------------
+// 7. CpuFeatureGuard admission (implication, disjunction, dominating branch)
+//    + fail-closed negative twin (missing or non-implying feature refused).
+//    X86 tags: Sse2=3, Ssse3=5, Avx2=8. AArch64 tags: Neon=1, DotProd=2.
+// ---------------------------------------------------------------------------
+public machine test_cpu_feature_guard_twins()
+    satisfies Shard1InvocationsTests::run
+    crashes? Trap {
+    // Positive 1: caller has Avx2 (tag 8), callee requires Ssse3 (tag 5) -> Avx2 implies Ssse3.
+    require_true(|verdict|::CHECK_REFUSAL_NONE == run_cpu_guard_case(1u8, 0u8, 8u8, false, 0u8, 0u8, 0u8, 5u8, false, 0u8, 0u8));
+    // Positive 2: caller has DotProd (arch 1, tag 2), callee requires Ssse3 || Neon (arch 1, tag 1) -> DotProd implies Neon.
+    require_true(|verdict|::CHECK_REFUSAL_NONE == run_cpu_guard_case(1u8, 1u8, 2u8, false, 0u8, 0u8, 0u8, 5u8, true, 1u8, 1u8));
+    // Positive 3: caller branches on OP_CPU_SUPPORTS(x86, Avx2), calls callee requiring Ssse3.
+    require_true(|verdict|::CHECK_REFUSAL_NONE == run_cpu_guard_case(2u8, 0u8, 8u8, false, 0u8, 0u8, 0u8, 5u8, false, 0u8, 0u8));
+    // Negative 1: caller has Ssse3 (tag 5), callee requires Avx2 (tag 8) -> Ssse3 does NOT imply Avx2 -> refused.
+    require_true(run_cpu_guard_case(1u8, 0u8, 5u8, false, 0u8, 0u8, 0u8, 8u8, false, 0u8, 0u8) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // Negative 2: caller has Ssse3 || Neon, callee requires Ssse3 only -> Neon branch fails -> refused.
+    require_true(run_cpu_guard_case(1u8, 0u8, 5u8, true, 1u8, 1u8, 0u8, 5u8, false, 0u8, 0u8) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+    // Negative 3: caller has no CPU guard and no branch -> refused.
+    require_true(run_cpu_guard_case(0u8, 0u8, 0u8, false, 0u8, 0u8, 0u8, 5u8, false, 0u8, 0u8) == |verdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine run_cpu_guard_case(
+    caller_mode: u8,
+    c_arch_a: u8,
+    c_feat_a: u8,
+    c_has_alt: bool8,
+    c_arch_b: u8,
+    c_feat_b: u8,
+    need_arch_a: u8,
+    need_feat_a: u8,
+    need_has_alt: bool8,
+    need_arch_b: u8,
+    need_feat_b: u8
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+
+    // Machine 1 (callee, spec 701): () -> u64 with CpuFeatureGuard
+    let m1_b: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, m1_b);
+    let m1_c0: u32 = |ir|::append_inst(@mutable program, m1_b, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, m1_b, |ir|::TERM_RETURN, m1_c0, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 701u32,
+            spec_id: 701u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: m1_b,
+            block_start: m1_b -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    _ = |ir|::append_cpu_guard(
+        @mutable program,
+        |ir|::CpuFeatureGuard {
+            machine_id: 1u32,
+            arch_a: need_arch_a,
+            feature_a: need_feat_a,
+            has_alt: need_has_alt,
+            arch_b: need_arch_b,
+            feature_b: need_feat_b
+        },
+        701u32
+    );
+
+    // Machine 2 (caller, spec 702)
+    transition caller_mode == 2u8 {
+        true -> {
+            let b_entry: u32 = |ir|::append_block(@mutable program);
+            let b_then: u32 = |ir|::append_block(@mutable program);
+            let b_else: u32 = |ir|::append_block(@mutable program);
+            |ir|::begin_block_insts(@mutable program, b_entry);
+            let sup: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_CPU_SUPPORTS, |types|::TYPE_BOOL, c_arch_a as u32, c_feat_a as u32, 0u64);
+            let c0: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            |ir|::set_block_terminator(@mutable program, b_entry, |ir|::TERM_BRANCH, sup, 0u32, b_then, b_else);
+            |ir|::begin_block_insts(@mutable program, b_then);
+            let ret: u32 = |ir|::append_inst(@mutable program, b_then, |ir|::OP_CALL, |types|::TYPE_U64, 701u32, 0u32, 0u64);
+            |ir|::set_block_terminator(@mutable program, b_then, |ir|::TERM_RETURN, ret, 0u32, 0u32, 0u32);
+            |ir|::begin_block_insts(@mutable program, b_else);
+            |ir|::set_block_terminator(@mutable program, b_else, |ir|::TERM_RETURN, c0, 0u32, 0u32, 0u32);
+            _ = |ir|::append_machine(
+                @mutable program,
+                |ir|::LoweredMachine {
+                    sym_id: 702u32,
+                    spec_id: 702u32,
+                    return_type: |types|::TYPE_U64,
+                    entry_block: b_entry,
+                    block_start: b_entry -| 1u32,
+                    block_count: 3u32,
+                    ..
+                }
+            );
+            run_checker_kind(@program)
+        },
+        false -> {
+            let b_entry: u32 = |ir|::append_block(@mutable program);
+            |ir|::begin_block_insts(@mutable program, b_entry);
+            let ret: u32 = |ir|::append_inst(@mutable program, b_entry, |ir|::OP_CALL, |types|::TYPE_U64, 701u32, 0u32, 0u64);
+            |ir|::set_block_terminator(@mutable program, b_entry, |ir|::TERM_RETURN, ret, 0u32, 0u32, 0u32);
+            _ = |ir|::append_machine(
+                @mutable program,
+                |ir|::LoweredMachine {
+                    sym_id: 702u32,
+                    spec_id: 702u32,
+                    return_type: |types|::TYPE_U64,
+                    entry_block: b_entry,
+                    block_start: b_entry -| 1u32,
+                    block_count: 1u32,
+                    ..
+                }
+            );
+            match caller_mode == 1u8 {
+                true -> {
+                    _ = |ir|::append_cpu_guard(
+                        @mutable program,
+                        |ir|::CpuFeatureGuard {
+                            machine_id: 2u32,
+                            arch_a: c_arch_a,
+                            feature_a: c_feat_a,
+                            has_alt: c_has_alt,
+                            arch_b: c_arch_b,
+                            feature_b: c_feat_b
+                        },
+                        702u32
+                    );
+                },
+                false -> {}
+            };
+            run_checker_kind(@program)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 8. CrashCondition::CpuFeatureAbsent coverage:
+//    - Positive 1: caller forwards matching `Sse2 && !Ssse3` crash route.
+//    - Positive 2: caller's `Sse2 && !Avx2` covers callee's `Sse2 && !Ssse3`
+//      (contrapositive: Avx2 => Ssse3, so !Ssse3 => !Avx2).
+//    - Positive 3: caller requires AArch64 Neon -> cross-arch mutual exclusion
+//      falsifies x86 `Sse2` so callee's crash route is unreachable.
+//    - Positive 4: caller requires x86 Avx2 -> implies Ssse3 -> `!Ssse3` false.
+//    - Negative 1: caller declares `Sse2 && !Ssse3`, callee crashes on
+//      `Sse2 && !Avx2` -> inverted implication refused!
+//    - Negative 2: caller has neither crash route nor cpu guard -> refused!
+// ---------------------------------------------------------------------------
+public machine test_cpu_feature_crash_route_twins()
+    satisfies Shard1InvocationsTests::run
+    crashes? Trap {
+    // Positive 1: identical crash route
+    require_true(|verdict|::CHECK_REFUSAL_NONE == run_cpu_crash_case(1u8, 0u8, 3u8, 0u8, 5u8, 0u8, 3u8, 0u8, 5u8));
+    // Positive 2: caller crashes on !Avx2 (8), callee crashes on !Ssse3 (5)
+    require_true(|verdict|::CHECK_REFUSAL_NONE == run_cpu_crash_case(1u8, 0u8, 3u8, 0u8, 8u8, 0u8, 3u8, 0u8, 5u8));
+    // Positive 3: caller requires AArch64 Neon (1, 1), callee crashes on x86 Sse2 && !Ssse3
+    require_true(|verdict|::CHECK_REFUSAL_NONE == run_cpu_crash_case(2u8, 1u8, 1u8, 0u8, 0u8, 0u8, 3u8, 0u8, 5u8));
+    // Positive 4: caller requires x86 Avx2 (0, 8), callee crashes on x86 Sse2 && !Ssse3
+    require_true(|verdict|::CHECK_REFUSAL_NONE == run_cpu_crash_case(2u8, 0u8, 8u8, 0u8, 0u8, 0u8, 3u8, 0u8, 5u8));
+    // Negative 1: inverted implication (caller !Ssse3 does NOT cover callee !Avx2)
+    require_true(run_cpu_crash_case(1u8, 0u8, 3u8, 0u8, 5u8, 0u8, 3u8, 0u8, 8u8) == |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    // Negative 2: caller has no crash route and no guard
+    require_true(run_cpu_crash_case(0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u8, 0u8, 5u8) == |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+}
+
+machine run_cpu_crash_case(
+    caller_mode: u8,
+    c_arch_1: u8,
+    c_feat_1: u8,
+    c_arch_2: u8,
+    c_feat_2: u8,
+    callee_req_arch: u8,
+    callee_req_feat: u8,
+    callee_abs_arch: u8,
+    callee_abs_feat: u8
+) -> u8 {
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    |fixture_types|::seed(@mutable program.types);
+
+    // Machine 1 (callee, spec 711): crashes? Trap cpu_supports(req) && !cpu_supports(abs)
+    let m1_b: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, m1_b);
+    let m1_c0: u32 = |ir|::append_inst(@mutable program, m1_b, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, m1_b, |ir|::TERM_RETURN, m1_c0, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 711u32,
+            spec_id: 711u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: m1_b,
+            block_start: m1_b -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    let c1_slot: u64 = program.crash_route_count;
+    _ = |ir|::append_crash_route(
+        @mutable program,
+        |ir|::LoweredCrashRoute {
+            machine_id: 1u32,
+            cause: |ir|::CRASH_TRAP,
+            unconditional: false,
+            guaranteed: false,
+            ..
+        },
+        711u32
+    );
+    match c1_slot < program.crash_conditions.length {
+        true -> {
+            program.crash_conditions[c1_slot] = |ir|::CrashCondition::CpuFeatureAbsent {
+                has_required: true,
+                required_arch: callee_req_arch,
+                required_feature: callee_req_feat,
+                absent_arch: callee_abs_arch,
+                absent_feature: callee_abs_feat
+            };
+        },
+        false -> {}
+    };
+
+    // Machine 2 (caller, spec 712)
+    let m2_b: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, m2_b);
+    let ret: u32 = |ir|::append_inst(@mutable program, m2_b, |ir|::OP_CALL, |types|::TYPE_U64, 711u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, m2_b, |ir|::TERM_RETURN, ret, 0u32, 0u32, 0u32);
+    _ = |ir|::append_machine(
+        @mutable program,
+        |ir|::LoweredMachine {
+            sym_id: 712u32,
+            spec_id: 712u32,
+            return_type: |types|::TYPE_U64,
+            entry_block: m2_b,
+            block_start: m2_b -| 1u32,
+            block_count: 1u32,
+            ..
+        }
+    );
+    match caller_mode {
+        1u8 -> {
+            let c2_slot: u64 = program.crash_route_count;
+            _ = |ir|::append_crash_route(
+                @mutable program,
+                |ir|::LoweredCrashRoute {
+                    machine_id: 2u32,
+                    cause: |ir|::CRASH_TRAP,
+                    unconditional: false,
+                    guaranteed: false,
+                    ..
+                },
+                712u32
+            );
+            match c2_slot < program.crash_conditions.length {
+                true -> {
+                    program.crash_conditions[c2_slot] = |ir|::CrashCondition::CpuFeatureAbsent {
+                        has_required: true,
+                        required_arch: c_arch_1,
+                        required_feature: c_feat_1,
+                        absent_arch: c_arch_2,
+                        absent_feature: c_feat_2
+                    };
+                },
+                false -> {}
+            };
+        },
+        2u8 -> {
+            _ = |ir|::append_cpu_guard(
+                @mutable program,
+                |ir|::CpuFeatureGuard {
+                    machine_id: 2u32,
+                    arch_a: c_arch_1,
+                    feature_a: c_feat_1,
+                    has_alt: false,
+                    arch_b: 0u8,
+                    feature_b: 0u8
+                },
+                712u32
+            );
+        },
+        _ -> {}
+    };
+    run_checker_kind(@program)
+}

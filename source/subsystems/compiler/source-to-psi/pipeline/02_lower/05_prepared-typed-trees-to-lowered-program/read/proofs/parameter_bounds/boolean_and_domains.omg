@@ -2,6 +2,8 @@
 
 use read/proofs/predicate_summaries.omg;
 use read/proofs/data_bounds.omg;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use {compiler_foundation}/language-core/machine/cpu_features.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -1215,6 +1217,262 @@ public machine unwrap_widening_int_cast(
                         }
                     },
                 _ -> slot
+            }
+    }
+}
+
+public data CpuFeatureTagResult [copy] {
+    found: bool8;
+    arch_tag: u8;
+    feature_tag: u8;
+}
+
+machine unwrap_group_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    slot: u64,
+    depth: u64
+) -> u64 {
+    let _t: u64 = tables.expressions.count;
+    let _d: u64 = depth;
+    slot
+}
+
+machine resolve_cpu_variant_tags(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    arch: u8,
+    variant_sym: u32
+) -> CpuFeatureTagResult {
+    let vslot: u64 = (variant_sym as u64) -| 1u64;
+    let name_id: u32 = match variant_sym > 0u32 && vslot < resolved.symbol_kind.length && vslot < resolved.symbol_name.length && resolved.symbol_kind[vslot] == |rside|::KIND_VARIANT {
+        true -> resolved.symbol_name[vslot],
+        false -> 0u32
+    };
+    let nslot: u64 = (name_id as u64) -| 1u64;
+    transition name_id == 0u32 || nslot >= (resolved.names.count as u64) || nslot >= |rside|::MAX_NAMES {
+        true -> CpuFeatureTagResult { .. },
+        false -> {
+            let nstart: u64 = resolved.names.starts[nslot] as u64;
+            let nlen: u64 = resolved.names.lengths[nslot] as u64;
+            let nend: u64 = nstart +| nlen;
+            transition nstart <= nend && nend <= resolved.names.bytes.length {
+                false -> CpuFeatureTagResult { .. },
+                true -> {
+                    let lookup: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(arch, @resolved.names.bytes[nstart..nend]);
+                    match lookup.found {
+                        false -> CpuFeatureTagResult { .. },
+                        true -> {
+                            let tags: |cpu_features|::CpuFeatureTags = |cpu_features|::cpu_feature_tags(lookup.value);
+                            CpuFeatureTagResult {
+                                found: true,
+                                arch_tag: tags.architecture_tag,
+                                feature_tag: tags.feature_tag
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine extract_cpu_supports_call(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    raw_slot: u64
+) -> CpuFeatureTagResult {
+    let slot: u64 = unwrap_group_expr(tables, raw_slot, 8u64);
+    let generation: u32 = tables.text.sources[0].generation;
+    transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= prepared.calls.length {
+        true -> CpuFeatureTagResult { .. },
+        false ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length ->
+                    extract_call_cpu_tag(tables, resolved, prepared, slot, call_slot as u64, generation),
+                _ -> CpuFeatureTagResult { .. }
+            }
+    }
+}
+
+machine extract_call_cpu_tag(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64,
+    call_slot: u64,
+    generation: u32
+) -> CpuFeatureTagResult
+    requires slot < prepared.calls.length && call_slot < tables.expressions.call_expressions.length {
+    let call: |exprs|::TableCallExpression = tables.expressions.call_expressions[call_slot];
+    let spec_id: u64 = |pside|::machine_spec(prepared.calls[slot]) as u64;
+    let callee: u32 = match spec_id > 0u64 && spec_id <= (prepared.specs.count as u64) && spec_id <= |pside|::MAX_SPECS {
+        true -> prepared.specs.template_sym[spec_id - 1u64],
+        false -> 0u32
+    };
+    let installed: |sealed|::SealedIntrinsicResult = |rside|::installed_intrinsic(resolved, callee);
+    let first: u64 = call.arguments.start.arena_index as u64;
+    let valid_call: bool8 = installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_CPU_SUPPORTS
+        && call.receiver.arena_index == 0u32 && call.arguments.count == 1u32 && call.arguments.start.generation == generation && first > 0u64
+        && first <= (tables.expressions.handle_count as u64) && first <= tables.expressions.expression_handles.length;
+    transition valid_call {
+        false -> CpuFeatureTagResult { .. },
+        true -> {
+            let arg_handle: |rel|::PageHandle = tables.expressions.expression_handles[first - 1u64];
+            let arg_idx: u64 = arg_handle.arena_index as u64;
+            match arg_handle.generation == generation && arg_idx > 0u64 && arg_idx <= slot && arg_idx <= resolved.expr_syms.length {
+                false -> CpuFeatureTagResult { .. },
+                true -> resolve_cpu_variant_tags(resolved, installed.intrinsic.aux, resolved.expr_syms[arg_idx - 1u64])
+            }
+        }
+    }
+}
+
+public machine retain_cpu_supports_guard(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    match target {
+        |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && machine_index < 4294967295u64 -> {
+            let feat: CpuFeatureTagResult = extract_cpu_supports_call(tables, resolved, prepared, slot);
+            match feat.found {
+                false -> false,
+                true ->
+                    |ir|::append_cpu_guard(
+                        program,
+                        |ir|::CpuFeatureGuard {
+                            machine_id: (machine_index + 1u64) as u32,
+                            arch_a: feat.arch_tag,
+                            feature_a: feat.feature_tag,
+                            has_alt: false,
+                            arch_b: 0u8,
+                            feature_b: 0u8
+                        },
+                        program.machines[machine_index].sym_id
+                    )
+            }
+        },
+        _ -> false
+    }
+}
+
+public machine retain_cpu_supports_disjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    match target {
+        |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && machine_index < 4294967295u64 -> {
+            let left: CpuFeatureTagResult = extract_cpu_supports_call(tables, resolved, prepared, left_slot);
+            let right: CpuFeatureTagResult = extract_cpu_supports_call(tables, resolved, prepared, right_slot);
+            match left.found && right.found {
+                false -> false,
+                true ->
+                    |ir|::append_cpu_guard(
+                        program,
+                        |ir|::CpuFeatureGuard {
+                            machine_id: (machine_index + 1u64) as u32,
+                            arch_a: left.arch_tag,
+                            feature_a: left.feature_tag,
+                            has_alt: true,
+                            arch_b: right.arch_tag,
+                            feature_b: right.feature_tag
+                        },
+                        program.machines[machine_index].sym_id
+                    )
+            }
+        },
+        _ -> false
+    }
+}
+
+machine extract_negated_cpu_supports(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    raw_slot: u64
+) -> CpuFeatureTagResult {
+    let slot: u64 = unwrap_group_expr(tables, raw_slot, 8u64);
+    let generation: u32 = tables.text.sources[0].generation;
+    transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count {
+        true -> CpuFeatureTagResult { .. },
+        false ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Unary { expression } -> {
+                    let inner: u64 = expression.operand.arena_index as u64;
+                    match expression.operator in |exprs|::UnaryOperator::LogicalNot && expression.operand.generation == generation && inner > 0u64
+                            && inner <= slot {
+                        true -> extract_cpu_supports_call(tables, resolved, prepared, inner - 1u64),
+                        false -> CpuFeatureTagResult { .. }
+                    }
+                },
+                _ -> CpuFeatureTagResult { .. }
+            }
+    }
+}
+
+public machine extract_cpu_crash_condition(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    raw_slot: u64
+) -> |ir|::CrashCondition {
+    let slot: u64 = unwrap_group_expr(tables, raw_slot, 8u64);
+    let generation: u32 = tables.text.sources[0].generation;
+    let direct_neg: CpuFeatureTagResult = extract_negated_cpu_supports(tables, resolved, prepared, slot);
+    transition {
+        direct_neg.found ->
+            |ir|::CrashCondition::CpuFeatureAbsent {
+                has_required: false,
+                required_arch: 0u8,
+                required_feature: 0u8,
+                absent_arch: direct_neg.arch_tag,
+                absent_feature: direct_neg.feature_tag
+            },
+        slot >= tables.expressions.nodes.length || slot >= tables.expressions.count -> |ir|::CrashCondition::Unknown,
+        _ ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Binary { expression } if !expression.negation && expression.operator in |exprs|::BinaryOperator::And -> {
+                    let left_idx: u64 = expression.left.arena_index as u64;
+                    let right_idx: u64 = expression.right.arena_index as u64;
+                    transition expression.left.generation != generation || expression.right.generation != generation || left_idx == 0u64 || right_idx == 0u64
+                            || left_idx > slot || right_idx > slot {
+                        true -> |ir|::CrashCondition::Unknown,
+                        false -> {
+                            let req_l: CpuFeatureTagResult = extract_cpu_supports_call(tables, resolved, prepared, left_idx - 1u64);
+                            let neg_r: CpuFeatureTagResult = extract_negated_cpu_supports(tables, resolved, prepared, right_idx - 1u64);
+                            let req_r: CpuFeatureTagResult = extract_cpu_supports_call(tables, resolved, prepared, right_idx - 1u64);
+                            let neg_l: CpuFeatureTagResult = extract_negated_cpu_supports(tables, resolved, prepared, left_idx - 1u64);
+                            match {
+                                req_l.found && neg_r.found ->
+                                    |ir|::CrashCondition::CpuFeatureAbsent {
+                                        has_required: true,
+                                        required_arch: req_l.arch_tag,
+                                        required_feature: req_l.feature_tag,
+                                        absent_arch: neg_r.arch_tag,
+                                        absent_feature: neg_r.feature_tag
+                                    },
+                                req_r.found && neg_l.found ->
+                                    |ir|::CrashCondition::CpuFeatureAbsent {
+                                        has_required: true,
+                                        required_arch: req_r.arch_tag,
+                                        required_feature: req_r.feature_tag,
+                                        absent_arch: neg_l.arch_tag,
+                                        absent_feature: neg_l.feature_tag
+                                    },
+                                _ -> |ir|::CrashCondition::Unknown
+                            }
+                        }
+                    }
+                },
+                _ -> |ir|::CrashCondition::Unknown
             }
     }
 }

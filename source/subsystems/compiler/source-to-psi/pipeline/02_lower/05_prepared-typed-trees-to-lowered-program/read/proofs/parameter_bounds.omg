@@ -524,7 +524,16 @@ public machine collect(
                     match target {
                         Target::Machine { machine_index,.. } if machine_index < (program.machine_count as u64) && machine_index < program.machines.length ->
                             |integer_carrier|::established(tables, resolved, typed, prepared, program.machines[machine_index], id - 1, value)
-                                || |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
+                                || |pb_bool|::retain_cpu_supports_guard(tables, resolved, prepared, target, id - 1, program) || |pb_bool|::retain_boolean(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                target,
+                                id - 1,
+                                true,
+                                program
+                            ),
                         Target::Domain { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
                         Target::Record { .. } -> |pb_bool|::retain_boolean(tables, resolved, typed, prepared, target, id - 1, true, program),
                         _ -> false
@@ -601,7 +610,17 @@ public machine collect(
                                                 |pb_lin|::binary_pair(tables, typed, a - 1),
                                                 |pb_lin|::natural(prepared, b - 1),
                                                 program
-                                            )) || |embed_equations|::retain_embed_comparison(
+                                            )) || |pb_lin|::retain_embedded_window(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                target,
+                                                expression.operator,
+                                                a - 1,
+                                                b - 1,
+                                                program
+                                            ) || |embed_equations|::retain_embed_comparison(
                                                 tables,
                                                 resolved,
                                                 typed,
@@ -670,8 +689,9 @@ public machine collect(
                                         program
                                     ),
                                 Target::Machine { machine_index, postcondition } ->
-                                    machine_index < (program.machine_count as u64) && machine_index < program.machines.length && ((postcondition
-                                        && (|pb_res|::retain_result_zero_or_lower(
+                                    machine_index < (program.machine_count as u64) && machine_index < program.machines.length && ((!postcondition
+                                        && |pb_bool|::retain_cpu_supports_disjunction(tables, resolved, prepared, target, a - 1, b - 1, program))
+                                        || (postcondition && (|pb_res|::retain_result_zero_or_lower(
                                         tables,
                                         resolved,
                                         typed,
@@ -1556,8 +1576,14 @@ machine compare(
                                     );
                                     transition {
                                         shifted_field_ok -> true,
-                                        !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member) && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) -> {
+                                        !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member) && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const && ((tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) || (receiver == 0 && widened_var != unwrapped_var && widened_unsigned_member_fits(tables, typed, widened_var, nonneg_ep))) -> {
                                             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+                                            let field_expr: u64 = match {
+                                                receiver != 0 -> subject,
+                                                widened_var != unwrapped_var && widened_var < tables.expressions.nodes.length && tables.expressions.nodes[widened_var] in |exprs|::ExpressionNode::Member ->
+                                                    widened_var,
+                                                _ -> variable
+                                            };
                                             mutable param_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
                                                 is_length: receiver != 0,
                                                 owner: machine_index,
@@ -1572,10 +1598,7 @@ machine compare(
                                                     resolved,
                                                     typed,
                                                     prepared,
-                                                    match receiver == 0 {
-                                                        true -> variable,
-                                                        false -> subject
-                                                    },
+                                                    field_expr,
                                                     machine_row,
                                                     program,
                                                     @mutable param_bound
@@ -1675,8 +1698,13 @@ public machine crash_condition(
             match page.facts[first - 1] {
                 |machines|::ProofFact::Expression { value } -> {
                     let slot: u64 = value.arena_index as u64;
+                    let cpu_crash: |ir|::CrashCondition = match slot > 0 && value.generation == generation {
+                        true -> |pb_bool|::extract_cpu_crash_condition(tables, resolved, prepared, slot - 1),
+                        false -> |ir|::CrashCondition::Unknown
+                    };
                     let test: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, slot -| 1);
                     transition {
+                        !(cpu_crash in |ir|::CrashCondition::Unknown) -> cpu_crash,
                         slot == 0 || value.generation != generation || !test.valid || !(test.operator in |exprs|::BinaryOperator::Equal) || test.left >= tables.expressions.nodes.length || test.left >= typed.expr_types.length ->
                             |ir|::CrashCondition::Unknown,
                         _ -> {
@@ -2250,4 +2278,27 @@ public machine fixed_length(
     slot: u64
 ) -> |pside|::ConstValue {
     |pb_flt|::fixed_length(tables, typed, slot)
+}
+
+machine widened_unsigned_member_fits(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64,
+    endpoint: u64
+) -> bool8 {
+    transition slot < tables.expressions.nodes.length && slot < typed.expr_types.length && tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Member {
+        false -> false,
+        true -> {
+            let carrier: u32 = |tside|::runtime_carrier(typed, typed.expr_types[slot]);
+            let width: u64 = |pb_flt|::integer_bit_width(typed, carrier);
+            transition |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 0u32
+                    && width > 0u64 && width < 64u64 {
+                false -> false,
+                true -> {
+                    let max_val: u64 = (1u64 << (width as u32)) -| 1u64;
+                    endpoint <= max_val
+                }
+            }
+        }
+    }
 }
