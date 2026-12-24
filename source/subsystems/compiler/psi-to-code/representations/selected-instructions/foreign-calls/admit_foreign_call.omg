@@ -12,11 +12,6 @@ public const NFC_ERR_EFFECT_MISMATCH: u8 = 6u8;
 public const NFC_ERR_MALFORMED_TEMPLATE: u8 = 7u8;
 public const NFC_ERR_FIXUP_MISMATCH: u8 = 8u8;
 
-public const NFC_MAX_OPERANDS: u64 = 16u64;
-public const NFC_MAX_CALLBACKS: u64 = 16u64;
-public const NFC_MAX_TEMPLATE_BYTES: u64 = 256u64;
-public const NFC_MAX_ALTERNATIVES: u64 = 4u64;
-
 public const KIND_OTHER: u8 = 0u8;
 public const KIND_NORMALIZED_FOREIGN_CALL: u8 = 1u8;
 
@@ -66,19 +61,6 @@ public data FixupHeader [copy] {
     callback_count: u64;
 }
 
-public data Fixup {
-    kind: u16;
-    state: u16;
-    boundary: u64;
-    ordinal: u32;
-    opcode_byte_offset: u16;
-    patch_byte_offset: u16;
-    reference_byte_offset: u16;
-    patch_byte_width: u8;
-    callback_count: u64;
-    callbacks: [CallbackFixup; 16];
-}
-
 public data TemplateHeader [copy] {
     kind: SelectedInstructionKind;
     alternative: u32;
@@ -86,17 +68,6 @@ public data TemplateHeader [copy] {
     effects_digest: [u8; 32];
     byte_len: u64;
     fixup: FixupHeader;
-}
-
-public data Template {
-    kind: SelectedInstructionKind;
-    alternative: u32;
-    operand_view_count: u64;
-    operand_views: [u32; 16];
-    effects_digest: [u8; 32];
-    byte_len: u64;
-    bytes: [u8; 256];
-    fixup: Fixup;
 }
 
 public data AdmitResult [copy] {
@@ -128,23 +99,6 @@ public machine digest32_eq(
                 },
             false -> true
         }
-    }
-}
-
-public machine fixup_header_of(
-    f: @Fixup
-) -> FixupHeader
-    reaches none {
-    FixupHeader {
-        kind: f.kind,
-        state: f.state,
-        boundary: f.boundary,
-        ordinal: f.ordinal,
-        opcode_byte_offset: f.opcode_byte_offset,
-        patch_byte_offset: f.patch_byte_offset,
-        reference_byte_offset: f.reference_byte_offset,
-        patch_byte_width: f.patch_byte_width,
-        callback_count: f.callback_count
     }
 }
 
@@ -239,57 +193,6 @@ public machine template_init_slice(
                 copy_cbs(dst, src, i + 1u64)
             },
             false -> {}
-        }
-    }
-}
-
-public machine template_init(
-    t: @mutable Template,
-    kind: SelectedInstructionKind,
-    alternative: u32,
-    operand_views: @[u32],
-    effects_digest: [u8; 32],
-    bytes: @[u8],
-    fixup: @Fixup
-) -> bool8
-    reaches none {
-    match fixup.callback_count <= NFC_MAX_CALLBACKS {
-        false -> false,
-        true -> {
-            mutable hdr: TemplateHeader;
-            let ok: bool8 = template_init_slice(
-                @mutable hdr,
-                @mutable t.operand_views[..],
-                @mutable t.bytes[..],
-                @mutable t.fixup.callbacks[..],
-                kind,
-                alternative,
-                operand_views,
-                effects_digest,
-                bytes,
-                fixup_header_of(fixup),
-                @fixup.callbacks[..fixup.callback_count]
-            );
-            match ok {
-                false -> false,
-                true -> {
-                    t.kind = hdr.kind;
-                    t.alternative = hdr.alternative;
-                    t.operand_view_count = hdr.operand_view_count;
-                    t.effects_digest = hdr.effects_digest;
-                    t.byte_len = hdr.byte_len;
-                    t.fixup.kind = hdr.fixup.kind;
-                    t.fixup.state = hdr.fixup.state;
-                    t.fixup.boundary = hdr.fixup.boundary;
-                    t.fixup.ordinal = hdr.fixup.ordinal;
-                    t.fixup.opcode_byte_offset = hdr.fixup.opcode_byte_offset;
-                    t.fixup.patch_byte_offset = hdr.fixup.patch_byte_offset;
-                    t.fixup.reference_byte_offset = hdr.fixup.reference_byte_offset;
-                    t.fixup.patch_byte_width = hdr.fixup.patch_byte_width;
-                    t.fixup.callback_count = hdr.fixup.callback_count;
-                    true
-                }
-            }
         }
     }
 }
