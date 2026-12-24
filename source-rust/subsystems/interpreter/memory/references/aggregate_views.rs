@@ -187,6 +187,52 @@ pub(crate) fn scalar_storage_fragments(
     (covered == end).then_some(fragments)
 }
 
+/// Scalar fragments for writing a whole record into a storage view. Unlike
+/// `scalar_storage_fragments` (used for byte-reinterpretation reads), struct
+/// alignment padding between fields or at the tail does not need to be covered;
+/// fragments only need to stay within `[byte_offset, byte_offset + byte_length)`
+/// and never overlap.
+pub(crate) fn record_scalar_write_fragments(
+    types: &ProgramDeclarations<'_, terminal_psi::StructuralTypeDeclaration>,
+    backing: StructuralTypeId,
+    byte_offset: u64,
+    byte_length: u64,
+    selected_case: &mut impl FnMut(
+        StructuralTypeId,
+        &[StructuralPathSegment],
+    ) -> Option<StructuralCaseId>,
+) -> Option<Vec<ScalarStorageFragmentGeometry>> {
+    if byte_length == 0 {
+        return Some(Vec::new());
+    }
+    let start = byte_offset.checked_mul(8)?;
+    let end = byte_offset.checked_add(byte_length)?.checked_mul(8)?;
+    let mut fragments = Vec::new();
+    collect_scalar_fragments(
+        types,
+        backing,
+        backing,
+        &mut Vec::new(),
+        start,
+        end,
+        &mut fragments,
+        selected_case,
+    )?;
+    if fragments.len() > 1 && !fragments.is_sorted_by_key(|fragment| fragment.bit_offset) {
+        fragments.sort_by_key(|fragment| fragment.bit_offset);
+    }
+    let mut prev_end = start;
+    for fragment in &fragments {
+        let first = fragment.bit_offset;
+        let next = first.checked_add(fragment.bit_length)?;
+        if first < prev_end || next > end || next <= first {
+            return None;
+        }
+        prev_end = next;
+    }
+    Some(fragments)
+}
+
 fn collect_scalar_fragments(
     types: &ProgramDeclarations<'_, terminal_psi::StructuralTypeDeclaration>,
     root: StructuralTypeId,
