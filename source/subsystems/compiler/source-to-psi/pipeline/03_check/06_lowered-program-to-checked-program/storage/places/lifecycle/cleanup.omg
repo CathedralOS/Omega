@@ -4,6 +4,8 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/cleanup.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/owned_cleanup.rs (Catalog & checks)
 
+use {omega_arena}/csr_table.omg as csr;
+
 public const ABSENT_U64: u64 = 18446744073709551615u64;
 
 // Path segment kinds (mirrors storage/places)
@@ -971,34 +973,35 @@ public machine build_recast_use_csr(
     transition pair_count > points_out.length || pair_count > 4294967295u64 || recast_count > 4294967295u64 {
         true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
         false -> {
-            zero_u32(offsets_out, 0u64, recast_count + 1u64);
-            let counted_ok: bool8 = count_pass(recast_count, pairs, pair_count, offsets_out, 0u64);
-            transition !counted_ok {
+            let begin_status: |csr|::CsrStatus = |csr|::csr_begin_count(recast_count as u32, offsets_out);
+            transition begin_status.code != |csr|::CSR_OK {
                 true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
                 false -> {
-                    prefix_sum(recast_count, offsets_out, write_scratch, 0u64);
-                    scatter_pass(recast_count, pairs, pair_count, write_scratch, points_out, 0u64);
-                    let compacted: u64 = compact_buckets(recast_count, pair_count, offsets_out, points_out, 0u64, 0u64, 0u64);
-                    offsets_out[recast_count] = compacted as u32;
-                    RecastUseCsrOutcome { ok: true, total_points: compacted }
+                    let counted_ok: bool8 = count_pass(recast_count, pairs, pair_count, offsets_out, 0u64);
+                    transition !counted_ok {
+                        true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
+                        false -> {
+                            mutable csr_header: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+                            let fill_status: |csr|::CsrStatus = |csr|::csr_start_fill(
+                                recast_count as u32,
+                                offsets_out,
+                                write_scratch,
+                                pair_count,
+                                @mutable csr_header
+                            );
+                            transition fill_status.code != |csr|::CSR_OK {
+                                true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
+                                false -> {
+                                    scatter_pass(recast_count, pairs, pair_count, write_scratch, points_out, 0u64);
+                                    let compacted: u64 = compact_buckets(recast_count, pair_count, offsets_out, points_out, 0u64, 0u64, 0u64);
+                                    offsets_out[recast_count] = compacted as u32;
+                                    RecastUseCsrOutcome { ok: true, total_points: compacted }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        }
-    }
-
-    machine zero_u32(
-        buf: @mutable [u32],
-        i: u64,
-        n: u64
-    )
-        requires n <= buf.length && i <= n
-        terminates by n - i {
-        transition i < n {
-            true -> {
-                buf[i] = 0u32;
-                zero_u32(buf, i + 1u64, n)
-            },
-            _ -> {}
         }
     }
 
@@ -1015,46 +1018,12 @@ public machine build_recast_use_csr(
         transition i < pair_count {
             false -> true,
             true -> {
-                let slot: u64 = pairs[i].recast_index as u64;
-                transition slot < recast_count {
+                let status: |csr|::CsrStatus = |csr|::csr_count(recast_count as u32, offsets, pairs[i].recast_index);
+                transition status.code == |csr|::CSR_OK {
                     false -> false,
-                    true -> {
-                        let target: u64 = slot + 1u64;
-                        transition target < offsets.length {
-                            false -> false,
-                            true -> {
-                                let cur: u32 = offsets[target];
-                                transition cur < 4294967295u32 {
-                                    false -> false,
-                                    true -> {
-                                        offsets[target] = cur + 1u32;
-                                        count_pass(recast_count, pairs, pair_count, offsets, i + 1u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    true -> count_pass(recast_count, pairs, pair_count, offsets, i + 1u64)
                 }
             }
-        }
-    }
-
-    machine prefix_sum(
-        recast_count: u64,
-        offsets: @mutable [u32],
-        write: @mutable [u32],
-        slot: u64
-    )
-        requires recast_count < offsets.length && write.length >= recast_count
-        requires slot <= recast_count
-        terminates by recast_count - slot {
-        transition slot < recast_count {
-            true -> {
-                write [slot] = offsets[slot];
-                offsets[slot + 1u64] = offsets[slot] +| offsets[slot + 1u64];
-                prefix_sum(recast_count, offsets, write, slot + 1u64)
-            },
-            _ -> {}
         }
     }
 

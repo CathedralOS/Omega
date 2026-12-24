@@ -1,6 +1,7 @@
 // Positive and negative unit tests for Stage 06 storage views backing resolution,
 // view payload projection rules, and view write validation/invalidation.
 
+use {omega_arena}/epoch_marks.omg as marks;
 use view_cells.omg;
 use alignment_and_arrivals.omg;
 use backing_and_writes.omg;
@@ -1341,7 +1342,8 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
         |backing_and_writes|::ABSENT_INDEX
     ];
     let seed_positions: [u64; 1] = [0u64];
-    mutable visited_stamp: [u64; 4];
+    mutable visited_marks: [u32; 4];
+    mutable visited_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable visited_marks[..], 4u64);
     mutable exposed_writes: [|backing_and_writes|::ExposedAliasWrite; 4];
 
     let propagated: |backing_and_writes|::EscapingPropagationResult = |backing_and_writes|::propagate_exposed_backing_to_targets(
@@ -1352,8 +1354,8 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
         @target_slots[..],
         @seed_positions[..],
         555u64,
-        1u64,
-        @mutable visited_stamp[..],
+        @mutable visited_header,
+        @mutable visited_marks[..],
         @mutable stack[..],
         @mutable exposed_writes[..],
         0u64
@@ -1384,8 +1386,8 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
         @target_slots[..],
         @seed_positions[..],
         555u64,
-        2u64,
-        @mutable visited_stamp[..],
+        @mutable visited_header,
+        @mutable visited_marks[..],
         @mutable stack[..],
         @mutable exposed_writes[..],
         propagated.emitted_count
@@ -1402,8 +1404,8 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
         @target_slots[..],
         @seed_positions[..],
         555u64,
-        3u64,
-        @mutable visited_stamp[..],
+        @mutable visited_header,
+        @mutable visited_marks[..],
         @mutable empty_stack[..],
         @mutable exposed_writes[..],
         propagated.emitted_count
