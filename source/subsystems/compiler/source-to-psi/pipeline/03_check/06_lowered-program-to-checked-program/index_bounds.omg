@@ -1168,6 +1168,18 @@ machine array_init_element_range(
     }
 }
 
+machine saturating_add_nonneg_i128(
+    left: i128,
+    right: i128
+) -> i128
+    requires right >= 0i128 {
+    let maximum: i128 = 170141183460469231731687303715884105727i128;
+    match left > maximum - right {
+        true -> maximum,
+        false -> left + right
+    }
+}
+
 // Comparing independent endpoints loses the correlation in i < rows.length.
 // Use only the same immutable bindings on a dominating branch. In the
 // branch table a collection local denotes its length, never an element.
@@ -1332,7 +1344,7 @@ machine guarded_index_below_length(
                 true -> access_start,
                 false -> |branch_bounds|::Operand {
                         local: access_start.local,
-                        delta: access_start.delta +| ((width -| 1) as i128),
+                        delta: saturating_add_nonneg_i128(access_start.delta, (width -| 1) as i128),
                         ..
                     }
             };

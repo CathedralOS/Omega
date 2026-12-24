@@ -165,35 +165,32 @@ public machine import_program_join(
                         true -> res_a,
                         false -> res_b
                     };
-                    match validate_and_count(@imports_a[0u64..len_a], imports_b, 0u64, 0u64) {
-                        conflict_or_count -> {
-                            match conflict_or_count.found {
-                                false -> ImportJoinResult {
-                                        status: JOIN_ERR_BODY_CONFLICT,
+                    let conflict_or_count: |lay|::OptIndex = validate_and_count(@imports_a[0u64..len_a], imports_b, 0u64, 0u64);
+                    match conflict_or_count.found {
+                        false -> ImportJoinResult {
+                                status: JOIN_ERR_BODY_CONFLICT,
+                                new_len: len_a,
+                                has_resolver: has_res_a,
+                                resolver_digest: res_a
+                            },
+                        true ->
+                            match conflict_or_count.index > imports_a.length - len_a {
+                                true -> ImportJoinResult {
+                                        status: JOIN_ERR_CAPACITY,
                                         new_len: len_a,
                                         has_resolver: has_res_a,
                                         resolver_digest: res_a
                                     },
-                                true ->
-                                    match conflict_or_count.index > imports_a.length - len_a {
-                                        true -> ImportJoinResult {
-                                                status: JOIN_ERR_CAPACITY,
-                                                new_len: len_a,
-                                                has_resolver: has_res_a,
-                                                resolver_digest: res_a
-                                            },
-                                        false -> {
-                                            let final_len: u64 = append_unique(imports_a, len_a, imports_b, 0u64);
-                                            ImportJoinResult {
-                                                status: JOIN_OK,
-                                                new_len: final_len,
-                                                has_resolver: final_has_res,
-                                                resolver_digest: final_res
-                                            }
-                                        }
+                                false -> {
+                                    let final_len: u64 = append_unique(imports_a, len_a, imports_b, 0u64);
+                                    ImportJoinResult {
+                                        status: JOIN_OK,
+                                        new_len: final_len,
+                                        has_resolver: final_has_res,
+                                        resolver_digest: final_res
                                     }
+                                }
                             }
-                        }
                     }
                 }
             }

@@ -79,7 +79,7 @@ machine is_address_bound_symbol(
 machine record_expression_result(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     slot: u64,
-    node: @|exprs|::ExpressionNode,
+    node: |exprs|::ExpressionNode,
     computed: u32
 )
     requires slot < |tside|::MAX_EXPR_TYPES {
@@ -833,7 +833,7 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::SavedSubject { value } ->
                             |saved_subjects|::subject_type(@tables.expressions, resolved, value, handle.generation, tables.expressions.spans[slot].span, typed)
                     };
-                    record_expression_result(typed, slot, @tables.expressions.nodes[slot], computed);
+                    record_expression_result(typed, slot, tables.expressions.nodes[slot], computed);
                 }
             }
         }

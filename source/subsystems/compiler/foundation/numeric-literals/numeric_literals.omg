@@ -201,12 +201,47 @@ public machine landed_admits_i128(
         lt.kind == LANDED_UNBOUNDED_UNSIGNED -> value >= 0i128,
         lt.kind == LANDED_ADDR -> value >= 0i128 && value <= 18446744073709551615i128,
         lt.kind != LANDED_FIXED || width == 0u64 -> false,
-        lt.carrier.sign == |ic|::SIGN_UNSIGNED -> value >= 0i128 && (width >= 127u64 || (value >>(width as i128)) == 0i128),
+        lt.carrier.sign == |ic|::SIGN_UNSIGNED -> admits_unsigned_width(width, value),
         lt.carrier.sign != |ic|::SIGN_SIGNED -> false,
         width >= 128u64 -> true,
-        _ -> {
-            let high: i128 = value >>((width - 1u64) as i128);
-            high == 0i128 || high == -1i128
+        _ -> admits_signed_width(width, value)
+    }
+
+    machine admits_unsigned_width(
+        bits: u64,
+        val: i128
+    ) -> bool8
+        requires bits > 0u64 {
+        match {
+            val < 0i128 -> false,
+            bits >= 127u64 -> true,
+            bits < 64u64 -> val < ((1u64 << bits) as i128),
+            bits == 64u64 -> val <= 18446744073709551615i128,
+            _ -> {
+                let high_bit: u64 = 1u64 << (bits - 64u64);
+                val < ((high_bit as i128) *% 18446744073709551616i128)
+            }
+        }
+    }
+
+    machine admits_signed_width(
+        bits: u64,
+        val: i128
+    ) -> bool8
+        requires bits > 0u64 && bits < 128u64 {
+        let half_bits: u64 = bits - 1u64;
+        match {
+            half_bits == 0u64 -> val >= -1i128 && val <= 0i128,
+            half_bits < 64u64 -> {
+                let limit: i128 = (1u64 << half_bits) as i128;
+                val >= 0i128 -% limit && val < limit
+            },
+            half_bits == 64u64 -> val >= -18446744073709551616i128 && val < 18446744073709551616i128,
+            _ -> {
+                let high_bit: u64 = 1u64 << (half_bits - 64u64);
+                let limit: i128 = (high_bit as i128) *% 18446744073709551616i128;
+                val >= 0i128 -% limit && val < limit
+            }
         }
     }
 }
