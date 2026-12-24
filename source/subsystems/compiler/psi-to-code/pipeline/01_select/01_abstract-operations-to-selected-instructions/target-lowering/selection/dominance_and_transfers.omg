@@ -390,16 +390,16 @@ public machine validate_settlement_roster(
 ) -> u8 {
     match check_overlap_loop(settlements, calls, 0u64) {
         true -> ROSTER_OVERLAP,
-        _ ->
+        false ->
             match check_partial_loop(calls, 0u64) {
                 true -> ROSTER_PARTIAL,
-                _ ->
+                false ->
                     match check_missing_loop(settlements, calls, 0u64) {
                         true -> ROSTER_MISSING,
-                        _ ->
+                        false ->
                             match check_unused_loop(settlements, calls, 0u64) {
                                 true -> ROSTER_UNUSED,
-                                _ -> ROSTER_OK
+                                false -> ROSTER_OK
                             }
                     }
             }

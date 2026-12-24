@@ -290,7 +290,7 @@ machine ready_heap_sift_up(
     terminates by node_index {
     transition node_index > 0u64 {
         false -> {},
-        _ -> {
+        true -> {
             let parent_index: u64 = (node_index - 1u64) / 2u64;
             match ready_heap[node_index] < ready_heap[parent_index] {
                 true -> {
@@ -299,7 +299,7 @@ machine ready_heap_sift_up(
                     ready_heap[node_index] = parent_value;
                     ready_heap_sift_up(ready_heap, parent_index)
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -370,7 +370,7 @@ machine ready_heap_pop_unselected(
     terminates by heap_count {
     transition heap_count > 0u64 {
         false -> PopReadyResult { block_index: block_count, heap_count: 0u64 },
-        _ -> {
+        true -> {
             let top_block: u64 = ready_heap[0u64];
             let next_heap_count: u64 = heap_count - 1u64;
             match next_heap_count > 0u64 {
@@ -378,7 +378,7 @@ machine ready_heap_pop_unselected(
                     ready_heap[0u64] = ready_heap[next_heap_count];
                     ready_heap_sift_down(ready_heap, next_heap_count, 0u64);
                 },
-                _ -> {}
+                false -> {}
             };
             match top_block < block_count && top_block < selected.length && selected[top_block] == 0u8 {
                 true -> PopReadyResult { block_index: top_block, heap_count: next_heap_count },

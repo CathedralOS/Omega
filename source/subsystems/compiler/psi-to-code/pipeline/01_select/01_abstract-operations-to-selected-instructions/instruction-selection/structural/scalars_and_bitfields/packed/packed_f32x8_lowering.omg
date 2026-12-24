@@ -672,19 +672,22 @@ public machine emit_zmm_operation(
                             // Both destructive forms tie the result to the last input.
                             match kind == PIK_PACKED_FMA_F32X16 {
                                 true -> {
-                                    match op_count {
-                                        3u64 -> {
+                                    match op_count == 3u64 {
+                                        true -> {
                                             let first: u32 = operands[0u64];
                                             operands[0u64] = operands[1u64];
                                             operands[1u64] = operands[2u64];
                                             operands[2u64] = first;
                                         },
-                                        2u64 -> {
-                                            let first: u32 = operands[0u64];
-                                            operands[0u64] = operands[1u64];
-                                            operands[1u64] = first;
-                                        },
-                                        _ -> {}
+                                        false ->
+                                            match op_count == 2u64 {
+                                                true -> {
+                                                    let first: u32 = operands[0u64];
+                                                    operands[0u64] = operands[1u64];
+                                                    operands[1u64] = first;
+                                                },
+                                                false -> {}
+                                            }
                                     };
                                 },
                                 false -> {}

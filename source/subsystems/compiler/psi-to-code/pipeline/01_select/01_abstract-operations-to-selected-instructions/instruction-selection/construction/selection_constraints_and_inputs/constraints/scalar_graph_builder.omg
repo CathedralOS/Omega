@@ -1301,7 +1301,13 @@ machine update_def_origins_loop(
                                         false -> {}
                                     }
                                 },
-                                _ -> {}
+                                SgRegOriginKind::EntryParameter -> {},
+                                SgRegOriginKind::BlockParameter -> {},
+                                SgRegOriginKind::InstructionResult -> {},
+                                SgRegOriginKind::StructuralParameter -> {},
+                                SgRegOriginKind::ScalarAbiAddress -> {},
+                                SgRegOriginKind::SpillAddress -> {},
+                                SgRegOriginKind::ActivationOwner -> {}
                             };
                             match st.pending_origin_len > 0u64 && st.pending_origin_len <= 32u64 {
                                 true -> {

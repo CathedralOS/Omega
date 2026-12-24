@@ -293,7 +293,7 @@ machine clear_used(
             used[i] = false;
             clear_used(used, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

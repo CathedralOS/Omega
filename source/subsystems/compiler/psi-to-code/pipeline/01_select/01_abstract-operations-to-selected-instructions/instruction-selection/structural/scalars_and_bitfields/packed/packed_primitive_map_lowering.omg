@@ -1185,7 +1185,16 @@ public machine is_shuffle_fast_pattern(
 ) -> bool8 {
     match packed_shuffle_fast_pattern_from_lanes(lanes) {
         PackedShuffleFastPattern::None -> false,
-        _ -> true
+        PackedShuffleFastPattern::InterleaveLowWords -> true,
+        PackedShuffleFastPattern::InterleaveHighWords -> true,
+        PackedShuffleFastPattern::InterleaveLowDoublewords -> true,
+        PackedShuffleFastPattern::InterleaveHighDoublewords -> true,
+        PackedShuffleFastPattern::InterleaveLowQuadwords -> true,
+        PackedShuffleFastPattern::InterleaveHighQuadwords -> true,
+        PackedShuffleFastPattern::LowPairDuplicateLow -> true,
+        PackedShuffleFastPattern::LowPairDuplicateHigh -> true,
+        PackedShuffleFastPattern::HighPairDuplicateLow -> true,
+        PackedShuffleFastPattern::HighPairDuplicateHigh -> true
     }
 }
 

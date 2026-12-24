@@ -2176,12 +2176,13 @@ machine collect_use_owners(
             let block: @|abstract_ir|::AbstractBlockEntry = @program.blocks[index];
             let term: @|abstract_ir|::AbstractTerminatorEntry = @program.terminators[index];
             let returned: |abstract_ir|::CallArgumentSpan = term.returned_fields;
-            match {
-                returned.count != 0 && |abstract_ir|::contains_arguments(@program.arguments, returned) ->
-                    reserve_arguments(state, (index + 1u64) as u32, @program.arguments.values[returned.start..returned.start + returned.count], 0),
-                term.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE ->
-                    reserve(state, (index + 1u64) as u32, term.value_id),
-                _ -> {}
+            match returned.count != 0 && |abstract_ir|::contains_arguments(@program.arguments, returned) {
+                true -> reserve_arguments(state, (index + 1u64) as u32, @program.arguments.values[returned.start..returned.start + returned.count], 0),
+                false ->
+                    match term.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                        true -> reserve(state, (index + 1u64) as u32, term.value_id),
+                        false -> {}
+                    }
             };
             edge_uses(@program.bindings, term.scalar_edges.taken, 0, state);
             edge_uses(@program.bindings, term.scalar_edges.other, 0, state);

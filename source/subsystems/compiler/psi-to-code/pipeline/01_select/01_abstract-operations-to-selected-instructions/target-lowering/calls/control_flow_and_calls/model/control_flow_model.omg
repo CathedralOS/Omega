@@ -257,7 +257,8 @@ machine build_csr_outgoing_pass_loop(
                 0u8 -> b.target_count == 0u64,
                 1u8 -> b.target_count == 1u64,
                 2u8 -> b.target_count == 2u64,
-                _ -> true
+                3u8 -> true,
+                _ -> false
             };
             transition b.term_kind < TERM_INVALID && expected_ok && b.target_start <= target_ids.length && b.target_count <= target_ids.length - b.target_start {
                 false -> CfgAdjacency {
@@ -798,13 +799,13 @@ public machine result_qualifications_match(
     let actual_count: u64 = actual.length;
     match minted_count == 0u64 && callee_count == 0u64 {
         true -> actual_count == 0u64,
-        _ ->
+        false ->
             match (minted_count == 0u64 && callee_count == actual_count && slices_eq_u64_loop(callee_quals, actual, actual_count) && is_strictly_sorted_u64_loop(
                     actual,
                     0u64
                 )) {
                 true -> true,
-                _ ->
+                false ->
                     match callee_count <= exp_buf.length && minted_count <= exp_buf.length - callee_count && actual_count <= act_buf.length {
                         false -> false,
                         true -> {
@@ -815,7 +816,7 @@ public machine result_qualifications_match(
                                 true -> {
                                     _ = sort_u64_loop(exp_buf, exp_total, 1u64);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             let exp_len: u64 = dedup_u64_loop(exp_buf, exp_total, 0u64, 0u64);
 
@@ -824,7 +825,7 @@ public machine result_qualifications_match(
                                 true -> {
                                     _ = sort_u64_loop(act_buf, actual_count, 1u64);
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             let act_len: u64 = dedup_u64_loop(act_buf, actual_count, 0u64, 0u64);
 

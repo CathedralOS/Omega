@@ -1596,7 +1596,7 @@ machine sift_down_origin_range(
                     arr[pos] = tmp;
                     sift_down_origin_range(arr, start, pos - 1u64)
                 },
-                _ -> 0u8
+                false -> 0u8
             }
     }
 }
@@ -1739,7 +1739,7 @@ machine append_unique_origins_range(
                 true -> {
                     sort_origins_range(dst, dst_start, dst_end);
                 },
-                _ -> {}
+                false -> {}
             };
             AppendOriginsOutcome { end: dst_end, ok: true }
         },

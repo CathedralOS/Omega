@@ -59,7 +59,7 @@ machine claims_strictly_sorted(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -80,7 +80,7 @@ machine receipts_strictly_sorted(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -100,7 +100,7 @@ machine claims_equal_entry_claims(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -123,7 +123,7 @@ machine check_boundary_args_loop(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -345,7 +345,7 @@ machine validate_callbacks_loop(
                 }
             }
         },
-        _ -> CB_OK
+        false -> CB_OK
     }
 }
 

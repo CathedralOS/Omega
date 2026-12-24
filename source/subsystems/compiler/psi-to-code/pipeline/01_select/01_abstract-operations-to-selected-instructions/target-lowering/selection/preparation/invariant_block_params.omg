@@ -1445,16 +1445,16 @@ machine drop_chained_resolutions_once_loop(
     terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> {},
-        _ -> {
+        true -> {
             match snapshot_resolved_flags[cursor] {
                 false -> {},
-                _ ->
+                true ->
                     match identifier_is_resolved_loop(parameters, parameter_count, snapshot_resolved_flags, resolved_roots[cursor], 0u64) {
                         true -> {
                             resolved_flags[cursor] = false;
                             resolved_roots[cursor] = 0u32;
                         },
-                        _ -> {}
+                        false -> {}
                     }
             };
             drop_chained_resolutions_once_loop(parameters, parameter_count, snapshot_resolved_flags, resolved_flags, resolved_roots, cursor + 1u64)

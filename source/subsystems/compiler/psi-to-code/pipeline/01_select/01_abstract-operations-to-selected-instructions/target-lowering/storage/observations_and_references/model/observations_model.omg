@@ -712,12 +712,11 @@ machine path_has_forbidden_segment_loop(
     terminates by remaining {
     match remaining == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let idx: u64 = remaining - 1u64;
-            match path[idx] {
-                0u8 -> path_has_forbidden_segment_loop(path, idx),
-                1u8 -> path_has_forbidden_segment_loop(path, idx),
-                _ -> true
+            match path[idx] == 0u8 || path[idx] == 1u8 {
+                true -> path_has_forbidden_segment_loop(path, idx),
+                false -> true
             }
         }
     }
@@ -755,7 +754,7 @@ public machine check_shared_owner_view_with_path(
     match spec.argument_access != ACCESS_SHARED_BORROW || path_has_forbidden_segment(path) || spec.declaration_access != ACCESS_SHARED_BORROW
             || !spec.declaration_is_readable_byte_view || !spec.has_source_origin || !spec.pointer_slots_empty || !spec.selected_is_bounded_owned {
         true -> ERR_NOT_APPLICABLE,
-        _ -> {
+        false -> {
             let access_ok: bool8 = match spec.source_access {
                 0u8 -> true,
                 1u8 -> true,
@@ -770,7 +769,7 @@ public machine check_shared_owner_view_with_path(
                     || spec.declaration_multiplicity != MULTIPLICITY_UNRESTRICTED || spec.declaration_has_projected_quals || !spec.destination_is_borrowed_16_8
                     || !fits {
                 true -> ERR_UNSUPPORTED_CONTROL_FLOW,
-                _ -> ERR_OK
+                false -> ERR_OK
             }
         }
     }
@@ -912,7 +911,7 @@ public machine propagate_reference_bearing_types_csr_into(
                 offsets[slot_index] = 0u64;
                 zero_u64_prefix(offsets, limit, slot_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -949,7 +948,7 @@ public machine propagate_reference_bearing_types_csr_into(
                     _ -> count_reverse_degrees(edge_rows, n, edge_cap, offsets, edge_index + 1u64)
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -974,7 +973,7 @@ public machine propagate_reference_bearing_types_csr_into(
                 offsets[slot_index + 1u64] = next_offset;
                 prefix_sum_reverse_offsets(offsets, cursors, n, edge_cap, slot_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1007,7 +1006,7 @@ public machine propagate_reference_bearing_types_csr_into(
                     _ -> scatter_reverse_parents(edge_rows, n, edge_cap, cursors, parents, edge_index + 1u64)
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 

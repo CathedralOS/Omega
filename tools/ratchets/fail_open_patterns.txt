@@ -164,15 +164,6 @@
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/binding.rs
 1 source-rust/subsystems/interpreter/memory/custody/affine_frontier.rs
 1 source-rust/subsystems/interpreter/memory/references/origin_backings.rs
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/inputs/reference_and_record/reference_and_record_inputs.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/packed_simd_and_crypto_lowering/packed_integer_and_float.omg
-4 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_int256_lowering.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_primitive_map_lowering.omg
-4 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/boundaries_and_callbacks.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/control_flow_and_calls/model/control_flow_model.omg
-2 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/coordination_and_signatures.omg
-2 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/selection/preparation/native_geometry_and_bindings.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/observations_and_references/model/observations_model.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/analysis/visibility.omg
 6 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge/schedule/placement.omg
 5 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/pressure_order/reduction/interactions.omg

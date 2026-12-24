@@ -302,7 +302,7 @@ public machine validate_boundary_origin_call(
         0u8 ->
             match spec.is_external_completion {
                 true -> ERR_CUSTODY,
-                _ -> ERR_OK
+                false -> ERR_OK
             },
         1u8 ->
             match (spec.has_program_entry && (!spec.is_external_completion || spec.origin_boundary_id == spec.boundary_id) && spec.entry_boundary_id == spec.boundary_id
