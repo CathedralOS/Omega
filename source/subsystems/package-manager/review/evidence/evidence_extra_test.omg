@@ -784,12 +784,13 @@ public machine test_wired_review_evidence_subpackages()
     assert_true(!|ee|::ev_enc_policy_row_kind_valid(255u8));
 
     // 9. recovery/clauses_and_external
-    assert_true(|ee|::ev_rec_clauses_cursor_finish_ok(0u64));
-    assert_true(!|ee|::ev_rec_clauses_cursor_finish_ok(2u64));
+    let rec_buf: [u8; 2] = [0u8, 0u8];
+    assert_true(|ee|::ev_rec_clauses_slice_cursor_finish_ok(@rec_buf[0u64..0u64], 0u64));
+    assert_true(!|ee|::ev_rec_clauses_slice_cursor_finish_ok(@rec_buf[..], 0u64));
 
     // 10. recovery/terminal_and_physical_calling
-    assert_true(|ee|::ev_rec_terminal_cursor_finish_ok(0u64));
-    assert_true(!|ee|::ev_rec_terminal_cursor_finish_ok(2u64));
+    assert_true(|ee|::ev_rec_terminal_slice_cursor_finish_ok(@rec_buf[0u64..0u64], 0u64));
+    assert_true(!|ee|::ev_rec_terminal_slice_cursor_finish_ok(@rec_buf[..], 0u64));
 
     // 11. recovery/text_recovery_and_external_validation
     assert_true(|ee|::ev_rec_text_hex_nibble(48u8) == 0u8);

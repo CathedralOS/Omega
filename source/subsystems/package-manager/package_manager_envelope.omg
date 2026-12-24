@@ -338,18 +338,12 @@ machine check_phase5_evidence_and_boundaries(
     let accepted75: [u64; 1] = [1u64];
     let updates75: [u64; 1] = [1u64];
     let empty_bytes: [u8; 0] = [];
-    mutable cur78: |pm_sub_78|::ByteCursor;
-    cur78.len = 0u64;
-    cur78.pos = 0u64;
     let pool79: [u64; 2] = [10u64, 20u64];
     let wb80: |pm_sub_80|::WireSliceState = |pm_sub_80|::wire_slice_new(128u64);
     let empty_carried81: [|pm_sub_81|::CarriedTypeRow; 0] = [];
     let keys82: [u64; 2] = [1u64, 2u64];
     let scan82: |pm_sub_82|::UniqueKeyScanResult = |pm_sub_82|::keys_are_unique_u64(@keys82[..]);
     let empty_coords84: [|pm_sub_84|::MemberCoordinateEntry; 0] = [];
-    mutable cur85: |pm_sub_85|::RecCursor;
-    cur85.len = 0u64;
-    cur85.pos = 0u64;
     let empty_occ86: [|pm_sub_86|::OpaqueOccurrenceKey; 0] = [];
     let empty_shapes: [|pm_sub_87|::BoundaryShape; 0] = [];
     let empty_fields: [|pm_sub_87|::BoundaryField; 0] = [];
@@ -389,14 +383,14 @@ machine check_phase5_evidence_and_boundaries(
     child91_bad.backing.has_network = true;
     |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && |pm_sub_73|::encoder_check(@mutable enc73) == |pm_sub_73|::ENC_OK && bud74.maximum_bytes == 128u64
         && |pm_sub_75|::validate_git_pin_updates_in_slice(@accepted75[..], 1u64, @updates75[..], 1u64) == |pm_sub_75|::UPD_OK && !|pm_sub_76|::is_network_source(@empty_bytes[..])
-        && |pm_sub_77|::is_current_schema_version(spec.policy_row_schema_version) && |pm_sub_78|::cursor_finish(cur78) == |pm_sub_78|::REC_OK
+        && |pm_sub_77|::is_current_schema_version(spec.policy_row_schema_version) && |pm_sub_78|::slice_cursor_finish(@empty_bytes[..], 0u64) == |pm_sub_78|::REC_OK
         && |pm_sub_79|::binary_search_u64_slice(@pool79[..], 0u64, 2u64, 20u64) && wb80.max_bytes == 128u64 && |pm_sub_81|::validate_carried_type_dependencies(
         1u64,
         @empty_carried81[..]
     ) == |pm_sub_81|::BASELINE_OK && scan82.unique && scan82.strictly_ascending && |pm_sub_83|::has_unique_keys_monotonic(@keys82[..], 2u64) && |pm_sub_84|::find_earliest_duplicate_coordinate(
         @empty_coords84[..],
         0u64
-    ) == |pm_sub_84|::NO_DUPLICATE_FOUND && |pm_sub_85|::cursor_finish(cur85) == |pm_sub_85|::REC_OK && |pm_sub_86|::opaque_occurrences_strictly_ascending(@empty_occ86[..])
+    ) == |pm_sub_84|::NO_DUPLICATE_FOUND && |pm_sub_85|::slice_cursor_finish(@empty_bytes[..], 0u64) == |pm_sub_85|::REC_OK && |pm_sub_86|::opaque_occurrences_strictly_ascending(@empty_occ86[..])
         && |pm_sub_87|::validate_boundary_shape_graph(
         @empty_shapes[..],
         @empty_fields[..],

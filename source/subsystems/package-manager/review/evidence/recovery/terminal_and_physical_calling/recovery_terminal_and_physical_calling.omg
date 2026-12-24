@@ -3,8 +3,6 @@
 //   - encoding/recovery/policy/calling/intrinsic.rs (closed compiler intrinsic execution & static interrupt tags)
 //   - encoding/recovery/policy/calling/physical_calling_policy.rs (calling policies, registers, entry control, canonical state sets, state plans, value shapes & locations)
 
-public const MAX_INPUT: u64 = 128u64;
-
 public const REC_OK: u8 = 0u8;
 public const REC_UNEXPECTED_END: u8 = 1u8;
 public const REC_TRAILING_BYTES: u8 = 2u8;
@@ -74,12 +72,6 @@ public const INTR_ACCESS_LIFECYCLE: u8 = 15u8;
 public const INTR_ACCESSOR_SCALAR_ACCESS: u8 = 16u8;
 public const INTR_PRIMITIVE_INTEGER_COMPARISON: u8 = 17u8;
 
-public data RecCursor [copy] {
-    bytes: [u8; 128];
-    len: u64;
-    pos: u64;
-}
-
 public data MaskResult [copy] {
     status: u8;
     mask: u16;
@@ -143,28 +135,11 @@ public data IntrinsicTagResult [copy] {
     aux: u8;
 }
 
-public machine cursor_new(
-    bytes: [u8; 128],
-    len: u64
-) -> RecCursor
-    requires len <= MAX_INPUT {
-    RecCursor { bytes: bytes, len: len, pos: 0u64 }
-}
-
 public machine slice_cursor_finish(
     bytes: @[u8],
     pos: u64
 ) -> u8 {
     match pos == bytes.length {
-        true -> REC_OK,
-        false -> REC_TRAILING_BYTES
-    }
-}
-
-public machine cursor_finish(
-    c: RecCursor
-) -> u8 {
-    match c.pos == c.len {
         true -> REC_OK,
         false -> REC_TRAILING_BYTES
     }
@@ -345,21 +320,6 @@ public machine decode_terminal_disposition_slice(
     }
 }
 
-public machine decode_terminal_disposition(
-    c: @mutable RecCursor
-) -> MaskResult {
-    transition c.len > MAX_INPUT || c.pos > c.len {
-        true -> MaskResult { status: REC_UNEXPECTED_END, mask: 0u16, count: 0u64 },
-        false -> {
-            let len: u64 = c.len;
-            mutable pos: u64 = c.pos;
-            let res: MaskResult = decode_terminal_disposition_slice(@c.bytes[0u64..len], @mutable pos);
-            c.pos = pos;
-            res
-        }
-    }
-}
-
 // 1:1 port of `physical_calling_policy.rs::state_set` with immediate non-canonical rejection.
 public machine decode_state_set_slice(
     bytes: @[u8],
@@ -393,21 +353,6 @@ public machine decode_state_set_slice(
     }
 }
 
-public machine decode_state_set(
-    c: @mutable RecCursor
-) -> MaskResult {
-    transition c.len > MAX_INPUT || c.pos > c.len {
-        true -> MaskResult { status: REC_UNEXPECTED_END, mask: 0u16, count: 0u64 },
-        false -> {
-            let len: u64 = c.len;
-            mutable pos: u64 = c.pos;
-            let res: MaskResult = decode_state_set_slice(@c.bytes[0u64..len], @mutable pos);
-            c.pos = pos;
-            res
-        }
-    }
-}
-
 // 1:1 port of `physical_calling_policy.rs::policy`.
 public machine decode_calling_policy_slice(
     bytes: @[u8],
@@ -433,22 +378,6 @@ public machine decode_calling_policy_slice(
                     REC_OK
                 }
             }
-    }
-}
-
-public machine decode_calling_policy(
-    c: @mutable RecCursor,
-    out: @mutable u8
-) -> u8 {
-    transition c.len > MAX_INPUT || c.pos > c.len {
-        true -> REC_UNEXPECTED_END,
-        false -> {
-            let len: u64 = c.len;
-            mutable pos: u64 = c.pos;
-            let st: u8 = decode_calling_policy_slice(@c.bytes[0u64..len], @mutable pos, out);
-            c.pos = pos;
-            st
-        }
     }
 }
 
@@ -487,21 +416,6 @@ public machine decode_register_slice(
                         }
                     }
             }
-    }
-}
-
-public machine decode_register(
-    c: @mutable RecCursor
-) -> RegisterValue {
-    transition c.len > MAX_INPUT || c.pos > c.len {
-        true -> RegisterValue { status: REC_UNEXPECTED_END, kind: 0u8, index: 0u8 },
-        false -> {
-            let len: u64 = c.len;
-            mutable pos: u64 = c.pos;
-            let res: RegisterValue = decode_register_slice(@c.bytes[0u64..len], @mutable pos);
-            c.pos = pos;
-            res
-        }
     }
 }
 
@@ -589,27 +503,6 @@ public machine decode_entry_control_slice(
                     }
                 }
             }
-    }
-}
-
-public machine decode_entry_control(
-    c: @mutable RecCursor
-) -> EntryControlValue {
-    transition c.len > MAX_INPUT || c.pos > c.len {
-        true -> EntryControlValue {
-                status: REC_UNEXPECTED_END,
-                kind: 0u8,
-                reg_kind: 0u8,
-                reg_index: 0u8,
-                immediate: 0u16
-            },
-        false -> {
-            let len: u64 = c.len;
-            mutable pos: u64 = c.pos;
-            let res: EntryControlValue = decode_entry_control_slice(@c.bytes[0u64..len], @mutable pos);
-            c.pos = pos;
-            res
-        }
     }
 }
 
@@ -743,21 +636,6 @@ public machine decode_state_plan_slice(
     }
 }
 
-public machine decode_state_plan(
-    c: @mutable RecCursor
-) -> StatePlanValue {
-    transition c.len > MAX_INPUT || c.pos > c.len {
-        true -> empty_state_plan_error(REC_UNEXPECTED_END),
-        false -> {
-            let len: u64 = c.len;
-            mutable pos: u64 = c.pos;
-            let res: StatePlanValue = decode_state_plan_slice(@c.bytes[0u64..len], @mutable pos);
-            c.pos = pos;
-            res
-        }
-    }
-}
-
 machine empty_value_shape_error(
     status: u8
 ) -> ValueShapeValue {
@@ -841,21 +719,6 @@ public machine decode_value_shape_slice(
                     }
                 }
             }
-    }
-}
-
-public machine decode_value_shape(
-    c: @mutable RecCursor
-) -> ValueShapeValue {
-    transition c.len > MAX_INPUT || c.pos > c.len {
-        true -> empty_value_shape_error(REC_UNEXPECTED_END),
-        false -> {
-            let len: u64 = c.len;
-            mutable pos: u64 = c.pos;
-            let res: ValueShapeValue = decode_value_shape_slice(@c.bytes[0u64..len], @mutable pos);
-            c.pos = pos;
-            res
-        }
     }
 }
 
@@ -1101,20 +964,5 @@ public machine decode_intrinsic_tag_op_slice(
                         }
                     }
             }
-    }
-}
-
-public machine decode_intrinsic_tag_op(
-    c: @mutable RecCursor
-) -> IntrinsicTagResult {
-    transition c.len > MAX_INPUT || c.pos > c.len {
-        true -> IntrinsicTagResult { status: REC_UNEXPECTED_END, tag: 0u8, op: 0u8, aux: 0u8 },
-        false -> {
-            let len: u64 = c.len;
-            mutable pos: u64 = c.pos;
-            let res: IntrinsicTagResult = decode_intrinsic_tag_op_slice(@c.bytes[0u64..len], @mutable pos);
-            c.pos = pos;
-            res
-        }
     }
 }
