@@ -26,6 +26,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-elf" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-pe" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-macho" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/object-file" }));
     // x86_flags.omg and the Alpha tape path.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/post_alloc_opt/aarch64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/post_alloc_opt/x86_peephole" }));

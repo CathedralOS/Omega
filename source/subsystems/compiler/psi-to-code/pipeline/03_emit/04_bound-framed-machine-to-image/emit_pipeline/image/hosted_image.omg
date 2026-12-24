@@ -169,6 +169,8 @@ machine link_hosted_image(
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
                 false ->
                     |container|::emit_container(
+                        @functions[..total_fns],
+                        @function_offsets[..total_fns],
                         slot_calls,
                         external_imports,
                         text_store,
@@ -333,6 +335,8 @@ machine emit_hosted_image_impl(
                                                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
                                                 false ->
                                                     |container|::emit_container(
+                                                        @functions[..total],
+                                                        @function_offsets[..total],
                                                         @slot_calls[..],
                                                         @bound.external_imports,
                                                         text_store,

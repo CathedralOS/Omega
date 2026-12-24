@@ -12,6 +12,9 @@ use {image_macho}/dyld_linking/imports.omg as macho_imports;
 use {image_macho}/isa.omg as macho_isa;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {image_macho}/plan.omg as macho_plan;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {object_file}/names.omg as obj_names;
+use {object_file}/target_matrix.omg as obj_tm;
 
 machine build_pe_import_specs(
     table: @|publication|::ExternalImportTable,
@@ -274,7 +277,179 @@ machine patch_macho_call_sites(
     }
 }
 
+data LocalSymtabCounts [copy] {
+    nlist_len: u64;
+    strtab_len: u64;
+    nsyms: u64;
+}
+
+machine write_le_u32_sym(
+    out: @mutable [u8],
+    pos: u64,
+    value: u32
+) -> u64
+    requires out.length >= 4u64 && pos <= out.length - 4u64
+    ensures result == pos + 4u64 {
+    let wide: u64 = value as u64;
+    out[pos] = (wide & 255u64) as u8;
+    out[pos + 1u64] = ((wide >> 8u64) & 255u64) as u8;
+    out[pos + 2u64] = ((wide >> 16u64) & 255u64) as u8;
+    out[pos + 3u64] = ((wide >> 24u64) & 255u64) as u8;
+    pos + 4u64
+}
+
+machine write_le_u64_sym(
+    out: @mutable [u8],
+    pos: u64,
+    value: u64
+) -> u64
+    requires out.length >= 8u64 && pos <= out.length - 8u64
+    ensures result == pos + 8u64 {
+    let p1: u64 = write_le_u32_sym(out, pos, (value & 4294967295u64) as u32);
+    write_le_u32_sym(out, p1, ((value >> 32u64) & 4294967295u64) as u32)
+}
+
+// Writes Mach-O `nlist_64` records in `sym_buf[0..nlist_cap]` and an 8-byte-aligned
+// NUL-prefixed string table in `sym_buf[nlist_cap..]` with `_omega_m<machine_id>` symbols.
+// Stops cleanly if `sym_buf` fills up so large executables never fail to link.
+machine build_macho_local_symtab(
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
+    text_address: u64,
+    text_length: u64,
+    sym_buf: @mutable [u8],
+    nlist_cap: u64,
+    strtab_cap: u64
+) -> LocalSymtabCounts
+    ensures result.nlist_len <= nlist_cap && result.strtab_len <= strtab_cap {
+    transition nlist_cap >= sym_buf.length || strtab_cap > sym_buf.length - nlist_cap || strtab_cap < 16u64 || nlist_cap < 16u64 || functions.length == 0u64 {
+        true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
+        false -> {
+            sym_buf[nlist_cap] = 0u8;
+            let raw: LocalSymtabCounts = sym_loop(
+                functions,
+                function_offsets,
+                text_address,
+                text_length,
+                sym_buf,
+                nlist_cap,
+                strtab_cap,
+                0u64,
+                0u64,
+                1u64,
+                0u64
+            );
+            transition raw.nsyms == 0u64 || raw.strtab_len > strtab_cap || raw.nlist_len > nlist_cap {
+                true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
+                false -> {
+                    let rem: u64 = raw.strtab_len & 7u64;
+                    let pad: u64 = match rem == 0u64 {
+                        true -> 0u64,
+                        false -> 8u64 - rem
+                    };
+                    transition pad > strtab_cap - raw.strtab_len {
+                        true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
+                        false -> {
+                            let pad_start: u64 = nlist_cap + raw.strtab_len;
+                            transition pad_start > sym_buf.length || pad > sym_buf.length - pad_start || pad_start > 18446744073709551615u64 - pad {
+                                true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
+                                false -> {
+                                    let pad_end: u64 = pad_start + pad;
+                                    zero_bytes_prefix(@mutable sym_buf[pad_start..pad_end], pad, 0u64);
+                                    LocalSymtabCounts {
+                                        nlist_len: raw.nlist_len,
+                                        strtab_len: raw.strtab_len + pad,
+                                        nsyms: raw.nsyms
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sym_loop(
+        funcs: @[|physical|::PhysicalStackFunction],
+        offsets: @[u32],
+        base_addr: u64,
+        text_len: u64,
+        buf: @mutable [u8],
+        n_cap: u64,
+        s_cap: u64,
+        idx: u64,
+        npos: u64,
+        spos: u64,
+        nsyms: u64
+    ) -> LocalSymtabCounts
+        requires idx <= funcs.length && npos <= n_cap && spos <= s_cap
+        ensures result.nlist_len <= n_cap && result.strtab_len <= s_cap
+        terminates by funcs.length - idx {
+        transition idx >= funcs.length || idx >= offsets.length || n_cap > buf.length || s_cap > buf.length - n_cap || n_cap - npos < 16u64 || s_cap - spos < 40u64
+                || nsyms >= 4294967295u64 {
+            true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+            false -> {
+                let fn_off: u64 = offsets[idx] as u64;
+                let machine_id: u64 = funcs[idx].machine_id;
+                let empty_buf: [u8; 1] = [0u8];
+                transition fn_off >= text_len || base_addr > 18446744073709551615u64 - fn_off || spos > 4294967295u64 {
+                    true -> sym_loop(funcs, offsets, base_addr, text_len, buf, n_cap, s_cap, idx + 1u64, npos, spos, nsyms),
+                    false -> {
+                        let str_start: u64 = n_cap + spos;
+                        let str_end: u64 = buf.length - 1u64;
+                        transition str_start >= str_end {
+                            true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+                            false -> {
+                                let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
+                                    machine_id,
+                                    @empty_buf[0u64..0u64],
+                                    @mutable buf[str_start..str_end]
+                                );
+                                transition !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
+                                    true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+                                    false -> {
+                                        transition str_start >= buf.length || written.len >= buf.length - str_start || str_start > 18446744073709551615u64 - written.len
+                                                || npos > buf.length - 16u64 {
+                                            true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
+                                            false -> {
+                                                let nul_pos: u64 = str_start + written.len;
+                                                buf[nul_pos] = 0u8;
+                                                let p1: u64 = write_le_u32_sym(buf, npos, spos as u32);
+                                                buf[p1] = 0x0eu8;
+                                                buf[p1 + 1u64] = 1u8;
+                                                buf[p1 + 2u64] = 0u8;
+                                                buf[p1 + 3u64] = 0u8;
+                                                let p2: u64 = write_le_u64_sym(buf, p1 + 4u64, base_addr + fn_off);
+                                                sym_loop(
+                                                    funcs,
+                                                    offsets,
+                                                    base_addr,
+                                                    text_len,
+                                                    buf,
+                                                    n_cap,
+                                                    s_cap,
+                                                    idx + 1u64,
+                                                    p2,
+                                                    spos + written.len + 1u64,
+                                                    nsyms + 1u64
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine emit_container(
+    functions: @[|physical|::PhysicalStackFunction],
+    function_offsets: @[u32],
     slot_calls: @[|thk|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
@@ -552,6 +727,43 @@ machine emit_container(
                                             transition !patched_ok {
                                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, call_count, selected_profile),
                                                 false -> {
+                                                    let sym_base: u64 = MACHO_DATA_SCRATCH_BYTES + bind.bytes_written;
+                                                    let sym_avail: u64 = workspace.pe_rdata_scratch.length - sym_base;
+                                                    let sym_nlist_cap: u64 = (sym_avail / 32u64) * 16u64;
+                                                    let sym_counts: LocalSymtabCounts = match sym_nlist_cap <= sym_avail {
+                                                        true -> {
+                                                            let sym_strtab_cap: u64 = sym_avail - sym_nlist_cap;
+                                                            build_macho_local_symtab(
+                                                                functions,
+                                                                function_offsets,
+                                                                pre_plan.text_address,
+                                                                text_length,
+                                                                @mutable workspace.pe_rdata_scratch[sym_base..],
+                                                                sym_nlist_cap,
+                                                                sym_strtab_cap
+                                                            )
+                                                        },
+                                                        false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
+                                                    };
+                                                    let sym_str_base: u64 = sym_base + sym_nlist_cap;
+                                                    let sym_ok: bool8 = sym_counts.nsyms > 0u64 && sym_str_base <= workspace.pe_rdata_scratch.length
+                                                        && sym_counts.nlist_len <= sym_nlist_cap && sym_counts.strtab_len <= workspace.pe_rdata_scratch.length - sym_str_base;
+                                                    let sym_n_end: u64 = match sym_ok {
+                                                        true -> sym_base + sym_counts.nlist_len,
+                                                        false -> sym_base
+                                                    };
+                                                    let sym_s_start: u64 = match sym_ok {
+                                                        true -> sym_str_base,
+                                                        false -> 0u64
+                                                    };
+                                                    let sym_s_end: u64 = match sym_ok {
+                                                        true -> sym_str_base + sym_counts.strtab_len,
+                                                        false -> 0u64
+                                                    };
+                                                    let sym_count_out: u64 = match sym_ok {
+                                                        true -> sym_counts.nsyms,
+                                                        false -> 0u64
+                                                    };
                                                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
                                                         imports.darwin,
                                                         @mutable workspace.sha_state,
@@ -567,9 +779,9 @@ machine emit_container(
                                                         import_count,
                                                         @macho_pool[..pool_total],
                                                         @dylib_roster[..roster.dylib_count],
-                                                        empty_slice,
-                                                        empty_slice,
-                                                        0u64,
+                                                        @workspace.pe_rdata_scratch[sym_base..sym_n_end],
+                                                        @workspace.pe_rdata_scratch[sym_s_start..sym_s_end],
+                                                        sym_count_out,
                                                         @signature_identifier[..],
                                                         macho_arch,
                                                         image_output
@@ -604,6 +816,41 @@ machine emit_container(
                 },
                 _ -> {
                     let dylib_list: [|macho_imports|::TextSpan; 1] = [|macho_imports|::TextSpan { start: 0u64, len: MACHO_LIBSYSTEM_LEN }];
+                    let dylib_cmds_sz: u64 = sum_macho_dylib_cmd_sizes(@dylib_list[..], 0u64, 0u64);
+                    let sym_plan_inputs: |macho_plan|::MachOPlanInputs = |macho_plan|::MachOPlanInputs {
+                        text_len: text_length,
+                        data_len: 0u64,
+                        bss_size: 0u64,
+                        bss_alignment: 16u64,
+                        import_count: 0u64,
+                        rebase_size: 0u64,
+                        bind_size: 0u64,
+                        dylib_count: 1u64,
+                        dylib_commands_size: dylib_cmds_sz,
+                        code_signature_identifier_len: signature_identifier.length,
+                        isa: macho_arch,
+                        is_dylib: false,
+                        identity_command_size: 0u64,
+                        export_size: 0u64,
+                        symtab_size: 0u64,
+                        strtab_size: 0u64
+                    };
+                    let sym_plan: |macho_plan|::MachOImagePlan = |macho_plan|::plan_macho_container(sym_plan_inputs);
+                    let sym_nlist_cap: u64 = (workspace.pe_rdata_scratch.length / 32u64) * 16u64;
+                    let sym_strtab_cap: u64 = workspace.pe_rdata_scratch.length - sym_nlist_cap;
+                    let sym_counts: LocalSymtabCounts = match sym_plan.ok {
+                        true ->
+                            build_macho_local_symtab(
+                                functions,
+                                function_offsets,
+                                sym_plan.text_address,
+                                text_length,
+                                @mutable workspace.pe_rdata_scratch[..],
+                                sym_nlist_cap,
+                                sym_strtab_cap
+                            ),
+                        false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
+                    };
                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
                         imports.darwin,
                         @mutable workspace.sha_state,
@@ -619,9 +866,9 @@ machine emit_container(
                         0u64,
                         @libsystem_path[..],
                         @dylib_list[..],
-                        empty_slice,
-                        empty_slice,
-                        0u64,
+                        @workspace.pe_rdata_scratch[0u64..sym_counts.nlist_len],
+                        @workspace.pe_rdata_scratch[sym_nlist_cap..sym_nlist_cap + sym_counts.strtab_len],
+                        sym_counts.nsyms,
                         @signature_identifier[..],
                         macho_arch,
                         image_output
