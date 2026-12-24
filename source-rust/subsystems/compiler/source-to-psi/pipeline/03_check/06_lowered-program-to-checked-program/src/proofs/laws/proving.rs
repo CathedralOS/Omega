@@ -848,15 +848,19 @@ impl Proving<'_> {
         let laws: Vec<Option<&Law>> = mutual
             .iter()
             .enumerate()
-            .map(|(member, machine)| match machine {
-                None => Ok(None),
-                Some(_) if member as u32 == own => Ok(Some(self.law)),
-                Some(machine) => self
-                    .laws
-                    .iter()
-                    .find(|law| law.machine == *machine)
-                    .map(Some)
-                    .ok_or_else(unproved),
+            .map(|(member, machine)| {
+                let Some(machine) = machine else {
+                    return Ok(None);
+                };
+                if member as u32 == own {
+                    Ok(Some(self.law))
+                } else {
+                    self.laws
+                        .iter()
+                        .find(|law| law.machine == *machine)
+                        .map(Some)
+                        .ok_or_else(unproved)
+                }
             })
             .collect::<Result<_, _>>()?;
         // Each law's frame, the formal it dispatches on and its others.

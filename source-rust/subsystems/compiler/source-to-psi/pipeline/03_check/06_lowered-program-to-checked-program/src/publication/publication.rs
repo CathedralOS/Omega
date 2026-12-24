@@ -1510,6 +1510,6 @@ fn deduplicate_reported_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
     }
     if has_duplicate {
         let mut keep_iter = keep.into_iter();
-        diagnostics.retain(|_| keep_iter.next().unwrap_or(true));
+        diagnostics.retain(|_| keep_iter.next() == Some(true));
     }
 }

@@ -262,13 +262,12 @@ impl<'a> Storage<'a> {
             let mut active_case: Option<StructuralCaseId> = None;
             for segment in &owner.segments {
                 let decl = self.declaration(current, concerns)?;
-                match (segment, &decl.shape) {
+                let Some((step, next_current, next_case)) = (match (segment, &decl.shape) {
                     (Segment::Case(case_id), shape) => {
                         if !shape.cases().iter().any(|case| case.id == *case_id) {
                             return Ok(Vec::new());
                         }
-                        steps.push(StepMatch::Case(*case_id));
-                        active_case = Some(*case_id);
+                        Some((StepMatch::Case(*case_id), current, Some(*case_id)))
                     }
                     (Segment::Field(field_id), shape) => {
                         let fields = match active_case {
@@ -287,35 +286,28 @@ impl<'a> Storage<'a> {
                         let StructuralFieldType::Structural(next) = field.field_type else {
                             return Ok(Vec::new());
                         };
-                        steps.push(StepMatch::Field(field.identity));
-                        current = next;
-                        active_case = None;
+                        Some((StepMatch::Field(field.identity), next, None))
                     }
                     (
                         Segment::FixedIndex(index),
                         StructuralTypeShape::FixedArray { element, .. }
                         | StructuralTypeShape::ElementView { element, .. },
-                    ) => {
-                        steps.push(StepMatch::FixedIndex(*index));
-                        current = *element;
-                        active_case = None;
-                    }
+                    ) => Some((StepMatch::FixedIndex(*index), *element, None)),
                     (
                         Segment::RuntimeIndex { .. },
                         StructuralTypeShape::FixedArray { element, .. }
                         | StructuralTypeShape::ElementView { element, .. },
-                    ) => {
-                        steps.push(StepMatch::AnyIndex);
-                        current = *element;
-                        active_case = None;
-                    }
+                    ) => Some((StepMatch::AnyIndex, *element, None)),
                     (Segment::Referent, StructuralTypeShape::Reference { referent, .. }) => {
-                        steps.push(StepMatch::Referent);
-                        current = *referent;
-                        active_case = None;
+                        Some((StepMatch::Referent, *referent, None))
                     }
-                    _ => return Ok(Vec::new()),
-                }
+                    _ => None,
+                }) else {
+                    return Ok(Vec::new());
+                };
+                steps.push(step);
+                current = next_current;
+                active_case = next_case;
             }
             for row in projected {
                 if row.path.len() != steps.len() {

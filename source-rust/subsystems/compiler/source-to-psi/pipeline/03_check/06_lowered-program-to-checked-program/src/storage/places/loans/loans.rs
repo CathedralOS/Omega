@@ -1275,54 +1275,53 @@ impl<'a> super::Storage<'a> {
                 retained_access = access;
                 found = Some((None, conflict));
             }
-            let verdict = match found {
-                None => Ok(()),
-                Some((with, conflict)) => {
-                    conflicts.push(ConflictingLoan {
-                        loan: loan.obligation,
-                        invocation: loan.invocation,
-                        position: loan.position,
-                        with,
-                        earlier_loan,
-                        retained_access,
-                        conflict,
-                        at: site,
-                    });
-                    Err(Refusal {
-                        reason: RefusalReason::Conflict,
-                        site: terminal_check_tables::RefusalSite::Machine(
-                            self.machine,
-                            Construct::Obligation(loan.obligation),
-                        ),
-                        source_span: None,
-                        detail: String::from(match conflict {
-                            LoanConflict::TwiceExclusive => {
-                                "an exclusive loan of storage an earlier argument of the same call \
+            let verdict = if let Some((with, conflict)) = found {
+                conflicts.push(ConflictingLoan {
+                    loan: loan.obligation,
+                    invocation: loan.invocation,
+                    position: loan.position,
+                    with,
+                    earlier_loan,
+                    retained_access,
+                    conflict,
+                    at: site,
+                });
+                Err(Refusal {
+                    reason: RefusalReason::Conflict,
+                    site: terminal_check_tables::RefusalSite::Machine(
+                        self.machine,
+                        Construct::Obligation(loan.obligation),
+                    ),
+                    source_span: None,
+                    detail: String::from(match conflict {
+                        LoanConflict::TwiceExclusive => {
+                            "an exclusive loan of storage an earlier argument of the same call \
                                  lends exclusively"
-                            }
-                            LoanConflict::ExclusiveAndShared => {
-                                "a loan of storage an earlier argument of the same call lends, \
+                        }
+                        LoanConflict::ExclusiveAndShared => {
+                            "a loan of storage an earlier argument of the same call lends, \
                                  one of the two exclusively"
-                            }
-                            LoanConflict::ExclusiveOfShared => {
-                                "an exclusive reborrow of storage this machine holds shared"
-                            }
-                            LoanConflict::ObserveWhileExclusive => {
-                                "storage is observed outside its live exclusive reference"
-                            }
-                            LoanConflict::ChangeWhileBorrowed => {
-                                "storage is changed while a conflicting reference remains live"
-                            }
-                            LoanConflict::ReleaseBeforeChildren => {
-                                "reference release precedes its complete child-loan closure"
-                            }
-                            LoanConflict::AccessExceedsParent => {
-                                "reborrow exceeds the access of its actual source path"
-                            }
-                        }),
-                        obligation: None,
-                    })
-                }
+                        }
+                        LoanConflict::ExclusiveOfShared => {
+                            "an exclusive reborrow of storage this machine holds shared"
+                        }
+                        LoanConflict::ObserveWhileExclusive => {
+                            "storage is observed outside its live exclusive reference"
+                        }
+                        LoanConflict::ChangeWhileBorrowed => {
+                            "storage is changed while a conflicting reference remains live"
+                        }
+                        LoanConflict::ReleaseBeforeChildren => {
+                            "reference release precedes its complete child-loan closure"
+                        }
+                        LoanConflict::AccessExceedsParent => {
+                            "reborrow exceeds the access of its actual source path"
+                        }
+                    }),
+                    obligation: None,
+                })
+            } else {
+                Ok(())
             };
             verdicts.push((loan.obligation, verdict));
         }

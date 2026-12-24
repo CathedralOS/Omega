@@ -948,10 +948,12 @@ impl<'a> Storage<'a> {
                     holds = !holds;
                 }
                 OperationKind::BooleanEqual { left, right } => {
-                    let (operand, expected) = match (literal(left)?, literal(right)?) {
-                        (Some(expected), None) => (right, expected),
-                        (None, Some(expected)) => (left, expected),
-                        _ => return Ok(None),
+                    let Some((operand, expected)) = (match (literal(left)?, literal(right)?) {
+                        (Some(expected), None) => Some((right, expected)),
+                        (None, Some(expected)) => Some((left, expected)),
+                        (Some(_), Some(_)) | (None, None) => None,
+                    }) else {
+                        return Ok(None);
                     };
                     value = operand;
                     holds = holds == expected;
@@ -1171,10 +1173,12 @@ impl<'a> Storage<'a> {
                 when_true,
                 when_false,
             } => {
-                let taken = match (when_true.target == into, when_false.target == into) {
-                    (true, false) => true,
-                    (false, true) => false,
-                    _ => return Ok(None),
+                let Some(taken) = (match (when_true.target == into, when_false.target == into) {
+                    (true, false) => Some(true),
+                    (false, true) => Some(false),
+                    (true, true) | (false, false) => None,
+                }) else {
+                    return Ok(None);
                 };
                 let Some((
                     Operation {

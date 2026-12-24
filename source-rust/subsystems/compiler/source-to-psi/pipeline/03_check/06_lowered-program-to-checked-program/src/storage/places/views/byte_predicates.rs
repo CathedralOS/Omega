@@ -900,12 +900,13 @@ impl<'a> Storage<'a> {
                     .id;
                 // Of two current evaluations, keep the later one: the
                 // program branches on the one closest to its use.
-                let later = match saved {
-                    None => true,
-                    Some((earlier, _)) => self.graph.dominates(
+                let later = if let Some((earlier, _)) = saved {
+                    self.graph.dominates(
                         ProgramPoint::AfterOperation(earlier),
                         ProgramPoint::AfterOperation(operation.id),
-                    )?,
+                    )?
+                } else {
+                    true
                 };
                 if later {
                     saved = Some((operation.id, result));
@@ -1419,10 +1420,10 @@ impl<'a> Storage<'a> {
                     | OperationKind::AtomicFence { .. } => None,
                 })
         });
-        match (producers.next(), producers.next()) {
-            (Some(bytes), None) => Ok(Some(bytes)),
-            _ => Ok(None),
-        }
+        Ok(match (producers.next(), producers.next()) {
+            (Some(bytes), None) => Some(bytes),
+            (None, _) | (Some(_), Some(_)) => None,
+        })
     }
 
     /// The exact byte at `index` of a shared byte view when every arrival into

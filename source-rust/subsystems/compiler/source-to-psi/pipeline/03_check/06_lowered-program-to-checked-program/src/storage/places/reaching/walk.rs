@@ -272,26 +272,29 @@ impl<'a> Storage<'a> {
             if declaration.quotient_carrier.is_some() {
                 return Ok(false);
             }
-            match (&declaration.shape, segment) {
-                (StructuralTypeShape::Record { .. }, Segment::Field(_)) => Ok(true),
-                (
-                    StructuralTypeShape::FixedArray { .. },
-                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. },
-                ) => Ok(true),
-                _ => Ok(false),
-            }
+            Ok(matches!(
+                (&declaration.shape, segment),
+                (StructuralTypeShape::Record { .. }, Segment::Field(_))
+                    | (
+                        StructuralTypeShape::FixedArray { .. },
+                        Segment::FixedIndex(_) | Segment::RuntimeIndex { .. },
+                    )
+            ))
         })?;
+        let Some(shape) = shape else {
+            return Ok(false);
+        };
         match shape {
-            Some(Shape::Scalar(scalar)) => Ok(provider_value_scalar(scalar)),
-            Some(Shape::Atomic(cell)) => Ok(cell.is_supported()
+            Shape::Scalar(scalar) => Ok(provider_value_scalar(scalar)),
+            Shape::Atomic(cell) => Ok(cell.is_supported()
                 && cell.bounds().is_none()
                 && provider_value_scalar(cell.scalar_type())),
-            Some(Shape::Typed(owner)) => {
+            Shape::Typed(owner) => {
                 let mut visited = InlineBitset::new();
                 let mut plain = InlineBitset::new();
                 self.provider_value_type(owner, concerns, whole_record, &mut visited, &mut plain)
             }
-            _ => Ok(false),
+            Shape::ArrayWindow { .. } | Shape::View | Shape::Payload(_) => Ok(false),
         }
     }
 
@@ -401,7 +404,7 @@ impl<'a> Storage<'a> {
             if declaration.quotient_carrier.is_some() {
                 return Ok(false);
             }
-            owner = match (&declaration.shape, step) {
+            let Some(next_owner) = (match (&declaration.shape, step) {
                 (StructuralTypeShape::Record { fields, .. }, Segment::Field(id)) => {
                     let Some(field) = fields
                         .iter()
@@ -413,7 +416,7 @@ impl<'a> Storage<'a> {
                         StructuralFieldType::Scalar(_) | StructuralFieldType::IeeeFloat(_) => {
                             return Ok(position + 1 == tail.len());
                         }
-                        StructuralFieldType::Structural(nested) => nested,
+                        StructuralFieldType::Structural(nested) => Some(nested),
                         StructuralFieldType::Atomic(_)
                         | StructuralFieldType::AtomicBoundedInteger(_)
                         | StructuralFieldType::BoundedInteger(_)
@@ -426,9 +429,12 @@ impl<'a> Storage<'a> {
                 (
                     StructuralTypeShape::FixedArray { element, .. },
                     Segment::FixedIndex(_) | Segment::RuntimeIndex { .. },
-                ) => *element,
-                _ => return Ok(false),
+                ) => Some(*element),
+                _ => None,
+            }) else {
+                return Ok(false);
             };
+            owner = next_owner;
         }
         let declaration = self.declaration(owner, concerns)?;
         Ok(declaration.quotient_carrier.is_none()

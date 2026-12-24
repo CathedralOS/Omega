@@ -1077,10 +1077,10 @@ fn match_rank_values(
     actual: &RankValue,
     required: &mut Vec<DescriptorInterval>,
 ) -> Result<bool, &'static str> {
-    match (expected, actual) {
-        (RankValue::Scalar(a), RankValue::Scalar(b)) => Ok(a == b),
-        (RankValue::Integer(a), RankValue::Integer(b)) => Ok(a == b),
-        (RankValue::Application(a), RankValue::Application(b)) => Ok(a == b),
+    let matched = match (expected, actual) {
+        (RankValue::Scalar(a), RankValue::Scalar(b)) => a == b,
+        (RankValue::Integer(a), RankValue::Integer(b)) => a == b,
+        (RankValue::Application(a), RankValue::Application(b)) => a == b,
         (
             RankValue::Cast {
                 to: to_a,
@@ -1110,8 +1110,8 @@ fn match_rank_values(
                 to: to_b,
                 operand: op_b,
             },
-        ) => Ok(to_a == to_b && match_rank_values(op_a, op_b, required)?),
-        (RankValue::BitwiseNot(a), RankValue::BitwiseNot(b)) => match_rank_values(a, b, required),
+        ) => to_a == to_b && match_rank_values(op_a, op_b, required)?,
+        (RankValue::BitwiseNot(a), RankValue::BitwiseNot(b)) => match_rank_values(a, b, required)?,
         (
             RankValue::Binary {
                 op: op_a,
@@ -1123,9 +1123,11 @@ fn match_rank_values(
                 left: l_b,
                 right: r_b,
             },
-        ) => Ok(op_a == op_b
-            && match_rank_values(l_a, l_b, required)?
-            && match_rank_values(r_a, r_b, required)?),
+        ) => {
+            op_a == op_b
+                && match_rank_values(l_a, l_b, required)?
+                && match_rank_values(r_a, r_b, required)?
+        }
         (
             RankValue::Length {
                 place: p_a,
@@ -1147,7 +1149,7 @@ fn match_rank_values(
                 return Ok(false);
             }
             push_matched_intervals(iv_a.as_ref(), iv_b.as_ref(), required)?;
-            Ok(true)
+            true
         }
         (
             RankValue::FieldLength {
@@ -1172,7 +1174,7 @@ fn match_rank_values(
                 return Ok(false);
             }
             push_matched_intervals(iv_a.as_ref(), iv_b.as_ref(), required)?;
-            Ok(true)
+            true
         }
         (
             RankValue::ScalarField {
@@ -1202,7 +1204,7 @@ fn match_rank_values(
                 }
             }
             push_matched_intervals(iv_a.as_ref(), iv_b.as_ref(), required)?;
-            Ok(true)
+            true
         }
         (
             RankValue::Call {
@@ -1222,10 +1224,11 @@ fn match_rank_values(
                     return Ok(false);
                 }
             }
-            Ok(true)
+            true
         }
-        _ => Ok(false),
-    }
+        _ => false,
+    };
+    Ok(matched)
 }
 
 struct Normalize<'a> {
