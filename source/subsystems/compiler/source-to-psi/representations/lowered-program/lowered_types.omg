@@ -905,12 +905,101 @@ public data DeclaredBoundary [copy] {
     case Method(first: u32, count: u32, result: |publication|::Range, terminates_guarantee: bool8);
 }
 
+public const MAX_BOUNDARY_METHODS: u64 = 4096u64;
+public const BOUNDARY_METHOD_BUCKETS: u64 = 8192u64;
+public const MAX_BOUNDARY_PARAMETERS: u64 = 4096u64;
+
+public data SparseBoundaryMethodTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; BOUNDARY_METHOD_BUCKETS];
+    keys: [u32; MAX_BOUNDARY_METHODS];
+    entry_buckets: [u16; MAX_BOUNDARY_METHODS];
+    values: [DeclaredBoundary; MAX_BOUNDARY_METHODS];
+}
+
 public data BoundaryTypes {
-    methods: [DeclaredBoundary; MAX_SYMBOLS];
-    parameters: [|publication|::Range; MAX_SYMBOLS];
+    methods: SparseBoundaryMethodTable;
+    parameters: [|publication|::Range; MAX_BOUNDARY_PARAMETERS];
     count: u64;
     bytes: [u8; |publication|::MAX_NAME_BYTES];
     used: u64;
+}
+
+public machine clear_boundary_methods(
+    boundary_types: @mutable BoundaryTypes
+) {
+    transition boundary_types.methods.count == 0u64 && !boundary_types.methods.overflowed {
+        true -> {},
+        false -> {
+            let limit: u64 = match boundary_types.methods.count <= MAX_BOUNDARY_METHODS {
+                true -> boundary_types.methods.count,
+                false -> MAX_BOUNDARY_METHODS
+            };
+            |publication|::pub_clear_sparse_index(
+                @mutable boundary_types.methods.buckets[..],
+                @mutable boundary_types.methods.keys[..],
+                @mutable boundary_types.methods.entry_buckets[..],
+                0u64,
+                limit
+            );
+            boundary_types.methods.count = 0u64;
+            boundary_types.methods.overflowed = false;
+        }
+    }
+}
+
+public machine boundary_method_at(
+    boundary_types: @BoundaryTypes,
+    slot: u64
+) -> DeclaredBoundary {
+    let raw: u64 = |publication|::pub_sparse_find(@boundary_types.methods.buckets[..], @boundary_types.methods.keys[..], boundary_types.methods.count, slot);
+    match raw > 0u64 && raw - 1u64 < boundary_types.methods.values.length {
+        true -> boundary_types.methods.values[raw - 1u64],
+        false -> DeclaredBoundary::Absent
+    }
+}
+
+public machine set_boundary_method(
+    boundary_types: @mutable BoundaryTypes,
+    slot: u64,
+    value: DeclaredBoundary
+) -> bool8 {
+    match value {
+        DeclaredBoundary::Absent -> true,
+        DeclaredBoundary::Unsupported -> insert_method(boundary_types, slot, value),
+        DeclaredBoundary::Method { .. } -> insert_method(boundary_types, slot, value)
+    }
+
+    machine insert_method(
+        target: @mutable BoundaryTypes,
+        slot: u64,
+        value: DeclaredBoundary
+    ) -> bool8 {
+        let res: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
+            @mutable target.methods.buckets[..],
+            @mutable target.methods.keys[..],
+            @mutable target.methods.entry_buckets[..],
+            target.methods.count,
+            slot
+        );
+        match res.ok && res.entry_index < target.methods.values.length {
+            true -> {
+                target.methods.values[res.entry_index] = value;
+                match res.inserted && target.methods.count < target.methods.keys.length {
+                    true -> {
+                        target.methods.count = target.methods.count + 1u64;
+                    },
+                    false -> {}
+                };
+                true
+            },
+            false -> {
+                target.methods.overflowed = true;
+                false
+            }
+        }
+    }
 }
 
 public machine argument_extent(

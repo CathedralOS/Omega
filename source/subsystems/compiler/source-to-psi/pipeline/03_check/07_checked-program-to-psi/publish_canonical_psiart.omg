@@ -562,7 +562,7 @@ machine same_test_file(
     let runner: u64 = (adapter as u64) -| 1;
     transition {
         body >= |resolved_table|::MAX_SYMBOLS || runner >= |resolved_table|::MAX_SYMBOLS -> false,
-        resolved.machine_origin[body].source_id != resolved.machine_origin[runner].source_id -> false,
+        |resolved_table|::machine_origin_at(resolved, body).source_id != |resolved_table|::machine_origin_at(resolved, runner).source_id -> false,
         _ -> {
             let scope: u32 = resolved.symbol_parent[body];
             let slot: u64 = (scope as u64) -| 1;

@@ -25,6 +25,8 @@ public machine freeze(
             output.boundary_count = input.boundary_count;
             output.field_application_count = input.field_application_count;
             output.selection_count = input.selection_count;
+            |publication|::clear_publication_sparse_tables(@mutable output.publication);
+            |frozen|::clear_boundary_methods(@mutable output.boundary_types);
             match symbols < output.symbol_count {
                 true -> clear_tail(output, symbols, output.symbol_count),
                 false -> {}
@@ -39,7 +41,11 @@ public machine freeze(
             selections_into(input, output, 0, input.selection_count);
             output.erased_data_count = input.erased_data_count;
             erased_data_into(input, output, 0, input.erased_data_count);
-            freeze_publication(resolved, input, output)
+            !|publication|::publication_sparse_overflowed(@output.publication) && !output.boundary_types.methods.overflowed && freeze_publication(
+                resolved,
+                input,
+                output
+            )
         }
     }
 }
@@ -105,7 +111,12 @@ machine symbols_into(
             output.publication.multiplicity[index] = resolved.multiplicity[index];
             output.publication.build_prelude_data[index] = resolved.build_prelude_data[index];
             output.publication.machine_attached_data[index] = resolved.machine_attached_data[index];
-            output.publication.core_vocabulary[index] = resolved.core_vocabulary[index];
+            match resolved.core_vocabulary[index].found {
+                true -> {
+                    _ = |publication|::set_core_vocabulary(@mutable output.publication, index, resolved.core_vocabulary[index]);
+                },
+                false -> {}
+            };
             output.publication.first_member[index] = |declarations|::first_child_symbol(resolved, (index + 1) as u32);
             output.publication.next_member[index] = |declarations|::next_sibling_symbol(resolved, (index + 1) as u32);
             output.publication.parameter_start[index] = resolved.type_parameters[index].start.arena_index;
@@ -113,21 +124,34 @@ machine symbols_into(
             output.publication.lifetime_count[index] = resolved.generic_binders[index].lifetimes;
             output.publication.has_body[index] = resolved.machine_overloads[index].has_body;
             output.publication.contract[index] = |declarations|::contract_module(resolved, (index + 1) as u32);
-            output.publication.machine_origin[index] = origin(resolved.machine_name_spans[index]);
+            let m_origin: |publication|::Origin = origin(resolved.machine_name_spans[index]);
+            match m_origin.source_id != 0u64 || m_origin.span.start != 0u64 || m_origin.span.end != 0u64 {
+                true -> {
+                    _ = |publication|::set_machine_origin(@mutable output.publication, index, m_origin);
+                },
+                false -> {}
+            };
             output.publication.build_role[index] = build_role(resolved, index, name);
             output.publication.protocol_id[index] = protocol_id(resolved, index, name);
             output.publication.installed_core[index] = installed_core(resolved, index);
             output.has_cleanup[index] = input.access_policies[index].application.arena_index != 0;
-            output.boundary_types.methods[index] = match input.boundary_types.methods[index] {
-                |tside|::DeclaredBoundary::Absent -> |frozen|::DeclaredBoundary::Absent,
-                |tside|::DeclaredBoundary::Unsupported -> |frozen|::DeclaredBoundary::Unsupported,
-                |tside|::DeclaredBoundary::Method { first, count as parameters, result, terminates_guarantee } ->
-                    |frozen|::DeclaredBoundary::Method {
-                        first: first,
-                        count: parameters,
-                        result: extent(result),
-                        terminates_guarantee: terminates_guarantee
-                    }
+            match input.boundary_types.methods[index] {
+                |tside|::DeclaredBoundary::Absent -> {},
+                |tside|::DeclaredBoundary::Unsupported -> {
+                    _ = |frozen|::set_boundary_method(@mutable output.boundary_types, index, |frozen|::DeclaredBoundary::Unsupported);
+                },
+                |tside|::DeclaredBoundary::Method { first, count as parameters, result, terminates_guarantee } -> {
+                    _ = |frozen|::set_boundary_method(
+                        @mutable output.boundary_types,
+                        index,
+                        |frozen|::DeclaredBoundary::Method {
+                            first: first,
+                            count: parameters,
+                            result: extent(result),
+                            terminates_guarantee: terminates_guarantee
+                        }
+                    );
+                }
             };
             output.declarations[index] = |frozen|::Declaration {
                 entry_name: match resolved.symbol_kind[index] == |declarations|::KIND_MACHINE && resolved.symbol_parent[index] == |declarations|::ROOT_SYMBOL {
@@ -693,14 +717,23 @@ machine freeze_prefixes(
 ) -> bool8
     terminates by remaining {
     transition {
-        remaining == 0 -> true,
-        remaining > destination.prefix.length -> false,
+        remaining == 0u64 -> true,
+        remaining > |publication|::MAX_SYMBOLS -> false,
         _ -> {
             let prefix: @[u8] = |declarations|::isa_module_prefix(source, remaining as u32);
-            destination.prefix[remaining - 1].used = prefix.length;
-            transition copy_bytes(prefix, @mutable destination.prefix[remaining - 1].bytes[..], prefix.length) {
-                true -> freeze_prefixes(source, destination, remaining - 1),
-                false -> false
+            transition prefix.length == 0u64 {
+                true -> freeze_prefixes(source, destination, remaining - 1u64),
+                false -> {
+                    mutable entry: |publication|::Prefix = |publication|::Prefix { used: prefix.length, .. };
+                    transition copy_bytes(prefix, @mutable entry.bytes[..], prefix.length) && |publication|::set_module_prefix(
+                            destination,
+                            remaining - 1u64,
+                            entry
+                        ) {
+                        true -> freeze_prefixes(source, destination, remaining - 1u64),
+                        false -> false
+                    }
+                }
             }
         }
     }
