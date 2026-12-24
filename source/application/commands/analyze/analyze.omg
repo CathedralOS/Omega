@@ -135,6 +135,56 @@ machine release_analyze_buffers(
     |db|::release::<u8>(move shared_bytes);
 }
 
+machine allocate_analyze_buffers_tail(
+    shared_bytes: |db|::DynamicBuffer<u8>,
+    text_pool: |db|::DynamicBuffer<u8>,
+    identities: |db|::DynamicBuffer<|prefix|::IdentitySlot>
+) -> AnalyzeDynamicBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|model|::Field>(MAX_FIELDS) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<|prefix|::IdentitySlot>(move identities);
+            |db|::release::<u8>(move text_pool);
+            |db|::release::<u8>(move shared_bytes);
+            AnalyzeDynamicBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as padding_fields } -> {
+            transition allocate_zeroed_buffer::<u32>(MAX_FIELDS) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|model|::Field>(move padding_fields);
+                    |db|::release::<|prefix|::IdentitySlot>(move identities);
+                    |db|::release::<u8>(move text_pool);
+                    |db|::release::<u8>(move shared_bytes);
+                    AnalyzeDynamicBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as padding_orders } -> {
+                    transition allocate_zeroed_buffer::<|model|::TextSlice>(2048u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u32>(move padding_orders);
+                            |db|::release::<|model|::Field>(move padding_fields);
+                            |db|::release::<|prefix|::IdentitySlot>(move identities);
+                            |db|::release::<u8>(move text_pool);
+                            |db|::release::<u8>(move shared_bytes);
+                            AnalyzeDynamicBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as sparse_fields } ->
+                            AnalyzeDynamicBuffersOutcome::Ok {
+                                buffers: AnalyzeDynamicBuffers {
+                                    shared_bytes: move shared_bytes,
+                                    text_pool: move text_pool,
+                                    identities: move identities,
+                                    padding_fields: move padding_fields,
+                                    padding_orders: move padding_orders,
+                                    sparse_fields: move sparse_fields
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine allocate_analyze_buffers(
 ) -> AnalyzeDynamicBuffersOutcome
     reaches |vmem|::OsPageMemory {
@@ -153,50 +203,7 @@ machine allocate_analyze_buffers(
                             |db|::release::<u8>(move shared_bytes);
                             AnalyzeDynamicBuffersOutcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as identities } -> {
-                            transition allocate_zeroed_buffer::<|model|::Field>(MAX_FIELDS) {
-                                |db|::CreateOutcome::Failed -> {
-                                    |db|::release::<|prefix|::IdentitySlot>(move identities);
-                                    |db|::release::<u8>(move text_pool);
-                                    |db|::release::<u8>(move shared_bytes);
-                                    AnalyzeDynamicBuffersOutcome::Failed
-                                },
-                                |db|::CreateOutcome::Ok { buffer as padding_fields } -> {
-                                    transition allocate_zeroed_buffer::<u32>(MAX_FIELDS) {
-                                        |db|::CreateOutcome::Failed -> {
-                                            |db|::release::<|model|::Field>(move padding_fields);
-                                            |db|::release::<|prefix|::IdentitySlot>(move identities);
-                                            |db|::release::<u8>(move text_pool);
-                                            |db|::release::<u8>(move shared_bytes);
-                                            AnalyzeDynamicBuffersOutcome::Failed
-                                        },
-                                        |db|::CreateOutcome::Ok { buffer as padding_orders } -> {
-                                            transition allocate_zeroed_buffer::<|model|::TextSlice>(2048u64) {
-                                                |db|::CreateOutcome::Failed -> {
-                                                    |db|::release::<u32>(move padding_orders);
-                                                    |db|::release::<|model|::Field>(move padding_fields);
-                                                    |db|::release::<|prefix|::IdentitySlot>(move identities);
-                                                    |db|::release::<u8>(move text_pool);
-                                                    |db|::release::<u8>(move shared_bytes);
-                                                    AnalyzeDynamicBuffersOutcome::Failed
-                                                },
-                                                |db|::CreateOutcome::Ok { buffer as sparse_fields } ->
-                                                    AnalyzeDynamicBuffersOutcome::Ok {
-                                                        buffers: AnalyzeDynamicBuffers {
-                                                            shared_bytes: move shared_bytes,
-                                                            text_pool: move text_pool,
-                                                            identities: move identities,
-                                                            padding_fields: move padding_fields,
-                                                            padding_orders: move padding_orders,
-                                                            sparse_fields: move sparse_fields
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        |db|::CreateOutcome::Ok { buffer as identities } -> allocate_analyze_buffers_tail(move shared_bytes, move text_pool, move identities)
                     }
                 }
             }
@@ -334,53 +341,1232 @@ machine allocate_wire_buffers(
     }
 }
 
+data AnalyzePool0 [linear] {
+    type_shapes: |db|::DynamicBuffer<|geometry|::Shape>;
+    declarations: |db|::DynamicBuffer<|layout|::RecordDeclSpec>;
+    field_specs: |db|::DynamicBuffer<|layout|::FieldSpec>;
+}
+data AnalyzePool0Outcome {
+    case Ok(pool: AnalyzePool0);
+    case Failed;
+}
+
+machine release_pool_0(
+    pool: AnalyzePool0
+)
+    reaches |vmem|::OsPageMemory {
+    let { type_shapes, declarations, field_specs } = move pool;
+    |db|::release::<|layout|::FieldSpec>(move field_specs);
+    |db|::release::<|layout|::RecordDeclSpec>(move declarations);
+    |db|::release::<|geometry|::Shape>(move type_shapes);
+}
+
+machine alloc_pool_0(
+) -> AnalyzePool0Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|geometry|::Shape>(MAX_TYPES) {
+        |db|::CreateOutcome::Failed -> AnalyzePool0Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<|layout|::RecordDeclSpec>(MAX_TYPES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|geometry|::Shape>(move f0);
+                    AnalyzePool0Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<|layout|::FieldSpec>(MAX_FIELDS) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|layout|::RecordDeclSpec>(move f1);
+                            |db|::release::<|geometry|::Shape>(move f0);
+                            AnalyzePool0Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool0Outcome::Ok {
+                                pool: AnalyzePool0 {
+                                    type_shapes: move f0,
+                                    declarations: move f1,
+                                    field_specs: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool1 [linear] {
+    field_identities: |db|::DynamicBuffer<u32>;
+    field_struct_types: |db|::DynamicBuffer<u64>;
+    constraint_nodes: |db|::DynamicBuffer<|constraints|::ConstraintNode>;
+}
+data AnalyzePool1Outcome {
+    case Ok(pool: AnalyzePool1);
+    case Failed;
+}
+
+machine release_pool_1(
+    pool: AnalyzePool1
+)
+    reaches |vmem|::OsPageMemory {
+    let { field_identities, field_struct_types, constraint_nodes } = move pool;
+    |db|::release::<|constraints|::ConstraintNode>(move constraint_nodes);
+    |db|::release::<u64>(move field_struct_types);
+    |db|::release::<u32>(move field_identities);
+}
+
+machine alloc_pool_1(
+) -> AnalyzePool1Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<u32>(MAX_FIELDS) {
+        |db|::CreateOutcome::Failed -> AnalyzePool1Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<u64>(MAX_FIELDS) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u32>(move f0);
+                    AnalyzePool1Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<|constraints|::ConstraintNode>(MAX_TYPES) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u64>(move f1);
+                            |db|::release::<u32>(move f0);
+                            AnalyzePool1Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool1Outcome::Ok {
+                                pool: AnalyzePool1 {
+                                    field_identities: move f0,
+                                    field_struct_types: move f1,
+                                    constraint_nodes: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool2 [linear] {
+    constraint_field_refs: |db|::DynamicBuffer<|constraints|::ConstraintFieldRef>;
+    records_scratch: |db|::DynamicBuffer<|layout|::MeasuredRecord>;
+    placements_scratch: |db|::DynamicBuffer<|ordering|::Placement>;
+}
+data AnalyzePool2Outcome {
+    case Ok(pool: AnalyzePool2);
+    case Failed;
+}
+
+machine release_pool_2(
+    pool: AnalyzePool2
+)
+    reaches |vmem|::OsPageMemory {
+    let { constraint_field_refs, records_scratch, placements_scratch } = move pool;
+    |db|::release::<|ordering|::Placement>(move placements_scratch);
+    |db|::release::<|layout|::MeasuredRecord>(move records_scratch);
+    |db|::release::<|constraints|::ConstraintFieldRef>(move constraint_field_refs);
+}
+
+machine alloc_pool_2(
+) -> AnalyzePool2Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|constraints|::ConstraintFieldRef>(MAX_FIELDS) {
+        |db|::CreateOutcome::Failed -> AnalyzePool2Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<|layout|::MeasuredRecord>(MAX_TYPES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|constraints|::ConstraintFieldRef>(move f0);
+                    AnalyzePool2Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<|ordering|::Placement>(MAX_FIELDS) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|layout|::MeasuredRecord>(move f1);
+                            |db|::release::<|constraints|::ConstraintFieldRef>(move f0);
+                            AnalyzePool2Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool2Outcome::Ok {
+                                pool: AnalyzePool2 {
+                                    constraint_field_refs: move f0,
+                                    records_scratch: move f1,
+                                    placements_scratch: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool3 [linear] {
+    visited_scratch: |db|::DynamicBuffer<bool8>;
+    entry_bodies: |db|::DynamicBuffer<|sa|::EntryJumpBody>;
+    machine_names: |db|::DynamicBuffer<|model|::TextSlice>;
+}
+data AnalyzePool3Outcome {
+    case Ok(pool: AnalyzePool3);
+    case Failed;
+}
+
+machine release_pool_3(
+    pool: AnalyzePool3
+)
+    reaches |vmem|::OsPageMemory {
+    let { visited_scratch, entry_bodies, machine_names } = move pool;
+    |db|::release::<|model|::TextSlice>(move machine_names);
+    |db|::release::<|sa|::EntryJumpBody>(move entry_bodies);
+    |db|::release::<bool8>(move visited_scratch);
+}
+
+machine alloc_pool_3(
+) -> AnalyzePool3Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<bool8>(MAX_TYPES) {
+        |db|::CreateOutcome::Failed -> AnalyzePool3Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<|sa|::EntryJumpBody>(512u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<bool8>(move f0);
+                    AnalyzePool3Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<|model|::TextSlice>(512u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|sa|::EntryJumpBody>(move f1);
+                            |db|::release::<bool8>(move f0);
+                            AnalyzePool3Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool3Outcome::Ok {
+                                pool: AnalyzePool3 {
+                                    visited_scratch: move f0,
+                                    entry_bodies: move f1,
+                                    machine_names: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool4 [linear] {
+    blk_ids: |db|::DynamicBuffer<u64>;
+    blk_offsets: |db|::DynamicBuffer<u64>;
+    blk_ops_starts: |db|::DynamicBuffer<u64>;
+}
+data AnalyzePool4Outcome {
+    case Ok(pool: AnalyzePool4);
+    case Failed;
+}
+
+machine release_pool_4(
+    pool: AnalyzePool4
+)
+    reaches |vmem|::OsPageMemory {
+    let { blk_ids, blk_offsets, blk_ops_starts } = move pool;
+    |db|::release::<u64>(move blk_ops_starts);
+    |db|::release::<u64>(move blk_offsets);
+    |db|::release::<u64>(move blk_ids);
+}
+
+machine alloc_pool_4(
+) -> AnalyzePool4Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+        |db|::CreateOutcome::Failed -> AnalyzePool4Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move f0);
+                    AnalyzePool4Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u64>(move f1);
+                            |db|::release::<u64>(move f0);
+                            AnalyzePool4Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool4Outcome::Ok {
+                                pool: AnalyzePool4 {
+                                    blk_ids: move f0,
+                                    blk_offsets: move f1,
+                                    blk_ops_starts: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool5 [linear] {
+    blk_op_counts: |db|::DynamicBuffer<u64>;
+    blk_term_offsets: |db|::DynamicBuffer<u64>;
+    blk_param_offsets: |db|::DynamicBuffer<u64>;
+}
+data AnalyzePool5Outcome {
+    case Ok(pool: AnalyzePool5);
+    case Failed;
+}
+
+machine release_pool_5(
+    pool: AnalyzePool5
+)
+    reaches |vmem|::OsPageMemory {
+    let { blk_op_counts, blk_term_offsets, blk_param_offsets } = move pool;
+    |db|::release::<u64>(move blk_param_offsets);
+    |db|::release::<u64>(move blk_term_offsets);
+    |db|::release::<u64>(move blk_op_counts);
+}
+
+machine alloc_pool_5(
+) -> AnalyzePool5Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+        |db|::CreateOutcome::Failed -> AnalyzePool5Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<u64>(MAX_BLOCKS) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move f0);
+                    AnalyzePool5Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<u64>(MAX_BLOCKS + 1u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u64>(move f1);
+                            |db|::release::<u64>(move f0);
+                            AnalyzePool5Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool5Outcome::Ok {
+                                pool: AnalyzePool5 {
+                                    blk_op_counts: move f0,
+                                    blk_term_offsets: move f1,
+                                    blk_param_offsets: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool6 [linear] {
+    blk_param_ids: |db|::DynamicBuffer<u64>;
+    place_ids: |db|::DynamicBuffer<u64>;
+    place_types: |db|::DynamicBuffer<u64>;
+}
+data AnalyzePool6Outcome {
+    case Ok(pool: AnalyzePool6);
+    case Failed;
+}
+
+machine release_pool_6(
+    pool: AnalyzePool6
+)
+    reaches |vmem|::OsPageMemory {
+    let { blk_param_ids, place_ids, place_types } = move pool;
+    |db|::release::<u64>(move place_types);
+    |db|::release::<u64>(move place_ids);
+    |db|::release::<u64>(move blk_param_ids);
+}
+
+machine alloc_pool_6(
+) -> AnalyzePool6Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<u64>(2048u64) {
+        |db|::CreateOutcome::Failed -> AnalyzePool6Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<u64>(1024u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move f0);
+                    AnalyzePool6Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<u64>(1024u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u64>(move f1);
+                            |db|::release::<u64>(move f0);
+                            AnalyzePool6Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool6Outcome::Ok {
+                                pool: AnalyzePool6 {
+                                    blk_param_ids: move f0,
+                                    place_ids: move f1,
+                                    place_types: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool7 [linear] {
+    edge_offsets: |db|::DynamicBuffer<u64>;
+    edge_targets: |db|::DynamicBuffer<u64>;
+    acc_seen: |db|::DynamicBuffer<|ind_rule|::SeenPair>;
+}
+data AnalyzePool7Outcome {
+    case Ok(pool: AnalyzePool7);
+    case Failed;
+}
+
+machine release_pool_7(
+    pool: AnalyzePool7
+)
+    reaches |vmem|::OsPageMemory {
+    let { edge_offsets, edge_targets, acc_seen } = move pool;
+    |db|::release::<|ind_rule|::SeenPair>(move acc_seen);
+    |db|::release::<u64>(move edge_targets);
+    |db|::release::<u64>(move edge_offsets);
+}
+
+machine alloc_pool_7(
+) -> AnalyzePool7Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<u64>(MAX_BLOCKS + 1u64) {
+        |db|::CreateOutcome::Failed -> AnalyzePool7Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<u64>(MAX_EDGES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move f0);
+                    AnalyzePool7Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<|ind_rule|::SeenPair>(2048u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u64>(move f1);
+                            |db|::release::<u64>(move f0);
+                            AnalyzePool7Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool7Outcome::Ok {
+                                pool: AnalyzePool7 {
+                                    edge_offsets: move f0,
+                                    edge_targets: move f1,
+                                    acc_seen: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool8 [linear] {
+    claims: |db|::DynamicBuffer<|alloc_rule|::ActivationClaim>;
+    site_literals: |db|::DynamicBuffer<|alloc_vis|::ScalarLiteral>;
+    findings: |db|::DynamicBuffer<|model|::Finding>;
+}
+data AnalyzePool8Outcome {
+    case Ok(pool: AnalyzePool8);
+    case Failed;
+}
+
+machine release_pool_8(
+    pool: AnalyzePool8
+)
+    reaches |vmem|::OsPageMemory {
+    let { claims, site_literals, findings } = move pool;
+    |db|::release::<|model|::Finding>(move findings);
+    |db|::release::<|alloc_vis|::ScalarLiteral>(move site_literals);
+    |db|::release::<|alloc_rule|::ActivationClaim>(move claims);
+}
+
+machine alloc_pool_8(
+) -> AnalyzePool8Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|alloc_rule|::ActivationClaim>(512u64) {
+        |db|::CreateOutcome::Failed -> AnalyzePool8Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<|alloc_vis|::ScalarLiteral>(513u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|alloc_rule|::ActivationClaim>(move f0);
+                    AnalyzePool8Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<|model|::Finding>(512u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|alloc_vis|::ScalarLiteral>(move f1);
+                            |db|::release::<|alloc_rule|::ActivationClaim>(move f0);
+                            AnalyzePool8Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool8Outcome::Ok {
+                                pool: AnalyzePool8 { claims: move f0, site_literals: move f1, findings: move f2 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool9 [linear] {
+    acc_blocks: |db|::DynamicBuffer<|access_rule|::CycleAccessBlock>;
+    acc_ops: |db|::DynamicBuffer<|access_rule|::CycleAccessOp>;
+    acc_segs: |db|::DynamicBuffer<|access_rule|::PathSegment>;
+}
+data AnalyzePool9Outcome {
+    case Ok(pool: AnalyzePool9);
+    case Failed;
+}
+
+machine release_pool_9(
+    pool: AnalyzePool9
+)
+    reaches |vmem|::OsPageMemory {
+    let { acc_blocks, acc_ops, acc_segs } = move pool;
+    |db|::release::<|access_rule|::PathSegment>(move acc_segs);
+    |db|::release::<|access_rule|::CycleAccessOp>(move acc_ops);
+    |db|::release::<|access_rule|::CycleAccessBlock>(move acc_blocks);
+}
+
+machine alloc_pool_9(
+) -> AnalyzePool9Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|access_rule|::CycleAccessBlock>(256u64) {
+        |db|::CreateOutcome::Failed -> AnalyzePool9Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<|access_rule|::CycleAccessOp>(1024u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|access_rule|::CycleAccessBlock>(move f0);
+                    AnalyzePool9Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<|access_rule|::PathSegment>(2048u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|access_rule|::CycleAccessOp>(move f1);
+                            |db|::release::<|access_rule|::CycleAccessBlock>(move f0);
+                            AnalyzePool9Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool9Outcome::Ok {
+                                pool: AnalyzePool9 { acc_blocks: move f0, acc_ops: move f1, acc_segs: move f2 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool10 [linear] {
+    acc_scalar_ops: |db|::DynamicBuffer<|ind_rule|::CycleScalarOp>;
+    acc_param_fwds: |db|::DynamicBuffer<|ind_rule|::CycleParamForward>;
+    acc_direct: |db|::DynamicBuffer<|access_rule|::DirectAccess>;
+}
+data AnalyzePool10Outcome {
+    case Ok(pool: AnalyzePool10);
+    case Failed;
+}
+
+machine release_pool_10(
+    pool: AnalyzePool10
+)
+    reaches |vmem|::OsPageMemory {
+    let { acc_scalar_ops, acc_param_fwds, acc_direct } = move pool;
+    |db|::release::<|access_rule|::DirectAccess>(move acc_direct);
+    |db|::release::<|ind_rule|::CycleParamForward>(move acc_param_fwds);
+    |db|::release::<|ind_rule|::CycleScalarOp>(move acc_scalar_ops);
+}
+
+machine alloc_pool_10(
+) -> AnalyzePool10Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|ind_rule|::CycleScalarOp>(1024u64) {
+        |db|::CreateOutcome::Failed -> AnalyzePool10Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<|ind_rule|::CycleParamForward>(2048u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|ind_rule|::CycleScalarOp>(move f0);
+                    AnalyzePool10Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<|access_rule|::DirectAccess>(512u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|ind_rule|::CycleParamForward>(move f1);
+                            |db|::release::<|ind_rule|::CycleScalarOp>(move f0);
+                            AnalyzePool10Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool10Outcome::Ok {
+                                pool: AnalyzePool10 {
+                                    acc_scalar_ops: move f0,
+                                    acc_param_fwds: move f1,
+                                    acc_direct: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzePool11 [linear] {
+    acc_units: |db|::DynamicBuffer<u64>;
+    acc_transfers: |db|::DynamicBuffer<|ind_rule|::TransferEdge>;
+    acc_pending: |db|::DynamicBuffer<|ind_rule|::PendingStep>;
+}
+data AnalyzePool11Outcome {
+    case Ok(pool: AnalyzePool11);
+    case Failed;
+}
+
+machine release_pool_11(
+    pool: AnalyzePool11
+)
+    reaches |vmem|::OsPageMemory {
+    let { acc_units, acc_transfers, acc_pending } = move pool;
+    |db|::release::<|ind_rule|::PendingStep>(move acc_pending);
+    |db|::release::<|ind_rule|::TransferEdge>(move acc_transfers);
+    |db|::release::<u64>(move acc_units);
+}
+
+machine alloc_pool_11(
+) -> AnalyzePool11Outcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<u64>(512u64) {
+        |db|::CreateOutcome::Failed -> AnalyzePool11Outcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as f0 } -> {
+            transition allocate_zeroed_buffer::<|ind_rule|::TransferEdge>(2048u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move f0);
+                    AnalyzePool11Outcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as f1 } -> {
+                    transition allocate_zeroed_buffer::<|ind_rule|::PendingStep>(2048u64) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|ind_rule|::TransferEdge>(move f1);
+                            |db|::release::<u64>(move f0);
+                            AnalyzePool11Outcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as f2 } ->
+                            AnalyzePool11Outcome::Ok {
+                                pool: AnalyzePool11 {
+                                    acc_units: move f0,
+                                    acc_transfers: move f1,
+                                    acc_pending: move f2
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzeGroupLayout [linear] {
+    p0: AnalyzePool0;
+    p1: AnalyzePool1;
+    p2: AnalyzePool2;
+}
+data AnalyzeGroupLayoutOutcome {
+    case Ok(group: AnalyzeGroupLayout);
+    case Failed;
+}
+
+machine release_group_0(
+    g: AnalyzeGroupLayout
+)
+    reaches |vmem|::OsPageMemory {
+    let { p0, p1, p2 } = move g;
+    release_pool_2(move p2);
+    release_pool_1(move p1);
+    release_pool_0(move p0);
+}
+
+machine alloc_group_0(
+) -> AnalyzeGroupLayoutOutcome
+    reaches |vmem|::OsPageMemory {
+    transition alloc_pool_0() {
+        AnalyzePool0Outcome::Failed -> AnalyzeGroupLayoutOutcome::Failed,
+        AnalyzePool0Outcome::Ok { pool as p0 } -> {
+            transition alloc_pool_1() {
+                AnalyzePool1Outcome::Failed -> {
+                    release_pool_0(move p0);
+                    AnalyzeGroupLayoutOutcome::Failed
+                },
+                AnalyzePool1Outcome::Ok { pool as p1 } -> {
+                    transition alloc_pool_2() {
+                        AnalyzePool2Outcome::Failed -> {
+                            release_pool_1(move p1);
+                            release_pool_0(move p0);
+                            AnalyzeGroupLayoutOutcome::Failed
+                        },
+                        AnalyzePool2Outcome::Ok { pool as p2 } ->
+                            AnalyzeGroupLayoutOutcome::Ok {
+                                group: AnalyzeGroupLayout { p0: move p0, p1: move p1, p2: move p2 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzeGroupGraph [linear] {
+    p0: AnalyzePool3;
+    p1: AnalyzePool4;
+    p2: AnalyzePool5;
+}
+data AnalyzeGroupGraphOutcome {
+    case Ok(group: AnalyzeGroupGraph);
+    case Failed;
+}
+
+machine release_group_1(
+    g: AnalyzeGroupGraph
+)
+    reaches |vmem|::OsPageMemory {
+    let { p0, p1, p2 } = move g;
+    release_pool_5(move p2);
+    release_pool_4(move p1);
+    release_pool_3(move p0);
+}
+
+machine alloc_group_1(
+) -> AnalyzeGroupGraphOutcome
+    reaches |vmem|::OsPageMemory {
+    transition alloc_pool_3() {
+        AnalyzePool3Outcome::Failed -> AnalyzeGroupGraphOutcome::Failed,
+        AnalyzePool3Outcome::Ok { pool as p0 } -> {
+            transition alloc_pool_4() {
+                AnalyzePool4Outcome::Failed -> {
+                    release_pool_3(move p0);
+                    AnalyzeGroupGraphOutcome::Failed
+                },
+                AnalyzePool4Outcome::Ok { pool as p1 } -> {
+                    transition alloc_pool_5() {
+                        AnalyzePool5Outcome::Failed -> {
+                            release_pool_4(move p1);
+                            release_pool_3(move p0);
+                            AnalyzeGroupGraphOutcome::Failed
+                        },
+                        AnalyzePool5Outcome::Ok { pool as p2 } ->
+                            AnalyzeGroupGraphOutcome::Ok {
+                                group: AnalyzeGroupGraph { p0: move p0, p1: move p1, p2: move p2 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzeGroupRuleA [linear] {
+    p0: AnalyzePool6;
+    p1: AnalyzePool7;
+    p2: AnalyzePool8;
+}
+data AnalyzeGroupRuleAOutcome {
+    case Ok(group: AnalyzeGroupRuleA);
+    case Failed;
+}
+
+machine release_group_2(
+    g: AnalyzeGroupRuleA
+)
+    reaches |vmem|::OsPageMemory {
+    let { p0, p1, p2 } = move g;
+    release_pool_8(move p2);
+    release_pool_7(move p1);
+    release_pool_6(move p0);
+}
+
+machine alloc_group_2(
+) -> AnalyzeGroupRuleAOutcome
+    reaches |vmem|::OsPageMemory {
+    transition alloc_pool_6() {
+        AnalyzePool6Outcome::Failed -> AnalyzeGroupRuleAOutcome::Failed,
+        AnalyzePool6Outcome::Ok { pool as p0 } -> {
+            transition alloc_pool_7() {
+                AnalyzePool7Outcome::Failed -> {
+                    release_pool_6(move p0);
+                    AnalyzeGroupRuleAOutcome::Failed
+                },
+                AnalyzePool7Outcome::Ok { pool as p1 } -> {
+                    transition alloc_pool_8() {
+                        AnalyzePool8Outcome::Failed -> {
+                            release_pool_7(move p1);
+                            release_pool_6(move p0);
+                            AnalyzeGroupRuleAOutcome::Failed
+                        },
+                        AnalyzePool8Outcome::Ok { pool as p2 } ->
+                            AnalyzeGroupRuleAOutcome::Ok {
+                                group: AnalyzeGroupRuleA { p0: move p0, p1: move p1, p2: move p2 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzeGroupRuleB [linear] {
+    p0: AnalyzePool9;
+    p1: AnalyzePool10;
+    p2: AnalyzePool11;
+}
+data AnalyzeGroupRuleBOutcome {
+    case Ok(group: AnalyzeGroupRuleB);
+    case Failed;
+}
+
+machine release_group_3(
+    g: AnalyzeGroupRuleB
+)
+    reaches |vmem|::OsPageMemory {
+    let { p0, p1, p2 } = move g;
+    release_pool_11(move p2);
+    release_pool_10(move p1);
+    release_pool_9(move p0);
+}
+
+machine alloc_group_3(
+) -> AnalyzeGroupRuleBOutcome
+    reaches |vmem|::OsPageMemory {
+    transition alloc_pool_9() {
+        AnalyzePool9Outcome::Failed -> AnalyzeGroupRuleBOutcome::Failed,
+        AnalyzePool9Outcome::Ok { pool as p0 } -> {
+            transition alloc_pool_10() {
+                AnalyzePool10Outcome::Failed -> {
+                    release_pool_9(move p0);
+                    AnalyzeGroupRuleBOutcome::Failed
+                },
+                AnalyzePool10Outcome::Ok { pool as p1 } -> {
+                    transition alloc_pool_11() {
+                        AnalyzePool11Outcome::Failed -> {
+                            release_pool_10(move p1);
+                            release_pool_9(move p0);
+                            AnalyzeGroupRuleBOutcome::Failed
+                        },
+                        AnalyzePool11Outcome::Ok { pool as p2 } ->
+                            AnalyzeGroupRuleBOutcome::Ok {
+                                group: AnalyzeGroupRuleB { p0: move p0, p1: move p1, p2: move p2 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data AnalyzeExtraBuffers [linear] {
+    layout: AnalyzeGroupLayout;
+    graph: AnalyzeGroupGraph;
+    rule_a: AnalyzeGroupRuleA;
+    rule_b: AnalyzeGroupRuleB;
+}
+data AnalyzeExtraBuffersOutcome {
+    case Ok(buffers: AnalyzeExtraBuffers);
+    case Failed;
+}
+
+machine release_analyze_extra(
+    b: AnalyzeExtraBuffers
+)
+    reaches |vmem|::OsPageMemory {
+    let { layout, graph, rule_a, rule_b } = move b;
+    release_group_3(move rule_b);
+    release_group_2(move rule_a);
+    release_group_1(move graph);
+    release_group_0(move layout);
+}
+
+machine alloc_analyze_extra_tail(
+    layout: AnalyzeGroupLayout,
+    graph: AnalyzeGroupGraph
+) -> AnalyzeExtraBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    transition alloc_group_2() {
+        AnalyzeGroupRuleAOutcome::Failed -> {
+            release_group_1(move graph);
+            release_group_0(move layout);
+            AnalyzeExtraBuffersOutcome::Failed
+        },
+        AnalyzeGroupRuleAOutcome::Ok { group as rule_a } -> {
+            transition alloc_group_3() {
+                AnalyzeGroupRuleBOutcome::Failed -> {
+                    release_group_2(move rule_a);
+                    release_group_1(move graph);
+                    release_group_0(move layout);
+                    AnalyzeExtraBuffersOutcome::Failed
+                },
+                AnalyzeGroupRuleBOutcome::Ok { group as rule_b } ->
+                    AnalyzeExtraBuffersOutcome::Ok {
+                        buffers: AnalyzeExtraBuffers {
+                            layout: move layout,
+                            graph: move graph,
+                            rule_a: move rule_a,
+                            rule_b: move rule_b
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine alloc_analyze_extra(
+) -> AnalyzeExtraBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    transition alloc_group_0() {
+        AnalyzeGroupLayoutOutcome::Failed -> AnalyzeExtraBuffersOutcome::Failed,
+        AnalyzeGroupLayoutOutcome::Ok { group as layout } -> {
+            transition alloc_group_1() {
+                AnalyzeGroupGraphOutcome::Failed -> {
+                    release_group_0(move layout);
+                    AnalyzeExtraBuffersOutcome::Failed
+                },
+                AnalyzeGroupGraphOutcome::Ok { group as graph } -> alloc_analyze_extra_tail(move layout, move graph)
+            }
+        }
+    }
+}
+
+data AnalyzeViews<'buf> {
+    type_shapes: @'buf mutable [|geometry|::Shape];
+    declarations: @'buf mutable [|layout|::RecordDeclSpec];
+    field_specs: @'buf mutable [|layout|::FieldSpec];
+    field_identities: @'buf mutable [u32];
+    field_struct_types: @'buf mutable [u64];
+    constraint_nodes: @'buf mutable [|constraints|::ConstraintNode];
+    constraint_field_refs: @'buf mutable [|constraints|::ConstraintFieldRef];
+    records_scratch: @'buf mutable [|layout|::MeasuredRecord];
+    placements_scratch: @'buf mutable [|ordering|::Placement];
+    visited_scratch: @'buf mutable [bool8];
+    entry_bodies: @'buf mutable [|sa|::EntryJumpBody];
+    machine_names: @'buf mutable [|model|::TextSlice];
+    blk_ids: @'buf mutable [u64];
+    blk_offsets: @'buf mutable [u64];
+    blk_ops_starts: @'buf mutable [u64];
+    blk_op_counts: @'buf mutable [u64];
+    blk_term_offsets: @'buf mutable [u64];
+    blk_param_offsets: @'buf mutable [u64];
+    blk_param_ids: @'buf mutable [u64];
+    place_ids: @'buf mutable [u64];
+    place_types: @'buf mutable [u64];
+    edge_offsets: @'buf mutable [u64];
+    edge_targets: @'buf mutable [u64];
+    acc_seen: @'buf mutable [|ind_rule|::SeenPair];
+    claims: @'buf mutable [|alloc_rule|::ActivationClaim];
+    site_literals: @'buf mutable [|alloc_vis|::ScalarLiteral];
+    findings: @'buf mutable [|model|::Finding];
+    acc_blocks: @'buf mutable [|access_rule|::CycleAccessBlock];
+    acc_ops: @'buf mutable [|access_rule|::CycleAccessOp];
+    acc_segs: @'buf mutable [|access_rule|::PathSegment];
+    acc_scalar_ops: @'buf mutable [|ind_rule|::CycleScalarOp];
+    acc_param_fwds: @'buf mutable [|ind_rule|::CycleParamForward];
+    acc_direct: @'buf mutable [|access_rule|::DirectAccess];
+    acc_units: @'buf mutable [u64];
+    acc_transfers: @'buf mutable [|ind_rule|::TransferEdge];
+    acc_pending: @'buf mutable [|ind_rule|::PendingStep];
+}
+
+machine run_with_views_g3(
+    trace: @mutable |timings|::Trace,
+    req: |args|::AnalyzeRequest,
+    target_profile: u8,
+    has_source_lines: bool8,
+    source_lines: u64,
+    summary: |mi|::ModuleSummary,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
+    buffers: @mutable AnalyzeDynamicBuffers
+) -> i32
+    requires views.type_shapes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES, views.field_specs.length >= MAX_FIELDS
+    requires views.field_identities.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.placements_scratch.length >= MAX_FIELDS
+    requires views.visited_scratch.length >= MAX_TYPES, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
+    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
+    requires views.blk_param_ids.length >= 2048u64, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
+    requires views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES, views.acc_seen.length >= 2048u64
+    requires views.claims.length >= 512u64, views.site_literals.length >= 513u64, views.findings.length >= 512u64
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition views.acc_blocks.length >= 256u64 && views.acc_ops.length >= 1024u64 && views.acc_segs.length >= 2048u64 {
+        false -> 1i32,
+        true -> {
+            transition views.acc_scalar_ops.length >= 1024u64 && views.acc_param_fwds.length >= 2048u64 && views.acc_direct.length >= 512u64 {
+                false -> 1i32,
+                true -> {
+                    transition views.acc_units.length >= 512u64 && views.acc_transfers.length >= 2048u64 && views.acc_pending.length >= 2048u64 {
+                        false -> 1i32,
+                        true ->
+                            blocks? run_analysis_on_module(
+                                trace,
+                                req,
+                                target_profile,
+                                has_source_lines,
+                                source_lines,
+                                summary,
+                                artifact_bytes,
+                                scratch,
+                                views,
+                                buffers
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_with_views_g2(
+    trace: @mutable |timings|::Trace,
+    req: |args|::AnalyzeRequest,
+    target_profile: u8,
+    has_source_lines: bool8,
+    source_lines: u64,
+    summary: |mi|::ModuleSummary,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
+    buffers: @mutable AnalyzeDynamicBuffers
+) -> i32
+    requires views.type_shapes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES, views.field_specs.length >= MAX_FIELDS
+    requires views.field_identities.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.placements_scratch.length >= MAX_FIELDS
+    requires views.visited_scratch.length >= MAX_TYPES, views.entry_bodies.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
+    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition views.blk_param_ids.length >= 2048u64 && views.place_ids.length >= 1024u64 && views.place_types.length >= 1024u64 {
+        false -> 1i32,
+        true -> {
+            transition views.edge_offsets.length >= (MAX_BLOCKS + 1u64) && views.edge_targets.length >= MAX_EDGES && views.acc_seen.length >= 2048u64 {
+                false -> 1i32,
+                true -> {
+                    transition views.claims.length >= 512u64 && views.site_literals.length >= 513u64 && views.findings.length >= 512u64 {
+                        false -> 1i32,
+                        true ->
+                            blocks? run_with_views_g3(
+                                trace,
+                                req,
+                                target_profile,
+                                has_source_lines,
+                                source_lines,
+                                summary,
+                                artifact_bytes,
+                                scratch,
+                                views,
+                                buffers
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_with_views_g1(
+    trace: @mutable |timings|::Trace,
+    req: |args|::AnalyzeRequest,
+    target_profile: u8,
+    has_source_lines: bool8,
+    source_lines: u64,
+    summary: |mi|::ModuleSummary,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
+    buffers: @mutable AnalyzeDynamicBuffers
+) -> i32
+    requires views.type_shapes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES, views.field_specs.length >= MAX_FIELDS
+    requires views.field_identities.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.placements_scratch.length >= MAX_FIELDS
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition views.visited_scratch.length >= MAX_TYPES && views.entry_bodies.length >= 512u64 && views.machine_names.length >= 512u64 {
+        false -> 1i32,
+        true -> {
+            transition views.blk_ids.length >= MAX_BLOCKS && views.blk_offsets.length >= MAX_BLOCKS && views.blk_ops_starts.length >= MAX_BLOCKS {
+                false -> 1i32,
+                true -> {
+                    transition views.blk_op_counts.length >= MAX_BLOCKS && views.blk_term_offsets.length >= MAX_BLOCKS && views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64) {
+                        false -> 1i32,
+                        true ->
+                            blocks? run_with_views_g2(
+                                trace,
+                                req,
+                                target_profile,
+                                has_source_lines,
+                                source_lines,
+                                summary,
+                                artifact_bytes,
+                                scratch,
+                                views,
+                                buffers
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_with_views_g0(
+    trace: @mutable |timings|::Trace,
+    req: |args|::AnalyzeRequest,
+    target_profile: u8,
+    has_source_lines: bool8,
+    source_lines: u64,
+    summary: |mi|::ModuleSummary,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
+    buffers: @mutable AnalyzeDynamicBuffers
+) -> i32
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition views.type_shapes.length >= MAX_TYPES && views.declarations.length >= MAX_TYPES && views.field_specs.length >= MAX_FIELDS {
+        false -> 1i32,
+        true -> {
+            transition views.field_identities.length >= MAX_FIELDS && views.field_struct_types.length >= MAX_FIELDS && views.constraint_nodes.length >= MAX_TYPES {
+                false -> 1i32,
+                true -> {
+                    transition views.constraint_field_refs.length >= MAX_FIELDS && views.records_scratch.length >= MAX_TYPES && views.placements_scratch.length >= MAX_FIELDS {
+                        false -> 1i32,
+                        true ->
+                            blocks? run_with_views_g1(
+                                trace,
+                                req,
+                                target_profile,
+                                has_source_lines,
+                                source_lines,
+                                summary,
+                                artifact_bytes,
+                                scratch,
+                                views,
+                                buffers
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine run_analysis_with_borrowed_views(
+    trace: @mutable |timings|::Trace,
+    req: |args|::AnalyzeRequest,
+    target_profile: u8,
+    has_source_lines: bool8,
+    source_lines: u64,
+    summary: |mi|::ModuleSummary,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch,
+    extra: @mutable AnalyzeExtraBuffers,
+    buffers: @mutable AnalyzeDynamicBuffers
+) -> i32
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    let g0: @mutable AnalyzeGroupLayout = @mutable extra.layout;
+    let g1: @mutable AnalyzeGroupGraph = @mutable extra.graph;
+    let g2: @mutable AnalyzeGroupRuleA = @mutable extra.rule_a;
+    let g3: @mutable AnalyzeGroupRuleB = @mutable extra.rule_b;
+    let v_type_shapes: @mutable [|geometry|::Shape] = |db|::as_mut_slice::<|geometry|::Shape>(@mutable g0.p0.type_shapes);
+    let v_declarations: @mutable [|layout|::RecordDeclSpec] = |db|::as_mut_slice::<|layout|::RecordDeclSpec>(@mutable g0.p0.declarations);
+    let v_field_specs: @mutable [|layout|::FieldSpec] = |db|::as_mut_slice::<|layout|::FieldSpec>(@mutable g0.p0.field_specs);
+    let v_field_identities: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable g0.p1.field_identities);
+    let v_field_struct_types: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g0.p1.field_struct_types);
+    let v_constraint_nodes: @mutable [|constraints|::ConstraintNode] = |db|::as_mut_slice::<|constraints|::ConstraintNode>(@mutable g0.p1.constraint_nodes);
+    let v_constraint_field_refs: @mutable [|constraints|::ConstraintFieldRef] = |db|::as_mut_slice::<|constraints|::ConstraintFieldRef>(@mutable g0.p2.constraint_field_refs);
+    let v_records_scratch: @mutable [|layout|::MeasuredRecord] = |db|::as_mut_slice::<|layout|::MeasuredRecord>(@mutable g0.p2.records_scratch);
+    let v_placements_scratch: @mutable [|ordering|::Placement] = |db|::as_mut_slice::<|ordering|::Placement>(@mutable g0.p2.placements_scratch);
+    let v_visited_scratch: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable g1.p0.visited_scratch);
+    let v_entry_bodies: @mutable [|sa|::EntryJumpBody] = |db|::as_mut_slice::<|sa|::EntryJumpBody>(@mutable g1.p0.entry_bodies);
+    let v_machine_names: @mutable [|model|::TextSlice] = |db|::as_mut_slice::<|model|::TextSlice>(@mutable g1.p0.machine_names);
+    let v_blk_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p1.blk_ids);
+    let v_blk_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p1.blk_offsets);
+    let v_blk_ops_starts: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p1.blk_ops_starts);
+    let v_blk_op_counts: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p2.blk_op_counts);
+    let v_blk_term_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p2.blk_term_offsets);
+    let v_blk_param_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g1.p2.blk_param_offsets);
+    let v_blk_param_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p0.blk_param_ids);
+    let v_place_ids: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p0.place_ids);
+    let v_place_types: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p0.place_types);
+    let v_edge_offsets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p1.edge_offsets);
+    let v_edge_targets: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g2.p1.edge_targets);
+    let v_acc_seen: @mutable [|ind_rule|::SeenPair] = |db|::as_mut_slice::<|ind_rule|::SeenPair>(@mutable g2.p1.acc_seen);
+    let v_claims: @mutable [|alloc_rule|::ActivationClaim] = |db|::as_mut_slice::<|alloc_rule|::ActivationClaim>(@mutable g2.p2.claims);
+    let v_site_literals: @mutable [|alloc_vis|::ScalarLiteral] = |db|::as_mut_slice::<|alloc_vis|::ScalarLiteral>(@mutable g2.p2.site_literals);
+    let v_findings: @mutable [|model|::Finding] = |db|::as_mut_slice::<|model|::Finding>(@mutable g2.p2.findings);
+    let v_acc_blocks: @mutable [|access_rule|::CycleAccessBlock] = |db|::as_mut_slice::<|access_rule|::CycleAccessBlock>(@mutable g3.p0.acc_blocks);
+    let v_acc_ops: @mutable [|access_rule|::CycleAccessOp] = |db|::as_mut_slice::<|access_rule|::CycleAccessOp>(@mutable g3.p0.acc_ops);
+    let v_acc_segs: @mutable [|access_rule|::PathSegment] = |db|::as_mut_slice::<|access_rule|::PathSegment>(@mutable g3.p0.acc_segs);
+    let v_acc_scalar_ops: @mutable [|ind_rule|::CycleScalarOp] = |db|::as_mut_slice::<|ind_rule|::CycleScalarOp>(@mutable g3.p1.acc_scalar_ops);
+    let v_acc_param_fwds: @mutable [|ind_rule|::CycleParamForward] = |db|::as_mut_slice::<|ind_rule|::CycleParamForward>(@mutable g3.p1.acc_param_fwds);
+    let v_acc_direct: @mutable [|access_rule|::DirectAccess] = |db|::as_mut_slice::<|access_rule|::DirectAccess>(@mutable g3.p1.acc_direct);
+    let v_acc_units: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g3.p2.acc_units);
+    let v_acc_transfers: @mutable [|ind_rule|::TransferEdge] = |db|::as_mut_slice::<|ind_rule|::TransferEdge>(@mutable g3.p2.acc_transfers);
+    let v_acc_pending: @mutable [|ind_rule|::PendingStep] = |db|::as_mut_slice::<|ind_rule|::PendingStep>(@mutable g3.p2.acc_pending);
+    mutable views: AnalyzeViews = AnalyzeViews {
+        type_shapes: v_type_shapes,
+        declarations: v_declarations,
+        field_specs: v_field_specs,
+        field_identities: v_field_identities,
+        field_struct_types: v_field_struct_types,
+        constraint_nodes: v_constraint_nodes,
+        constraint_field_refs: v_constraint_field_refs,
+        records_scratch: v_records_scratch,
+        placements_scratch: v_placements_scratch,
+        visited_scratch: v_visited_scratch,
+        entry_bodies: v_entry_bodies,
+        machine_names: v_machine_names,
+        blk_ids: v_blk_ids,
+        blk_offsets: v_blk_offsets,
+        blk_ops_starts: v_blk_ops_starts,
+        blk_op_counts: v_blk_op_counts,
+        blk_term_offsets: v_blk_term_offsets,
+        blk_param_offsets: v_blk_param_offsets,
+        blk_param_ids: v_blk_param_ids,
+        place_ids: v_place_ids,
+        place_types: v_place_types,
+        edge_offsets: v_edge_offsets,
+        edge_targets: v_edge_targets,
+        acc_seen: v_acc_seen,
+        claims: v_claims,
+        site_literals: v_site_literals,
+        findings: v_findings,
+        acc_blocks: v_acc_blocks,
+        acc_ops: v_acc_ops,
+        acc_segs: v_acc_segs,
+        acc_scalar_ops: v_acc_scalar_ops,
+        acc_param_fwds: v_acc_param_fwds,
+        acc_direct: v_acc_direct,
+        acc_units: v_acc_units,
+        acc_transfers: v_acc_transfers,
+        acc_pending: v_acc_pending
+    };
+    blocks? run_with_views_g0(trace, req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, @mutable views, buffers)
+}
+
 public data AnalyzeScratch {
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
-    // Geometry & padding inputs
-    type_shapes: [|geometry|::Shape; 256];
-    declarations: [|layout|::RecordDeclSpec; 256];
-    field_specs: [|layout|::FieldSpec; MAX_FIELDS];
-    field_identities: [u32; MAX_FIELDS];
-    field_struct_types: [u64; MAX_FIELDS];
-    constraint_nodes: [|constraints|::ConstraintNode; 256];
-    constraint_field_refs: [|constraints|::ConstraintFieldRef; MAX_FIELDS];
-    entry_bodies: [|sa|::EntryJumpBody; 512];
-    machine_names: [|model|::TextSlice; 512];
-    // Layout / constraint / padding scratch
-    records_scratch: [|layout|::MeasuredRecord; 256];
-    placements_scratch: [|ordering|::Placement; MAX_FIELDS];
-    visited_scratch: [bool8; 256];
-    // Decoded wire slots and the shared graph query's packed cycle spans.
-    blk_ids: [u64; MAX_BLOCKS];
-    blk_offsets: [u64; MAX_BLOCKS];
-    blk_ops_starts: [u64; MAX_BLOCKS];
-    blk_op_counts: [u64; MAX_BLOCKS];
-    blk_term_offsets: [u64; MAX_BLOCKS];
-    blk_param_offsets: [u64; MAX_BLOCKS + 1];
-    blk_param_ids: [u64; 2048];
-    place_ids: [u64; 1024];
-    place_types: [u64; 1024];
-    edge_offsets: [u64; MAX_BLOCKS + 1];
-    edge_targets: [u64; MAX_EDGES];
     cycle_workspace: |control_cycles|::Workspace;
     regions: |control_cycles|::Regions;
-    // Allocation rule scratch
-    claims: [|alloc_rule|::ActivationClaim; 512];
-    site_literals: [|alloc_vis|::ScalarLiteral; 513];
-    // Sparse-access rule scratch
-    acc_blocks: [|access_rule|::CycleAccessBlock; 256];
-    acc_ops: [|access_rule|::CycleAccessOp; 1024];
-    acc_segs: [|access_rule|::PathSegment; 2048];
-    acc_scalar_ops: [|ind_rule|::CycleScalarOp; 1024];
-    acc_param_fwds: [|ind_rule|::CycleParamForward; 2048];
-    acc_direct: [|access_rule|::DirectAccess; 512];
-    acc_units: [u64; 512];
-    acc_transfers: [|ind_rule|::TransferEdge; 2048];
-    acc_pending: [|ind_rule|::PendingStep; 2048];
-    acc_seen: [|ind_rule|::SeenPair; 2048];
-    // Report & wire buffers
-    findings: [|model|::Finding; 512];
     path_buf: [u8; 4096];
     wire_path_buf: [u8; 4096];
 }
@@ -537,8 +1723,10 @@ machine extract_case_field_refs_loop(
     offset: u64,
     remaining_cases: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     extraction: @mutable ExtractState
 )
+    requires views.constraint_field_refs.length >= MAX_FIELDS
     terminates by remaining_cases {
     transition extraction.failed || remaining_cases == 0 {
         true -> {},
@@ -550,8 +1738,8 @@ machine extract_case_field_refs_loop(
                     extraction.failed = true;
                 },
                 false -> {
-                    let after: u64 = extract_constraint_fields(semantic, reader.offset, field_count.value, scratch, extraction);
-                    extract_case_field_refs_loop(semantic, after, remaining_cases - 1u64, scratch, extraction)
+                    let after: u64 = extract_constraint_fields(semantic, reader.offset, field_count.value, scratch, views, extraction);
+                    extract_case_field_refs_loop(semantic, after, remaining_cases - 1u64, scratch, views, extraction)
                 }
             }
         }
@@ -563,8 +1751,10 @@ machine extract_constraint_fields(
     offset: u64,
     remaining: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     extraction: @mutable ExtractState
 ) -> u64
+    requires views.constraint_field_refs.length >= MAX_FIELDS
     terminates by remaining {
     transition extraction.failed || remaining == 0 {
         true -> offset,
@@ -577,8 +1767,8 @@ machine extract_constraint_fields(
                     offset
                 },
                 false -> {
-                    _ = add_field_constraint(@field, scratch, extraction);
-                    extract_constraint_fields(semantic, field.end, remaining - 1u64, scratch, extraction)
+                    _ = add_field_constraint(@field, scratch, views, extraction);
+                    extract_constraint_fields(semantic, field.end, remaining - 1u64, scratch, views, extraction)
                 }
             }
         }
@@ -589,8 +1779,10 @@ machine extract_constraint_fields(
 machine add_field_constraint(
     field: @|sfield|::FieldDeclaration,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     extraction: @mutable ExtractState
-) -> u64 {
+) -> u64
+    requires views.constraint_field_refs.length >= MAX_FIELDS {
     let target: u64 = match field.field_type {
         |sfield|::FieldType::Structural { type_id } -> type_id,
         _ -> 0
@@ -601,7 +1793,7 @@ machine add_field_constraint(
             extraction.failed = true;
         },
         _ -> {
-            scratch.constraint_field_refs[extraction.constraint_count] = |constraints|::ConstraintFieldRef {
+            views.constraint_field_refs[extraction.constraint_count] = |constraints|::ConstraintFieldRef {
                 has_structural_type: true,
                 structural_type_id: target
             };
@@ -617,10 +1809,13 @@ machine extract_declaration_fields(
     id_count: u64,
     type_count: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
     extraction: @mutable ExtractState
 )
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
+    requires views.field_struct_types.length >= MAX_FIELDS, views.type_shapes.length >= MAX_TYPES
     requires type_count <= MAX_TYPES, id_count <= 16384u64, id_count <= identities.length
     terminates? {
     let lists: |structural|::DeclarationFields = |structural|::declaration_fields(semantic, row);
@@ -628,11 +1823,23 @@ machine extract_declaration_fields(
     // reports. A sum contributes constraint edges from both field lists.
     transition {
         |stype|::is_record_storage_tag(row.header.shape.shape_tag) ->
-            extract_record_fields_scratch(semantic, id_count, type_count, lists.fields_start, 0, lists.field_count, scratch, identities, text_pool, extraction),
+            extract_record_fields_scratch(
+                semantic,
+                id_count,
+                type_count,
+                lists.fields_start,
+                0,
+                lists.field_count,
+                scratch,
+                views,
+                identities,
+                text_pool,
+                extraction
+            ),
         !extraction.padding -> {},
         _ -> {
-            _ = extract_constraint_fields(semantic, lists.fields_start, lists.field_count, scratch, extraction);
-            extract_case_field_refs_loop(semantic, lists.cases_start, lists.case_count, scratch, extraction)
+            _ = extract_constraint_fields(semantic, lists.fields_start, lists.field_count, scratch, views, extraction);
+            extract_case_field_refs_loop(semantic, lists.cases_start, lists.case_count, scratch, views, extraction)
         }
     }
 }
@@ -643,10 +1850,14 @@ machine build_decl_specs_loop(
     semantic: @[u8],
     id_count: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
     extraction: @mutable ExtractState
 )
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
+    requires views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS
+    requires views.type_shapes.length >= MAX_TYPES
     requires type_count <= MAX_TYPES, id_count <= 16384u64, idx <= type_count, id_count <= identities.length
     terminates? {
     transition extraction.failed || idx >= type_count {
@@ -685,10 +1896,10 @@ machine build_decl_specs_loop(
             };
             let fields_start: u64 = extraction.field_count;
             let constraints_start: u64 = extraction.constraint_count;
-            extract_declaration_fields(row, semantic, id_count, type_count, scratch, identities, text_pool, extraction);
+            extract_declaration_fields(row, semantic, id_count, type_count, scratch, views, identities, text_pool, extraction);
             let has_decl_id: bool8 = row.header.declaration_identity != 0u32;
             let toolchain_contract: bool8 = identity_is_toolchain_contract(semantic, @identities[..id_count], row.header.declaration_identity);
-            scratch.declarations[idx] = |layout|::RecordDeclSpec {
+            views.declarations[idx] = |layout|::RecordDeclSpec {
                 type_id: row.header.type_id,
                 name: record_name,
                 has_declaration_identity: has_decl_id,
@@ -703,7 +1914,7 @@ machine build_decl_specs_loop(
                 fields_start: fields_start,
                 fields_count: extraction.field_count -| fields_start
             };
-            scratch.constraint_nodes[idx] = |constraints|::ConstraintNode {
+            views.constraint_nodes[idx] = |constraints|::ConstraintNode {
                 type_id: row.header.type_id,
                 has_declaration_identity: has_decl_id,
                 declaration_identity: row.header.declaration_identity,
@@ -713,7 +1924,7 @@ machine build_decl_specs_loop(
                 fields_start: constraints_start,
                 fields_count: extraction.constraint_count -| constraints_start
             };
-            build_decl_specs_loop(idx + 1u64, type_count, semantic, id_count, scratch, identities, text_pool, extraction)
+            build_decl_specs_loop(idx + 1u64, type_count, semantic, id_count, scratch, views, identities, text_pool, extraction)
         }
     }
 }
@@ -726,10 +1937,13 @@ machine extract_record_fields_scratch(
     ordinal: u64,
     total_fields: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
     extraction: @mutable ExtractState
 )
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
+    requires views.field_struct_types.length >= MAX_FIELDS, views.type_shapes.length >= MAX_TYPES
     requires type_count <= MAX_TYPES, id_count <= 16384u64, ordinal <= total_fields, id_count <= identities.length
     terminates? {
     transition extraction.failed || ordinal >= total_fields {
@@ -743,7 +1957,7 @@ machine extract_record_fields_scratch(
                 },
                 false -> {
                     let is_erased: bool8 = |layout_reader|::erased_field(@field);
-                    let structural_type: u64 = add_field_constraint(@field, scratch, extraction);
+                    let structural_type: u64 = add_field_constraint(@field, scratch, views, extraction);
                     match extraction.field_count < MAX_FIELDS && ordinal <= 4294967295u64 {
                         true -> {
                             let field_shape: |geometry|::Shape = match is_erased {
@@ -753,7 +1967,7 @@ machine extract_record_fields_scratch(
                                         field.field_type,
                                         @scratch.tables.structural_types[..type_count],
                                         type_count,
-                                        @scratch.type_shapes[..type_count]
+                                        @views.type_shapes[..type_count]
                                     )
                             };
                             let field_name_text: |model|::AppendTextOutcome = append_identity_raw(
@@ -774,7 +1988,7 @@ machine extract_record_fields_scratch(
                                     fallback.slice
                                 }
                             };
-                            scratch.field_specs[extraction.field_count] = |layout|::FieldSpec {
+                            views.field_specs[extraction.field_count] = |layout|::FieldSpec {
                                 field_id: field.header.field_id,
                                 ordinal: ordinal as u32,
                                 name: field_name,
@@ -783,8 +1997,8 @@ machine extract_record_fields_scratch(
                                 byte_size: field_shape.size,
                                 alignment: field_shape.alignment
                             };
-                            scratch.field_identities[extraction.field_count] = field.header.identity;
-                            scratch.field_struct_types[extraction.field_count] = structural_type;
+                            views.field_identities[extraction.field_count] = field.header.identity;
+                            views.field_struct_types[extraction.field_count] = structural_type;
                             extraction.field_count = extraction.field_count + 1u64;
                         },
                         false -> {
@@ -799,6 +2013,7 @@ machine extract_record_fields_scratch(
                         ordinal + 1u64,
                         total_fields,
                         scratch,
+                        views,
                         identities,
                         text_pool,
                         extraction
@@ -819,10 +2034,12 @@ machine populate_machine_names_loop(
     semantic: @[u8],
     id_count: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
     text_used: u32
 ) -> u32
+    requires views.machine_names.length >= 512u64
     requires mcount <= 512u64, id_count <= 16384u64, idx <= mcount, id_count <= identities.length
     terminates? {
     transition idx >= mcount {
@@ -840,8 +2057,8 @@ machine populate_machine_names_loop(
                 },
                 false -> append_u64_text(text_pool, text_used, "machine #", m.body.machine_id)
             };
-            scratch.machine_names[idx] = name_res.slice;
-            populate_machine_names_loop(idx + 1u64, mcount, semantic, id_count, scratch, identities, text_pool, name_res.next_used)
+            views.machine_names[idx] = name_res.slice;
+            populate_machine_names_loop(idx + 1u64, mcount, semantic, id_count, scratch, views, identities, text_pool, name_res.next_used)
         }
     }
 }
@@ -1009,15 +2226,19 @@ machine fail_machine_graph(
 machine read_machine_graph(
     body: |mbody|::MachineBodyRow,
     semantic: @[u8],
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews
 ) -> MachineGraphResult
+    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
+    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.edge_offsets.length >= (MAX_BLOCKS + 1u64)
+    requires views.edge_targets.length >= MAX_EDGES
     terminates? {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: body.blocks_start };
     let blocks: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 30);
     transition {
         blocks.status != |codec|::CODEC_OK -> fail_machine_graph(blocks.status),
         blocks.value > MAX_BLOCKS -> fail_machine_graph(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
-        _ -> scan_machine_blocks_loop(@mutable reader, semantic, body.entry_block, 0, blocks.value, 0, blocks.value, false, 0, 0, scratch)
+        _ -> scan_machine_blocks_loop(@mutable reader, semantic, body.entry_block, 0, blocks.value, 0, blocks.value, false, 0, 0, scratch, views)
     }
 }
 
@@ -1032,13 +2253,17 @@ machine scan_machine_blocks_loop(
     ej_only: bool8,
     ej_target: u64,
     b1_off: u64,
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews
 ) -> MachineGraphResult
+    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
+    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.edge_offsets.length >= (MAX_BLOCKS + 1u64)
+    requires views.edge_targets.length >= MAX_EDGES
     requires bcount <= MAX_BLOCKS, idx <= bcount, ecount <= MAX_EDGES
     terminates? {
     transition idx == bcount {
         true -> {
-            scratch.edge_offsets[bcount] = ecount;
+            views.edge_offsets[bcount] = ecount;
             MachineGraphResult {
                 status: |codec|::CODEC_OK,
                 block_count: bcount,
@@ -1055,9 +2280,9 @@ machine scan_machine_blocks_loop(
             transition bid.status != |codec|::CODEC_OK {
                 true -> fail_machine_graph(bid.status),
                 false -> {
-                    scratch.blk_ids[idx] = bid.value;
-                    scratch.blk_offsets[idx] = blk_off;
-                    scratch.edge_offsets[idx] = ecount;
+                    views.blk_ids[idx] = bid.value;
+                    views.blk_offsets[idx] = blk_off;
+                    views.edge_offsets[idx] = ecount;
                     let is_entry: bool8 = bid.value == entry_block;
                     let next_entry: u64 = match is_entry {
                         true -> idx,
@@ -1087,10 +2312,10 @@ machine scan_machine_blocks_loop(
                     transition operation_count.status != |codec|::CODEC_OK {
                         true -> fail_machine_graph(operation_count.status),
                         false -> {
-                            scratch.blk_ops_starts[idx] = reader.offset;
-                            scratch.blk_op_counts[idx] = operation_count.value;
+                            views.blk_ops_starts[idx] = reader.offset;
+                            views.blk_op_counts[idx] = operation_count.value;
                             let operation_status: u8 = |rows|::skip_operations(reader, semantic, operation_count.value);
-                            scratch.blk_term_offsets[idx] = reader.offset;
+                            views.blk_term_offsets[idx] = reader.offset;
                             let terminator_tag: |wire|::ReadU8Result = match operation_status == |codec|::CODEC_OK {
                                 true -> |wire|::read_u8(reader, semantic),
                                 false -> |wire|::ReadU8Result { status: operation_status, value: 0u8 }
@@ -1102,7 +2327,7 @@ machine scan_machine_blocks_loop(
                                         reader,
                                         semantic,
                                         terminator_tag.value,
-                                        @mutable scratch.edge_targets[..],
+                                        @mutable views.edge_targets[..],
                                         ecount
                                     );
                                     let exit_status: u8 = match terminator.status == |codec|::CODEC_OK {
@@ -1116,7 +2341,7 @@ machine scan_machine_blocks_loop(
                                         false -> ej_only
                                     };
                                     let next_ej_target: u64 = match is_entry_jump {
-                                        true -> scratch.edge_targets[ecount],
+                                        true -> views.edge_targets[ecount],
                                         false -> ej_target
                                     };
                                     match exit_status == |codec|::CODEC_OK && terminator.next_edge <= MAX_EDGES {
@@ -1132,7 +2357,8 @@ machine scan_machine_blocks_loop(
                                                 next_ej_only,
                                                 next_ej_target,
                                                 next_b1,
-                                                scratch
+                                                scratch,
+                                                views
                                             ),
                                         false -> fail_machine_graph(exit_status)
                                     }
@@ -1190,10 +2416,12 @@ machine index_machine_literals(
     block_count: u64,
     operation_count: u64,
     scratch: @AnalyzeScratch,
+    views: @AnalyzeViews,
     shared_bytes: @mutable [u8]
 ) -> |scalar_literals|::Index
+    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
     requires block_count <= MAX_BLOCKS {
-    |scalar_literals|::build(semantic, @scratch.blk_ops_starts[..block_count], @scratch.blk_op_counts[..block_count], operation_count, shared_bytes)
+    |scalar_literals|::build(semantic, @views.blk_ops_starts[..block_count], @views.blk_op_counts[..block_count], operation_count, shared_bytes)
 }
 
 machine scan_block_claims_loop(
@@ -1205,8 +2433,10 @@ machine scan_block_claims_loop(
     index: |scalar_literals|::Index,
     claim_count: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     shared_bytes: @[u8]
 ) -> u64
+    requires views.claims.length >= 512u64
     requires claim_count <= 512
     ensures result <= 512
     terminates by remaining {
@@ -1229,7 +2459,7 @@ machine scan_block_claims_loop(
                                 true -> 0,
                                 false -> |contracts|::scalar_parameter_position(semantic, @entry.contract, claim.committed)
                             };
-                            scratch.claims[claim_count] = |alloc_rule|::ActivationClaim {
+                            views.claims[claim_count] = |alloc_rule|::ActivationClaim {
                                 machine_id: entry.body.machine_id,
                                 operation_id: operation.identity,
                                 bound: claim.bound,
@@ -1241,7 +2471,7 @@ machine scan_block_claims_loop(
                             claim_count + 1
                         }
                     };
-                    scan_block_claims_loop(reader, semantic, remaining - 1, entry, callee_name, index, next_count, scratch, shared_bytes)
+                    scan_block_claims_loop(reader, semantic, remaining - 1, entry, callee_name, index, next_count, scratch, views, shared_bytes)
                 }
             }
         }
@@ -1257,27 +2487,30 @@ machine collect_machine_claims_blocks_loop(
     index: |scalar_literals|::Index,
     claim_count: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     shared_bytes: @[u8]
 ) -> u64
+    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.claims.length >= 512u64
     requires block_count <= MAX_BLOCKS, block_index <= block_count, claim_count <= 512
     ensures result <= 512
     terminates by block_count - block_index {
     transition block_index == block_count || claim_count == 512 {
         true -> claim_count,
         false -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[block_index] };
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: views.blk_ops_starts[block_index] };
             let next_count: u64 = scan_block_claims_loop(
                 @mutable reader,
                 semantic,
-                scratch.blk_op_counts[block_index],
+                views.blk_op_counts[block_index],
                 entry,
                 callee_name,
                 index,
                 claim_count,
                 scratch,
+                views,
                 shared_bytes
             );
-            collect_machine_claims_blocks_loop(block_index + 1, block_count, semantic, entry, callee_name, index, next_count, scratch, shared_bytes)
+            collect_machine_claims_blocks_loop(block_index + 1, block_count, semantic, entry, callee_name, index, next_count, scratch, views, shared_bytes)
         }
     }
 }
@@ -1293,8 +2526,12 @@ machine index_activation_claims(
     machine_count: u64,
     semantic: @[u8],
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     shared_bytes: @mutable [u8]
 ) -> ClaimIndex
+    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
+    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
+    requires views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES, views.machine_names.length >= 512u64
     requires machine_count <= 512
     ensures result.count <= 512
     reaches |time_host|::TimeHost
@@ -1303,10 +2540,10 @@ machine index_activation_claims(
         false -> ClaimIndex { .. },
         true -> {
             let start: |timings|::Sample = |timings|::sample(trace.enabled);
-            let collected: ClaimIndex = collect_all_activation_claims_loop(0, machine_count, semantic, 0, scratch, shared_bytes);
-            |alloc_rule|::sort_activation_claims(@mutable scratch.claims[..], 0, collected.count);
+            let collected: ClaimIndex = collect_all_activation_claims_loop(0, machine_count, semantic, 0, scratch, views, shared_bytes);
+            |alloc_rule|::sort_activation_claims(@mutable views.claims[..], 0, collected.count);
             // As in AllocationIndex::scratch_bytes, count the capacity of the claim index.
-            |timings|::record(@mutable trace.parts.allocations, start, scratch.claims.length *% size_of::<|alloc_rule|::ActivationClaim>());
+            |timings|::record(@mutable trace.parts.allocations, start, views.claims.length *% size_of::<|alloc_rule|::ActivationClaim>());
             collected
         }
     }
@@ -1318,8 +2555,12 @@ machine collect_all_activation_claims_loop(
     semantic: @[u8],
     claim_count: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     shared_bytes: @mutable [u8]
 ) -> ClaimIndex
+    requires views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS
+    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
+    requires views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES, views.machine_names.length >= 512u64
     requires machine_count <= 512, machine_index <= machine_count, claim_count <= 512
     ensures result.count <= 512
     terminates? {
@@ -1327,12 +2568,19 @@ machine collect_all_activation_claims_loop(
         true -> ClaimIndex { count: claim_count, .. },
         false -> {
             let entry: |catalog|::MachineEntryRow = scratch.tables.machines[machine_index];
-            let machine_name: |model|::TextSlice = scratch.machine_names[machine_index];
-            let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch);
+            let machine_name: |model|::TextSlice = views.machine_names[machine_index];
+            let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch, views);
             transition graph.status == |codec|::CODEC_OK && graph.block_count <= MAX_BLOCKS {
-                false -> collect_all_activation_claims_loop(machine_index + 1, machine_count, semantic, claim_count, scratch, shared_bytes),
+                false -> collect_all_activation_claims_loop(machine_index + 1, machine_count, semantic, claim_count, scratch, views, shared_bytes),
                 true -> {
-                    let index: |scalar_literals|::Index = index_machine_literals(semantic, graph.block_count, entry.body.operation_count, scratch, shared_bytes);
+                    let index: |scalar_literals|::Index = index_machine_literals(
+                        semantic,
+                        graph.block_count,
+                        entry.body.operation_count,
+                        scratch,
+                        views,
+                        shared_bytes
+                    );
                     transition index.slots == 0 {
                         true -> ClaimIndex { failed_machine: entry.body.machine_id, .. },
                         false -> {
@@ -1345,9 +2593,10 @@ machine collect_all_activation_claims_loop(
                                 index,
                                 claim_count,
                                 scratch,
+                                views,
                                 @shared_bytes[..]
                             );
-                            collect_all_activation_claims_loop(machine_index + 1, machine_count, semantic, next_count, scratch, shared_bytes)
+                            collect_all_activation_claims_loop(machine_index + 1, machine_count, semantic, next_count, scratch, views, shared_bytes)
                         }
                     }
                 }
@@ -1451,6 +2700,7 @@ machine resolve_call_declared_path(
     identity_count: u64,
     text_used: u32,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8]
 ) -> |model|::AppendTextOutcome
@@ -1558,10 +2808,12 @@ machine collect_allocation_operation(
     scan: AllocationScan,
     output: |alloc_rule|::AllocationCollectOutcome,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
     text_pool: @mutable [u8]
 ) -> |alloc_rule|::AllocationCollectOutcome
+    requires views.claims.length >= 512u64, views.findings.length >= 512u64, views.site_literals.length >= 513u64
     requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384, scan.identity_count <= identities.length
     requires scan.claim_count <= 512, !scan.cycle.checked_rankings {
     mutable site: |alloc_rule|::AllocationSiteOp;
@@ -1591,6 +2843,7 @@ machine collect_allocation_operation(
                         scan.identity_count,
                         output.text_pool_used,
                         scratch,
+                        views,
                         identities,
                         text_pool
                     ),
@@ -1622,17 +2875,17 @@ machine collect_allocation_operation(
                 scan.index,
                 shared_bytes,
                 site,
-                @scratch.claims[..scan.claim_count],
-                @mutable scratch.site_literals[..]
+                @views.claims[..scan.claim_count],
+                @mutable views.site_literals[..]
             );
             |alloc_rule|::collect_artifact_site(
                 scan.cycle,
                 site,
                 semantic,
-                @scratch.site_literals[..literal_count],
-                @scratch.claims[..scan.claim_count],
+                @views.site_literals[..literal_count],
+                @views.claims[..scan.claim_count],
                 text_pool,
-                @mutable scratch.findings[..],
+                @mutable views.findings[..],
                 output
             )
         }
@@ -1648,14 +2901,16 @@ machine collect_block_allocations(
     scan: AllocationScan,
     output: |alloc_rule|::AllocationCollectOutcome,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
     text_pool: @mutable [u8]
 ) -> |alloc_rule|::AllocationCollectOutcome
+    requires views.claims.length >= 512u64, views.findings.length >= 512u64, views.site_literals.length >= 513u64
     requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384, scan.identity_count <= identities.length
     requires scan.claim_count <= 512, !scan.cycle.checked_rankings
     terminates by remaining {
-    transition remaining == 0 || (output.finding_count as u64) >= scratch.findings.length {
+    transition remaining == 0 || (output.finding_count as u64) >= views.findings.length {
         true -> output,
         false -> {
             let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
@@ -1664,10 +2919,35 @@ machine collect_block_allocations(
                 false -> {
                     let next: |alloc_rule|::AllocationCollectOutcome = match operation.tag == OP_ESTABLISH_ACTIVATION_CLAIM || is_direct_call(operation.tag) {
                         true ->
-                            collect_allocation_operation(semantic, operation, block_id, block_index, scan, output, scratch, identities, shared_bytes, text_pool),
+                            collect_allocation_operation(
+                                semantic,
+                                operation,
+                                block_id,
+                                block_index,
+                                scan,
+                                output,
+                                scratch,
+                                views,
+                                identities,
+                                shared_bytes,
+                                text_pool
+                            ),
                         false -> output
                     };
-                    collect_block_allocations(reader, semantic, remaining - 1, block_id, block_index, scan, next, scratch, identities, shared_bytes, text_pool)
+                    collect_block_allocations(
+                        reader,
+                        semantic,
+                        remaining - 1,
+                        block_id,
+                        block_index,
+                        scan,
+                        next,
+                        scratch,
+                        views,
+                        identities,
+                        shared_bytes,
+                        text_pool
+                    )
                 }
             }
         }
@@ -1682,30 +2962,34 @@ machine collect_cycle_allocations(
     scan: AllocationScan,
     output: |alloc_rule|::AllocationCollectOutcome,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
     text_pool: @mutable [u8]
 ) -> |alloc_rule|::AllocationCollectOutcome
+    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.claims.length >= 512u64
+    requires views.findings.length >= 512u64, views.site_literals.length >= 513u64
     requires end <= MAX_BLOCKS, member <= end, block_count <= MAX_BLOCKS
     requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384, scan.identity_count <= identities.length
     requires scan.claim_count <= 512, !scan.cycle.checked_rankings
     terminates by end - member {
-    transition member == end || (output.finding_count as u64) >= scratch.findings.length {
+    transition member == end || (output.finding_count as u64) >= views.findings.length {
         true -> output,
         false -> {
             let slot: u64 = scratch.regions.slots[member];
             let next: |alloc_rule|::AllocationCollectOutcome = match slot < block_count {
                 true -> {
-                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[slot] };
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: views.blk_ops_starts[slot] };
                     collect_block_allocations(
                         @mutable reader,
                         semantic,
-                        scratch.blk_op_counts[slot],
+                        views.blk_op_counts[slot],
                         scratch.regions.members[member],
                         slot,
                         scan,
                         output,
                         scratch,
+                        views,
                         identities,
                         shared_bytes,
                         text_pool
@@ -1713,7 +2997,7 @@ machine collect_cycle_allocations(
                 },
                 false -> output
             };
-            collect_cycle_allocations(member + 1, end, block_count, semantic, scan, next, scratch, identities, shared_bytes, text_pool)
+            collect_cycle_allocations(member + 1, end, block_count, semantic, scan, next, scratch, views, identities, shared_bytes, text_pool)
         }
     }
 }
@@ -1940,25 +3224,29 @@ machine collect_blocks_places_and_params_loop(
     bcount: u64,
     semantic: @[u8],
     st: PlaceParamState,
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews
 ) -> PlaceParamState
+    requires views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
+    requires views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.place_ids.length >= 1024u64
+    requires views.place_types.length >= 1024u64
     requires bcount <= MAX_BLOCKS, bidx <= bcount, st.pcount <= 1024u64, st.bparam_used <= 2048u64
     ensures result.pcount <= 1024u64, result.bparam_used <= 2048u64
     terminates by bcount - bidx {
     transition bidx >= bcount {
         true -> {
-            scratch.blk_param_offsets[bcount] = st.bparam_used;
+            views.blk_param_offsets[bcount] = st.bparam_used;
             st
         },
         false -> {
-            scratch.blk_param_offsets[bidx] = st.bparam_used;
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_offsets[bidx] };
+            views.blk_param_offsets[bidx] = st.bparam_used;
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: views.blk_offsets[bidx] };
             let bid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let next_bp: u64 = match bid.status == |codec|::CODEC_OK {
                 true -> {
                     let pcnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 16u64);
                     match pcnt.status == |codec|::CODEC_OK {
-                        true -> read_block_scalar_param_ids_loop(@mutable r, semantic, pcnt.value, @mutable scratch.blk_param_ids[..], st.bparam_used),
+                        true -> read_block_scalar_param_ids_loop(@mutable r, semantic, pcnt.value, @mutable views.blk_param_ids[..], st.bparam_used),
                         false -> st.bparam_used
                     }
                 },
@@ -1981,8 +3269,8 @@ machine collect_blocks_places_and_params_loop(
                                 @mutable r,
                                 semantic,
                                 spcnt.value,
-                                @mutable scratch.place_ids[..],
-                                @mutable scratch.place_types[..],
+                                @mutable views.place_ids[..],
+                                @mutable views.place_types[..],
                                 st.pcount
                             ),
                         false -> st.pcount
@@ -1990,16 +3278,16 @@ machine collect_blocks_places_and_params_loop(
                 },
                 false -> st.pcount
             };
-            mutable rop: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[bidx] };
+            mutable rop: |wire|::WireReader = |wire|::WireReader { offset: views.blk_ops_starts[bidx] };
             let p2: u64 = collect_op_result_places_loop(
                 @mutable rop,
                 semantic,
-                scratch.blk_op_counts[bidx],
-                @mutable scratch.place_ids[..],
-                @mutable scratch.place_types[..],
+                views.blk_op_counts[bidx],
+                @mutable views.place_ids[..],
+                @mutable views.place_types[..],
                 p1
             );
-            collect_blocks_places_and_params_loop(bidx + 1u64, bcount, semantic, PlaceParamState { pcount: p2, bparam_used: next_bp }, scratch)
+            collect_blocks_places_and_params_loop(bidx + 1u64, bcount, semantic, PlaceParamState { pcount: p2, bparam_used: next_bp }, scratch, views)
         }
     }
 }
@@ -2008,16 +3296,20 @@ machine collect_machine_places_and_block_params(
     midx: u64,
     bcount: u64,
     semantic: @[u8],
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews
 ) -> u64
+    requires views.blk_offsets.length >= MAX_BLOCKS, views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
+    requires views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.place_ids.length >= 1024u64
+    requires views.place_types.length >= 1024u64
     requires midx < 512u64, bcount <= MAX_BLOCKS
     ensures result <= 1024u64 {
     let c: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
     let p0: u64 = match c.contract.result_tag == 2u8 {
         true ->
             record_place_type(
-                @mutable scratch.place_ids[..],
-                @mutable scratch.place_types[..],
+                @mutable views.place_ids[..],
+                @mutable views.place_types[..],
                 0u64,
                 c.contract.result_structural_place_id,
                 c.contract.result_structural_type_id
@@ -2029,14 +3321,13 @@ machine collect_machine_places_and_block_params(
             mutable r: |wire|::WireReader = |wire|::WireReader { offset: c.contract.structural_parameters_start };
             let scnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
             match scnt.status == |codec|::CODEC_OK {
-                true ->
-                    read_structural_param_places_loop(@mutable r, semantic, scnt.value, @mutable scratch.place_ids[..], @mutable scratch.place_types[..], p0),
+                true -> read_structural_param_places_loop(@mutable r, semantic, scnt.value, @mutable views.place_ids[..], @mutable views.place_types[..], p0),
                 false -> p0
             }
         },
         false -> p0
     };
-    let fin: PlaceParamState = collect_blocks_places_and_params_loop(0u64, bcount, semantic, PlaceParamState { pcount: p1, bparam_used: 0u64 }, scratch);
+    let fin: PlaceParamState = collect_blocks_places_and_params_loop(0u64, bcount, semantic, PlaceParamState { pcount: p1, bparam_used: 0u64 }, scratch, views);
     fin.pcount
 }
 
@@ -2153,8 +3444,11 @@ machine walk_prefix_type_from_wire_loop(
     remaining: u64,
     current_type: u64,
     type_count: u64,
-    scratch: @AnalyzeScratch
+    scratch: @AnalyzeScratch,
+    views: @AnalyzeViews
 ) -> u64
+    requires views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
+    requires views.field_struct_types.length >= MAX_FIELDS
     requires type_count <= MAX_TYPES
     terminates by remaining {
     transition remaining == 0u64 || current_type == 0u64 {
@@ -2176,13 +3470,13 @@ machine walk_prefix_type_from_wire_loop(
                                     let shape_tag: u8 = row.header.shape.shape_tag;
                                     let next_type: u64 = match {
                                         tag.value == |places|::SEG_FIELD -> {
-                                            let record: |layout|::RecordDeclSpec = scratch.declarations[position];
+                                            let record: |layout|::RecordDeclSpec = views.declarations[position];
                                             match |stype|::is_record_storage_tag(shape_tag) && record.fields_start <= MAX_FIELDS && record.fields_count <= MAX_FIELDS - record.fields_start {
                                                 true ->
                                                     find_field_struct_type_by_identity_loop(
-                                                        @scratch.field_identities[..],
-                                                        @scratch.field_struct_types[..],
-                                                        @scratch.field_specs[..],
+                                                        @views.field_identities[..],
+                                                        @views.field_struct_types[..],
+                                                        @views.field_specs[..],
                                                         record.fields_start,
                                                         record.fields_start + record.fields_count,
                                                         segment.value.field_index
@@ -2202,7 +3496,7 @@ machine walk_prefix_type_from_wire_loop(
                                             },
                                         _ -> 0u64
                                     };
-                                    walk_prefix_type_from_wire_loop(reader, semantic, remaining - 1u64, next_type, type_count, scratch)
+                                    walk_prefix_type_from_wire_loop(reader, semantic, remaining - 1u64, next_type, type_count, scratch, views)
                                 }
                             }
                         }
@@ -2220,10 +3514,13 @@ machine resolve_collection_element_from_wire(
     path_offset: u64,
     prefix_len: u64,
     type_count: u64,
-    scratch: @AnalyzeScratch
+    scratch: @AnalyzeScratch,
+    views: @AnalyzeViews
 ) -> u64
+    requires views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
+    requires views.field_struct_types.length >= MAX_FIELDS, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
     requires pcount <= 1024u64, type_count <= MAX_TYPES {
-    let root_ty: u64 = lookup_place_type_loop(@scratch.place_ids[..], @scratch.place_types[..], 0u64, pcount, root_place);
+    let root_ty: u64 = lookup_place_type_loop(@views.place_ids[..], @views.place_types[..], 0u64, pcount, root_place);
     transition root_ty == 0u64 {
         true -> 0u64,
         false -> {
@@ -2233,7 +3530,7 @@ machine resolve_collection_element_from_wire(
                     mutable r: |wire|::WireReader = |wire|::WireReader { offset: path_offset };
                     let scnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 1u64);
                     match scnt.status == |codec|::CODEC_OK && prefix_len <= scnt.value {
-                        true -> walk_prefix_type_from_wire_loop(@mutable r, semantic, prefix_len, root_ty, type_count, scratch),
+                        true -> walk_prefix_type_from_wire_loop(@mutable r, semantic, prefix_len, root_ty, type_count, scratch, views),
                         false -> 0u64
                     }
                 }
@@ -2522,14 +3819,17 @@ machine collection_field(
     path: PathSegRead,
     field_offset: u64,
     explicit_id: u64,
-    scratch: @AnalyzeScratch
+    scratch: @AnalyzeScratch,
+    views: @AnalyzeViews
 ) -> CollectionField
+    requires views.acc_segs.length >= 2048u64, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
+    requires views.field_specs.length >= MAX_FIELDS
     requires type_count <= MAX_TYPES {
     let position: u64 = |structural|::structural_type_position(@scratch.tables.structural_types[..type_count], element_type);
     transition position >= type_count || !|stype|::is_record_storage_tag(scratch.tables.structural_types[position].header.shape.shape_tag) {
         true -> CollectionField { .. },
         false -> {
-            let record: |layout|::RecordDeclSpec = scratch.declarations[position];
+            let record: |layout|::RecordDeclSpec = views.declarations[position];
             let start: u64 = record.fields_start;
             let end: u64 = start +| record.fields_count;
             let segment: u64 = path.start +| field_offset;
@@ -2537,14 +3837,14 @@ machine collection_field(
                 false -> 0,
                 true ->
                     match {
-                        field_offset == path.count && explicit_id != 0 -> find_live_field_id_by_id_loop(@scratch.field_specs[..], start, end, explicit_id),
-                        field_offset < path.count && segment < scratch.acc_segs.length && scratch.acc_segs[segment].kind == |access_rule|::SEGMENT_FIELD ->
+                        field_offset == path.count && explicit_id != 0 -> find_live_field_id_by_id_loop(@views.field_specs[..], start, end, explicit_id),
+                        field_offset < path.count && segment < views.acc_segs.length && views.acc_segs[segment].kind == |access_rule|::SEGMENT_FIELD ->
                             find_live_field_id_by_identity_loop(
-                                @scratch.field_identities[..],
-                                @scratch.field_specs[..],
+                                @views.field_identities[..],
+                                @views.field_specs[..],
                                 start,
                                 end,
-                                scratch.acc_segs[segment].field_identity
+                                views.acc_segs[segment].field_identity
                             ),
                         _ -> 0
                     }
@@ -2561,8 +3861,12 @@ machine decode_sparse_access_op(
     pcount: u64,
     tcount: u64,
     seg_used: u64,
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews
 ) -> SparseOpDecodeOutcome
+    requires views.acc_segs.length >= 2048u64, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
+    requires views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.place_ids.length >= 1024u64
+    requires views.place_types.length >= 1024u64
     requires pcount <= 1024u64, tcount <= MAX_TYPES, seg_used <= 2048u64
     ensures result.next_seg <= 2048u64 {
     let tag: u8 = operation.tag;
@@ -2572,7 +3876,7 @@ machine decode_sparse_access_op(
             mutable r: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
             let pid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let pr: PathSegRead = match pid.status == |codec|::CODEC_OK {
-                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable scratch.acc_segs[..], seg_used),
+                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable views.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: false,
                         start: seg_used,
@@ -2582,7 +3886,7 @@ machine decode_sparse_access_op(
                     }
             };
             let pty: u64 = match pid.status == |codec|::CODEC_OK {
-                true -> lookup_place_type_loop(@scratch.place_ids[..], @scratch.place_types[..], 0u64, pcount, pid.value),
+                true -> lookup_place_type_loop(@views.place_ids[..], @views.place_types[..], 0u64, pcount, pid.value),
                 false -> 0u64
             };
             let is_bd: bool8 = match pty != 0u64 {
@@ -2665,7 +3969,7 @@ machine decode_sparse_access_op(
                 false -> s1
             };
             let access_path: PathSegRead = match s2 == |codec|::CODEC_OK && tag == 92u8 {
-                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable scratch.acc_segs[..], seg_used),
+                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable views.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: s2 == |codec|::CODEC_OK,
                         start: seg_used,
@@ -2675,10 +3979,10 @@ machine decode_sparse_access_op(
                     }
             };
             let element_type: u64 = match access_path.ok {
-                true -> resolve_collection_element_from_wire(semantic, src_place, pcount, src_path_off, src_path_len, tcount, scratch),
+                true -> resolve_collection_element_from_wire(semantic, src_place, pcount, src_path_off, src_path_len, tcount, scratch, views),
                 false -> 0u64
             };
-            let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch);
+            let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch, views);
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
                     operation_id: operation.identity,
@@ -2722,7 +4026,7 @@ machine decode_sparse_access_op(
                 false -> dpc.status
             };
             let access_path: PathSegRead = match s0 == |codec|::CODEC_OK {
-                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable scratch.acc_segs[..], seg_used),
+                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable views.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: false,
                         start: seg_used,
@@ -2736,10 +4040,10 @@ machine decode_sparse_access_op(
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
             };
             let element_type: u64 = match idx_id.status == |codec|::CODEC_OK {
-                true -> resolve_collection_element_from_wire(semantic, dp.value, pcount, dst_path_off, dpc.value, tcount, scratch),
+                true -> resolve_collection_element_from_wire(semantic, dp.value, pcount, dst_path_off, dpc.value, tcount, scratch, views),
                 false -> 0u64
             };
-            let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch);
+            let field: CollectionField = collection_field(tcount, element_type, access_path, 0, 0, scratch, views);
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
                     operation_id: operation.identity,
@@ -2787,7 +4091,7 @@ machine decode_sparse_access_op(
             let rp: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let path_off: u64 = r.offset;
             let access_path: PathSegRead = match rp.status == |codec|::CODEC_OK {
-                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable scratch.acc_segs[..], seg_used),
+                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable views.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: false,
                         start: seg_used,
@@ -2800,19 +4104,19 @@ machine decode_sparse_access_op(
                 true -> |wire|::read_id(@mutable r, semantic),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
             };
-            let index_offset: u64 = match access_path.ok && access_path.start <= 2048u64 && access_path.count <= 2048u64 - access_path.start {
-                true -> find_first_idx_seg_rel(@scratch.acc_segs[..], access_path.start, 0u64, access_path.count),
+            let index_offset: u64 = match access_path.ok && access_path.start <= views.acc_segs.length && access_path.count <= views.acc_segs.length - access_path.start {
+                true -> find_first_idx_seg_rel(views.acc_segs, access_path.start, 0u64, access_path.count),
                 false -> access_path.count
             };
             let element_type: u64 = match access_path.ok && index_offset < access_path.count {
-                true -> resolve_collection_element_from_wire(semantic, rp.value, pcount, path_off, index_offset, tcount, scratch),
+                true -> resolve_collection_element_from_wire(semantic, rp.value, pcount, path_off, index_offset, tcount, scratch, views),
                 false -> 0u64
             };
             let explicit_field: u64 = match is_field_store && field_operand.status == |codec|::CODEC_OK {
                 true -> field_operand.value,
                 false -> 0
             };
-            let field: CollectionField = collection_field(tcount, element_type, access_path, index_offset +| 1, explicit_field, scratch);
+            let field: CollectionField = collection_field(tcount, element_type, access_path, index_offset +| 1, explicit_field, scratch, views);
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
                     operation_id: operation.identity,
@@ -2851,7 +4155,7 @@ machine decode_sparse_access_op(
                 false -> sp.status
             };
             let pr: PathSegRead = match ac == |codec|::CODEC_OK {
-                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable scratch.acc_segs[..], seg_used),
+                true -> read_path_into_acc_segs(@mutable r, semantic, @mutable views.acc_segs[..], seg_used),
                 false -> PathSegRead {
                         ok: false,
                         start: seg_used,
@@ -2936,8 +4240,12 @@ machine extract_sparse_block_ops_loop(
     pcount: u64,
     tcount: u64,
     st: SparseExtractState,
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews
 ) -> SparseExtractState
+    requires views.acc_ops.length >= 1024u64, views.acc_scalar_ops.length >= 1024u64, views.acc_segs.length >= 2048u64
+    requires views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
+    requires views.field_struct_types.length >= MAX_FIELDS, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
     requires pcount <= 1024u64, tcount <= MAX_TYPES
     requires st.blk_count <= 256u64, st.op_count <= 1024u64, st.seg_count <= 2048u64
     requires st.scalar_op_count <= 1024u64, st.param_fwd_count <= 2048u64
@@ -2959,15 +4267,15 @@ machine extract_sparse_block_ops_loop(
                         param_fwd_count: st.param_fwd_count
                     },
                 false -> {
-                    let dec: SparseOpDecodeOutcome = decode_sparse_access_op(operation, blk_id, semantic, pcount, tcount, st.seg_count, scratch);
-                    scratch.acc_ops[st.op_count] = dec.op;
+                    let dec: SparseOpDecodeOutcome = decode_sparse_access_op(operation, blk_id, semantic, pcount, tcount, st.seg_count, scratch, views);
+                    views.acc_ops[st.op_count] = dec.op;
                     // Record literal units and exact steps for the induction rule.
                     let next_sc: u64 = match operation.scalar.identity != 0 && st.scalar_op_count < 1024u64 {
                         false -> st.scalar_op_count,
                         true ->
                             match {
                                 is_unit_increment(operation, semantic) -> {
-                                    scratch.acc_scalar_ops[st.scalar_op_count] = |ind_rule|::CycleScalarOp {
+                                    views.acc_scalar_ops[st.scalar_op_count] = |ind_rule|::CycleScalarOp {
                                         op_kind: |ind_rule|::IND_OP_UNIT_CONST,
                                         has_scalar_result: true,
                                         result_value_id: operation.scalar.identity,
@@ -2985,7 +4293,7 @@ machine extract_sparse_block_ops_loop(
                                     };
                                     match rid.status == |codec|::CODEC_OK {
                                         true -> {
-                                            scratch.acc_scalar_ops[st.scalar_op_count] = |ind_rule|::CycleScalarOp {
+                                            views.acc_scalar_ops[st.scalar_op_count] = |ind_rule|::CycleScalarOp {
                                                 op_kind: match operation.tag == |operation_tags|::OP_EXACT_INTEGER_ADD {
                                                     true -> |ind_rule|::IND_OP_EXACT_ADD,
                                                     false -> |ind_rule|::IND_OP_EXACT_SUB
@@ -3011,7 +4319,7 @@ machine extract_sparse_block_ops_loop(
                         scalar_op_count: next_sc,
                         param_fwd_count: st.param_fwd_count
                     };
-                    extract_sparse_block_ops_loop(reader, semantic, rem - 1u64, blk_id, pcount, tcount, next_st, scratch)
+                    extract_sparse_block_ops_loop(reader, semantic, rem - 1u64, blk_id, pcount, tcount, next_st, scratch, views)
                 }
             }
         }
@@ -3122,8 +4430,10 @@ machine decode_sparse_successor_edge(
     semantic: @[u8],
     bcount: u64,
     pf_used: u64,
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews
 ) -> EdgeSparseOutcome
+    requires views.acc_param_fwds.length >= 2048u64, views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
     requires bcount <= MAX_BLOCKS, pf_used <= 2048u64
     ensures result.next_pf <= 2048u64 {
     let eid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
@@ -3140,11 +4450,11 @@ machine decode_sparse_successor_edge(
         false -> {
             let tslot: u64 = |control_cycles|::block_slot(@scratch.cycle_workspace, bcount, tid.value);
             let pstart: u64 = match tslot < bcount {
-                true -> scratch.blk_param_offsets[tslot],
+                true -> views.blk_param_offsets[tslot],
                 false -> 0u64
             };
             let pend: u64 = match tslot < bcount {
-                true -> scratch.blk_param_offsets[tslot + 1u64],
+                true -> views.blk_param_offsets[tslot + 1u64],
                 false -> 0u64
             };
             let pcnt: u64 = match tslot < bcount && pstart <= pend {
@@ -3159,8 +4469,8 @@ machine decode_sparse_successor_edge(
                 tid.value,
                 pstart,
                 pcnt,
-                @mutable scratch.acc_param_fwds[..],
-                @scratch.blk_param_ids[..],
+                @mutable views.acc_param_fwds[..],
+                @views.blk_param_ids[..],
                 pf_used
             );
             let s1: u8 = |mbody|::skip_scalar_terms(reader, semantic);
@@ -3197,8 +4507,15 @@ machine extract_cycle_sparse_loop(
     tcount: u64,
     semantic: @[u8],
     st: SparseExtractState,
-    scratch: @mutable AnalyzeScratch
+    scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews
 ) -> SparseExtractState
+    requires views.acc_blocks.length >= 256u64, views.acc_ops.length >= 1024u64, views.acc_param_fwds.length >= 2048u64
+    requires views.acc_scalar_ops.length >= 1024u64, views.acc_segs.length >= 2048u64, views.blk_op_counts.length >= MAX_BLOCKS
+    requires views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64)
+    requires views.blk_term_offsets.length >= MAX_BLOCKS, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
+    requires views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.place_ids.length >= 1024u64
+    requires views.place_types.length >= 1024u64
     requires end <= MAX_BLOCKS, member <= end, bcount <= MAX_BLOCKS, pcount <= 1024u64, tcount <= MAX_TYPES
     requires st.blk_count <= 256u64, st.op_count <= 1024u64, st.seg_count <= 2048u64
     requires st.scalar_op_count <= 1024u64, st.param_fwd_count <= 2048u64
@@ -3222,21 +4539,22 @@ machine extract_cycle_sparse_loop(
                     },
                 false -> {
                     let ops_start: u64 = st.op_count;
-                    mutable rop: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[slot] };
+                    mutable rop: |wire|::WireReader = |wire|::WireReader { offset: views.blk_ops_starts[slot] };
                     let after_ops: SparseExtractState = extract_sparse_block_ops_loop(
                         @mutable rop,
                         semantic,
-                        scratch.blk_op_counts[slot],
+                        views.blk_op_counts[slot],
                         blk_id,
                         pcount,
                         tcount,
                         st,
-                        scratch
+                        scratch,
+                        views
                     );
                     transition !after_ops.ok || after_ops.op_count < ops_start || after_ops.blk_count >= 256u64 {
                         true -> after_ops,
                         false -> {
-                            mutable rt: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_term_offsets[slot] };
+                            mutable rt: |wire|::WireReader = |wire|::WireReader { offset: views.blk_term_offsets[slot] };
                             let ttag: |wire|::ReadU8Result = |wire|::read_u8(@mutable rt, semantic);
                             let term_kind: u8 = match {
                                 ttag.status != |codec|::CODEC_OK -> |access_rule|::ACCESS_TERM_OTHER,
@@ -3246,7 +4564,7 @@ machine extract_cycle_sparse_loop(
                             };
                             let edge_out: EdgeSparseOutcome = match {
                                 term_kind == |access_rule|::ACCESS_TERM_JUMP ->
-                                    decode_sparse_successor_edge(@mutable rt, semantic, bcount, after_ops.param_fwd_count, scratch),
+                                    decode_sparse_successor_edge(@mutable rt, semantic, bcount, after_ops.param_fwd_count, scratch, views),
                                 term_kind == |access_rule|::ACCESS_TERM_CONDITIONAL -> {
                                     let cond: |wire|::ReadU64Result = |wire|::read_id(@mutable rt, semantic);
                                     match cond.status != |codec|::CODEC_OK {
@@ -3261,12 +4579,20 @@ machine extract_cycle_sparse_loop(
                                                 semantic,
                                                 bcount,
                                                 after_ops.param_fwd_count,
-                                                scratch
+                                                scratch,
+                                                views
                                             );
                                             match !e1.ok {
                                                 true -> e1,
                                                 false -> {
-                                                    let e2: EdgeSparseOutcome = decode_sparse_successor_edge(@mutable rt, semantic, bcount, e1.next_pf, scratch);
+                                                    let e2: EdgeSparseOutcome = decode_sparse_successor_edge(
+                                                        @mutable rt,
+                                                        semantic,
+                                                        bcount,
+                                                        e1.next_pf,
+                                                        scratch,
+                                                        views
+                                                    );
                                                     EdgeSparseOutcome {
                                                         ok: e2.ok,
                                                         has_nonempty_transfer: e1.has_nonempty_transfer || e2.has_nonempty_transfer,
@@ -3283,7 +4609,7 @@ machine extract_cycle_sparse_loop(
                                         next_pf: after_ops.param_fwd_count
                                     }
                             };
-                            scratch.acc_blocks[after_ops.blk_count] = |access_rule|::CycleAccessBlock {
+                            views.acc_blocks[after_ops.blk_count] = |access_rule|::CycleAccessBlock {
                                 block_id: blk_id,
                                 terminator_kind: term_kind,
                                 has_nonempty_storage_transfer_path: edge_out.has_nonempty_transfer,
@@ -3302,7 +4628,7 @@ machine extract_cycle_sparse_loop(
                             };
                             transition next_st.blk_count <= 256u64 && next_st.op_count <= 1024u64 && next_st.seg_count <= 2048u64 && next_st.scalar_op_count <= 1024u64
                                     && next_st.param_fwd_count <= 2048u64 {
-                                true -> extract_cycle_sparse_loop(member + 1u64, end, bcount, pcount, tcount, semantic, next_st, scratch),
+                                true -> extract_cycle_sparse_loop(member + 1u64, end, bcount, pcount, tcount, semantic, next_st, scratch, views),
                                 false -> after_ops
                             }
                         }
@@ -3362,11 +4688,21 @@ machine analyze_cycle_regions(
     semantic: @[u8],
     state: CyclePassState,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @[u8],
     text_pool: @mutable [u8],
     sparse_fields: @mutable [|model|::TextSlice]
 ) -> CyclePassState
+    requires views.acc_blocks.length >= 256u64, views.acc_direct.length >= 512u64, views.acc_ops.length >= 1024u64
+    requires views.acc_param_fwds.length >= 2048u64, views.acc_pending.length >= 2048u64, views.acc_scalar_ops.length >= 1024u64
+    requires views.acc_seen.length >= 2048u64, views.acc_segs.length >= 2048u64, views.acc_transfers.length >= 2048u64
+    requires views.acc_units.length >= 512u64, views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS
+    requires views.blk_param_ids.length >= 2048u64, views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.blk_term_offsets.length >= MAX_BLOCKS
+    requires views.claims.length >= 512u64, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
+    requires views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.findings.length >= 512u64
+    requires views.machine_names.length >= 512u64, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
+    requires views.placements_scratch.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.site_literals.length >= 513u64
     requires bcount <= MAX_BLOCKS, group <= count, count <= MAX_BLOCKS
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length
     requires claim_count <= 512u64, place_count <= 1024u64
@@ -3391,7 +4727,7 @@ machine analyze_cycle_regions(
                     let cycle_count: u64 = state.cycles +| 1;
                     let representative: u64 = scratch.regions.members[start];
                     let machine_id: u64 = scratch.tables.machines[midx].body.machine_id;
-                    let machine_name: |model|::TextSlice = scratch.machine_names[midx];
+                    let machine_name: |model|::TextSlice = views.machine_names[midx];
                     // 1. Sparse field access rule
                     let sparse_start: |timings|::Sample = |timings|::sample(trace.enabled && config.sparse);
                     let sparse: |access_rule|::SparseCollectOutcome = match config.sparse {
@@ -3417,7 +4753,8 @@ machine analyze_cycle_regions(
                                     scalar_op_count: 0u64,
                                     param_fwd_count: 0u64
                                 },
-                                scratch
+                                scratch,
+                                views
                             );
                             match accesses.ok {
                                 false ->
@@ -3431,30 +4768,30 @@ machine analyze_cycle_regions(
                                         machine_id,
                                         machine_name,
                                         representative,
-                                        @scratch.acc_blocks[..],
+                                        @views.acc_blocks[..],
                                         accesses.blk_count,
-                                        @scratch.acc_ops[..],
-                                        @scratch.acc_segs[..],
-                                        @scratch.acc_scalar_ops[..],
+                                        @views.acc_ops[..],
+                                        @views.acc_segs[..],
+                                        @views.acc_scalar_ops[..],
                                         accesses.scalar_op_count,
-                                        @scratch.acc_param_fwds[..],
+                                        @views.acc_param_fwds[..],
                                         accesses.param_fwd_count,
                                         @scratch.regions.members[start..end],
                                         member_count,
-                                        @scratch.declarations[..],
+                                        @views.declarations[..],
                                         lctx.type_count,
-                                        @scratch.field_specs[..],
-                                        @scratch.records_scratch[..],
+                                        @views.field_specs[..],
+                                        @views.records_scratch[..],
                                         lctx.record_count,
                                         lctx.first_type_id,
-                                        @scratch.placements_scratch[..],
+                                        @views.placements_scratch[..],
                                         config,
-                                        @mutable scratch.acc_direct[..],
-                                        @mutable scratch.acc_units[..],
-                                        @mutable scratch.acc_transfers[..],
-                                        @mutable scratch.acc_pending[..],
-                                        @mutable scratch.acc_seen[..],
-                                        @mutable scratch.findings[..],
+                                        @mutable views.acc_direct[..],
+                                        @mutable views.acc_units[..],
+                                        @mutable views.acc_transfers[..],
+                                        @mutable views.acc_pending[..],
+                                        @mutable views.acc_seen[..],
+                                        @mutable views.findings[..],
                                         state.finding_count,
                                         sparse_fields,
                                         state.sparse_fields_used
@@ -3500,6 +4837,7 @@ machine analyze_cycle_regions(
                                     text_pool_used: state.text_used
                                 },
                                 scratch,
+                                views,
                                 identities,
                                 shared_bytes,
                                 text_pool
@@ -3531,6 +4869,7 @@ machine analyze_cycle_regions(
                         semantic,
                         next_state,
                         scratch,
+                        views,
                         identities,
                         shared_bytes,
                         text_pool,
@@ -3554,17 +4893,29 @@ machine analyze_single_machine_cycles(
     semantic: @[u8],
     ps: CyclePassState,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @mutable [u8],
     text_pool: @mutable [u8],
     sparse_fields: @mutable [|model|::TextSlice]
 ) -> CyclePassState
+    requires views.acc_blocks.length >= 256u64, views.acc_direct.length >= 512u64, views.acc_ops.length >= 1024u64
+    requires views.acc_param_fwds.length >= 2048u64, views.acc_pending.length >= 2048u64, views.acc_scalar_ops.length >= 1024u64
+    requires views.acc_seen.length >= 2048u64, views.acc_segs.length >= 2048u64, views.acc_transfers.length >= 2048u64
+    requires views.acc_units.length >= 512u64, views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS
+    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_param_ids.length >= 2048u64
+    requires views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
+    requires views.declarations.length >= MAX_TYPES, views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES
+    requires views.entry_bodies.length >= 512u64, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
+    requires views.field_struct_types.length >= MAX_FIELDS, views.findings.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64, views.placements_scratch.length >= MAX_FIELDS
+    requires views.records_scratch.length >= MAX_TYPES, views.site_literals.length >= 513u64
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
     terminates? {
     let entry: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
-    let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch);
+    let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch, views);
     let block_count: u64 = graph.block_count;
     transition {
         graph.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG || graph.edge_count > MAX_EDGES || block_count > MAX_BLOCKS ->
@@ -3572,14 +4923,14 @@ machine analyze_single_machine_cycles(
         graph.status != |codec|::CODEC_OK -> cycle_failure(entry.body.machine_id, |control_cycles|::Outcome::InvalidGraph),
         _ -> {
             // Borrow the canonical bytes only when comparing matching loop evidence.
-            scratch.entry_bodies[midx] = match graph.entry_jump_only && block_count >= 2 && graph.block1_offset < entry.body.blocks_end && entry.body.blocks_end <= semantic.length {
+            views.entry_bodies[midx] = match graph.entry_jump_only && block_count >= 2 && graph.block1_offset < entry.body.blocks_end && entry.body.blocks_end <= semantic.length {
                 true -> |sa|::entry_jump_body(entry.body.machine_id, graph.entry_jump_target, graph.block1_offset, entry.body.blocks_end),
                 false -> |sa|::EntryJumpBody { .. }
             };
             let result: |control_cycles|::Outcome = |control_cycles|::classify(
-                @scratch.blk_ids[..block_count],
-                @scratch.edge_offsets[..block_count + 1],
-                @mutable scratch.edge_targets[..graph.edge_count],
+                @views.blk_ids[..block_count],
+                @views.edge_offsets[..block_count + 1],
+                @mutable views.edge_targets[..graph.edge_count],
                 graph.entry_index,
                 @mutable scratch.cycle_workspace,
                 @mutable scratch.regions
@@ -3588,11 +4939,11 @@ machine analyze_single_machine_cycles(
                 |control_cycles|::Outcome::Ready { count } if count == 0 -> ps,
                 |control_cycles|::Outcome::Ready { count } if count <= MAX_BLOCKS -> {
                     let literal_index: |scalar_literals|::Index = match config.allocations {
-                        true -> index_machine_literals(semantic, block_count, entry.body.operation_count, scratch, shared_bytes),
+                        true -> index_machine_literals(semantic, block_count, entry.body.operation_count, scratch, views, shared_bytes),
                         false -> |scalar_literals|::Index { .. }
                     };
                     let place_count: u64 = match config.sparse {
-                        true -> collect_machine_places_and_block_params(midx, block_count, semantic, scratch),
+                        true -> collect_machine_places_and_block_params(midx, block_count, semantic, scratch, views),
                         false -> 0u64
                     };
                     analyze_cycle_regions(
@@ -3612,6 +4963,7 @@ machine analyze_single_machine_cycles(
                         semantic,
                         ps,
                         scratch,
+                        views,
                         identities,
                         @shared_bytes[..],
                         text_pool,
@@ -3636,11 +4988,23 @@ machine analyze_all_machine_cycles_loop(
     semantic: @[u8],
     ps: CyclePassState,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     shared_bytes: @mutable [u8],
     text_pool: @mutable [u8],
     sparse_fields: @mutable [|model|::TextSlice]
 ) -> CyclePassState
+    requires views.acc_blocks.length >= 256u64, views.acc_direct.length >= 512u64, views.acc_ops.length >= 1024u64
+    requires views.acc_param_fwds.length >= 2048u64, views.acc_pending.length >= 2048u64, views.acc_scalar_ops.length >= 1024u64
+    requires views.acc_seen.length >= 2048u64, views.acc_segs.length >= 2048u64, views.acc_transfers.length >= 2048u64
+    requires views.acc_units.length >= 512u64, views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS
+    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_param_ids.length >= 2048u64
+    requires views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
+    requires views.declarations.length >= MAX_TYPES, views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES
+    requires views.entry_bodies.length >= 512u64, views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS
+    requires views.field_struct_types.length >= MAX_FIELDS, views.findings.length >= 512u64, views.machine_names.length >= 512u64
+    requires views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64, views.placements_scratch.length >= MAX_FIELDS
+    requires views.records_scratch.length >= MAX_TYPES, views.site_literals.length >= 513u64
     requires mcount <= 512u64, idx <= mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
@@ -3662,6 +5026,7 @@ machine analyze_all_machine_cycles_loop(
                 semantic,
                 ps,
                 scratch,
+                views,
                 identities,
                 shared_bytes,
                 text_pool,
@@ -3680,6 +5045,7 @@ machine analyze_all_machine_cycles_loop(
                 semantic,
                 next_ps,
                 scratch,
+                views,
                 identities,
                 shared_bytes,
                 text_pool,
@@ -3765,6 +5131,45 @@ machine execute_artifact(
 
 // Both inputs reach this point as Psi bytes. Only a source publication
 // supplies a line count and only a saved artifact may specify an input cap.
+machine run_analysis_with_extra(
+    trace: @mutable |timings|::Trace,
+    req: |args|::AnalyzeRequest,
+    target_profile: u8,
+    has_source_lines: bool8,
+    source_lines: u64,
+    summary: |mi|::ModuleSummary,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch,
+    buffers: @mutable AnalyzeDynamicBuffers
+) -> i32
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition alloc_analyze_extra() {
+        AnalyzeExtraBuffersOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+            1i32
+        },
+        AnalyzeExtraBuffersOutcome::Ok { buffers as owned_extra } -> {
+            mutable extra: AnalyzeExtraBuffers = move owned_extra;
+            let code: i32 = blocks? run_analysis_with_borrowed_views(
+                trace,
+                req,
+                target_profile,
+                has_source_lines,
+                source_lines,
+                summary,
+                artifact_bytes,
+                scratch,
+                @mutable extra,
+                buffers
+            );
+            release_analyze_extra(move extra);
+            code
+        }
+    }
+}
+
 machine inspect_and_analyze_with_buffers(
     trace: @mutable |timings|::Trace,
     req: |args|::AnalyzeRequest,
@@ -3801,7 +5206,7 @@ machine inspect_and_analyze_with_buffers(
     );
     match inspected {
         |mi|::ModuleInspection::Module { summary } ->
-            blocks? run_analysis_on_module(trace, req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, buffers),
+            blocks? run_analysis_with_extra(trace, req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, buffers),
         other -> {
             |inspection_error|::report(other);
             |inspection_error|::refusal_exit_status(
@@ -3877,11 +5282,16 @@ machine analyze_layout(
     identity_count: u64,
     text_used: u32,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     identities: @[|prefix|::IdentitySlot],
     text_pool: @mutable [u8],
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32]
 ) -> LayoutPass
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
+    requires views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS
+    requires views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES
+    requires views.type_shapes.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
     requires type_count <= MAX_TYPES, identity_count <= 16384, identity_count <= identities.length
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost
     terminates? {
@@ -3890,8 +5300,8 @@ machine analyze_layout(
         !|layout|::target_is_hosted_native(target_family) -> LayoutPass { status: |layout|::LAYOUT_ERR_UNSUPPORTED_TARGET, .. },
         _ -> {
             mutable extraction: ExtractState = ExtractState { padding: config.padding, text_used: text_used, .. };
-            |layout_reader|::resolve_type_shapes(semantic, @scratch.tables.structural_types[..type_count], @mutable scratch.type_shapes[..type_count]);
-            build_decl_specs_loop(0, type_count, semantic, identity_count, scratch, identities, text_pool, @mutable extraction);
+            |layout_reader|::resolve_type_shapes(semantic, @scratch.tables.structural_types[..type_count], @mutable views.type_shapes[..type_count]);
+            build_decl_specs_loop(0, type_count, semantic, identity_count, scratch, views, identities, text_pool, @mutable extraction);
             transition extraction.failed || extraction.field_count > MAX_FIELDS || extraction.constraint_count > MAX_FIELDS {
                 true -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
                 false -> {
@@ -3905,6 +5315,7 @@ machine analyze_layout(
                         identity_count,
                         extraction,
                         scratch,
+                        views,
                         padding_fields,
                         padding_orders
                     )
@@ -3924,9 +5335,13 @@ machine measure_layout(
     identity_count: u64,
     extraction: ExtractState,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32]
 ) -> LayoutPass
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
+    requires views.field_specs.length >= MAX_FIELDS, views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS
+    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
     requires type_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost
@@ -3934,11 +5349,11 @@ machine measure_layout(
     let layout_start: |timings|::Sample = |timings|::sample(trace.enabled);
     let built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
         target_family,
-        @scratch.declarations[..type_count],
+        @views.declarations[..type_count],
         type_count,
-        @scratch.field_specs[..extraction.field_count],
-        @mutable scratch.records_scratch[..],
-        @mutable scratch.placements_scratch[..]
+        @views.field_specs[..extraction.field_count],
+        @mutable views.records_scratch[..],
+        @mutable views.placements_scratch[..]
     );
     |timings|::record(@mutable trace.parts.layout, layout_start, 0);
     let records: SparseLayoutContext = SparseLayoutContext {
@@ -3966,6 +5381,7 @@ machine measure_layout(
                 records,
                 built.placement_count,
                 scratch,
+                views,
                 padding_fields,
                 padding_orders
             )
@@ -3982,6 +5398,7 @@ machine analyze_padding_with_buffers(
     records: SparseLayoutContext,
     placement_count: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32],
     pending_buf: @mutable [u64],
@@ -3989,6 +5406,9 @@ machine analyze_padding_with_buffers(
     order_work_buf: @mutable [u32],
     dp_work_buf: @mutable [|ordering|::SubsetBest]
 ) -> LayoutPass
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
+    requires views.field_specs.length >= MAX_FIELDS, views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS
+    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
     requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
     reaches |time_host|::TimeHost
@@ -4001,14 +5421,14 @@ machine analyze_padding_with_buffers(
             mutable external_roots: [u64; MAX_TYPES];
             let root_count: u64 = |constraint_roots|::collect(semantic, @scratch.tables, counts, @mutable external_roots[..type_count]);
             let constrained: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
-                @scratch.constraint_nodes[..type_count],
+                @views.constraint_nodes[..type_count],
                 type_count,
-                @scratch.constraint_field_refs[..extraction.constraint_count],
+                @views.constraint_field_refs[..extraction.constraint_count],
                 @external_roots[..root_count],
                 root_count,
                 identity_count,
                 pending_buf,
-                @mutable scratch.visited_scratch[..type_count],
+                @mutable views.visited_scratch[..type_count],
                 @mutable constrained_buf[..identity_count],
                 0
             );
@@ -4016,17 +5436,17 @@ machine analyze_padding_with_buffers(
                 false -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
                 true -> {
                     let padding: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
-                        @scratch.declarations[..type_count],
-                        @scratch.field_specs[..extraction.field_count],
-                        @scratch.records_scratch[..records.record_count],
+                        @views.declarations[..type_count],
+                        @views.field_specs[..extraction.field_count],
+                        @views.records_scratch[..records.record_count],
                         records.record_count,
-                        @scratch.placements_scratch[..placement_count],
+                        @views.placements_scratch[..placement_count],
                         @constrained_buf[..identity_count],
                         identity_count,
                         config,
                         order_work_buf,
                         dp_work_buf,
-                        @mutable scratch.findings[..],
+                        @mutable views.findings[..],
                         0,
                         padding_fields,
                         0,
@@ -4057,9 +5477,13 @@ machine analyze_padding(
     records: SparseLayoutContext,
     placement_count: u64,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     padding_fields: @mutable [|model|::Field],
     padding_orders: @mutable [u32]
 ) -> LayoutPass
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
+    requires views.field_specs.length >= MAX_FIELDS, views.findings.length >= 512u64, views.placements_scratch.length >= MAX_FIELDS
+    requires views.records_scratch.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
     requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost
@@ -4078,6 +5502,7 @@ machine analyze_padding(
                 records,
                 placement_count,
                 scratch,
+                views,
                 padding_fields,
                 padding_orders,
                 |db|::as_mut_slice::<u64>(@mutable buffers.pending),
@@ -4100,8 +5525,21 @@ machine run_analysis_on_module(
     summary: |mi|::ModuleSummary,
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     buffers: @mutable AnalyzeDynamicBuffers
 ) -> i32
+    requires views.acc_blocks.length >= 256u64, views.acc_direct.length >= 512u64, views.acc_ops.length >= 1024u64
+    requires views.acc_param_fwds.length >= 2048u64, views.acc_pending.length >= 2048u64, views.acc_scalar_ops.length >= 1024u64
+    requires views.acc_seen.length >= 2048u64, views.acc_segs.length >= 2048u64, views.acc_transfers.length >= 2048u64
+    requires views.acc_units.length >= 512u64, views.blk_ids.length >= MAX_BLOCKS, views.blk_offsets.length >= MAX_BLOCKS
+    requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.blk_param_ids.length >= 2048u64
+    requires views.blk_param_offsets.length >= (MAX_BLOCKS + 1u64), views.blk_term_offsets.length >= MAX_BLOCKS, views.claims.length >= 512u64
+    requires views.constraint_field_refs.length >= MAX_FIELDS, views.constraint_nodes.length >= MAX_TYPES, views.declarations.length >= MAX_TYPES
+    requires views.edge_offsets.length >= (MAX_BLOCKS + 1u64), views.edge_targets.length >= MAX_EDGES, views.entry_bodies.length >= 512u64
+    requires views.field_identities.length >= MAX_FIELDS, views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS
+    requires views.findings.length >= 512u64, views.machine_names.length >= 512u64, views.place_ids.length >= 1024u64
+    requires views.place_types.length >= 1024u64, views.placements_scratch.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES
+    requires views.site_literals.length >= 513u64, views.type_shapes.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -4142,6 +5580,7 @@ machine run_analysis_on_module(
                 id_count,
                 target_text.next_used,
                 scratch,
+                views,
                 identities_slice,
                 |db|::as_mut_slice::<u8>(@mutable buffers.text_pool),
                 |db|::as_mut_slice::<|model|::Field>(@mutable buffers.padding_fields),
@@ -4168,6 +5607,7 @@ machine run_analysis_on_module(
                         @artifact_bytes[sem_start..sem_start + sem_len],
                         id_count,
                         scratch,
+                        views,
                         identities_slice,
                         |db|::as_mut_slice::<u8>(@mutable buffers.text_pool),
                         layouts.text_used
@@ -4183,6 +5623,7 @@ machine run_analysis_on_module(
                         machine_count,
                         @artifact_bytes[sem_start..sem_start + sem_len],
                         scratch,
+                        views,
                         |db|::as_mut_slice::<u8>(@mutable buffers.shared_bytes)
                     );
                     let cycle_results: CyclePassState = match {
@@ -4210,6 +5651,7 @@ machine run_analysis_on_module(
                                     ..
                                 },
                                 scratch,
+                                views,
                                 identities_slice,
                                 |db|::as_mut_slice::<u8>(@mutable buffers.shared_bytes),
                                 |db|::as_mut_slice::<u8>(@mutable buffers.text_pool),
@@ -4228,14 +5670,14 @@ machine run_analysis_on_module(
                     let report_start: |timings|::Sample = |timings|::sample(trace.enabled);
                     let unsorted_count: u64 = cycle_results.finding_count as u64;
                     mutable empty_paths: [|model|::TextSlice; 1];
-                    let unique_count: u64 = match unsorted_count <= scratch.findings.length {
+                    let unique_count: u64 = match unsorted_count <= views.findings.length {
                         true -> {
                             |sa|::sort_findings_display_order(
                                 |db|::as_slice::<u8>(@buffers.text_pool),
                                 |db|::as_slice::<|model|::Field>(@buffers.padding_fields),
                                 |db|::as_slice::<u32>(@buffers.padding_orders),
                                 |db|::as_slice::<|model|::TextSlice>(@buffers.sparse_fields),
-                                @mutable scratch.findings[..],
+                                @mutable views.findings[..],
                                 0u64,
                                 unsorted_count
                             );
@@ -4244,11 +5686,11 @@ machine run_analysis_on_module(
                                 |db|::as_slice::<|model|::Field>(@buffers.padding_fields),
                                 |db|::as_slice::<u32>(@buffers.padding_orders),
                                 |db|::as_slice::<|model|::TextSlice>(@buffers.sparse_fields),
-                                @scratch.declarations[..type_count],
+                                @views.declarations[..type_count],
                                 @empty_paths[..0],
-                                @scratch.entry_bodies[..machine_count],
+                                @views.entry_bodies[..machine_count],
                                 @artifact_bytes[sem_start..sem_start + sem_len],
-                                @mutable scratch.findings[..],
+                                @mutable views.findings[..],
                                 0u64,
                                 0u64,
                                 unsorted_count
@@ -4288,7 +5730,7 @@ machine run_analysis_on_module(
                                 shared_mut,
                                 header,
                                 |db|::as_slice::<u8>(@buffers.text_pool),
-                                @scratch.findings[..],
+                                @views.findings[..],
                                 |db|::as_slice::<|model|::Field>(@buffers.padding_fields),
                                 |db|::as_slice::<u32>(@buffers.padding_orders),
                                 |db|::as_slice::<|model|::TextSlice>(@buffers.sparse_fields),
@@ -4304,7 +5746,7 @@ machine run_analysis_on_module(
                                     // 7. Optional --wire <new-file> (round-trip verified before printing stdout)
                                     let wire_ok: bool8 = match req.has_wire {
                                         false -> true,
-                                        true -> blocks? emit_wire_report(trace, req.wire_arg_index, header, scratch, buffers)
+                                        true -> blocks? emit_wire_report(trace, req.wire_arg_index, header, scratch, views, buffers)
                                     };
                                     transition !wire_ok {
                                         true ->
@@ -4344,8 +5786,10 @@ machine emit_wire_report(
     wire_arg_index: u64,
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     buffers: @mutable AnalyzeDynamicBuffers
 ) -> bool8
+    requires views.findings.length >= 512u64
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -4356,7 +5800,7 @@ machine emit_wire_report(
         },
         |db|::CreateOutcome::Ok { buffer } -> {
             mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            let ok: bool8 = blocks? emit_wire_report_into(trace, wire_arg_index, header, scratch, buffers, |db|::as_mut_slice::<u8>(@mutable active));
+            let ok: bool8 = blocks? emit_wire_report_into(trace, wire_arg_index, header, scratch, views, buffers, |db|::as_mut_slice::<u8>(@mutable active));
             |db|::release::<u8>(move active);
             ok
         }
@@ -4368,11 +5812,13 @@ machine emit_wire_report_with_scratch(
     wire_arg_index: u64,
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     buffers: @mutable AnalyzeDynamicBuffers,
     wire_buf: @mutable [u8],
     wire_strings: @mutable [|model|::TextSlice],
     wire_identities: @mutable [|sa_wire|::WireIdentityEntry]
 ) -> bool8
+    requires views.findings.length >= 512u64
     reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -4388,7 +5834,7 @@ machine emit_wire_report_with_scratch(
             let enc: |wire_enc|::EncodeOutcome = |wire_enc|::encode_report(
                 header,
                 |db|::as_slice::<u8>(@buffers.text_pool),
-                @scratch.findings[..],
+                @views.findings[..],
                 |db|::as_slice::<|model|::Field>(@buffers.padding_fields),
                 |db|::as_slice::<u32>(@buffers.padding_orders),
                 |db|::as_slice::<|model|::TextSlice>(@buffers.sparse_fields),
@@ -4408,7 +5854,7 @@ machine emit_wire_report_with_scratch(
                         wire_strings,
                         wire_identities,
                         |db|::as_mut_slice::<u8>(@mutable buffers.text_pool),
-                        @mutable scratch.findings[..],
+                        @mutable views.findings[..],
                         |db|::as_mut_slice::<|model|::Field>(@mutable buffers.padding_fields),
                         |db|::as_mut_slice::<u32>(@mutable buffers.padding_orders),
                         |db|::as_mut_slice::<|model|::TextSlice>(@mutable buffers.sparse_fields)
@@ -4439,9 +5885,11 @@ machine emit_wire_report_into(
     wire_arg_index: u64,
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch,
+    views: @mutable AnalyzeViews,
     buffers: @mutable AnalyzeDynamicBuffers,
     wire_buf: @mutable [u8]
 ) -> bool8
+    requires views.findings.length >= 512u64
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -4457,6 +5905,7 @@ machine emit_wire_report_into(
                 wire_arg_index,
                 header,
                 scratch,
+                views,
                 buffers,
                 wire_buf,
                 |db|::as_mut_slice::<|model|::TextSlice>(@mutable wire_scratch.strings),
