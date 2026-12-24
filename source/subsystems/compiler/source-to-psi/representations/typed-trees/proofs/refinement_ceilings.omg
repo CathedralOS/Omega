@@ -12,23 +12,10 @@ public const RC_ERR_LOST_IDENTITY: u8 = 2u8;
 public const RC_ERR_OVERFLOW: u8 = 3u8;
 
 public const RC_INVALID_ID: u32 = 4294967295u32;
-public const RC_MAX_KEYS: u64 = 64u64;
 
 public data ServiceKeyEvent [copy] {
     is_boundary: bool8;
     identity_id: u32;
-}
-
-public data SortedIdentitySet [copy] {
-    keys: [u32; 64];
-    len: u64;
-}
-
-public machine rc_set_reset(
-    set: @mutable SortedIdentitySet
-)
-    reaches none {
-    set.len = 0u64;
 }
 
 machine rc_lower_bound_slice(
@@ -404,39 +391,4 @@ public machine rc_check_ceiling_subset_slices(
                 false -> RC_ERR_OUTSIDE_CEILING
             }
     }
-}
-
-public machine rc_set_insert(
-    set: @mutable SortedIdentitySet,
-    key: u32
-) -> u8
-    reaches none {
-    mutable n: u64 = set.len;
-    let status: u8 = rc_set_insert_slice(@mutable set.keys[..], @mutable n, key);
-    match status == RC_OK {
-        true -> {
-            set.len = n;
-            RC_OK
-        },
-        false -> status
-    }
-}
-
-public machine rc_collect_service_keys(
-    events: @[ServiceKeyEvent],
-    set: @mutable SortedIdentitySet
-) -> u8
-    reaches none {
-    mutable n: u64 = 0u64;
-    let status: u8 = rc_collect_service_keys_slice(events, @mutable set.keys[..], @mutable n);
-    set.len = n;
-    status
-}
-
-public machine rc_check_ceiling_subset(
-    narrowed: @SortedIdentitySet,
-    wider: @SortedIdentitySet
-) -> u8
-    reaches none {
-    rc_check_ceiling_subset_slices(@narrowed.keys[..], narrowed.len, @wider.keys[..], wider.len)
 }
