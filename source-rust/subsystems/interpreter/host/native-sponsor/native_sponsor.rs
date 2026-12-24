@@ -32,7 +32,7 @@ use std::{
     },
     time::Duration,
 };
-use transport::{Duplex, Packet};
+use transport::{Packet, SponsorChannel};
 
 pub fn for_adapters<'a>(
     command: Command,
@@ -61,7 +61,7 @@ fn invalid(reason: &'static str) -> io::Error {
 
 struct PublishedAdapterSession {
     directory: std::path::PathBuf, // Private worker home directory; removed on release or launch failure.
-    channel: Box<dyn Duplex>,      // Authenticated duplex IPC stream to the spawned worker.
+    channel: SponsorChannel,       // Authenticated duplex IPC stream to the spawned worker.
     roster: Vec<Arc<NativeForeignAdapterImage>>, // Pre-compiled adapters this sponsor is allowed to install.
 }
 
@@ -80,11 +80,11 @@ impl NativeProviderSession for PublishedAdapterSession {
         storage: NativeAdapterStorage<'_>,
     ) -> io::Result<Vec<u8>> {
         let image = lookup_adapter(&self.roster, adapter)?;
-        install_image(self.channel.as_mut(), image, ordinal, storage.as_bytes())
+        install_image(&mut self.channel, image, ordinal, storage.as_bytes())
     }
 
     fn exchange(&mut self, operation: NativeProviderOperation<'_>) -> io::Result<Vec<u8>> {
-        transport::exchange(self.channel.as_mut(), operation.as_bytes())
+        transport::exchange(&mut self.channel, operation.as_bytes())
     }
 }
 
@@ -136,7 +136,7 @@ fn launch(
 fn spawn_worker(
     command: Command,
     timeout: Duration,
-) -> Result<(BoundedProcessChild, Box<dyn Duplex>, std::path::PathBuf), io::Error> {
+) -> Result<(BoundedProcessChild, SponsorChannel, std::path::PathBuf), io::Error> {
     if timeout.is_zero() || timeout > MAX_SPONSOR_TIMEOUT {
         return Err(invalid("native sponsor deadline is out of range"));
     }
@@ -199,7 +199,7 @@ fn spawn_worker(
         let stream = private.accept(child.id())?;
         #[cfg(unix)]
         let _ = &mut child;
-        Ok::<_, io::Error>((child, Box::new(stream) as Box<dyn Duplex>))
+        Ok::<_, io::Error>((child, stream))
     })();
     match launched {
         Ok((child, channel)) => Ok((child, channel, directory)),
@@ -263,7 +263,7 @@ pub mod test_support {
     }
 
     pub struct FixtureWorker {
-        channel: Box<dyn Duplex>,
+        channel: SponsorChannel,
         directory: std::path::PathBuf,
     }
 
@@ -293,7 +293,7 @@ pub mod test_support {
             {
                 return Err(invalid("worker installation requires a published adapter"));
             }
-            transport::exchange(self.channel.as_mut(), operation)
+            transport::exchange(&mut self.channel, operation)
         }
 
         pub fn install(
@@ -302,7 +302,7 @@ pub mod test_support {
             ordinal: u64,
             storage: &[u8],
         ) -> io::Result<Vec<u8>> {
-            install_image(self.channel.as_mut(), product, ordinal, storage)
+            install_image(&mut self.channel, product, ordinal, storage)
         }
     }
 }

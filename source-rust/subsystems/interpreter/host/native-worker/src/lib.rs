@@ -117,7 +117,7 @@ mod physical_tests;
 
 /// Host IPC primitives for the sponsor that launches its own private worker.
 pub mod transport {
-    pub use crate::ipc::channel::prepare;
+    pub use crate::ipc::channel::{SponsorChannel, prepare};
     pub use crate::ipc::wire::{Duplex, Packet, exchange};
     pub use crate::worker::{CHANNEL_ENV, PARENT_ENV, ROOT_ENV, TIMEOUT_ENV};
 }

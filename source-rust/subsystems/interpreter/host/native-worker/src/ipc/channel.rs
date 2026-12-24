@@ -403,7 +403,11 @@ mod windows {
 }
 
 #[cfg(unix)]
+pub type SponsorChannel = std::os::unix::net::UnixStream;
+#[cfg(unix)]
 pub use unix::*;
+#[cfg(windows)]
+pub type SponsorChannel = windows::Channel;
 #[cfg(windows)]
 pub use windows::*;
 
