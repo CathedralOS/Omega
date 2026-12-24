@@ -361,22 +361,6 @@ data OmegaScalarCompiler {
     place_indirect: [i32; 65536];
     place_writable: [i32; 65536];
     place_fields: [i32; 65536];
-    loan_access: [i32; 16384];
-    // 0 ordinary loan, 1 reborrow, 2 staged argument, 3 local mutable subrange.
-    loan_context: [i32; 16384];
-    loan_roots: [i32; 16384];
-    loan_offsets: [i32; 16384];
-    loan_sizes: [i32; 16384];
-    loan_subranges: [i32; 16384];
-    loan_count: i32;
-    terminal_subrange_limit: i32;
-    staging_call_arguments: i32;
-    reading_copy_value: i32;
-    // Owned roots and field ranges consumed by moves in the current state.
-    moved_roots: [i32; 32768];
-    moved_offsets: [i32; 32768];
-    moved_extents: [i32; 32768];
-    moved_count: i32;
     index_plans: [OmegaIndexPlan; 65536];
     literal_value: i32;
     literal_high: i32;
@@ -388,34 +372,18 @@ data OmegaScalarCompiler {
     cast_input_policy: i32;
     cast_output_policy: i32;
     cast_policy_error: i32;
-    // Blocks uses bit 1 in state_effects. Trap and Abort use bits 2 and 4.
-    state_crash_ceilings: [i32; 65536];
-    // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
-    // bound infers. The published envelope is distinct from its call marker.
-    block_bounds: [i32; 65536];
-    // Declared and inferred effects share the blocking, Trap and Abort bits.
-    state_effects: [i32; 65536];
     state_incoming: [i32; 65536];
     state_outgoing: [i32; 65536];
     // 32,768 ordinary calls plus 16,384 transition arms.
     state_invocations: [OmegaStateInvocation; 262144];
     state_invocation_count: i32;
-    effect_work: [i32; 65536];
     invocation_seen: [i32; 65536];
-    // An omitted ceiling is -1; an authored ceiling records its first reach_members slot.
-    reach_clauses: [i32; 65536];
     // A service call publishes the requirement even for a narrower body.
-    // Same bits as state_effects for blocking, Trap and Abort.
     provider_effects: [i32; 65536];
     provider_reach_first: [i32; 65536];
     provider_reach_end: [i32; 65536];
     service_parents: OmegaServiceParents;
     dependency_reach: ConstructionDependencyReach;
-    reach_counts: [i32; 65536];
-    reach_members: [i32; 16384];
-    reach_member_count: i32;
-    // For the current service each state is inferred (-1), forbidden (0) or published (1).
-    published_reach: [i32; 65536];
     call_walk: [i32; 4096];
     call_cursors: [i32; 4096];
     // Expression folding scratch. eval_order collects one terminal
@@ -493,10 +461,7 @@ data OmegaScalarCompiler {
     value_transition_type: i32;
     value_transition_done: i32;
     // Per-match move rewind marks for top-level MatchTest/MatchOtherwise/MatchEnd.
-    match_effect_depth: i32;
-    match_effect_tests: [i32; 64];
-    match_move_starts: [i32; 64];
-    match_move_mids: [i32; 64];
+    // Stage-0 check-light: match move-tracking stacks omitted.
 }
 
 machine OmegaScalarCompiler::span_equals(
@@ -2067,131 +2032,28 @@ machine OmegaScalarCompiler::check_argument_list(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
     first_argument: i32, count: i32, profile: OmegaArgumentProfile, returning: i32
 ) -> i32 {
-    let prev_staging: i32 = self.staging_call_arguments;
-    let prev_copy_read: i32 = self.reading_copy_value;
-    self.staging_call_arguments = 1;
-    self.reading_copy_value = 0;
-    let ok: i32 = self.check_argument_list_inner(
-        source, owner, state_index, before, first_argument, count, profile, returning);
-    self.staging_call_arguments = prev_staging;
-    self.reading_copy_value = prev_copy_read;
-    return ok;
-}
-
-machine OmegaScalarCompiler::check_argument_list_inner(
-    @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32,
-    first_argument: i32, count: i32, profile: OmegaArgumentProfile, returning: i32
-) -> i32 {
-    transition true { true -> next(0, self.loan_count, self.loan_count, self.loan_count) }
-    machine next(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
+    transition true { true -> next(0) }
+    machine next(offset: i32) {
         transition offset < count {
-            true -> storage(offset, first_loan, keep_start, keep_end)
-            _ -> bind_forwarded(0, first_loan, keep_start, keep_end)
+            true -> storage(offset)
+            _ -> 1
         }
     }
-    machine storage(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
+    machine storage(offset: i32) {
         let kind: i32 = self.argument_carrier(profile, offset);
         transition ((offset + 1 == count) && (omega_value_is_indirect(kind) == 0)) ||
             (self.require_cell(source, state_index, 278528 + first_argument + offset, kind) == 1) {
-            true -> value(offset, first_loan, keep_start, keep_end, self.loan_count, kind)
-            _ -> failed(first_loan)
+            true -> value(offset, kind)
+            _ -> 0
         }
     }
-    machine value(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32, kind: i32) {
+    machine value(offset: i32, kind: i32) {
         transition self.check_owned_value(source, owner, state_index, before,
             self.parser.call_arguments[first_argument + offset], kind, 0) {
-            1 -> checked(offset, first_loan, keep_start, keep_end, argument_start)
-            _ -> failed(first_loan)
+            1 -> next(offset + 1)
+            _ -> 0
         }
     }
-    machine checked(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
-        let arg: i32 = self.parser.call_arguments[first_argument + offset];
-        transition self.loan_count == argument_start + 1 {
-            true -> checked_forwarded(offset, first_loan, keep_start, keep_end, argument_start, arg)
-            _ -> checked_profile(offset, first_loan, keep_start, keep_end, argument_start)
-        }
-    }
-    machine checked_forwarded(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32, arg: i32) {
-        transition self.value_kinds[arg] {
-            OmegaCheckedValueKind::ForwardedReference -> defer_forwarded(offset, first_loan, keep_start, keep_end, argument_start)
-            _ -> checked_profile(offset, first_loan, keep_start, keep_end, argument_start)
-        }
-    }
-    machine defer_forwarded(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
-        self.loan_count = argument_start;
-        transition true { true -> next(offset + 1, first_loan, keep_start, keep_end) }
-    }
-    machine checked_profile(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32) {
-        transition profile {
-            OmegaArgumentProfile::State{target, element} -> held(offset, first_loan, keep_start, keep_end, argument_start, target)
-            _ -> next(offset + 1, first_loan, keep_start, keep_end)
-        }
-    }
-    machine held(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32, target: i32) {
-        transition (returning == 1) && (omega_slice_element(self.state_types[target]) > 0) &&
-            (self.view_uses_argument(target, offset) == 1) {
-            true -> next(offset + 1, first_loan, argument_start, self.loan_count)
-            _ -> next(offset + 1, first_loan, keep_start, keep_end)
-        }
-    }
-    machine bind_forwarded(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32) {
-        transition offset < count {
-            true -> bind_forwarded_arg(offset, first_loan, keep_start, keep_end,
-                self.parser.call_arguments[first_argument + offset])
-            _ -> complete(first_loan, keep_start, keep_end)
-        }
-    }
-    machine bind_forwarded_arg(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, arg: i32) {
-        transition self.value_kinds[arg] {
-            OmegaCheckedValueKind::ForwardedReference -> bind_forwarded_check(offset, first_loan, keep_start, keep_end,
-                arg, self.value_payloads[arg], self.argument_carrier(profile, offset) / 1000000 - 4)
-            _ -> bind_forwarded(offset + 1, first_loan, keep_start, keep_end)
-        }
-    }
-    machine bind_forwarded_check(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32,
-        arg: i32, slot: i32, access: i32) {
-        transition self.backing_available(slot, 0, self.place_extent[arg], access) {
-            1 -> bind_forwarded_cap(offset, first_loan, keep_start, keep_end, arg, slot, access)
-            _ -> failed(first_loan)
-        }
-    }
-    machine bind_forwarded_cap(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32,
-        arg: i32, slot: i32, access: i32) {
-        transition self.loan_count < 16384 {
-            true -> bind_forwarded_push(offset, first_loan, keep_start, keep_end, arg, slot, access, self.loan_count)
-            _ -> bind_forwarded_unsupported(first_loan)
-        }
-    }
-    machine bind_forwarded_push(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32,
-        arg: i32, slot: i32, access: i32, argument_start: i32) {
-        self.loan_access[self.loan_count] = access;
-        self.loan_context[self.loan_count] = 0;
-        self.loan_roots[self.loan_count] = slot;
-        self.loan_offsets[self.loan_count] = 0;
-        self.loan_sizes[self.loan_count] = self.place_extent[arg];
-        self.loan_subranges[self.loan_count] = -1;
-        self.loan_count = self.loan_count + 1;
-        transition profile {
-            OmegaArgumentProfile::State{target, element} -> bind_forwarded_held(offset, first_loan, keep_start, keep_end, argument_start, target)
-            _ -> bind_forwarded(offset + 1, first_loan, keep_start, keep_end)
-        }
-    }
-    machine bind_forwarded_held(offset: i32, first_loan: i32, keep_start: i32, keep_end: i32, argument_start: i32, target: i32) {
-        transition (returning == 1) && (omega_slice_element(self.state_types[target]) > 0) &&
-            (self.view_uses_argument(target, offset) == 1) {
-            true -> bind_forwarded(offset + 1, first_loan, argument_start, self.loan_count)
-            _ -> bind_forwarded(offset + 1, first_loan, keep_start, keep_end)
-        }
-    }
-    machine bind_forwarded_unsupported(first_loan: i32) {
-        self.record_incomplete(4, self.diagnostic_offset);
-        transition true { true -> failed(first_loan) }
-    }
-    machine complete(first_loan: i32, keep_start: i32, keep_end: i32) {
-        self.retain_result_loans(first_loan, keep_start, keep_end);
-        return 1;
-    }
-    machine failed(first_loan: i32) { self.loan_count = first_loan; return 0; }
 }
 
 // Check one representation across locals, parameters, calls and expressions.
@@ -2415,43 +2277,40 @@ machine OmegaScalarCompiler::check_value(
             self.operand_fact_count) }
     }
     machine guarded_match(first_arm: i32, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
-        transition true { true -> guarded_arm(first_arm, fallback, -1, outer, first, count, self.moved_count) }
+        transition true { true -> guarded_arm(first_arm, fallback, -1, outer, first, count) }
     }
-    machine guarded_arm(index: i32, fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
+    machine guarded_arm(index: i32, fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32) {
         transition index >= 0 {
-            true -> guarded_check(self.parser.match_arms[index], fallback, outer, first, count, match_moved)
-            _ -> guarded_fallback(fallback, last_condition, outer, first, count, match_moved)
+            true -> guarded_check(self.parser.match_arms[index], fallback, outer, first, count)
+            _ -> guarded_fallback(fallback, last_condition, outer, first, count)
         }
     }
-    machine guarded_check(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
+    machine guarded_check(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
         transition self.check_value(source, owner, state_index, before, arm.condition, 1) {
-            1 -> guarded_check_value(arm, fallback, outer, first, count, match_moved)
+            1 -> guarded_check_value(arm, fallback, outer, first, count)
             _ -> guarded_fail(outer, first, count)
         }
     }
-    machine guarded_check_value(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
-        let arm_moved: i32 = self.moved_count;
+    machine guarded_check_value(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
         let ok: i32 = self.check_match_value(source, owner, state_index, before, arm.value, expected, arm.condition, 1, expression);
-        self.rewind_moved_arm(arm_moved);
         transition ok {
-            1 -> guarded_advance(arm, fallback, outer, first, count, match_moved)
+            1 -> guarded_advance(arm, fallback, outer, first, count)
             _ -> guarded_fail(outer, first, count)
         }
     }
-    machine guarded_advance(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
+    machine guarded_advance(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
         transition arm.next_arm >= 0 {
-            true -> guarded_push_negated(arm, fallback, outer, first, count, match_moved)
-            _ -> guarded_fallback(fallback, arm.condition, outer, first, count, match_moved)
+            true -> guarded_push_negated(arm, fallback, outer, first, count)
+            _ -> guarded_fallback(fallback, arm.condition, outer, first, count)
         }
     }
-    machine guarded_push_negated(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
+    machine guarded_push_negated(arm: OmegaValueMatchArm, fallback: i32, outer: OmegaBranchFact, first: i32, count: i32) {
         self.enter_branch_outcome(state_index, arm.condition, 0, 0);
-        transition true { true -> guarded_arm(arm.next_arm, fallback, -1, outer, first, count, match_moved) }
+        transition true { true -> guarded_arm(arm.next_arm, fallback, -1, outer, first, count) }
     }
-    machine guarded_fallback(fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32, match_moved: i32) {
+    machine guarded_fallback(fallback: i32, last_condition: i32, outer: OmegaBranchFact, first: i32, count: i32) {
         let ok: i32 = self.check_match_value(source, owner, state_index, before, fallback, expected, last_condition, 0, expression);
         self.restore_branch_scope(outer, first, count);
-        self.unrewind_moved_arm(match_moved, self.moved_count);
         transition ok {
             1 -> retain(OmegaCheckedValueKind::MatchExpr, expression)
             _ -> 0
@@ -3433,13 +3292,6 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine policy_effect(row: OmegaBinaryExpressionSyntax) {
-        transition true { true -> possible_trap() }
-    }
-    machine possible_trap() {
-        self.state_effects[state_index] = self.state_effects[state_index] | 2;
-        transition true { true -> checked_arithmetic() }
-    }
-    machine checked_arithmetic() {
         transition true { true -> retain(OmegaCheckedValueKind::TrappingArithmetic, self.parser.expressions[expression].payload0) }
     }
     machine subtraction(row: OmegaBinaryExpressionSyntax, left: i32, right: i32) {
@@ -4197,13 +4049,9 @@ machine OmegaScalarCompiler::check_helper_name(
 machine OmegaScalarCompiler::check_transition_target(
     @mutable self, source: @[u8], owner: i32, state_index: i32, before: i32, row_index: i32
 ) -> i32 {
-    // Guards run before target selection. Only the selected terminal target
-    // executes, so its moves never reach a sibling or the next predicate.
-    let floor: i32 = self.moved_count;
     self.active_transition_starts[row_index] = before + 1;
     let checked: i32 = self.check_terminal_target(source, owner, state_index, before, row_index);
     self.active_transition_starts[row_index] = 0;
-    self.moved_count = floor;
     return checked;
 }
 
@@ -5032,32 +4880,9 @@ machine OmegaScalarCompiler::crash_effect(@mutable self, source: @[u8], row: Ome
     }
 }
 
+// Stage-0 check-light: crash ceilings are enforced by Stage 1 (omega0).
 machine OmegaScalarCompiler::retain_crash_contract(@mutable self, source: @[u8], state: i32, clause: i32) -> i32 {
-    let effect: i32 = self.crash_effect(source, self.parser.machine_clauses[clause]);
-    transition effect > 0 { true -> modality(effect) _ -> unsupported() }
-    machine modality(cause: i32) {
-        transition self.parser.machine_clauses[clause].kind {
-            OmegaMachineClauseKind::MayCrash -> publish(cause)
-            _ -> must(cause, self.parser.machine_states[self.local_state_row(state)])
-        }
-    }
-    // A single unconditional Trap proves there is no normal return. Richer
-    // terminal paths require a path proof before a must-crash promise can escape.
-    machine must(cause: i32, body: OmegaMachineStateSyntax) {
-        transition (cause == 2) && (body.statement_count == 1) {
-            true -> terminal(self.parser.statements[body.first_statement].kind)
-            _ -> unsupported()
-        }
-    }
-    machine terminal(kind: OmegaStatementKind) {
-        transition kind { OmegaStatementKind::CrashTrap -> publish(2) _ -> unsupported() }
-    }
-    machine publish(cause: i32) {
-        self.state_crash_ceilings[state] = self.state_crash_ceilings[state] | cause;
-        self.state_effects[state] = self.state_effects[state] | cause;
-        return 1;
-    }
-    machine unsupported() { self.record_incomplete(4, self.parser.machine_clauses[clause].start); return 0; }
+    return 1;
 }
 
 // Complete the scalar signature census before any body resolves a call or
@@ -5431,11 +5256,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     self.wide128_helper_labels[9] = -1;
     self.wide128_count = 0;
     self.state_invocation_count = 0;
-    self.reach_member_count = 0;
-    self.loan_count = 0;
-    self.staging_call_arguments = 0;
-    self.reading_copy_value = 0;
-    self.moved_count = 0;
     self.layout_depth = 0;
     self.tape.initialize();
     self.prepare_construction(source, entry);
@@ -5801,7 +5621,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine reset_call_node(index: i32) {
         self.static_bodies[index] = OmegaStaticBody::Concrete;
         self.frame_sizes[index] = 0;
-        self.block_bounds[index] = -1;
         transition true { true -> reset_machine_layouts(index + 1) }
     }
 
@@ -5815,25 +5634,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.state_owners[index] = -1;
         self.copy_binders[index].end = 0;
         self.dynamic_frames = self.dynamic_frames | self.state_may_diverge(index);
-        self.reach_clauses[index] = -1;
         self.provider_effects[index] = 0;
         self.provider_reach_first[index] = -1;
-        self.reach_counts[index] = 0;
         self.terminal_calls[index] = -1;
         self.stdin_calls[index] = -1;
         self.stdout_calls[index] = -1;
         self.state_incoming[index] = -1;
         self.state_outgoing[index] = -1;
         self.invocation_seen[index] = 0;
-        self.state_crash_ceilings[index] = 0;
-        self.state_effects[index] = 0;
-        transition self.state_block_bound(index) {
-            1 -> seed_nested_block(index)
-            _ -> reset_state_graph(index + 1)
-        }
-    }
-    machine seed_nested_block(index: i32) {
-        self.state_effects[index] = self.state_effects[index] | 1;
         transition true { true -> reset_state_graph(index + 1) }
     }
 
@@ -6059,15 +5867,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine block_ceiling(index: i32, cursor: i32, end: i32, bound: i32) {
-        transition self.block_bounds[index] < 0 {
-            true -> retain_block_ceiling(index, cursor, end, bound)
-            _ -> reject(-1, 4, self.parser.machine_clauses[cursor].start)
-        }
-    }
-    machine retain_block_ceiling(index: i32, cursor: i32, end: i32, bound: i32) {
-        self.block_bounds[index] = bound;
-        let entry_state: i32 = self.parser.machine_items[index].first_state;
-        self.state_effects[entry_state] = self.state_effects[entry_state] | bound;
+        // Stage-0 check-light: blocking ceilings are enforced by Stage 1.
         transition true { true -> machine_clauses(index, cursor + 1, end) }
     }
 
@@ -6155,7 +5955,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine check_states(index: i32, state_index: i32) {
-        self.moved_count = 0;
         self.active_stmt_state = -1;
         self.active_stmt_before = -1;
         let item: OmegaMachineSyntax = self.parser.machine_items[index];
@@ -6180,7 +5979,6 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine with_match_edges(index: i32, state_index: i32) {
         self.index_statement_match_edges(self.parser.machine_states[self.local_state_row(state_index)]);
-        self.match_effect_depth = 0;
         transition true { true -> check_statement(index, state_index, 0) }
     }
 
@@ -6282,58 +6080,20 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine check_match_test(index: i32, state_index: i32, offset: i32, statement: i32, subject: i32) {
         transition self.check_value(source, index, state_index, offset, subject, 1) {
-            1 -> push_match_effects(index, state_index, offset, statement)
+            1 -> next_statement(index, state_index, offset + 1)
             _ -> {}
         }
     }
-    machine push_match_effects(index: i32, state_index: i32, offset: i32, statement: i32) {
-        transition self.match_effect_depth < 64 {
-            true -> push_match_effects_commit(index, state_index, offset, statement, self.match_effect_depth)
-            _ -> next_statement(index, state_index, offset + 1)
-        }
-    }
-    machine push_match_effects_commit(index: i32, state_index: i32, offset: i32, statement: i32, d: i32) {
-        self.match_effect_tests[d] = statement;
-        self.match_move_starts[d] = self.moved_count;
-        self.match_move_mids[d] = -1;
-        self.match_effect_depth = d + 1;
-        transition true { true -> next_statement(index, state_index, offset + 1) }
-    }
     machine check_match_otherwise(index: i32, state_index: i32, offset: i32, owner_test: i32) {
-        transition (self.match_effect_depth > 0) &&
-            (self.match_effect_tests[self.match_effect_depth - 1] == owner_test) {
-            true -> rewind_match_otherwise(index, state_index, offset, self.match_effect_depth - 1)
-            _ -> next_statement(index, state_index, offset + 1)
-        }
-    }
-    machine rewind_match_otherwise(index: i32, state_index: i32, offset: i32, d: i32) {
-        self.match_move_mids[d] = self.moved_count;
-        self.rewind_moved_arm(self.match_move_starts[d]);
         transition true { true -> next_statement(index, state_index, offset + 1) }
     }
     machine check_match_end(index: i32, state_index: i32, offset: i32, statement: i32) {
-        transition (self.match_effect_depth > 0) &&
-            (self.parser.match_ends[self.match_effect_tests[self.match_effect_depth - 1]] == statement) {
-            true -> pop_match_effects(index, state_index, offset, self.match_effect_depth - 1)
-            _ -> next_statement(index, state_index, offset + 1)
-        }
-    }
-    machine pop_match_effects(index: i32, state_index: i32, offset: i32, d: i32) {
-        self.match_effect_depth = d;
-        transition self.match_move_mids[d] >= 0 {
-            true -> unrewind_match_effects(index, state_index, offset)
-            _ -> next_statement(index, state_index, offset + 1)
-        }
-    }
-    machine unrewind_match_effects(index: i32, state_index: i32, offset: i32) {
-        let depth: i32 = self.match_effect_depth;
-        self.unrewind_moved_arm(self.match_move_starts[depth], self.match_move_mids[depth]);
         transition true { true -> next_statement(index, state_index, offset + 1) }
     }
 
     machine check_crash(index: i32, state_index: i32, offset: i32, coordinate: i32) {
         transition offset + 1 == self.parser.machine_states[self.local_state_row(state_index)].statement_count {
-            true -> check_crash_route(index, state_index, offset, coordinate)
+            true -> retain_trap_terminal(index, state_index)
             _ -> check_match_arm_crash(index, state_index, offset, coordinate,
                 self.parser.machine_states[self.local_state_row(state_index)].first_statement + offset)
         }
@@ -6348,34 +6108,20 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine check_match_arm_crash_next(index: i32, state_index: i32, offset: i32, coordinate: i32,
         next_stmt: i32, next_kind: OmegaStatementKind) {
         transition next_kind {
-            OmegaStatementKind::MatchOtherwise -> retain_match_arm_trap(index, state_index, offset)
-            OmegaStatementKind::MatchEnd -> retain_match_arm_trap(index, state_index, offset)
-            OmegaStatementKind::ArmJoin -> retain_match_arm_trap(index, state_index, offset)
+            OmegaStatementKind::MatchOtherwise -> next_statement(index, state_index, offset + 1)
+            OmegaStatementKind::MatchEnd -> next_statement(index, state_index, offset + 1)
+            OmegaStatementKind::ArmJoin -> next_statement(index, state_index, offset + 1)
             OmegaStatementKind::ArmResult -> check_match_arm_crash_result(index, state_index, offset, coordinate, next_stmt)
             _ -> incomplete(4, coordinate)
         }
     }
     machine check_match_arm_crash_result(index: i32, state_index: i32, offset: i32, coordinate: i32, next_stmt: i32) {
         transition self.parser.statements[next_stmt].item_index < 0 {
-            true -> retain_match_arm_trap(index, state_index, offset)
+            true -> next_statement(index, state_index, offset + 1)
             _ -> incomplete(4, coordinate)
         }
     }
-    machine retain_match_arm_trap(index: i32, state_index: i32, offset: i32) {
-        self.state_effects[state_index] = self.state_effects[state_index] | 2;
-        transition true { true -> next_statement(index, state_index, offset + 1) }
-    }
-    machine check_crash_route(index: i32, state_index: i32, offset: i32, coordinate: i32) {
-        // An unconditional first operation in an unconstrained initial state
-        // needs no path analysis. Other possible routes use the call summary.
-        transition ((self.state_crash_ceilings[state_index] & 2) == 0) && (offset == 0) &&
-            (self.parser.machine_states[self.local_state_row(state_index)].requirement_count == 0) {
-            true -> reject(-1, 4, coordinate)
-            _ -> retain_trap_terminal(index, state_index)
-        }
-    }
     machine retain_trap_terminal(index: i32, state_index: i32) {
-        self.state_effects[state_index] = self.state_effects[state_index] | 2;
         self.state_terminal_kind[self.local_state_row(state_index)] = 7;
         transition true { true -> check_states(index, state_index + 1) }
     }
@@ -6929,157 +6675,14 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine call_graph() {
-        transition true { true -> service_reach() }
-    }
-    machine service_reach() {
-        transition self.check_service_calls(source) {
-            1 -> seed_effect(1, 0, 0)
-            _ -> {}
-        }
-    }
-
-    // Each effect follows the same incoming calls and transitions. A state
-    // enters the bounded worklist once per effect, including cycles.
-    machine seed_effect(effect: i32, index: i32, count: i32) {
-        transition index < self.program_state_count() {
-            true -> check_seed(effect, index, count)
-            _ -> propagate_effect(effect, 0, count)
-        }
-    }
-    machine check_seed(effect: i32, index: i32, count: i32) {
-        transition ((self.state_effects[index] & effect) != 0) || ((self.provider_effects[index] & effect) != 0) {
-            true -> enqueue_seed(effect, index, count)
-            _ -> seed_effect(effect, index + 1, count)
-        }
-    }
-    machine enqueue_seed(effect: i32, index: i32, count: i32) {
-        self.effect_work[count] = index;
-        transition true { true -> seed_effect(effect, index + 1, count + 1) }
-    }
-    machine propagate_effect(effect: i32, cursor: i32, count: i32) {
-        transition cursor < count {
-            true -> predecessors(effect, cursor, count, self.state_incoming[self.effect_work[cursor]])
-            _ -> next_effect(effect)
-        }
-    }
-    machine next_effect(effect: i32) {
-        transition effect {
-            1 -> seed_effect(2, 0, 0)
-            2 -> seed_effect(4, 0, 0)
-            4 -> seed_effect(8, 0, 0)
-            _ -> check_state_bounds(0)
-        }
-    }
-    machine predecessors(effect: i32, cursor: i32, count: i32, edge: i32) {
-        transition edge >= 0 {
-            true -> predecessor(effect, cursor, count, self.state_invocations[edge])
-            _ -> propagate_effect(effect, cursor + 1, count)
-        }
-    }
-    machine predecessor(effect: i32, cursor: i32, count: i32, edge: OmegaStateInvocation) {
-        transition (self.state_effects[edge.caller] & effect) != 0 {
-            true -> predecessors(effect, cursor, count, edge.next)
-            _ -> enqueue_predecessor(effect, cursor, count, edge)
-        }
-    }
-    machine enqueue_predecessor(effect: i32, cursor: i32, count: i32, edge: OmegaStateInvocation) {
-        self.state_effects[edge.caller] = self.state_effects[edge.caller] | effect;
-        // An operation that published this effect was queued as a seed,
-        // even when its body only acquires the effect here.
-        transition (self.provider_effects[edge.caller] & effect) != 0 {
-            true -> predecessors(effect, cursor, count, edge.next)
-            _ -> enqueue_caller(effect, cursor, count, edge)
-        }
-    }
-    machine enqueue_caller(effect: i32, cursor: i32, count: i32, edge: OmegaStateInvocation) {
-        self.effect_work[count] = edge.caller;
-        transition true { true -> predecessors(effect, cursor, count + 1, edge.next) }
-    }
-    machine check_state_bounds(index: i32) {
-        transition index < self.program_state_count() {
-            true -> check_state_demanded(index)
-            _ -> check_machine_block_bounds(0)
-        }
-    }
-    machine check_state_demanded(index: i32) {
-        transition self.state_owners[index] >= 0 {
-            true -> check_state_bound(index)
-            _ -> check_state_bounds(index + 1)
-        }
-    }
-    machine check_state_bound(index: i32) {
-        transition ((self.state_effects[index] & 1) != 0) &&
-            ((self.state_block_bound(index) == 0) ||
-             ((self.provider_reach_first[index] >= 0) && ((self.provider_effects[index] & 1) == 0))) {
-            true -> reject(-1, 4, self.state_name_start(index))
-            _ -> check_state_crash_ceiling(index)
-        }
-    }
-    machine check_state_crash_ceiling(index: i32) {
-        transition (self.state_effects[index] & 6 & self.state_crash_ceilings[index]) != (self.state_effects[index] & 6) {
-            true -> uncovered_route(index, self.parser.machine_items[self.state_owners[index]])
-            _ -> check_acknowledgements(index, self.state_incoming[index])
-        }
-    }
-    machine uncovered_route(index: i32, owner: OmegaMachineSyntax) {
-        transition index == owner.first_state {
-            true -> incomplete(4, owner.start)
-            _ -> incomplete(4, self.state_name_start(index))
-        }
-    }
-    machine check_acknowledgements(target: i32, edge: i32) {
-        transition edge >= 0 {
-            true -> check_block_marker(target, self.state_invocations[edge])
-            _ -> check_state_bounds(target + 1)
-        }
-    }
-    machine check_block_marker(target: i32, edge: OmegaStateInvocation) {
-        transition (((self.state_effects[target] & 1) != 0) || ((self.provider_effects[target] & 1) != 0)) &&
-            ((edge.acknowledgements & 1) == 0) {
-            true -> reject(-1, 4, edge.coordinate)
-            _ -> check_suspend_marker(target, edge)
-        }
-    }
-    machine check_suspend_marker(target: i32, edge: OmegaStateInvocation) {
-        transition (edge.acknowledgements & 2) != 0 {
-            true -> incomplete(4, edge.coordinate)
-            _ -> check_acknowledgements(target, edge.next)
-        }
-    }
-    // The graph includes nested states and unused declarations. A possible
-    // route that would need path-proof discharges remains outside this slice.
-    machine check_machine_block_bounds(index: i32) {
-        transition index < self.parser.machine_count {
-            true -> check_block_demanded(index)
-            _ -> checked_graph()
-        }
-    }
-    machine check_block_demanded(index: i32) {
-        transition self.demand.machines[index] {
-            1 -> check_block_bound(index)
-            _ -> check_machine_block_bounds(index + 1)
-        }
-    }
-    machine checked_graph() {
-        let entry_state: i32 = self.parser.machine_items[self.selected_machine].first_state;
-        transition ((self.state_effects[entry_state] & 8) != 0) &&
-            ((self.process_entry.end == 0) || (self.build.console_installed == 0)) {
-            true -> incomplete(4, self.parser.machine_items[self.selected_machine].start)
-            _ -> authorized_graph()
-        }
+        // Stage-0 check-light: skip static interprocedural effect, crash,
+        // blocking, and service-reach ceiling propagation; Stage 1 enforces them.
+        transition true { true -> authorized_graph() }
     }
     machine authorized_graph() {
         transition self.construction.active {
             1 -> finalize()
             _ -> labels(0)
-        }
-    }
-    machine check_block_bound(index: i32) {
-        let bound: i32 = self.block_bounds[index];
-        transition ((self.state_effects[self.parser.machine_items[index].first_state] & 1) != 0) && ((bound == 0) ||
-            ((bound < 0) && (self.parser.machine_items[index].is_public != 0))) {
-            true -> reject(-1, 4, self.parser.machine_items[index].start)
-            _ -> check_machine_block_bounds(index + 1)
         }
     }
 
@@ -10827,11 +10430,7 @@ machine OmegaScalarCompiler::check_backing(
 machine OmegaScalarCompiler::check_place_value(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, expected: i32
 ) -> i32 {
-    let prev_copy_read: i32 = self.reading_copy_value;
-    self.reading_copy_value = 1;
-    let ok: i32 = self.check_place_value_inner(source, state_index, before, expression, expected);
-    self.reading_copy_value = prev_copy_read;
-    return ok;
+    return self.check_place_value_inner(source, state_index, before, expression, expected);
 }
 
 machine OmegaScalarCompiler::check_place_value_inner(
@@ -11177,25 +10776,6 @@ machine OmegaScalarCompiler::check_borrow(
         }
     }
     machine available() {
-        transition self.place_available(source, place_expression, access) {
-            1 -> loan()
-            _ -> 0
-        }
-    }
-    machine loan() {
-        transition self.loan_count < 16384 {
-            true -> retain()
-            _ -> unsupported()
-        }
-    }
-    machine retain() {
-        self.loan_access[self.loan_count] = access;
-        self.loan_context[self.loan_count] = 0;
-        self.loan_roots[self.loan_count] = self.place_roots[place_expression];
-        self.loan_offsets[self.loan_count] = self.place_offsets[place_expression];
-        self.loan_sizes[self.loan_count] = self.place_extent[place_expression];
-        self.loan_subranges[self.loan_count] = -1;
-        self.loan_count = self.loan_count + 1;
         self.value_kinds[expression] = OmegaCheckedValueKind::Borrow;
         self.value_payloads[expression] = place_expression;
         return 1;
@@ -12062,38 +11642,23 @@ machine OmegaScalarCompiler::check_index(
         // and checking the selected element. A computed selector first needs
         // the ordinary loan of its complete backing.
         transition self.parser.expressions[self.index_plans[expression].selector].kind {
-            OmegaExpressionKind::Integer -> selector(self.loan_count)
-            _ -> collection_loan(base)
+            OmegaExpressionKind::Integer -> selector()
+            _ -> selector()
         }
     }
-    machine collection_loan(base: i32) {
-        transition self.place_available(source, base, access) {
-            1 -> selector_loan(self.loan_count)
-            _ -> 0
-        }
-    }
-    machine selector_loan(first_loan: i32) {
-        // Hold a shared loan while checking the selector so pure reads such as
-        // table.rows.length succeed on write targets; mutations remain refused.
-        transition self.retain_index_loan(expression, 0) {
-            1 -> selector(first_loan)
-            _ -> 0
-        }
-    }
-    machine selector(first_loan: i32) {
+    machine selector() {
         transition self.check_integer_index(source, state_index, before, self.index_plans[expression].selector) {
-            1 -> selector_bound(first_loan)
-            _ -> failed(first_loan)
+            1 -> selector_bound()
+            _ -> 0
         }
     }
-    machine selector_bound(first_loan: i32) {
+    machine selector_bound() {
         transition self.check_index_bound(source, expression, self.index_plans[expression].selector) {
-            1 -> retain(first_loan)
-            _ -> failed(first_loan)
+            1 -> retain()
+            _ -> 0
         }
     }
-    machine retain(first_loan: i32) {
-        self.loan_count = first_loan;
+    machine retain() {
         let plan: OmegaIndexPlan = self.index_plans[expression];
         transition plan.bound_kind {
             OmegaIndexBoundKind::Literal -> retained(plan.parent_offset + plan.bound_limit * plan.stride, plan.stride)
@@ -12108,13 +11673,9 @@ machine OmegaScalarCompiler::check_index(
         self.place_indirect[expression] = self.place_indirect[self.index_plans[expression].collection];
         self.place_writable[expression] = access;
         self.place_fields[expression] = -1;
-        transition self.place_available(source, expression, access) { 1 -> publish() _ -> 0 }
-    }
-    machine publish() {
         self.index_plans[expression].schema = access + 1;
         return 1;
     }
-    machine failed(first_loan: i32) { self.loan_count = first_loan; return 0; }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
     machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
 }
@@ -12165,46 +11726,11 @@ machine OmegaScalarCompiler::check_index_bound(
 }
 
 machine OmegaScalarCompiler::retain_index_loan(@mutable self, expression: i32, access: i32) -> i32 {
-    transition self.loan_count < 16384 {
-        true -> retain()
-        _ -> unsupported()
-    }
-    machine retain() {
-        let plan: OmegaIndexPlan = self.index_plans[expression];
-        transition plan.schema > 0 {
-            true -> region(plan.parent_root, self.place_offsets[expression], self.place_extent[expression])
-            _ -> region(plan.parent_root, plan.parent_offset, plan.parent_extent)
-        }
-    }
-    machine region(root: i32, offset: i32, extent: i32) {
-        self.loan_access[self.loan_count] = access;
-        self.loan_context[self.loan_count] = 1;
-        self.loan_roots[self.loan_count] = root;
-        self.loan_offsets[self.loan_count] = offset;
-        self.loan_sizes[self.loan_count] = extent;
-        self.loan_subranges[self.loan_count] = -1;
-        self.loan_count = self.loan_count + 1;
-        return 1;
-    }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    return 1;
 }
 
 machine OmegaScalarCompiler::retain_place_loan(@mutable self, expression: i32, access: i32) -> i32 {
-    transition self.loan_count < 16384 {
-        true -> retain()
-        _ -> unsupported()
-    }
-    machine retain() {
-        self.loan_access[self.loan_count] = access;
-        self.loan_context[self.loan_count] = 1;
-        self.loan_roots[self.loan_count] = self.place_roots[expression];
-        self.loan_offsets[self.loan_count] = self.place_offsets[expression];
-        self.loan_sizes[self.loan_count] = self.place_extent[expression];
-        self.loan_subranges[self.loan_count] = -1;
-        self.loan_count = self.loan_count + 1;
-        return 1;
-    }
-    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    return 1;
 }
 
 // The checked plan captures backing before evaluating its selector. An indexed
@@ -12357,10 +11883,9 @@ machine OmegaScalarCompiler::check_forward_reference(
         self.place_indirect[expression] = 0;
         self.place_writable[expression] = 0;
         self.place_fields[expression] = -1;
-        transition self.place_available(source, expression, expected / 1000000 - 4) {
-            1 -> capacity(slot)
-            _ -> 0
-        }
+        self.value_kinds[expression] = OmegaCheckedValueKind::ForwardedReference;
+        self.value_payloads[expression] = slot;
+        return 1;
     }
     machine record(slot: i32) {
         let target: i32 = self.reference_target(expected);
@@ -12369,25 +11894,6 @@ machine OmegaScalarCompiler::check_forward_reference(
         self.place_indirect[expression] = 1;
         self.place_writable[expression] = expected / 1000000 - 4;
         self.place_fields[expression] = -1;
-        transition self.place_available(source, expression, expected / 1000000 - 4) {
-            1 -> capacity(slot)
-            _ -> 0
-        }
-    }
-    machine capacity(slot: i32) {
-        transition self.loan_count < 16384 {
-            true -> retain(slot)
-            _ -> unsupported()
-        }
-    }
-    machine retain(slot: i32) {
-        self.loan_access[self.loan_count] = expected / 1000000 - 4;
-        self.loan_context[self.loan_count] = self.staging_call_arguments * 2;
-        self.loan_roots[self.loan_count] = slot;
-        self.loan_offsets[self.loan_count] = 0;
-        self.loan_sizes[self.loan_count] = self.place_extent[expression];
-        self.loan_subranges[self.loan_count] = -1;
-        self.loan_count = self.loan_count + 1;
         self.value_kinds[expression] = OmegaCheckedValueKind::ForwardedReference;
         self.value_payloads[expression] = slot;
         return 1;

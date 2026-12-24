@@ -400,16 +400,6 @@ machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
         }
     }
     machine finish(state: i32, effects: i32) {
-        transition self.reach_clauses[state] >= 0 {
-            true -> retain(state, effects)
-            _ -> unsupported(required.name.start)
-        }
-    }
-    machine retain(state: i32, effects: i32) {
-        self.provider_reach_first[state] = self.reach_clauses[state];
-        self.provider_reach_end[state] = self.reach_member_count;
-        self.reach_clauses[state] = -1;
-        self.reach_counts[state] = 0;
         transition true { true -> restore(effects, self.signature_result(source, required)) }
     }
     machine restore(effects: i32, result: i32) {

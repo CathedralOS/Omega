@@ -118,10 +118,8 @@ machine OmegaScalarCompiler::alpha_stream_call(@mutable self, source: @[u8],
 // Check every supplied body. Bit 8 propagates the need for a stream domain
 // along ordinary invocations so an unused provider grants nothing to entry.
 machine OmegaScalarCompiler::use_alpha_stream(@mutable self, state: i32, site: i32, kind: i32) -> i32 {
-    self.state_effects[state] = self.state_effects[state] | 8;
     transition kind { 1 -> input() _ -> output() }
     machine input() {
-        self.state_effects[state] = self.state_effects[state] | 1;
         transition self.stdin_calls[state] < 0 { true -> read_site() _ -> 1 }
     }
     machine read_site() { self.stdin_calls[state] = site; return 1; }

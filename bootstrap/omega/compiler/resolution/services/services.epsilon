@@ -902,15 +902,14 @@ machine OmegaScalarCompiler::check_console_read_stdin_bytes(
     }
     machine ack() {
         transition call.acknowledgements {
-            1 -> check_arg(self.loan_count)
+            1 -> check_arg()
             0 -> rejected(call.start)
             _ -> unsupported(call.start)
         }
     }
-    machine check_arg(floor: i32) {
+    machine check_arg() {
         let arg: i32 = self.parser.call_arguments[call.first_argument];
         let ok: i32 = self.check_value(source, owner, state_index, before, arg, omega_slice_type(8, 1));
-        self.loan_count = floor;
         transition ok {
             1 -> domain(arg)
             _ -> 0
@@ -937,14 +936,13 @@ machine OmegaScalarCompiler::check_console_write_stdout_bytes(
     }
     machine ack() {
         transition call.acknowledgements == 0 {
-            true -> check_arg(self.loan_count)
+            true -> check_arg()
             _ -> unsupported(call.start)
         }
     }
-    machine check_arg(floor: i32) {
+    machine check_arg() {
         let ok: i32 = self.check_value(source, owner, state_index, before,
             self.parser.call_arguments[call.first_argument], omega_slice_type(8, 0));
-        self.loan_count = floor;
         transition ok {
             1 -> domain()
             _ -> 0
