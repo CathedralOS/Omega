@@ -15,6 +15,7 @@ use {omega_source_text}/source_text.omg as text_helpers;
 use {source_lexer_literals}/keywords.omg as kw;
 use {source_lexer_literals}/lexer.omg as lex;
 use {source_lexer_literals}/utf8.omg;
+use source_encoding.omg as encoding;
 use requires.omg as source_requires;
 use format/format.omg as source_format;
 use format/rules.omg as format_rules;
@@ -80,37 +81,15 @@ public data ComplexityPreflightOutcome [copy] {
     budget_verdict: u8;
 }
 
-public data EncodingError [copy] {
-    span_start: u64;
-    span_end: u64;
-    line: u64;
-    column: u64;
-}
+public data EncodingError = |encoding|::EncodingError;
 
-public data SourceEncoding [copy] {
-    case Valid;
-    case Invalid(diagnostic: EncodingError);
-}
+public data SourceEncoding = |encoding|::SourceEncoding;
 
 // Like source.rs::parse_file, validate the entire input before lexing.
 public machine validate_source_encoding(
     bytes: @[u8]
 ) -> SourceEncoding {
-    let validation: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
-    transition validation.ok {
-        true -> SourceEncoding::Valid,
-        false -> {
-            let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, validation.valid_up_to);
-            SourceEncoding::Invalid {
-                diagnostic: EncodingError {
-                    span_start: validation.valid_up_to,
-                    span_end: validation.span_end,
-                    line: position.line,
-                    column: position.column
-                }
-            }
-        }
-    }
+    |encoding|::validate_source_encoding(bytes)
 }
 
 public machine append_bytes(
@@ -120,7 +99,7 @@ public machine append_bytes(
 ) -> u64
     requires cursor <= output.length
     ensures result <= output.length {
-    |text_helpers|::append_bytes(output, cursor, source)
+    |encoding|::append_bytes(output, cursor, source)
 }
 
 public machine append_u64_decimal(
@@ -163,8 +142,7 @@ public machine format_source_position(
     output: @mutable [u8]
 ) -> u64
     ensures result <= output.length {
-    let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, start);
-    write_position("", position.line, position.column, output)
+    |encoding|::format_source_position(bytes, start, output)
 }
 
 machine write_position(

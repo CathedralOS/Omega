@@ -52,7 +52,7 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declar
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {backend_target}/target_profile.omg as targets;
-use {omega_source}/source.omg as src;
+use {omega_source}/source_encoding.omg as src;
 use project_build/slab_views.omg;
 
 public data SourceCheck [copy] {

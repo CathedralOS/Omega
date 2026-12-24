@@ -19,7 +19,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs_build_execution_inputs}/local_sources.omg;
 use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
 use {pm_bundled_build_store}/member.omg;
-use {omega_source}/source.omg as text;
+use {omega_source}/source_encoding.omg as text;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
