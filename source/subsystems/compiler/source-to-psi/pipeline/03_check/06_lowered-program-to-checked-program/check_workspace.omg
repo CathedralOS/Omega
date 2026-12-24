@@ -1,6 +1,9 @@
 use proofs/bounds/branch_bounds.omg;
 use call_progress.omg;
 use deadlock_graph.omg;
+use fact_dag.omg;
+use proof_read_deps.omg as prd;
+use {omega_arena}/direct_probe.omg as probe;
 use proofs/bounds/projection_bounds.omg;
 use field_restoration.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -19,17 +22,8 @@ const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
 // Each machine reuses the same exit storage. Pack one row of its own
 // locals per block so short machines can spend the budget on wider rows.
 const MAX_BLOCK_LOCAL_SLOTS: u64 = 16384u64;
-public const MAX_ESTABLISHED_NO_WRAP: u64 = 128u64;
-
-public data EstablishedNoWrap [copy] {
-    block_slot: u64;
-    left_value: u32;
-    left_local: u32;
-    right_value: u32;
-    right_local: u32;
-    strict_u64: bool8;
-}
-
+public const MAX_FACT_NODES: u64 = 512u64;
+public const MAX_FACT_PROBE_SLOTS: u64 = 1024u64;
 public const MAX_ESTABLISHED_EMBEDS: u64 = 128u64;
 public const VAL_ATOM_NONE: u8 = 0u8;
 public const VAL_ATOM_LOCAL: u8 = 1u8;
@@ -156,8 +150,16 @@ public data MachineCheckWorkspace {
     value_dirty: [bool8; MAX_MACHINE_INSTS];
     touched_count: u64;
     val_retired_dirty: bool8;
-    established_no_wraps: [EstablishedNoWrap; MAX_ESTABLISHED_NO_WRAP];
-    established_no_wrap_count: u64;
+    fact_dag_ready: bool8;
+    fact_dag_state: |fact_dag|::FactDagState;
+    fact_dag_nodes: [|fact_dag|::FactNode; MAX_FACT_NODES];
+    fact_dag_probe: [|probe|::DirectProbeSlotU64U32; MAX_FACT_PROBE_SLOTS];
+    fact_dag_active: [u32; MAX_FACT_NODES];
+    fact_dag_trail: [u32; MAX_FACT_NODES];
+    proof_read_status: u8;
+    proof_read_recorder: |prd|::ProofReadRecorder;
+    proof_read_seen: [u32; |lpir|::MAX_LOWERED_MACHINES];
+    proof_read_edges: [|prd|::ProofReadEdge; |call_progress|::MAX_CALL_EDGES];
     established_embeds: [EstablishedEmbed; MAX_ESTABLISHED_EMBEDS];
     established_embed_count: u64;
 }
@@ -239,7 +241,18 @@ machine reset_machine_workspace(
     requires block_count <= MAX_MACHINE_BLOCKS {
     clear_active_loans(workspace);
     workspace.history.latest = 0;
-    workspace.established_no_wrap_count = 0u64;
+    match workspace.fact_dag_ready {
+        false -> {
+            workspace.fact_dag_state = |fact_dag|::fact_dag_init(
+                MAX_FACT_NODES,
+                @mutable workspace.fact_dag_probe[..],
+                MAX_FACT_PROBE_SLOTS,
+                @mutable workspace.fact_dag_active[..]
+            );
+            workspace.fact_dag_ready = true;
+        },
+        true -> |fact_dag|::fact_dag_reset(@mutable workspace.fact_dag_state, @mutable workspace.fact_dag_probe[..], @mutable workspace.fact_dag_active[..])
+    };
     workspace.established_embed_count = 0u64;
     // Clear the previous CFG, even when the next machine is smaller.
     // SCC construction itself initializes out_cyclic for the new CFG.
