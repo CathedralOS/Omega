@@ -563,7 +563,7 @@ public machine audit_source_text(
                                             length: prefix_span.length +| suffix_span.length
                                         }
                                     ) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
                                         },

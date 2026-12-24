@@ -496,7 +496,7 @@ public machine forbidden_dependency_violations(
                                     length: prefix_span.length +| suffix_span.length
                                 };
                                 match |runtime|::span_list_push(move entries, combined_span) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
                                         },
@@ -654,7 +654,7 @@ public machine stale_allowance_violations(
                                             length: prefix_span.length +| suffix_span.length
                                         }
                                     ) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
                                         },
@@ -862,7 +862,7 @@ machine run_roots(
                         StackPushOutcome::Failed { arena: move arena_on_error, stack: move stack },
                     |runtime|::TextArenaPushOutcome::Ok { arena as with_chain, span as chain_span } ->
                         match |runtime|::record_list_push_zeroed(move stack) {
-                            |runtime|::RecordListPushOutcome::Failed { list as collection_on_error, index as _ } ->
+                            |runtime|::RecordListPushOutcome::Failed { list as collection_on_error } ->
                                 StackPushOutcome::Failed { arena: move with_chain, stack: move collection_on_error },
                             |runtime|::RecordListPushOutcome::Ok { list as prepared_stack, index } -> {
                                 mutable working_stack: |runtime|::RecordList = move prepared_stack;
@@ -896,7 +896,7 @@ machine run_roots(
                         StackPushOutcome::Failed { arena: move failed_arena, stack: move stack },
                     |runtime|::TextArenaPushOutcome::Ok { arena as with_chain, span as chain_span } ->
                         match |runtime|::record_list_push_zeroed(move stack) {
-                            |runtime|::RecordListPushOutcome::Failed { list as failed_stack, index as _ } ->
+                            |runtime|::RecordListPushOutcome::Failed { list as failed_stack } ->
                                 StackPushOutcome::Failed { arena: move with_chain, stack: move failed_stack },
                             |runtime|::RecordListPushOutcome::Ok { list as prepared_stack, index } -> {
                                 mutable working_stack: |runtime|::RecordList = move prepared_stack;
@@ -1625,7 +1625,7 @@ public machine exact_package_forbidden_dependencies(
                                             length: prefix_span.length +| suffix_span.length
                                         }
                                     ) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
                                         },
@@ -1820,7 +1820,7 @@ public machine pipeline_dependency_violations(
                                             length: prefix_span.length +| suffix_span.length
                                         }
                                     ) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
                                         },
@@ -1984,7 +1984,7 @@ public machine pipeline_dependency_violations(
                                         },
                                     |runtime|::TextArenaPushOutcome::Ok { arena as with_chain, span as chain_span } ->
                                         match |runtime|::record_list_push_zeroed(move queue) {
-                                            |runtime|::RecordListPushOutcome::Failed { list as queue_on_error, index as _ } ->
+                                            |runtime|::RecordListPushOutcome::Failed { list as queue_on_error } ->
                                                 QueueOutcome::Failed {
                                                     arena: move with_chain,
                                                     queue: move queue_on_error,
@@ -2600,7 +2600,7 @@ public machine pipeline_dependency_violations(
                                                         length: prefix_span.length +| mid_span.length +| end_span.length
                                                     }
                                                 ) {
-                                                |runtime|::RecordListPushOutcome::Failed { list as failed_edges, index as _ } ->
+                                                |runtime|::RecordListPushOutcome::Failed { list as failed_edges } ->
                                                     |dependencies|::ViolationListOutcome::Failed {
                                                         list: |dependencies|::ViolationList { arena: move with_end, entries: move failed_edges }
                                                     },

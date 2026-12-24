@@ -766,7 +766,7 @@ public machine layout_violations(
                                                             length: prefix_span.length +| pipeline_span.length
                                                         }
                                                     ) {
-                                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                                         |dependencies|::ViolationListOutcome::Failed {
                                                             list: |dependencies|::ViolationList { arena: move with_pipeline, entries: move failed_entries }
                                                         },
@@ -899,7 +899,7 @@ public machine layout_violations(
                                         |runtime|::TextArenaListOutcome::Failed { arena: move arena_on_error, list: move phases },
                                     |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
                                         match |runtime|::span_list_push(move phases, span) {
-                                            |runtime|::RecordListPushOutcome::Failed { list as failed_list, index as _ } ->
+                                            |runtime|::RecordListPushOutcome::Failed { list as failed_list } ->
                                                 |runtime|::TextArenaListOutcome::Failed { arena: move next_arena, list: move failed_list },
                                             |runtime|::RecordListPushOutcome::Ok { list as next_phases, index as _ } ->
                                                 gather_phase_directories(pipeline, stage_kind, index + 1u64, total, move next_arena, move next_phases)
@@ -1144,7 +1144,7 @@ public machine layout_violations(
                             |runtime|::TextArenaListOutcome::Failed { arena: move arena_on_error, list: move list },
                         |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
                             match |runtime|::span_list_push(move list, span) {
-                                |runtime|::RecordListPushOutcome::Failed { list as failed_list, index as _ } ->
+                                |runtime|::RecordListPushOutcome::Failed { list as failed_list } ->
                                     |runtime|::TextArenaListOutcome::Failed { arena: move next_arena, list: move failed_list },
                                 |runtime|::RecordListPushOutcome::Ok { list as next_list, index as _ } ->
                                     copy_phases(source_arena, source_list, index + 1u64, move next_arena, move next_list)
@@ -1181,7 +1181,7 @@ public machine layout_violations(
                                     |runtime|::TextArenaListOutcome::Failed { arena: move arena_on_error, list: move list },
                                 |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span } ->
                                     match |runtime|::span_list_push(move list, span) {
-                                        |runtime|::RecordListPushOutcome::Failed { list as failed_list, index as _ } ->
+                                        |runtime|::RecordListPushOutcome::Failed { list as failed_list } ->
                                             |runtime|::TextArenaListOutcome::Failed { arena: move next_arena, list: move failed_list },
                                         |runtime|::RecordListPushOutcome::Ok { list as next_list, index as _ } ->
                                             collect_stages_under(phase_directory, stage_kind, index + 1u64, total, move next_arena, move next_list)
@@ -1377,7 +1377,7 @@ public machine layout_violations(
                                     |byte_buffers|::buffer_release(move full_relative_buffer);
                                     mutable next_seen: |runtime|::RecordList = move seen_flags;
                                     match ensure_seen_slot(move next_seen, matched_index) {
-                                        |runtime|::RecordListPushOutcome::Failed { list as failed_seen, index as _ } -> {
+                                        |runtime|::RecordListPushOutcome::Failed { list as failed_seen } -> {
                                             _ = blocks? |filesystem|::Filesystem::close_dir(move directory_handle);
                                             |runtime|::arena_release(move expected_arena);
                                             |runtime|::record_list_release(move expected_list);
@@ -1963,7 +1963,7 @@ public machine violations_in_memory(
                                             length: prefix_span.length +| suffix_span.length
                                         }
                                     ) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
                                         },
@@ -2011,7 +2011,7 @@ public machine violations_in_memory(
                                             length: prefix_span.length +| suffix_span.length
                                         }
                                     ) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
                                         },
@@ -2409,7 +2409,7 @@ public machine violations_in_memory(
                                         },
                                     |runtime|::TextArenaPushOutcome::Ok { arena as with_chain, span as chain_span } ->
                                         match |runtime|::record_list_push_zeroed(move queue) {
-                                            |runtime|::RecordListPushOutcome::Failed { list as queue_on_error, index as _ } ->
+                                            |runtime|::RecordListPushOutcome::Failed { list as queue_on_error } ->
                                                 PipelineQueueOutcome::Failed {
                                                     arena: move with_chain,
                                                     queue: move queue_on_error,
@@ -2953,7 +2953,7 @@ public machine violations_in_memory(
                                                     length: prefix_span.length +| mid_span.length +| end_span.length
                                                 }
                                             ) {
-                                            |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                            |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                                 |dependencies|::ViolationListOutcome::Failed {
                                                     list: |dependencies|::ViolationList { arena: move with_end, entries: move failed_entries }
                                                 },
@@ -3008,7 +3008,7 @@ public machine violations_in_memory(
                                                     length: prefix_span.length +| mid_span.length +| end_span.length
                                                 }
                                             ) {
-                                            |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                            |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                                 |dependencies|::ViolationListOutcome::Failed {
                                                     list: |dependencies|::ViolationList { arena: move with_end, entries: move failed_entries }
                                                 },
@@ -3278,7 +3278,7 @@ public machine check_retired_cloned_asts_on_disk(
                                             length: prefix_span.length +| suffix_span.length
                                         }
                                     ) {
-                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries, index as _ } ->
+                                    |runtime|::RecordListPushOutcome::Failed { list as failed_entries } ->
                                         |dependencies|::ViolationListOutcome::Failed {
                                             list: |dependencies|::ViolationList { arena: move next_arena, entries: move failed_entries }
                                         },
