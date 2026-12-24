@@ -445,7 +445,7 @@ machine read_crash_exit(
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     transition {
         !tag.ok || tag.value != |terminator|::TAG_CRASH || !edge.ok || edge.value == 0 -> false,
-        !cause.ok || (cause.value != 1 && cause.value != 2) || !count.ok -> false,
+        !cause.ok || (cause.value != 1 && cause.value != 2) || !count.ok || (count.value as u64) > bytes.length -| pos.offset -> false,
         _ -> {
             guards.offset = pos.offset;
             guards.count = count.value as u64;
@@ -455,9 +455,9 @@ machine read_crash_exit(
         }
     }
 
-    // Check each row while reading this terminator. Retain the wire range
-    // so the flow pass can prove the entire conjunction without allocating
-    // a maximum-sized predicate list for every block.
+    // Check each row while reading this terminator. Cache the first two rows
+    // inline and retain the wire range (guards.offset, guards.count) so the
+    // flow pass verifies every row without allocating a fixed-max list per block.
     machine read_guards(
         bytes: @[u8],
         pos: @mutable |cursor|::Cursor,
@@ -470,21 +470,19 @@ machine read_crash_exit(
             false -> true,
             true -> {
                 let claim: |scalar|::BooleanGuard = read_boolean_guard(bytes, pos);
-                let stored: bool8 = match index == 0 {
+                match index == 0 {
                     true -> {
                         guards.first = claim;
-                        true
                     },
                     false ->
                         match index == 1 {
                             true -> {
                                 guards.second = claim;
-                                true
                             },
-                            false -> false
+                            false -> {}
                         }
                 };
-                transition stored && claim.value != 0 {
+                transition claim.value != 0 {
                     true -> read_guards(bytes, pos, guards, index + 1),
                     false -> false
                 }
