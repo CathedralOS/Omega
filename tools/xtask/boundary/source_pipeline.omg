@@ -1810,7 +1810,7 @@ machine aligned_bucket_allowlist_text(
     transition bucket_index {
         0u64 -> "arguments, project_build, commands, execution, inspection, saved_program",
         1u64 -> "dependencies, driver, facade, lockfile, project, review, source-acquisition, transaction",
-        2u64 -> "embedding, facade, host, instructions, memory, numeric-imports",
+        2u64 -> "embedding, engine, facade, host, instructions, memory, numeric-imports",
         3u64 -> "build_execution, declarations, package, source, trees",
         4u64 -> "codecs, contract_forms, foundation_validation, semantic_module, verification",
         5u64 ->
@@ -1826,7 +1826,8 @@ machine aligned_bucket_allowlist_text(
         12u64 -> "declarations, expressions, lowerer, patterns, statements, types",
         13u64 -> "passes",
         14u64 -> "body, callables, compilation, components, core, declare, elaboration, lower, publication, read, references",
-        15u64 -> "calls, control_flow, discharge, effects, obligations, proofs, publication, reports, storage, verdict",
+        15u64 ->
+            "borrows, bounds, calls, control_flow, dataflow, discharge, effects, engine, invocations, obligations, proofs, publication, reports, results, storage, verdict",
         16u64 -> "build, production, provider_supply, source",
         17u64 ->
             "alpha_native_pipeline, canonical_native_pipeline, compile_body_and_observations, front_half_pipeline, image, inputs, psiart_to_admitted_input, runtime, saved_psi_to_native",
@@ -1861,11 +1862,9 @@ machine aligned_bucket_allows_first_part(
                 || |byte_buffers|::slice_equal(name, "lockfile") || |byte_buffers|::slice_equal(name, "project") || |byte_buffers|::slice_equal(name, "review")
                 || |byte_buffers|::slice_equal(name, "source-acquisition") || |byte_buffers|::slice_equal(name, "transaction"),
         2u64 ->
-            |byte_buffers|::slice_equal(name, "embedding") || |byte_buffers|::slice_equal(name, "facade") || |byte_buffers|::slice_equal(name, "host")
-                || |byte_buffers|::slice_equal(name, "instructions") || |byte_buffers|::slice_equal(name, "memory") || |byte_buffers|::slice_equal(
-                name,
-                "numeric-imports"
-            ),
+            |byte_buffers|::slice_equal(name, "embedding") || |byte_buffers|::slice_equal(name, "engine") || |byte_buffers|::slice_equal(name, "facade")
+                || |byte_buffers|::slice_equal(name, "host") || |byte_buffers|::slice_equal(name, "instructions") || |byte_buffers|::slice_equal(name, "memory")
+                || |byte_buffers|::slice_equal(name, "numeric-imports"),
         3u64 ->
             |byte_buffers|::slice_equal(name, "build_execution") || |byte_buffers|::slice_equal(name, "declarations") || |byte_buffers|::slice_equal(
                 name,
@@ -1963,11 +1962,15 @@ machine aligned_bucket_allows_second_part(
                 "publication"
             ) || |byte_buffers|::slice_equal(name, "read") || |byte_buffers|::slice_equal(name, "references"),
         15u64 ->
-            |byte_buffers|::slice_equal(name, "calls") || |byte_buffers|::slice_equal(name, "control_flow") || |byte_buffers|::slice_equal(name, "discharge")
-                || |byte_buffers|::slice_equal(name, "effects") || |byte_buffers|::slice_equal(name, "obligations") || |byte_buffers|::slice_equal(
+            |byte_buffers|::slice_equal(name, "borrows") || |byte_buffers|::slice_equal(name, "bounds") || |byte_buffers|::slice_equal(name, "calls")
+                || |byte_buffers|::slice_equal(name, "dataflow") || |byte_buffers|::slice_equal(name, "engine") || |byte_buffers|::slice_equal(
                 name,
-                "proofs"
-            ) || |byte_buffers|::slice_equal(name, "publication") || |byte_buffers|::slice_equal(name, "reports") || |byte_buffers|::slice_equal(
+                "invocations"
+            ) || |byte_buffers|::slice_equal(name, "results") || |byte_buffers|::slice_equal(name, "control_flow") || |byte_buffers|::slice_equal(
+                name,
+                "discharge"
+            ) || |byte_buffers|::slice_equal(name, "effects") || |byte_buffers|::slice_equal(name, "obligations") || |byte_buffers|::slice_equal(name, "proofs")
+                || |byte_buffers|::slice_equal(name, "publication") || |byte_buffers|::slice_equal(name, "reports") || |byte_buffers|::slice_equal(
                 name,
                 "storage"
             ) || |byte_buffers|::slice_equal(name, "verdict"),

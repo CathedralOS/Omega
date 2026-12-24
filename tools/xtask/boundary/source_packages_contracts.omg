@@ -1115,7 +1115,7 @@ machine permits_compiler_pair_part_two(
         file,
         has_imported,
         imported,
-        "/container.omg",
+        "/image/container.omg",
         "hosted_imports.omg"
     ))) || (|byte_buffers|::slice_equal(consumer, "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho") && reads_one(
         has_imported,
