@@ -224,6 +224,36 @@ public machine candidate(
 
 // A mixed-visibility overload group must reach argument selection.
 // Stage 03 filters each declaration before considering applicability.
+public machine static_call_candidate(
+    resolved: @|primitives|::ResolvedSyntaxSideTable,
+    scope: u32,
+    source_id: u64,
+    name: u32
+) -> Candidate {
+    transition name > 0 && name <= resolved.names.count && (name as u64) <= |primitives|::MAX_NAMES {
+        false -> Candidate { .. },
+        true -> {
+            let slot: u64 = (name - 1) as u64;
+            let start: u64 = resolved.names.starts[slot] as u64;
+            let end: u64 = start + (resolved.names.lengths[slot] as u64);
+            transition start <= end && end <= resolved.names.bytes.length {
+                false -> Candidate { .. },
+                true -> {
+                    let spelling: @[u8] = @resolved.names.bytes[start..end];
+                    transition spelling.length > 0 && spelling[0] == 124u8 {
+                        true -> candidate(resolved, scope, source_id, name),
+                        false ->
+                            Candidate {
+                                symbol: |rside|::lexical_static_candidate(resolved, scope, name, |primitives|::NS_VALUE | |primitives|::NS_TYPE),
+                                ..
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine visible_member(
     resolved: @|primitives|::ResolvedSyntaxSideTable,
     member: u32,
@@ -1076,7 +1106,7 @@ public machine direct_call_group(
                         let id: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, name, !qualified, resolved);
                         // Lexical lookup walks newest first. Every member
                         // points back to the first declaration of its group.
-                        let selected: Candidate = candidate(resolved, scope, name.source_span.source_id as u64, id);
+                        let selected: Candidate = static_call_candidate(resolved, scope, name.source_span.source_id as u64, id);
                         let member: u32 = selected.symbol;
                         transition {
                             qualified && (member == 0 || (member as u64) > |primitives|::MAX_SYMBOLS || resolved.symbol_kind[(member - 1) as u64] != |rside|::KIND_MACHINE) ->

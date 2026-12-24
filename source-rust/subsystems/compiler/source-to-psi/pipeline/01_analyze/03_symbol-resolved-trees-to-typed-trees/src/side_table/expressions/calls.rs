@@ -1970,6 +1970,16 @@ impl<'input> SideTableTyper<'input> {
                 .call_route_for_expression(self.dense_index, handle)
                 .is_some_and(|route| route.is_selection())
             {
+                if call.is_runtime_invoke {
+                    self.record_diagnostic(
+                        TypeRefusalKind::NotCallable,
+                        span,
+                        None,
+                        None,
+                        "`invoke` requires a runtime machine value; call Build selection operations directly without `invoke`".to_owned(),
+                    );
+                    return None;
+                }
                 let _ = self.type_expression(call.receiver, None);
                 for &arg in argument_handles {
                     let _ = self.type_expression(arg, None);
@@ -1996,6 +2006,16 @@ impl<'input> SideTableTyper<'input> {
 
             // Builtin `Atomic*` methods (`.load`, `.store`, `.swap`, `.fetch_*`, `.compare_exchange*`).
             if let Some(element_ty) = self.atomic_element_type(carrier) {
+                if call.is_runtime_invoke {
+                    self.record_diagnostic(
+                        TypeRefusalKind::NotCallable,
+                        span,
+                        None,
+                        None,
+                        "`invoke` requires a runtime machine value; call atomic operations directly without `invoke`".to_owned(),
+                    );
+                    return None;
+                }
                 let is_u128_carrier = self.typed.type_pool.row(element_ty).is_some_and(|row| {
                     row.kind == TypeKind::Int
                         && row.data_first == 0
@@ -2201,6 +2221,16 @@ impl<'input> SideTableTyper<'input> {
                     .attached_methods
                     .find_by_owner_and_name(owner, method_name)
             {
+                if call.is_runtime_invoke {
+                    self.record_diagnostic(
+                        TypeRefusalKind::NotCallable,
+                        span,
+                        None,
+                        None,
+                        "`invoke` requires a runtime machine value; call static machines directly without `invoke`".to_owned(),
+                    );
+                    return None;
+                }
                 let method_symbol = method.method_symbol;
                 let signature_type = method.signature_type;
                 let generic_owner_symbol = method.generic_owner_symbol;
@@ -2261,6 +2291,18 @@ impl<'input> SideTableTyper<'input> {
                                 .map(|(_, field_type)| field_type)
                         })
             {
+                if !call.is_runtime_invoke {
+                    self.record_diagnostic(
+                        TypeRefusalKind::NotCallable,
+                        span,
+                        None,
+                        Some(field_ty),
+                        format!(
+                            "runtime machine-value field `{method_name}` must be called with `invoke`"
+                        ),
+                    );
+                    return None;
+                }
                 let mut bindings = Vec::new();
                 if let Some(carrier_row) = self.typed.type_pool.row(carrier)
                     && carrier_row.kind == TypeKind::GenericInstance
@@ -2298,6 +2340,16 @@ impl<'input> SideTableTyper<'input> {
                     span,
                 )
             {
+                if call.is_runtime_invoke {
+                    self.record_diagnostic(
+                        TypeRefusalKind::NotCallable,
+                        span,
+                        None,
+                        None,
+                        "`invoke` requires a runtime machine value; call Build operations directly without `invoke`".to_owned(),
+                    );
+                    return None;
+                }
                 return Some(result_ty);
             }
 
@@ -2603,9 +2655,26 @@ impl<'input> SideTableTyper<'input> {
         } else {
             None
         };
+        let callee_is_name = !call.callee.is_valid()
+            || matches!(
+                self.ast.expressions.expression(call.callee),
+                ExpressionNode::Name { .. }
+            );
         let callee_type = if let Some((method_id, sig, sig_handle, method_gen_owner)) =
             overloaded_trait_choice
         {
+            if call.is_runtime_invoke {
+                self.record_diagnostic(
+                    TypeRefusalKind::NotCallable,
+                    span,
+                    None,
+                    None,
+                    format!(
+                        "`invoke` requires a runtime machine value; call `{callee_name}` directly without `invoke`"
+                    ),
+                );
+                return None;
+            }
             selected_trait_method = Some(method_id);
             trait_method_generic_owner = Some(method_gen_owner);
             if let Some(member_sym) = self.resolved.boundary_member(sig_handle) {
@@ -2623,122 +2692,190 @@ impl<'input> SideTableTyper<'input> {
                 );
             }
             Some(sig)
-        } else if let Some(symbol) = target_symbol {
+        } else if callee_is_name && let Some(symbol) = target_symbol {
             // A qualified call cannot select a local merely because the leaf matches.
             let local_name = if qualified { "" } else { callee_name };
-            self.lookup_local(Some(symbol), local_name)
-                .map(|entry| entry.type_id)
-                .or_else(|| {
-                    // Plain names also use static call syntax. A nested machine
-                    // is visible here only when no owner qualifies the call.
-                    (!qualified)
-                        .then(|| {
-                            self.active_machine_states
-                                .iter()
-                                .rev()
-                                .find(|(name, _)| *name == callee_name)
-                                .map(|(_, sig)| *sig)
-                        })
-                        .flatten()
-                })
-                .or_else(|| self.symbol_type(symbol))
-                .or_else(|| {
-                    // Alias and data declarations can precede machine signature
-                    // registration, including for calls nested inside another
-                    // static argument.
-                    let machine = self.find_machine_for_symbol(symbol)?;
-                    Some(self.lower_machine_signature(machine, symbol.raw()))
-                })
-                .or_else(|| {
-                    // `const` generic callable parameter (e.g. `machine apply<const F: Step>(...) { F(x) }`).
-                    self.active_generic_params
-                        .iter()
-                        .rev()
-                        .find(|param| param.is_const && param.param_name.as_ref() == local_name)
-                        .and_then(|param| param.const_type)
-                })
-                .or_else(|| {
-                    // Named conformance member call (e.g. `SelectedCombine::probe(...)`).
-                    let owner = owner_symbol?;
-                    let entry = self.conformance_method_entry(owner, callee_name)?;
-                    let sig = entry.signature;
-                    let conf_sym = entry.conformance_symbol;
-                    inherited_method = entry.inherited.map(|method| (conf_sym, method));
-                    if !receiver_type_args.is_empty() {
-                        let raw_args: Vec<u32> =
-                            receiver_type_args.iter().map(|ty| ty.raw()).collect();
-                        trait_call_bindings =
-                            generic_bindings_for_owner(&self.generic_params, conf_sym, &raw_args);
-                    }
-                    Some(sig)
-                })
-                .or_else(|| {
-                    // Trait / boundary-trait static call (e.g. `Mark::read()`, `Identity::<Value>::identity(...)`,
-                    // or `const Implementation: Reading<Minimum>` -> `Implementation::read()`).
-                    let owner = owner_symbol?;
-                    let resolved_trait =
-                        self.lookup_trait_method_by_symbol(owner.raw(), callee_name);
-                    if let Some(method) = resolved_trait {
-                        let trait_sym = method.id.trait_symbol;
-                        let sig = method.signature_type;
-                        let method_gen_owner = method.method_generic_owner;
-                        selected_trait_method = Some(method.id);
-                        trait_method_generic_owner = Some(method_gen_owner);
+            if call.is_runtime_invoke {
+                if qualified {
+                    self.record_diagnostic(
+                        TypeRefusalKind::NotCallable,
+                        span,
+                        None,
+                        None,
+                        format!(
+                            "`invoke` requires a runtime machine value; call static machine `{callee_name}` directly without `invoke`"
+                        ),
+                    );
+                    return None;
+                }
+                let Some(local_entry) = self.lookup_local(Some(symbol), local_name) else {
+                    self.record_diagnostic(
+                        TypeRefusalKind::NotCallable,
+                        span,
+                        None,
+                        None,
+                        format!(
+                            "`invoke` requires a runtime machine value; call static machine `{callee_name}` directly without `invoke`"
+                        ),
+                    );
+                    return None;
+                };
+                Some(local_entry.type_id)
+            } else {
+                let static_sig = (!qualified)
+                    .then(|| {
+                        self.active_machine_states
+                            .iter()
+                            .rev()
+                            .find(|(name, _)| *name == callee_name)
+                            .map(|(_, sig)| *sig)
+                    })
+                    .flatten()
+                    .or_else(|| {
+                        let is_local_sym = self
+                            .local_bindings
+                            .iter()
+                            .any(|binding| binding.symbol_id == Some(symbol));
+                        (!is_local_sym).then(|| self.symbol_type(symbol)).flatten()
+                    })
+                    .or_else(|| {
+                        // Alias and data declarations can precede machine signature
+                        // registration, including for calls nested inside another
+                        // static argument.
+                        let machine = self.find_machine_for_symbol(symbol)?;
+                        Some(self.lower_machine_signature(machine, symbol.raw()))
+                    })
+                    .or_else(|| {
+                        // `const` generic callable parameter (e.g. `machine apply<const F: Step>(...) { F(x) }`).
+                        self.active_generic_params
+                            .iter()
+                            .rev()
+                            .find(|param| param.is_const && param.param_name.as_ref() == local_name)
+                            .and_then(|param| param.const_type)
+                    })
+                    .or_else(|| {
+                        // Named conformance member call (e.g. `SelectedCombine::probe(...)`).
+                        let owner = owner_symbol?;
+                        let entry = self.conformance_method_entry(owner, callee_name)?;
+                        let sig = entry.signature;
+                        let conf_sym = entry.conformance_symbol;
+                        inherited_method = entry.inherited.map(|method| (conf_sym, method));
                         if !receiver_type_args.is_empty() {
                             let raw_args: Vec<u32> =
                                 receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                            trait_call_bindings = generic_bindings_for_owner(
+                                &self.generic_params,
+                                conf_sym,
+                                &raw_args,
+                            );
+                        }
+                        Some(sig)
+                    })
+                    .or_else(|| {
+                        // Trait / boundary-trait static call (e.g. `Mark::read()`, `Identity::<Value>::identity(...)`,
+                        // or `const Implementation: Reading<Minimum>` -> `Implementation::read()`).
+                        let owner = owner_symbol?;
+                        let resolved_trait =
+                            self.lookup_trait_method_by_symbol(owner.raw(), callee_name);
+                        if let Some(method) = resolved_trait {
+                            let trait_sym = method.id.trait_symbol;
+                            let sig = method.signature_type;
+                            let method_gen_owner = method.method_generic_owner;
+                            selected_trait_method = Some(method.id);
+                            trait_method_generic_owner = Some(method_gen_owner);
+                            if !receiver_type_args.is_empty() {
+                                let raw_args: Vec<u32> =
+                                    receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                                trait_call_bindings = generic_bindings_for_owner(
+                                    &self.generic_params,
+                                    trait_sym,
+                                    &raw_args,
+                                );
+                            }
+                            return Some(sig);
+                        }
+                        if let Some(sig) = self.operation_field(owner.raw(), callee_name, None) {
+                            if !receiver_type_args.is_empty() {
+                                let raw_args: Vec<u32> =
+                                    receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                                trait_call_bindings = generic_bindings_for_owner(
+                                    &self.generic_params,
+                                    owner.raw(),
+                                    &raw_args,
+                                );
+                            }
+                            return Some(sig);
+                        }
+                        let const_param_ty = self
+                            .generic_params
+                            .by_param_symbol(owner)
+                            .filter(|param| param.is_const)
+                            .and_then(|param| param.const_type)?;
+                        let trait_row = self.typed.type_pool.row(const_param_ty)?;
+                        if !matches!(trait_row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+                            return None;
+                        }
+                        let trait_sym = trait_row.data_first;
+                        if trait_row.kind == TypeKind::GenericInstance {
+                            let raw_args = self
+                                .typed
+                                .type_pool
+                                .arguments_slice(trait_row.data_second, trait_row.data_third)
+                                .to_vec();
                             trait_call_bindings = generic_bindings_for_owner(
                                 &self.generic_params,
                                 trait_sym,
                                 &raw_args,
                             );
                         }
-                        return Some(sig);
-                    }
-                    if let Some(sig) = self.operation_field(owner.raw(), callee_name, None) {
-                        if !receiver_type_args.is_empty() {
-                            let raw_args: Vec<u32> =
-                                receiver_type_args.iter().map(|ty| ty.raw()).collect();
-                            trait_call_bindings = generic_bindings_for_owner(
-                                &self.generic_params,
-                                owner.raw(),
-                                &raw_args,
-                            );
+                        if let Some(method) =
+                            self.lookup_trait_method_by_symbol(trait_sym, callee_name)
+                        {
+                            selected_trait_method = Some(method.id);
+                            let sig = method.signature_type;
+                            let method_gen_owner = method.method_generic_owner;
+                            trait_method_generic_owner = Some(method_gen_owner);
+                            return Some(sig);
                         }
-                        return Some(sig);
-                    }
-                    let const_param_ty = self
-                        .generic_params
-                        .by_param_symbol(owner)
-                        .filter(|param| param.is_const)
-                        .and_then(|param| param.const_type)?;
-                    let trait_row = self.typed.type_pool.row(const_param_ty)?;
-                    if !matches!(trait_row.kind, TypeKind::Data | TypeKind::GenericInstance) {
-                        return None;
-                    }
-                    let trait_sym = trait_row.data_first;
-                    if trait_row.kind == TypeKind::GenericInstance {
-                        let raw_args = self
-                            .typed
-                            .type_pool
-                            .arguments_slice(trait_row.data_second, trait_row.data_third)
-                            .to_vec();
-                        trait_call_bindings =
-                            generic_bindings_for_owner(&self.generic_params, trait_sym, &raw_args);
-                    }
-                    if let Some(method) = self.lookup_trait_method_by_symbol(trait_sym, callee_name)
-                    {
-                        selected_trait_method = Some(method.id);
-                        let sig = method.signature_type;
-                        let method_gen_owner = method.method_generic_owner;
-                        trait_method_generic_owner = Some(method_gen_owner);
-                        return Some(sig);
-                    }
-                    self.operation_field(trait_sym, callee_name, None)
-                })
+                        self.operation_field(trait_sym, callee_name, None)
+                    });
+                if static_sig.is_none()
+                    && !qualified
+                    && let Some(local_entry) = self.lookup_local(Some(symbol), local_name)
+                    && self
+                        .typed
+                        .type_pool
+                        .kind(self.typed.type_pool.peel_references(local_entry.type_id))
+                        == Some(TypeKind::Machine)
+                {
+                    self.record_diagnostic(
+                        TypeRefusalKind::NotCallable,
+                        span,
+                        None,
+                        Some(local_entry.type_id),
+                        format!(
+                            "runtime machine value `{callee_name}` must be called with `invoke`: `invoke {callee_name}(...)`"
+                        ),
+                    );
+                    return None;
+                }
+                static_sig
+            }
         } else if call.target_is_static
             && let Some(owner) = owner_symbol
         {
+            if call.is_runtime_invoke {
+                self.record_diagnostic(
+                    TypeRefusalKind::NotCallable,
+                    span,
+                    None,
+                    None,
+                    format!(
+                        "`invoke` requires a runtime machine value; call `{callee_name}` directly without `invoke`"
+                    ),
+                );
+                return None;
+            }
             self.conformance_method_entry(owner, callee_name)
                 .map(|entry| {
                     let sig = entry.signature;
@@ -2774,8 +2911,37 @@ impl<'input> SideTableTyper<'input> {
                     self.operation_field(owner.raw(), callee_name, None)
                 })
         } else if call.callee.is_valid() {
-            self.type_expression(call.callee, None)
+            let expr_ty = self.type_expression(call.callee, None);
+            if !call.is_runtime_invoke
+                && !self.in_contract
+                && let Some(ty) = expr_ty
+                && self
+                    .typed
+                    .type_pool
+                    .kind(self.typed.type_pool.peel_references(ty))
+                    == Some(TypeKind::Machine)
+            {
+                self.record_diagnostic(
+                    TypeRefusalKind::NotCallable,
+                    span,
+                    None,
+                    Some(ty),
+                    "runtime machine values must be called with `invoke`".to_owned(),
+                );
+                return None;
+            }
+            expr_ty
         } else {
+            if call.is_runtime_invoke {
+                self.record_diagnostic(
+                    TypeRefusalKind::NotCallable,
+                    span,
+                    None,
+                    None,
+                    "`invoke` requires a runtime machine value; call static machines directly without `invoke`".to_owned(),
+                );
+                return None;
+            }
             let state_name = call.target.as_str(self.ast);
             self.active_machine_states
                 .iter()

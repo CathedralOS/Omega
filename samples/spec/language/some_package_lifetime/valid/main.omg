@@ -15,17 +15,17 @@ machine read_counter(
     c.value
 }
 
-machine invoke(
+machine run_stepper(
     s: @mutable Stepper
 ) -> u32 {
-    (s.step)(s.state)
+    invoke s.step(s.state)
 }
 
 machine main()
     crashes? Trap {
     mutable c: Counter = Counter { value: 42 };
     mutable s: Stepper = Stepper { state: @mutable c, step: read_counter };
-    let v: u32 = invoke(@mutable s);
+    let v: u32 = run_stepper(@mutable s);
     transition v == 42 {
         true -> done(),
         false -> bad()

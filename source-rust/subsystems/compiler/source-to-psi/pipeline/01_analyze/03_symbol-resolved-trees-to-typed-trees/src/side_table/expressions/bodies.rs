@@ -481,6 +481,11 @@ impl<'input> SideTableTyper<'input> {
                                         param.name.source_span(),
                                     )
                                     .unwrap_or(TypeId::UNIT);
+                                self.check_callable_binding_machine_collision(
+                                    param_name,
+                                    param_ty,
+                                    param.name.source_span(),
+                                );
                                 self.local_bindings.push(LocalBindingEntry {
                                     type_reference: param.type_reference,
                                     symbol_id: None,
@@ -1354,6 +1359,11 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             let param_name = parameter.name.as_str(self.ast);
+            self.check_callable_binding_machine_collision(
+                param_name,
+                parameter_type,
+                parameter.name.source_span(),
+            );
             let param_lt = self.reference_lifetime(parameter.type_reference);
             self.state_parameter_lifetimes.push((param_name, param_lt));
             if parameter.type_reference.is_valid() {

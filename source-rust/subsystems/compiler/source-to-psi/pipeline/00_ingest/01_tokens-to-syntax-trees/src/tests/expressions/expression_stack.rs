@@ -970,3 +970,59 @@ fn a_numeric_prefix_finishes_before_a_following_cast() {
     };
     assert_eq!(*negative, positive.negated());
 }
+
+#[test]
+fn invoke_prefix_parses_runtime_calls_and_rejects_invalid_forms() {
+    for source in [
+        "invoke cb(x)",
+        "invoke ops.value(c)",
+        "invoke handlers[i](c)",
+        "invoke (open_reader(r))(0u32)",
+        "invoke (invoke get_reader())(0u32)",
+        "suspends? invoke cb(x)",
+        "blocks? invoke cb(x)",
+        "suspends? blocks? invoke cb(x)",
+    ] {
+        let (parsed, root) = parse_expression(source);
+        let ExpressionNode::Call(call) = parsed.expressions.expression(root) else {
+            panic!("expected call node for `{source}`");
+        };
+        assert!(
+            call.is_runtime_invoke,
+            "expected is_runtime_invoke=true for `{source}`"
+        );
+    }
+
+    // Bare static calls to a machine named `invoke` stay non-invoke static calls.
+    for source in ["invoke(x)", "invoke(a, b)", "invoke::<u32>(x)"] {
+        let (parsed, root) = parse_expression(source);
+        let ExpressionNode::Call(call) = parsed.expressions.expression(root) else {
+            panic!("expected static call node for `{source}`");
+        };
+        assert!(
+            !call.is_runtime_invoke,
+            "expected is_runtime_invoke=false for static call `{source}`"
+        );
+    }
+
+    // Duplicate `invoke` and non-call `invoke` reject at parse time.
+    for (expression, diagnostic) in [
+        ("invoke invoke cb(x)", "duplicate `invoke` prefix"),
+        (
+            "invoke x",
+            "`invoke` must appear immediately before a runtime machine-value call",
+        ),
+        (
+            "invoke 1u32",
+            "`invoke` must appear immediately before a runtime machine-value call",
+        ),
+    ] {
+        let error = crate::tests::parse_error(&format!(
+            "machine sample() {{ let _v: u32 = {expression}; }}"
+        ));
+        assert!(
+            error.message.contains(diagnostic),
+            "{expression}: {error:?}"
+        );
+    }
+}

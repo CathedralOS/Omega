@@ -16,7 +16,7 @@ machine apply(
     invokes selected
 {
     let alias: Operation = selected;
-    alias(60u64, 40u64)
+    invoke alias(60u64, 40u64)
 }
 
 machine main(

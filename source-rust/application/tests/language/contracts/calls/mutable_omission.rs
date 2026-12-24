@@ -127,7 +127,7 @@ machine pass(input: u8) -> u8 reaches none { input }
 machine main() crashes? Trap {
     mutable worker: Worker = Worker { .. };
     worker.action = pass;
-    transition (worker.action)(17u8) == 17u8 { true -> done(), false -> wrong() }
+    transition invoke worker.action(17u8) == 17u8 { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }"#;

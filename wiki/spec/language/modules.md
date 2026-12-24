@@ -127,10 +127,16 @@ interface under [package boundary rules](../packages/boundaries.md).
 The compiler resolves an explicit file prefix only against the current file's
 import aliases. It resolves a bare name in its lexical role—local and arm
 bindings, parameters, same-file declarations, and language-supplied names—and
-never searches imported files. An import alias may share its spelling with a
-value, data type, or operation record: `|math|::clamp`, `math.clamp`, and
-`math::Member` pick their respective owners before member lookup, then apply
-ordinary overload rules within that owner.
+never searches imported files. Static call position (`name(arguments)`) resolves
+only to static machines and `const` callable binders, while runtime
+machine-value calls require `invoke`
+([invocation](machine_values.md#invocation-storage-and-evidence)); runtime
+bindings of callable type cannot share a spelling with a visible same-file or
+nested machine ([bindings and arrivals](state_contracts.md#bindings-and-arrivals)).
+An import alias may share its spelling with a value, data type, or operation
+record: `|math|::clamp`, `math.clamp`, and `math::Member` pick their respective
+owners before member lookup, then apply ordinary overload rules within that
+owner.
 
 Case members are never found by bare-name lookup. Value position always requires
 the carrier-qualified `Type::Case` path, even when an expected type or visible

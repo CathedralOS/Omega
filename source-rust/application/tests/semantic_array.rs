@@ -186,7 +186,7 @@ fn integer([width, storage, contract, flow, call, policy]: Row) {
         (
             "data Callback = machine(value: Word) -> Word reaches none;
 machine pass(value: Word) -> Word reaches none { value }
-machine invoke(callback: Callback, value: Word) -> Word invokes callback { callback(value) }",
+machine invoke(callback: Callback, value: Word) -> Word invokes callback { invoke callback(value) }",
             "invoke(pass, seed)",
         ),
         (

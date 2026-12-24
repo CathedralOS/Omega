@@ -9,12 +9,12 @@ machine increment(
 }
 
 machine apply(
-    encode: Transform,
+    operation: Transform,
     value: u64
 ) -> u64
     reaches none
 {
-    encode(value)
+    invoke operation(value)
 }
 
 machine encode(

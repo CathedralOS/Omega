@@ -25,6 +25,7 @@ const MOVE: u8 = 5u8;
 const CLAUSE: u8 = 6u8;
 const MUTABLE: u8 = 7u8;
 const WRITE: u8 = 8u8;
+const INVOKE: u8 = 9u8;
 
 public const PREFIX_NONE: u8 = 0u8;
 public const PREFIX_BORROW_SHARED: u8 = 1u8;
@@ -36,6 +37,7 @@ public const PREFIX_NEGATE: u8 = 6u8;
 public const PREFIX_ACKNOWLEDGE: u8 = 7u8;
 public const PREFIX_MOVE: u8 = 8u8;
 public const PREFIX_BORROW_WRITE_ONLY: u8 = 9u8;
+public const PREFIX_INVOKE: u8 = 10u8;
 
 public const PREFIX_OK: u8 = 0u8;
 public const PREFIX_ERR_RETIRED_ACK: u8 = 1u8;
@@ -117,6 +119,7 @@ machine word_at(
             6u64 ->
                 match {
                     |keywords|::lexeme_equals(word, "blocks") -> BLOCKS,
+                    |keywords|::lexeme_equals(word, "invoke") -> INVOKE,
                     _ -> OTHER
                 },
             7u64 ->
@@ -215,6 +218,13 @@ public machine classify_unary_prefix(
                     }
                 },
                 word == SUSPENDS || word == BLOCKS -> classify_acknowledgement(source, stream, kinds, index, word),
+                word == INVOKE -> {
+                    let next: u64 = |tokens|::following(kinds, index);
+                    match starts_non_clause_call_target(source, stream, kinds, next) {
+                        true -> prefix_simple(PREFIX_INVOKE, next),
+                        false -> prefix_none(index)
+                    }
+                },
                 word == MOVE -> {
                     let next: u64 = |tokens|::following(kinds, index);
                     let follower: u8 = |tokens|::code_at(kinds, next);

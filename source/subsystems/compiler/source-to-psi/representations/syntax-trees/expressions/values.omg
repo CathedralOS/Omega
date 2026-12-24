@@ -1141,6 +1141,7 @@ public data TableCallExpression [copy] {
     receiver: |rel|::PageHandle;
     target: |identifiers|::Identifier;
     target_is_static: bool8;
+    is_runtime_invoke: bool8;
     lifetime_arguments: |rel|::PageHandleSpan;
     machine_arguments: |rel|::PageHandleSpan;
     arguments: |rel|::PageHandleSpan;

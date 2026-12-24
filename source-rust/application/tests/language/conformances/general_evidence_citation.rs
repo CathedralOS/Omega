@@ -53,11 +53,11 @@ machine main() crashes? Trap {
         positive: prove_positive_b,
     };
     let ev: BoundEvidence = BoundEvidence {
-        value: codec_a.encode(41u32),
+        value: invoke codec_a.encode(41u32),
         positive: prove_positive_a,
     };
     let above_ev: AboveZeroEvidence = AboveZeroEvidence {
-        value: codec_b.encode(99u32),
+        value: invoke codec_b.encode(99u32),
         above: prove_positive_b,
     };
     transition ev.value == 1u32 && above_ev.value == 1u32 {

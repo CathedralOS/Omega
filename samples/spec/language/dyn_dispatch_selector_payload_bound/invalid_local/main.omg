@@ -44,10 +44,10 @@ machine main()
     crashes? Trap {
     let first: PayloadCompute = ActualEvaluator::compute;
     let second: PayloadCompute = AlternateEvaluator::compute;
-    let first_at_ten: u64 = 88u64 - first(10u64);
-    let first_at_twenty: u64 = 88u64 - first(20u64);
-    let second_at_ten: u64 = 88u64 - second(10u64);
-    let second_at_twenty: u64 = 88u64 - second(20u64);
+    let first_at_ten: u64 = 88u64 - invoke first(10u64);
+    let first_at_twenty: u64 = 88u64 - invoke first(20u64);
+    let second_at_ten: u64 = 88u64 - invoke second(10u64);
+    let second_at_twenty: u64 = 88u64 - invoke second(20u64);
     transition first_at_ten == 50u64 && first_at_twenty == 60u64 && second_at_ten == 40u64 && second_at_twenty == 30u64 {
         true -> done(),
         _ -> bad()

@@ -488,7 +488,7 @@ fn provider_calls_do_not_rank_retries_through_descriptors() {
         if use_descriptor {
             work = work.replace(
                 "|signals|::Wait::until_clear(@signal);",
-                "let run: Action = dispatch; run(@signal);",
+                "let run: Action = dispatch; invoke run(@signal);",
             );
             work.push_str(
                 "

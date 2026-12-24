@@ -48,7 +48,7 @@ SelectedRead satisfies ReadValue {
 machine main()
     crashes? Trap {
     let selected: ReadFn = SelectedRead::read;
-    let first: u64 = selected();
+    let first: u64 = invoke selected();
     transition first == 7u64 {
         true -> done(),
         _ -> bad()

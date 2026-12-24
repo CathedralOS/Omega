@@ -564,6 +564,7 @@ fn collect_machine_refs_prefers_stage03_overload_call_target() {
                 receiver: syntax_trees::expression::ExpressionHandle::invalid(),
                 target: Identifier::generated("add"),
                 target_is_static: false,
+                is_runtime_invoke: false,
                 lifetime_arguments: Box::new([]),
                 machine_arguments: Box::new([]),
                 arguments: arena::HandleSpan::empty(),

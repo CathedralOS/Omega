@@ -534,7 +534,7 @@ machine used_cb(
     reaches none
     invokes cb
 {
-    cb(x)
+    invoke cb(x)
 }
 
 machine main()

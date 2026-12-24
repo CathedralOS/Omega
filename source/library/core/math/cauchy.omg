@@ -23,7 +23,7 @@ public machine sample(
     input: Samples,
     n: |nat|::Nat
 ) -> |rat|::Rat {
-    (input.at)(input.state, n)
+    invoke input.at(input.state, n)
 }
 
 public machine pack<S, const At: Sampler<S>>(
@@ -72,7 +72,7 @@ public machine apply(
     f: RationalFunction,
     n: |nat|::Nat
 ) -> |rat|::Rat {
-    f(n)
+    invoke f(n)
 }
 
 public machine from_function(

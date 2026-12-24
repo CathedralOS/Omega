@@ -39,8 +39,8 @@ public data Reader<'source, some State> {
 }
 public machine read_pair(left: @mutable Reader<some State>, right: @mutable Reader) -> bool8 {
     let read: Read<State> = left.read;
-    let first: u8 = (read)(left.state);
-    let second: u8 = (right.read)(right.state);
+    let first: u8 = invoke read(left.state);
+    let second: u8 = invoke right.read(right.state);
     first == 17u8 && second == 42u8
 }
 "#;
@@ -101,12 +101,12 @@ machine build(plan: @mutable BuildPlan) {{
         assert!(bytes.is_empty());
     }
     for (replacement, diagnostic) in [
-        ("(read)(right.state)", "TypeMismatch"),
+        ("invoke read(right.state)", "TypeMismatch"),
         ("left.state.byte", "UnknownField"),
         ("leak(left.state)", "TypeMismatch"),
         ("private_read(left.state)", "File"),
     ] {
-        let changed = LIBRARY.replace("(read)(left.state)", replacement);
+        let changed = LIBRARY.replace("invoke read(left.state)", replacement);
         let changed = if replacement.starts_with("private_read") {
             format!(
                 "{changed}\nmachine private_read(value: @mutable File in Ready) -> u8 {{ value.byte }}\n"

@@ -1156,14 +1156,14 @@ data Handler<'a, some S> {
 }
 
 machine invoke_handler(handler: @Handler, input: i64) -> i64 {
-    (handler.call)(handler.state, input)
+    invoke handler.call(handler.state, input)
 }
 
 machine op_add(a: i64, b: i64) -> i64 { a +% b }
 machine op_xor(a: i64, b: i64) -> i64 { a ^ b }
 
 machine apply_pair(first: BinOp, second: BinOp, x: i64, y: i64) -> i64 {
-    second(first(x, y), y)
+    invoke second(invoke first(x, y), y)
 }
 
 public machine entry() crashes? Trap {
@@ -1358,7 +1358,7 @@ machine alu_add(a: i64, b: i64) -> i64 { a +% b }
 machine alu_xor(a: i64, b: i64) -> i64 { a ^ b }
 
 machine apply_alu(op: AluFn, regs: @mutable [i64; 4], dst: u64, src: u64) requires dst < 4u64 && src < 4u64 {
-    regs[dst] = op(regs[dst], regs[src]);
+    regs[dst] = invoke op(regs[dst], regs[src]);
 }
 
 machine step_vm(vm: @mutable VmState, inst: Instruction) {

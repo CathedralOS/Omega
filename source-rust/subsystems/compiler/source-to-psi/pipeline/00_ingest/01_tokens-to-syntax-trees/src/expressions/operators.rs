@@ -459,6 +459,10 @@ pub(crate) enum UnaryPrefix {
         suspend: language_core::OperationalModality,
         block: language_core::OperationalModality,
     },
+    Invoke {
+        error_span: source_text::SourceSpan,
+        at_eof: bool,
+    },
     Move,
 }
 
@@ -482,7 +486,7 @@ pub(crate) fn may_start_unary_prefix(code: CompactTokenKind, input: &Input<'_, '
     };
     matches!(
         bytes,
-        b"move" | b"block" | b"blocks" | b"suspend" | b"suspends"
+        b"move" | b"invoke" | b"block" | b"blocks" | b"suspend" | b"suspends"
     )
 }
 
@@ -608,6 +612,19 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
                 Ok(None)
             } else if matches!(spelling, "suspends" | "blocks") {
                 take_acknowledgement(input, spelling)
+            } else if spelling == "invoke" {
+                let after_invoke = input.take_contextual("invoke")?;
+                if starts_non_clause_call_target(after_invoke) {
+                    let error_span = after_invoke
+                        .first_source_span()
+                        .unwrap_or_else(|| after_invoke.end_of_source_span());
+                    let at_eof = after_invoke.is_empty();
+                    return Ok(Some((
+                        UnaryPrefix::Invoke { error_span, at_eof },
+                        after_invoke,
+                    )));
+                }
+                Ok(None)
             } else if spelling == "move" {
                 let after_move = input.take_contextual("move")?;
                 if after_move.at_name_like() || after_move.at_punctuation(PunctuationKind::Dollar) {
@@ -809,6 +826,30 @@ pub(crate) fn apply_unary_prefix(
                 ));
             }
             Ok(expression)
+        }
+        UnaryPrefix::Invoke { error_span, at_eof } => {
+            match syntax_trees.expressions.set_call_runtime_invoke(expression) {
+                syntax_trees::expression::SetInvokeResult::Set => Ok(expression),
+                syntax_trees::expression::SetInvokeResult::Duplicate => {
+                    Err(crate::ParseError::with_kind(
+                        crate::ParseRefusalKind::InvalidSyntax,
+                        "duplicate `invoke` prefix; write `invoke` once before a runtime machine-value call",
+                        error_span,
+                    ))
+                }
+                syntax_trees::expression::SetInvokeResult::NotACall => {
+                    let kind = if at_eof {
+                        crate::ParseRefusalKind::UnexpectedEnd
+                    } else {
+                        crate::ParseRefusalKind::InvalidSyntax
+                    };
+                    Err(crate::ParseError::with_kind(
+                        kind,
+                        "`invoke` must appear immediately before a runtime machine-value call",
+                        error_span,
+                    ))
+                }
+            }
         }
         // `move` is accepted syntactically before names and dereferences and
         // leaves the underlying expression unchanged for ownership checking.

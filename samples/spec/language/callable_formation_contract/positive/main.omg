@@ -12,7 +12,7 @@ machine add_one(
 machine main()
     crashes? Trap {
     let step: PureStep = add_one;
-    let v: u32 = step(41);
+    let v: u32 = invoke step(41);
     transition v == 42 {
         true -> done(),
         false -> bad()

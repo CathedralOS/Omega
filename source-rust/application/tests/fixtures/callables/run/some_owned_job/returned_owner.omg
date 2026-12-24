@@ -44,7 +44,7 @@ machine settle(
 ) -> Receipt
     reaches none {
     let { owner, transform, finish } = move job;
-    (finish)((transform)(move owner))
+    invoke finish(invoke transform(move owner))
 }
 
 machine complete(

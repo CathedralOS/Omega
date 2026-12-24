@@ -753,10 +753,10 @@ boundary trait Runner {
     machine run(f: Handler, x: u32) -> u32 requires x < 100 reaches none invokes f;
 }
 CallingRunner satisfies Runner {
-    machine run(f: Handler, x: u32) -> u32 requires x < 100 invokes f { f(x) }
+    machine run(f: Handler, x: u32) -> u32 requires x < 100 invokes f { invoke f(x) }
 }
 machine bump(x: u32) -> u32 requires x < 100 { x + 1 }
-machine invoke_local(step: Handler, x: u32) -> u32 requires x < 100 { step(x) }
+machine invoke_local(step: Handler, x: u32) -> u32 requires x < 100 { invoke step(x) }
 machine driver() -> u32 reaches Runner invokes Runner {
     let first: u32 = Runner::run(bump, 41);
     let _second: u32 = invoke_local(bump, 10);
@@ -797,7 +797,7 @@ public boundary trait TaggedFactory {
                 "main.omg",
                 r#"data OpenStep = machine(x: u32) -> u32 reaches none;
 public machine open_invoke(step: OpenStep, x: u32) -> u32 {
-    step(x)
+    invoke step(x)
 }
 "#,
             ),
@@ -1239,7 +1239,7 @@ data Stepper<'a, some S> {
     step: StepFn<S>;
 }
 machine read_counter(c: @mutable Counter) -> u32 { c.value }
-machine invoke_stepper(stepper: @mutable Stepper) -> u32 { (stepper.step)(stepper.state) }
+machine invoke_stepper(stepper: @mutable Stepper) -> u32 { invoke stepper.step(stepper.state) }
 
 
 public machine pick(value: u32) -> Outcome

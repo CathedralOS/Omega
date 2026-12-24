@@ -22,11 +22,11 @@ machine forward_from_left(left: @Left) -> Diamond reaches none {
 }
 
 machine run_short(ops: @Diamond) -> u32 {
-    ops.op()
+    invoke ops.op()
 }
 
 machine run_qualified(ops: @Diamond) -> u32 {
-    ops.Base::op()
+    invoke ops.Base::op()
 }
 
 machine main() crashes? Trap {
@@ -34,9 +34,9 @@ machine main() crashes? Trap {
     let from_qualified: Diamond = Diamond { Base::op: BaseImpl::op };
     let from_short: Diamond = Diamond { op: BaseImpl::op };
     let forwarded: Diamond = forward_from_left(@left);
-    let a: u32 = from_qualified.Base::op();
-    let b: u32 = from_short.op();
-    let c: u32 = forwarded.Base::op();
+    let a: u32 = invoke from_qualified.Base::op();
+    let b: u32 = invoke from_short.op();
+    let c: u32 = invoke forwarded.Base::op();
     let d: u32 = run_short(@from_qualified);
     let e: u32 = run_qualified(@from_short);
     transition a == 21u32 && b == 21u32 && c == 21u32 && d == 21u32 && e == 21u32 {
@@ -99,11 +99,11 @@ RightImpl satisfies Right {
 }
 
 machine call_left(ops: @Both) -> u32 {
-    ops.Left::op()
+    invoke ops.Left::op()
 }
 
 machine call_right(ops: @Both) -> u32 {
-    ops.Right::op()
+    invoke ops.Right::op()
 }
 
 machine main() crashes? Trap {
@@ -111,7 +111,7 @@ machine main() crashes? Trap {
         Left::op: LeftImpl::op,
         Right::op: RightImpl::op,
     };
-    let direct_sum: u32 = both.Left::op() +% both.Right::op();
+    let direct_sum: u32 = invoke both.Left::op() +% invoke both.Right::op();
     let borrowed_sum: u32 = call_left(@both) +% call_right(@both);
     transition direct_sum == 42u32 && borrowed_sum == 42u32 {
         true -> done(),
@@ -142,7 +142,7 @@ machine main() {
 trait Left { machine op() -> u32 reaches none; }
 trait Right { machine op() -> u32 reaches none; }
 trait Both: Left + Right {}
-machine bad(ops: @Both) -> u32 { ops.op() }
+machine bad(ops: @Both) -> u32 { invoke ops.op() }
 machine main() {}
 "#;
     let (output, report) = program::invoke(ambiguous_projection, &["--check"]);

@@ -14,8 +14,8 @@ machine read_socket(state: @mutable Socket) -> u8 reaches none {
 
 machine read_pair(left: @mutable Reader<some S>, right: @mutable Reader) -> bool8 {
     let read: Read<S> = left.read;
-    let first: u8 = (read)(left.state);
-    let second: u8 = (right.read)(right.state);
+    let first: u8 = invoke read(left.state);
+    let second: u8 = invoke right.read(right.state);
     first == 17u8 && second == 42u8
 }
 

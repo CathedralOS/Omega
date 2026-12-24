@@ -41,7 +41,7 @@ machine dispatch<'bytes>(
     width: u32
 ) -> Returned<'bytes>
     requires width == 16 || width == 32 {
-    selected::<width>(source)
+    invoke selected::<width>(source)
 }
 
 machine unwrap<'bytes>(

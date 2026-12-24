@@ -44,7 +44,7 @@ machine negative(
 machine signed_pair(
     transform: Transform
 ) -> [i64; 2] {
-    [transform(1i64), 2i64]
+    [invoke transform(1i64), 2i64]
 }
 
 const SIGNED: [i64; 2] = signed_pair(negative);

@@ -732,6 +732,20 @@ impl ExpressionTable {
         true
     }
 
+    pub fn set_call_runtime_invoke(&mut self, expression: ExpressionHandle) -> SetInvokeResult {
+        let ExpressionNode::Call(call) = self.expressions.get(expression) else {
+            return SetInvokeResult::NotACall;
+        };
+        if call.is_runtime_invoke {
+            return SetInvokeResult::Duplicate;
+        }
+        let ExpressionNode::Call(call) = self.expressions.get_mut(expression) else {
+            unreachable!("call kind was checked before acquiring the mutable page")
+        };
+        call.is_runtime_invoke = true;
+        SetInvokeResult::Set
+    }
+
     pub fn expression_count(&self) -> usize {
         self.expressions.len()
     }
@@ -1011,6 +1025,13 @@ pub struct TableMemberExpression {
     pub case_variant: Option<Box<Identifier>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetInvokeResult {
+    Set,
+    Duplicate,
+    NotACall,
+}
+
 #[derive(
     Debug,
     Clone,
@@ -1023,6 +1044,7 @@ pub struct TableCallExpression {
     pub receiver: ExpressionHandle, // Method/static receiver expression, or invalid for bare calls.
     pub target: Identifier,       // Final invoked member or function name.
     pub target_is_static: bool, // `true` for `Owner::call(...)`; `false` for receiver-dot or bare calls.
+    pub is_runtime_invoke: bool, // `true` when authored with explicit `invoke callee(args)` syntax.
     pub lifetime_arguments: Box<[Identifier]>, // Explicit `'a` arguments on the call site.
     pub machine_arguments: Box<[StaticMachineArgument]>, // Explicit type/const/evidence arguments on `::<...>`.
     pub arguments: HandleSpan<ExpressionHandle>,         // Value arguments in authored order.

@@ -491,6 +491,7 @@ mod tests {
                     receiver: ExpressionHandle::invalid(),
                     target: Identifier::generated("helper"),
                     target_is_static: false,
+                    is_runtime_invoke: false,
                     lifetime_arguments: Box::new([]),
                     machine_arguments: Box::new([]),
                     arguments: HandleSpan::empty(),

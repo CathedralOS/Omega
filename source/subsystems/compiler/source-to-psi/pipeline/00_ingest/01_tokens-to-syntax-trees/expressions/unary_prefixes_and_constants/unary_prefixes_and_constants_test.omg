@@ -336,3 +336,44 @@ public machine test_boolean_is_not_a_named_target()
     |tokens|::stream_finish(@mutable stream);
     assert_true(!starts_named_target(source, @stream, 0u64, 1u64));
 }
+
+public machine test_invoke_prefix_and_static_invoke_call()
+    satisfies Stage01UnaryPrefixesAndConstantsTests::run
+    crashes? Trap {
+    let source: @[u8] = "invoke cb(x) invoke(x) invoke (get())(x)";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, 40u32);
+    // 0: invoke, 1: ws, 2: cb, 3: (, 4: x, 5: ), 6: ws
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 0u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 6u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 7u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 9u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 10u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 11u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 12u32);
+    // 7: invoke, 8: (, 9: x, 10: ), 11: ws
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 13u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 19u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 20u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 21u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 22u32);
+    // 12: invoke, 13: ws, 14: (, 15: get, 16: (, 17: ), 18: ), 19: (, 20: x, 21: )
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 23u32);
+    push(@mutable stream, |tokens|::KIND_WHITESPACE, 29u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 30u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 31u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 34u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 35u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 36u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, 37u32);
+    push(@mutable stream, |tokens|::KIND_IDENTIFIER, 38u32);
+    push(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 39u32);
+    |tokens|::stream_finish(@mutable stream);
+    let direct: |upc|::UnaryPrefixResult = prefix(source, @stream, 0u64, 6u64, false);
+    assert_true(direct.status == |upc|::PREFIX_OK && direct.prefix_kind == |upc|::PREFIX_INVOKE && direct.next_index == 2u64);
+    assert_true(!starts_named_target(source, @stream, 0u64, 6u64));
+    let static_call: |upc|::UnaryPrefixResult = prefix(source, @stream, 7u64, 11u64, false);
+    assert_true(static_call.status == |upc|::PREFIX_OK && static_call.prefix_kind == |upc|::PREFIX_NONE && static_call.next_index == 7u64);
+    let grouped: |upc|::UnaryPrefixResult = prefix(source, @stream, 12u64, 22u64, false);
+    assert_true(grouped.status == |upc|::PREFIX_OK && grouped.prefix_kind == |upc|::PREFIX_INVOKE && grouped.next_index == 14u64);
+}

@@ -209,7 +209,12 @@ pub fn program(probes: &[Probe]) -> String {
                 names.join(",")
             )
             .unwrap();
-            writeln!(calls, "{discard}call_{wrapper}({});", arguments.join(",")).unwrap();
+            writeln!(
+                calls,
+                "{discard}invoke call_{wrapper}({});",
+                arguments.join(",")
+            )
+            .unwrap();
         }
         writeln!(source, "machine exercise_{module}() crashes? Trap {{").unwrap();
         for (index, ty) in inputs.0.iter().enumerate() {

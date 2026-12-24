@@ -1697,11 +1697,11 @@ machine sum_nine(
 }
 
 machine apply_bin(op: BinOp, a: u64, b: u64) -> u64 {
-    op(a, b)
+    invoke op(a, b)
 }
 
 machine apply_wide(op: WideOp, base: u64) -> u64 {
-    op(base, base +% 1, base +% 2, base +% 3, base +% 4, base +% 5, base +% 6, base +% 7, base +% 8)
+    invoke op(base, base +% 1, base +% 2, base +% 3, base +% 4, base +% 5, base +% 6, base +% 7, base +% 8)
 }
 
 machine bump_and_pack(counter: @mutable Counter, delta: u64) -> WideResult {
@@ -1734,21 +1734,21 @@ machine main() crashes? Trap {
     };
     let box_val: DispatchBox = DispatchBox { op: chosen, bias: 5 };
     let box_fn: BinOp = box_val.op;
-    expect(box_fn(50, 8) +% box_val.bias == 47);
+    expect(invoke box_fn(50, 8) +% box_val.bias == 47);
 
     let u0: UnaryOp = select_unary(0);
     let u1: UnaryOp = select_unary(1);
     let u2: UnaryOp = select_unary(2);
-    expect(u0(9) == 10);
-    expect(u1(9) == 18);
-    expect(u2(9) == 19);
+    expect(invoke u0(9) == 10);
+    expect(invoke u1(9) == 18);
+    expect(invoke u2(9) == 19);
 
     let wide_fn: WideOp = sum_nine;
     expect(apply_wide(wide_fn, 1) == 45);
 
     mutable counter: Counter = Counter { total: 100, steps: 2 };
     let step: MutStep = bump_and_pack;
-    let packed: WideResult = step(@mutable counter, 25);
+    let packed: WideResult = invoke step(@mutable counter, 25);
     expect(counter.total == 125 && counter.steps == 3);
     expect(packed.lo == 125 && packed.mid == 3 && packed.hi == 1253);
 }

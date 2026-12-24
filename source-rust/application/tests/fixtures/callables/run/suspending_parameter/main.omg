@@ -3,7 +3,7 @@ data Read = machine(value: u64) -> u64 reaches none suspends?;
 machine read(value: u64) -> u64 { value }
 
 machine invoke(selected: Read, value: u64) -> u64 invokes selected suspends? {
-    let answer: u64 = suspends? selected(value);
+    let answer: u64 = suspends? invoke selected(value);
     answer
 }
 

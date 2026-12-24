@@ -222,8 +222,8 @@ machine make_pair_job(storage: u64, provider: u64) -> Job reaches none {
 machine execute_job(job: Job, should_run: bool8) -> u64 reaches none {
     let { owner, run, cancel } = move job;
     transition should_run {
-        true -> (run)(move owner),
-        false -> (cancel)(move owner)
+        true -> invoke run(move owner),
+        false -> invoke cancel(move owner)
     }
 }
 
@@ -302,7 +302,7 @@ machine defer_named(job: Job<some S>) -> Pending reaches none {
 
 machine finish_pending(pending: Pending) -> u64 reaches none {
     let { owner, cancel } = move pending;
-    (cancel)(move owner)
+    invoke cancel(move owner)
 }
 
 machine main() crashes? Trap {
@@ -323,7 +323,7 @@ machine main() crashes? Trap {
     program::assert_silent_return(REPACK_SOURCE);
 
     let crossed = format!(
-        "{REPACK_SOURCE}\nmachine bad_repack(a: Job, b: Job) -> Pending reaches none {{\n    let {{ owner as oa, run as _, cancel as ca }} = move a;\n    let {{ owner as ob, run as _, cancel as _ }} = move b;\n    _ = (ca)(move oa);\n    Pending {{ owner: move ob, cancel: ca }}\n}}\n"
+        "{REPACK_SOURCE}\nmachine bad_repack(a: Job, b: Job) -> Pending reaches none {{\n    let {{ owner as oa, run as _, cancel as ca }} = move a;\n    let {{ owner as ob, run as _, cancel as _ }} = move b;\n    _ = invoke ca(move oa);\n    Pending {{ owner: move ob, cancel: ca }}\n}}\n"
     );
     let (output, report) = program::invoke(&crossed, &["--check"]);
     assert!(!output.status.success(), "{report}");
@@ -384,7 +384,7 @@ machine defer_job(job: Job) -> Pending reaches none {
 
 machine settle_pending(pending: Pending) -> Receipt reaches none {
     let { owner, finish } = move pending;
-    (finish)(move owner)
+    invoke finish(move owner)
 }
 
 machine round_trip(
@@ -589,7 +589,7 @@ machine defer_word(job: WordJob) -> PendingWord reaches none {
 
 machine run_word(pending: PendingWord) -> Settled reaches none crashes? Trap {
     let { owner, settle } = move pending;
-    (settle)(move owner)
+    invoke settle(move owner)
 }
 
 machine defer_counter(job: CounterJob) -> PendingCounter reaches none {
@@ -599,7 +599,7 @@ machine defer_counter(job: CounterJob) -> PendingCounter reaches none {
 
 machine run_counter(pending: PendingCounter) -> Settled reaches none crashes? Trap {
     let { owner, settle } = move pending;
-    (settle)(move owner)
+    invoke settle(move owner)
 }
 
 data RunContext [copy] {}
@@ -793,8 +793,8 @@ machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends? reaches none {
 public machine in_critical_section(job: ResourceJob<some S>) -> u64 reaches none {
     let { owner, critical_step, close_sync, settle_async as _ } = move job;
     mutable held: Owner<S> = move owner;
-    let stepped: u64 = (critical_step)(@mutable held);
-    let closed: u64 = (close_sync)(move held);
+    let stepped: u64 = invoke critical_step(@mutable held);
+    let closed: u64 = invoke close_sync(move held);
     stepped +% closed
 }
 
@@ -803,9 +803,9 @@ public machine in_critical_section(job: ResourceJob<some S>) -> u64 reaches none
 machine run_across_suspension(job: ResourceJob<some S>) -> u64 suspends? reaches none {
     let { owner, critical_step, close_sync as _, settle_async } = move job;
     mutable held: Owner<S> = move owner;
-    let before: u64 = (critical_step)(@mutable held);
+    let before: u64 = invoke critical_step(@mutable held);
     let paused: u64 = suspends? yield_point(before);
-    let settled: u64 = suspends? (settle_async)(move held);
+    let settled: u64 = suspends? invoke settle_async(move held);
     paused +% settled
 }
 

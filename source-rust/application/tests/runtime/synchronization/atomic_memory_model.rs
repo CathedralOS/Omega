@@ -616,7 +616,7 @@ fn runtime_callable_terminates_maybe_and_unbounded_ranking_diagnostics() {
 data Cb = machine(value: u32) -> u32 terminates? reaches none;
 machine loop_forever(value: u32) -> u32 terminates? reaches none { loop_forever(value) }
 machine increment(value: u32) -> u32 reaches none { value +% 1u32 }
-machine call_it(cb: Cb) -> u32 terminates? { cb(1u32) }
+machine call_it(cb: Cb) -> u32 terminates? { invoke cb(1u32) }
 machine main() terminates? crashes? Trap {
     let _: Cb = loop_forever;
     let f: Cb = increment;
@@ -651,7 +651,7 @@ machine main() terminates? {
     let terminating_caller = r#"
 data Cb = machine(value: u32) -> u32 terminates? reaches none;
 machine increment(value: u32) -> u32 reaches none { value +% 1u32 }
-machine strict_caller(cb: Cb) -> u32 { cb(1u32) }
+machine strict_caller(cb: Cb) -> u32 { invoke cb(1u32) }
 machine main() {
     let f: Cb = increment;
     let _: u32 = strict_caller(f);

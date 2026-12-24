@@ -483,3 +483,13 @@ public machine fmt_keeps_non_scalar_arrays_vertical(
     let short_expected: @[u8] = "machine main() {\n    let values: Values = [1u8, 2u8, 3u8];\n}\n";
     require_true(check_format_exact(bufs, short_input, short_expected));
 }
+
+public machine fmt_formats_invoke_runtime_machine_calls(
+    bufs: @mutable FormatTestBufs
+)
+    satisfies FormatTests::run
+    crashes? Trap {
+    let invoke_input: @[u8] = "machine run(cb: Fn, ops: @Ops, r: u32) -> u32 {\n    let a: u32 = invoke cb(r);\n    let b: u32 = invoke ops.value(r);\n    let c: u32 = invoke (open_reader(r))(0u32);\n    let d: u32 = suspends? invoke cb(a);\n    b\n}\n";
+    let invoke_expected: @[u8] = "machine run(\n    cb: Fn,\n    ops: @Ops,\n    r: u32\n) -> u32 {\n    let a: u32 = invoke cb(r);\n    let b: u32 = invoke ops.value(r);\n    let c: u32 = invoke (open_reader(r))(0u32);\n    let d: u32 = suspends? invoke cb(a);\n    b\n}\n";
+    require_true(check_format_exact(bufs, invoke_input, invoke_expected));
+}

@@ -24,7 +24,7 @@ machine finish_byte(owner: Owner<u8>) -> Receipt reaches none {
 
 machine settle(job: Job) -> Receipt reaches none {
     let { owner, finish } = move job;
-    (finish)(move owner)
+    invoke finish(move owner)
 }
 
 machine complete(

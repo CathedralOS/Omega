@@ -21,7 +21,7 @@ machine main()
     crashes? Trap {
     let source: Increment = Increment { apply: next };
     let step: Step = Step { run: source.apply };
-    transition step.run(41u32) == 42u32 {
+    transition invoke step.run(41u32) == 42u32 {
         true -> {},
         false -> {
             crash Trap;

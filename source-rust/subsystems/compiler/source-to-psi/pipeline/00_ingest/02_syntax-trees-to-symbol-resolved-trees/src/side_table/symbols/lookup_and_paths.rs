@@ -423,17 +423,39 @@ impl SideTableSymbolIndex {
     }
 
     #[inline]
+    pub(crate) fn lexical_static_candidate(
+        &self,
+        scope: SymbolId,
+        name: &str,
+        namespace_mask: u32,
+    ) -> Option<SymbolId> {
+        let name_id = self.names.lookup(name)?;
+        self.lexical_candidate_by_id_with_runtime(scope, name_id, namespace_mask, false)
+    }
+
+    #[inline]
     fn lexical_candidate_by_id(
         &self,
         scope: SymbolId,
         name_id: u32,
         namespace_mask: u32,
     ) -> Option<SymbolId> {
+        self.lexical_candidate_by_id_with_runtime(scope, name_id, namespace_mask, true)
+    }
+
+    #[inline]
+    fn lexical_candidate_by_id_with_runtime(
+        &self,
+        scope: SymbolId,
+        name_id: u32,
+        namespace_mask: u32,
+        initial_allow_runtime: bool,
+    ) -> Option<SymbolId> {
         let bloom_mask = name_bloom_mask(name_id);
         let decl_count = self.declaration_count();
         let has_build_scopes = self.has_build_scope_sources();
         let mut current_scope = Some(scope);
-        let mut allow_runtime = true;
+        let mut allow_runtime = initial_allow_runtime;
         let mut crossed_data_boundary = false;
         let mut depth = 0usize;
         while let Some(scope_symbol) = current_scope {

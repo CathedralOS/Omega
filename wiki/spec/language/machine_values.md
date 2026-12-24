@@ -31,7 +31,7 @@ machine clear(counter: @mutable Counter) { counter.value = 0; }
 machine value(counter: @Counter) -> u64 { counter.value }
 
 let operations: CounterOps = CounterOps { clear: clear, value: value };
-let current: u64 = operations.value(@counter);
+let current: u64 = invoke operations.value(@counter);
 ```
 
 The alias's semicolon ends its complete signature and contract. Its parameter
@@ -95,13 +95,33 @@ integer-to-callable cast.
 
 ## Invocation, storage and evidence
 
-Calling `callback(arguments)` or `record.operation(arguments)` uses the value's current callable
-contract and exact argument-to-result mapping. The call proves current
-preconditions and access obligations, propagates permitted effects and progress,
-and yields checked postconditions and returned-borrow origins. Calls may pass
-zero, one, or several state arguments. Parentheses around the callee are
-optional: `(record.operation)(arguments)` invokes the same callable. Reading the
-field from the record passes no implicit receiver argument.
+Invoking a runtime machine value uses explicit `invoke` syntax:
+`invoke callback(arguments)` or `invoke record.operation(arguments)`. Bare call
+syntax `name(arguments)` is reserved for static calls (named machines, nested
+machines, qualified declarations, and `const` static callable parameters):
+calling a runtime machine value without `invoke` rejects, and applying `invoke`
+to a bare static machine declaration rejects. The callee expression of `invoke`
+is any runtime value expression of callable type (such as a local, parameter,
+field projection, array element, or parenthesized call result like
+`invoke (open_reader(true, reader))(0u32)`), evaluated before its authored
+arguments left to right. Reading a field from a record passes no implicit
+receiver argument; dot syntax remains strictly field access and `invoke`
+performs the indirect call. Terminal `transition` arms may also use
+`invoke callee(arguments)`, and
+[call-site acknowledgements](effects.md#call-site-acknowledgements) apply as in
+static calls.
+
+Each `invoke` call uses the value's current callable contract and exact
+argument-to-result mapping. The call proves current preconditions and access
+obligations, propagates permitted effects and progress, and yields checked
+postconditions and returned-borrow origins. Calls may pass zero, one, or
+several state arguments.
+
+A runtime parameter, local, or pattern binding of callable type cannot share a
+spelling with a visible same-file or nested machine declaration
+([bindings and arrivals](state_contracts.md#bindings-and-arrivals)), so bare
+machine selection in a callable-valued context never collides with a runtime
+callable binding.
 
 Every call — whether through a direct name, a known callable selection, an
 unknown callable, or an abstract requirement — uses only its declared contract
@@ -126,9 +146,10 @@ or an optimizer's target prediction as an unconditional promise.
 
 <a id="bundle-evidence-field-type"></a>
 
-For a field `step: NonzeroIsPositive`, `laws.step(value)` invokes the selected
-machine. In a proof argument, `use_step::<laws.step>(value)` cites its checked
-evidence for the complete aliased implication. Storing the field requires
+For a field `step: NonzeroIsPositive`, `invoke laws.step(value)` invokes the
+selected machine. In a proof argument, `use_step::<laws.step>(value)` cites its
+checked evidence for the complete aliased implication without `invoke`. Storing
+the field requires
 ordinary callable refinement. At citation, the caller proves the premises for
 the actual argument and checks the evidence against every selection still
 possible at that point. A citation runs no callback. Any guarantee conditional

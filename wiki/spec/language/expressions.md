@@ -13,6 +13,7 @@ generic calls use [`identity::<Value>(value)`](generics.md#source-spelling).
 | Form | Evaluation order |
 | --- | --- |
 | Named machine call | All authored arguments left to right. |
+| Runtime machine-value call (`invoke callee(args)`) | Callee expression, then all authored arguments left to right. |
 | Strict binary operator | Left operand, then right operand. |
 | `left && right` | Left; right only when left is true. |
 | `left || right` | Left; right only when left is false. |
@@ -58,9 +59,12 @@ A call invokes a top-level or nested machine. Transition dispatch may pick a
 final call whose result completes the current invocation, never an arbitrary
 lexical ancestor. Named calls use a static path and pass every parameter
 explicitly: call `Buffer::clear(buffer: @mutable Buffer)` as
-`Buffer::clear(@mutable buffer)`, not `buffer.clear()`. Qualification sets the
-namespace and semantic home, not an implicit receiver; dot syntax accesses data
-fields and never calls a machine.
+`Buffer::clear(@mutable buffer)`, not `buffer.clear()`. Calling a
+[runtime machine value](machine_values.md#invocation-storage-and-evidence)
+requires explicit `invoke callee(arguments)` syntax (such as
+`invoke operations.value(@counter)`). Qualification sets the namespace and
+semantic home, not an implicit receiver; dot syntax accesses data fields and
+never calls a machine.
 
 Boundary requirements use the same qualified static call form,
 `Requirement::operation(arguments)`: every parameter is explicit in source order, with no

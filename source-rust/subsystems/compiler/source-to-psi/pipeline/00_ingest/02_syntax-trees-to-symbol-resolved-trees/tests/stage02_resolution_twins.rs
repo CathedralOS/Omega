@@ -108,7 +108,7 @@ data Worker<some S> {
     task: Task<S>;
     data Task<T> = machine(x: @T) -> bool8 reaches none;
 }
-machine invoke(task: Worker::Task<Flag>, x: @Flag) -> bool8 { (task)(x) }
+machine invoke(task: Worker::Task<Flag>, x: @Flag) -> bool8 { invoke task(x) }
 "#;
     assert!(
         resolve_source(positive).is_empty(),

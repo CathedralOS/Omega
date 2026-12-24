@@ -1387,64 +1387,86 @@ fn resolve_call_expression(
                     return None;
                 }
             }
-            with_identifier_path_segments(ast, member_idents, |segments| {
-                match symbols.resolve_qualified_path(
-                    sink.read_side_table(),
+            if !call.is_runtime_invoke
+                && member_idents.len() == 1
+                && let head_text = member_idents[0].as_str(ast)
+                && !names_file_alias(head_text)
+                && let Some(static_sym) = symbols.lexical_static_candidate(
                     scope,
-                    source_id,
-                    segments,
+                    head_text,
                     NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE,
-                ) {
-                    QualifiedNameLookup::Resolved {
-                        symbol,
-                        public_only,
-                        call_route,
-                    } => {
-                        if let Some(selected_route) = call_route {
-                            route.kind = selected_route;
-                        } else if public_only {
-                            route.kind = CallRouteKind::PublicOnly;
+                )
+            {
+                let selected = if symbols.is_overloaded_machine(static_sym) {
+                    symbols
+                        .select_overload_by_arity(static_sym, argument_count)
+                        .unwrap_or(static_sym)
+                } else {
+                    static_sym
+                };
+                sink.bind_expression_symbol(call.callee, selected);
+                Some(selected)
+            } else {
+                with_identifier_path_segments(ast, member_idents, |segments| {
+                    match symbols.resolve_qualified_path(
+                        sink.read_side_table(),
+                        scope,
+                        source_id,
+                        segments,
+                        NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE,
+                    ) {
+                        QualifiedNameLookup::Resolved {
+                            symbol,
+                            public_only,
+                            call_route,
+                        } => {
+                            if let Some(selected_route) = call_route {
+                                route.kind = selected_route;
+                            } else if public_only {
+                                route.kind = CallRouteKind::PublicOnly;
+                            }
+                            let selected = if symbols.is_overloaded_machine(symbol) {
+                                symbols
+                                    .select_overload_by_arity(symbol, argument_count)
+                                    .unwrap_or(symbol)
+                            } else {
+                                symbol
+                            };
+                            sink.bind_expression_symbol(call.callee, selected);
+                            Some(selected)
                         }
-                        let selected = if symbols.is_overloaded_machine(symbol) {
-                            symbols
-                                .select_overload_by_arity(symbol, argument_count)
-                                .unwrap_or(symbol)
-                        } else {
-                            symbol
-                        };
-                        sink.bind_expression_symbol(call.callee, selected);
-                        Some(selected)
-                    }
-                    QualifiedNameLookup::UnknownMember { parent } => {
-                        if symbols
-                            .record(parent)
-                            .is_some_and(|record| record.kind == SideTableSymbolKind::Conformance)
-                            && let [.., owner, _] = member_idents
-                        {
-                            sink.side_table.record_refusal(ResolveRefusal {
-                                kind: ResolveRefusalKind::UndeclaredIdentifier,
-                                span: owner.source_span(),
-                                existing_symbol: None,
-                                related_symbol: Some(parent),
-                                type_lookup: Some(TypeLookup::ImplementationOperation(call.callee)),
-                            });
-                            return None;
+                        QualifiedNameLookup::UnknownMember { parent } => {
+                            if symbols.record(parent).is_some_and(|record| {
+                                record.kind == SideTableSymbolKind::Conformance
+                            }) && let [.., owner, _] = member_idents
+                            {
+                                sink.side_table.record_refusal(ResolveRefusal {
+                                    kind: ResolveRefusalKind::UndeclaredIdentifier,
+                                    span: owner.source_span(),
+                                    existing_symbol: None,
+                                    related_symbol: Some(parent),
+                                    type_lookup: Some(TypeLookup::ImplementationOperation(
+                                        call.callee,
+                                    )),
+                                });
+                                return None;
+                            }
+                            let span = member_idents
+                                .first()
+                                .map_or(SourceSpan::default(), |ident| ident.source_span());
+                            missing_call(sink, span, Some(parent));
+                            None
                         }
-                        let span = member_idents
-                            .first()
-                            .map_or(SourceSpan::default(), |ident| ident.source_span());
-                        missing_call(sink, span, Some(parent));
-                        None
+                        QualifiedNameLookup::NotFound => {
+                            let span = member_idents
+                                .first()
+                                .map_or(SourceSpan::default(), |ident| ident.source_span());
+                            missing_call(sink, span, None);
+                            None
+                        }
                     }
-                    QualifiedNameLookup::NotFound => {
-                        let span = member_idents
-                            .first()
-                            .map_or(SourceSpan::default(), |ident| ident.source_span());
-                        missing_call(sink, span, None);
-                        None
-                    }
-                }
-            })
+                })
+            }
         } else {
             resolve_expression(ast, sink, symbols, scope, source_id, call.callee, true)
         }

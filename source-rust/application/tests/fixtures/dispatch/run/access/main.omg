@@ -3,7 +3,7 @@ machine read(value: @u64) -> u64 reaches none { $value }
 machine main() crashes? Trap {
     let operation: Read = read;
     let value: u64 = 37;
-    transition (operation)(@value) == 37 {
+    transition invoke operation(@value) == 37 {
         true -> done(),
         false -> wrong()
     }

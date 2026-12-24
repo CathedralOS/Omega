@@ -1023,6 +1023,7 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
         .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             callee,
             target_is_static: false,
+            is_runtime_invoke: false,
             receiver: self_value,
             target: Identifier::generated("take_non_negative"),
             lifetime_arguments: Box::default(),
@@ -1119,6 +1120,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
             .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 callee: nested_callee,
                 target_is_static: false,
+                is_runtime_invoke: false,
                 receiver: player,
                 target: Identifier::generated("xp_required"),
                 lifetime_arguments: Box::default(),
@@ -1146,6 +1148,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
         .insert(ExpressionNode::Call(Box::new(TableCallExpression {
             callee: max_callee,
             target_is_static: false,
+            is_runtime_invoke: false,
             receiver: ExpressionHandle::invalid(),
             target: Identifier::generated("max"),
             lifetime_arguments: Box::default(),

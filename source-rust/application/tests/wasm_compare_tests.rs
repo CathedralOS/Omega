@@ -308,7 +308,7 @@ data Scorer<'a, some S> {
 }
 
 machine call_scorer(s: @Scorer) -> i32 {
-    (s.call)(s.state, 7i32)
+    invoke s.call(s.state, 7i32)
 }
 
 data LinearToken [linear] {
@@ -324,7 +324,7 @@ machine expect(cond: bool8) crashes? Trap {
 data IntUnary = machine(v: i32) -> i32 reaches none;
 
 machine apply_fn(f: IntUnary, arg: i32) -> i32 {
-    f(arg)
+    invoke f(arg)
 }
 
 machine add_one(v: i32) -> i32 { v +% 1i32 }

@@ -104,7 +104,7 @@ An application selecting a supplier at runtime holds a core `Provider<Requiremen
 let operations: @Console = Provider::get(@preview);
 let write: Console::write_line = operations.write_line;
 preview = next;                 // exclusive write conflicts with the later call
-write("still using preview");
+invoke write("still using preview");
 ```
 
 **Replacement.** Once every dependent loan ends, the owner can move or overwrite `Provider<Requirement>` in a mutable place under ordinary [ownership and cleanup rules](../language/ownership.md). Loading the replacement before overwriting keeps the old provider intact if loading fails. No publisher call, assignment reach atom, or global readiness fact is needed, and a program can hold multiple exports of `Requirement` independently of the Build-selected backing of `Requirement::operation`.
