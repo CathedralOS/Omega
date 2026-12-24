@@ -11,7 +11,7 @@ use integer_arithmetic.omg as int_op;
 use lowering/vectorize/vectorize_diff.omg as vdiff;
 use lowering/vectorize/vectorize_emit.omg as vemit;
 use lowering/vectorize/vectorize_schedule.omg as vs;
-use simd/simd_emit.omg as semit;
+use simd/simd_stream.omg;
 use simd/simd_v128.omg as simd;
 
 public const MAX_REC_VALUES: u64 = 64u64;
@@ -472,10 +472,10 @@ machine wrapping_int_simd_subop(
                 true -> |simd|::SUBOP_I32X4_ADD,
                 false ->
                     match arith_op == |int_op|::OP_SUBTRACT {
-                        true -> |semit|::SUBOP_I32X4_SUB,
+                        true -> |simd_stream|::SUBOP_I32X4_SUB,
                         false ->
                             match arith_op == |int_op|::OP_MULTIPLY {
-                                true -> |semit|::SUBOP_I32X4_MUL,
+                                true -> |simd_stream|::SUBOP_I32X4_MUL,
                                 false -> 0u32
                             }
                     }
@@ -487,10 +487,10 @@ machine wrapping_int_simd_subop(
                         true -> |simd|::SUBOP_I16X8_ADD,
                         false ->
                             match arith_op == |int_op|::OP_SUBTRACT {
-                                true -> |semit|::SUBOP_I16X8_SUB,
+                                true -> |simd_stream|::SUBOP_I16X8_SUB,
                                 false ->
                                     match arith_op == |int_op|::OP_MULTIPLY {
-                                        true -> |semit|::SUBOP_I16X8_MUL,
+                                        true -> |simd_stream|::SUBOP_I16X8_MUL,
                                         false -> 0u32
                                     }
                             }
@@ -500,7 +500,7 @@ machine wrapping_int_simd_subop(
                         true -> |simd|::SUBOP_I8X16_ADD,
                         false ->
                             match lane_bytes == 1u64 && arith_op == |int_op|::OP_SUBTRACT {
-                                true -> |semit|::SUBOP_I8X16_SUB,
+                                true -> |simd_stream|::SUBOP_I8X16_SUB,
                                 false -> 0u32
                             }
                     }
@@ -784,10 +784,10 @@ machine expr_apply_arith_or_shift(
                         true -> |simd|::SUBOP_F32X4_ADD,
                         false ->
                             match op.f32_op == F32_OP_SUB {
-                                true -> |semit|::SUBOP_F32X4_SUB,
+                                true -> |simd_stream|::SUBOP_F32X4_SUB,
                                 false ->
                                     match op.f32_op == F32_OP_MUL {
-                                        true -> |semit|::SUBOP_F32X4_MUL,
+                                        true -> |simd_stream|::SUBOP_F32X4_MUL,
                                         false -> 0u32
                                     }
                             }
@@ -866,11 +866,11 @@ machine expr_apply_arith_or_shift(
                                 true -> {
                                     let s1: ExprState = expr_set_lane(st, 4u64, false);
                                     let subop: u32 = match op.shift_right {
-                                        false -> |semit|::SUBOP_I32X4_SHL,
+                                        false -> |simd_stream|::SUBOP_I32X4_SHL,
                                         true ->
                                             match |ir|::signed_integer(op.scalar_type) {
-                                                true -> |semit|::SUBOP_I32X4_SHR_S,
-                                                false -> |semit|::SUBOP_I32X4_SHR_U
+                                                true -> |simd_stream|::SUBOP_I32X4_SHR_S,
+                                                false -> |simd_stream|::SUBOP_I32X4_SHR_U
                                             }
                                     };
                                     let opv: NodePushRes = expr_as_vector(out_nodes, vals, s1, op.left_value_id);

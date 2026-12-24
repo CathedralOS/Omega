@@ -49,7 +49,7 @@ use lowering/vectorize/vectorize_emit.omg as vemit;
 use lowering/vectorize/vectorize_narrow.omg as vnarrow;
 use lowering/vectorize/vectorize_recognize.omg as vrec;
 use lowering/vectorize/vectorize_schedule.omg as vsched;
-use simd/simd_emit.omg as semit;
+use simd/simd_stream.omg;
 use simd/simd_v128.omg as sv128;
 use core_module.omg as coremod;
 use integer_arithmetic.omg as intarith;
@@ -315,9 +315,9 @@ public machine wasm_32_layout_config(
 public machine wasm_simd_scratch_init(
     first_local_index: u32,
     is_memory64: bool8
-) -> |semit|::SimdScratchState
+) -> |simd_stream|::SimdScratchState
     ensures result.allocated_local_count == 0u64 {
-    |semit|::simd_scratch_init(first_local_index, is_memory64)
+    |simd_stream|::simd_scratch_init(first_local_index, is_memory64)
 }
 
 public machine wasm_prefixed_imm_none(

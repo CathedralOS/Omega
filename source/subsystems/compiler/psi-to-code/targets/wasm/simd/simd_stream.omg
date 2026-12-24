@@ -1,0 +1,1072 @@
+// Constants, records, bytecode stream helpers, and scratch-local allocator for Wasm SIMD emission.
+
+use lowering/atomics_and_memory64.omg as am;
+use binary/leb128.omg as leb;
+use simd/simd_v128.omg as simd;
+
+public const SIMD_STATUS_OK: u8 = 0u8;
+public const SIMD_STATUS_BUFFER_TOO_SMALL: u8 = 1u8;
+public const SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED: u8 = 2u8;
+public const SIMD_STATUS_UNKNOWN_OPERATION: u8 = 3u8;
+public const SIMD_STATUS_UNSUPPORTED_OPERATION: u8 = 4u8;
+public const SIMD_STATUS_INVALID_IMMEDIATE: u8 = 5u8;
+
+// Core Wasm instruction opcodes used by SIMD lowering sequences.
+const WASM_OPCODE_LOOP: u8 = 0x03u8;
+const WASM_OPCODE_IF: u8 = 0x04u8;
+public const WASM_OPCODE_ELSE: u8 = 0x05u8;
+public const WASM_OPCODE_END: u8 = 0x0Bu8;
+const WASM_OPCODE_BR_IF: u8 = 0x0Du8;
+const WASM_OPCODE_LOCAL_GET: u8 = 0x20u8;
+const WASM_OPCODE_LOCAL_SET: u8 = 0x21u8;
+const WASM_OPCODE_LOCAL_TEE: u8 = 0x22u8;
+public const WASM_OPCODE_I32_LOAD: u8 = 0x28u8;
+public const WASM_OPCODE_I64_LOAD: u8 = 0x29u8;
+public const WASM_OPCODE_I32_STORE: u8 = 0x36u8;
+public const WASM_OPCODE_I64_STORE: u8 = 0x37u8;
+const WASM_OPCODE_I32_CONST: u8 = 0x41u8;
+const WASM_OPCODE_I64_CONST: u8 = 0x42u8;
+public const WASM_OPCODE_I32_GE_S: u8 = 0x4Eu8;
+public const WASM_OPCODE_I64_NE: u8 = 0x52u8;
+public const WASM_OPCODE_I64_LT_U: u8 = 0x54u8;
+public const WASM_OPCODE_I32_ADD: u8 = 0x6Au8;
+public const WASM_OPCODE_I32_SUB: u8 = 0x6Bu8;
+public const WASM_OPCODE_I32_AND: u8 = 0x71u8;
+public const WASM_OPCODE_I32_OR: u8 = 0x72u8;
+public const WASM_OPCODE_I32_SHL: u8 = 0x74u8;
+public const WASM_OPCODE_I32_SHR_S: u8 = 0x75u8;
+public const WASM_OPCODE_I32_SHR_U: u8 = 0x76u8;
+public const WASM_OPCODE_I64_ADD: u8 = 0x7Cu8;
+public const WASM_OPCODE_I64_SUB: u8 = 0x7Du8;
+public const WASM_OPCODE_I64_AND: u8 = 0x83u8;
+public const WASM_OPCODE_I64_XOR: u8 = 0x85u8;
+public const WASM_OPCODE_I64_SHL: u8 = 0x86u8;
+public const WASM_OPCODE_I64_SHR_U: u8 = 0x88u8;
+public const WASM_OPCODE_I64_EXTEND_I32_U: u8 = 0xADu8;
+
+public const SUBOP_NONE: u32 = 0xFFFFFFFFu32;
+
+// Additional `0xFD` SIMD subopcodes complementing `simd_v128.omg`.
+public const SUBOP_I8X16_EQ: u32 = 0x23u32;
+public const SUBOP_I8X16_GT_S: u32 = 0x27u32;
+public const SUBOP_I16X8_EQ: u32 = 0x2Du32;
+public const SUBOP_I16X8_GT_S: u32 = 0x31u32;
+public const SUBOP_I16X8_GT_U: u32 = 0x32u32;
+public const SUBOP_I16X8_GE_U: u32 = 0x36u32;
+public const SUBOP_I32X4_EQ: u32 = 0x37u32;
+public const SUBOP_I32X4_GT_S: u32 = 0x3Bu32;
+public const SUBOP_F32X4_EQ: u32 = 0x41u32;
+public const SUBOP_F32X4_LT: u32 = 0x43u32;
+public const SUBOP_F32X4_LE: u32 = 0x45u32;
+public const SUBOP_F64X2_EQ: u32 = 0x47u32;
+public const SUBOP_F64X2_LT: u32 = 0x49u32;
+public const SUBOP_F64X2_LE: u32 = 0x4Bu32;
+
+public const SUBOP_I8X16_ABS: u32 = 0x60u32;
+public const SUBOP_I8X16_BITMASK: u32 = 0x64u32;
+public const SUBOP_I8X16_NARROW_I16X8_U: u32 = 0x66u32;
+public const SUBOP_I8X16_ADD_SAT_S: u32 = 0x6Fu32;
+public const SUBOP_I8X16_ADD_SAT_U: u32 = 0x70u32;
+public const SUBOP_I8X16_SUB: u32 = 0x71u32;
+public const SUBOP_I8X16_SUB_SAT_S: u32 = 0x72u32;
+public const SUBOP_I8X16_SUB_SAT_U: u32 = 0x73u32;
+public const SUBOP_I8X16_MIN_S: u32 = 0x76u32;
+public const SUBOP_I8X16_MIN_U: u32 = 0x77u32;
+public const SUBOP_I8X16_MAX_S: u32 = 0x78u32;
+public const SUBOP_I8X16_MAX_U: u32 = 0x79u32;
+public const SUBOP_I8X16_AVGR_U: u32 = 0x7Bu32;
+
+public const SUBOP_I16X8_ABS: u32 = 0x80u32;
+public const SUBOP_I16X8_Q15MULR_SAT_S: u32 = 0x82u32;
+public const SUBOP_I16X8_NARROW_I32X4_S: u32 = 0x85u32;
+public const SUBOP_I16X8_EXTEND_LOW_I8X16_S: u32 = 0x87u32;
+public const SUBOP_I16X8_EXTEND_HIGH_I8X16_S: u32 = 0x88u32;
+public const SUBOP_I16X8_EXTEND_LOW_I8X16_U: u32 = 0x89u32;
+public const SUBOP_I16X8_EXTEND_HIGH_I8X16_U: u32 = 0x8Au32;
+public const SUBOP_I16X8_SHL: u32 = 0x8Bu32;
+public const SUBOP_I16X8_SHR_S: u32 = 0x8Cu32;
+public const SUBOP_I16X8_SHR_U: u32 = 0x8Du32;
+public const SUBOP_I16X8_ADD_SAT_S: u32 = 0x8Fu32;
+public const SUBOP_I16X8_ADD_SAT_U: u32 = 0x90u32;
+public const SUBOP_I16X8_SUB: u32 = 0x91u32;
+public const SUBOP_I16X8_SUB_SAT_S: u32 = 0x92u32;
+public const SUBOP_I16X8_SUB_SAT_U: u32 = 0x93u32;
+public const SUBOP_I16X8_MUL: u32 = 0x95u32;
+public const SUBOP_I16X8_MIN_S: u32 = 0x96u32;
+public const SUBOP_I16X8_MIN_U: u32 = 0x97u32;
+public const SUBOP_I16X8_MAX_S: u32 = 0x98u32;
+public const SUBOP_I16X8_MAX_U: u32 = 0x99u32;
+public const SUBOP_I16X8_AVGR_U: u32 = 0x9Bu32;
+// WebAssembly SIMD 1.0: i32x4.extmul_{low,high}_i16x8_{s,u} are 0xBC..0xBF
+// (0x9C..0x9F are i16x8.extmul_*_i8x16_*).
+public const SUBOP_I32X4_EXTMUL_LOW_I16X8_S: u32 = 0xBCu32;
+public const SUBOP_I32X4_EXTMUL_HIGH_I16X8_S: u32 = 0xBDu32;
+public const SUBOP_I32X4_EXTMUL_LOW_I16X8_U: u32 = 0xBEu32;
+public const SUBOP_I32X4_EXTMUL_HIGH_I16X8_U: u32 = 0xBFu32;
+
+public const SUBOP_I32X4_ABS: u32 = 0xA0u32;
+public const SUBOP_I32X4_BITMASK: u32 = 0xA4u32;
+public const SUBOP_I32X4_EXTEND_LOW_I16X8_S: u32 = 0xA7u32;
+public const SUBOP_I32X4_EXTEND_HIGH_I16X8_S: u32 = 0xA8u32;
+public const SUBOP_I32X4_EXTEND_LOW_I16X8_U: u32 = 0xA9u32;
+public const SUBOP_I32X4_EXTEND_HIGH_I16X8_U: u32 = 0xAAu32;
+public const SUBOP_I32X4_SHL: u32 = 0xABu32;
+public const SUBOP_I32X4_SHR_S: u32 = 0xACu32;
+public const SUBOP_I32X4_SHR_U: u32 = 0xADu32;
+public const SUBOP_I32X4_SUB: u32 = 0xB1u32;
+public const SUBOP_I32X4_MUL: u32 = 0xB5u32;
+public const SUBOP_I32X4_MIN_S: u32 = 0xB6u32;
+public const SUBOP_I32X4_MIN_U: u32 = 0xB7u32;
+public const SUBOP_I32X4_MAX_S: u32 = 0xB8u32;
+public const SUBOP_I32X4_MAX_U: u32 = 0xB9u32;
+public const SUBOP_I32X4_DOT_I16X8_S: u32 = 0xBAu32;
+
+public const SUBOP_I64X2_BITMASK: u32 = 0xC4u32;
+public const SUBOP_I64X2_SHL: u32 = 0xCBu32;
+public const SUBOP_I64X2_SHR_U: u32 = 0xCDu32;
+public const SUBOP_I64X2_SUB: u32 = 0xD1u32;
+public const SUBOP_I64X2_EQ: u32 = 0xD6u32;
+public const SUBOP_I64X2_GT_S: u32 = 0xDAu32;
+
+public const SUBOP_F32X4_ABS: u32 = 0xE0u32;
+public const SUBOP_F32X4_NEG: u32 = 0xE1u32;
+public const SUBOP_F32X4_SQRT: u32 = 0xE3u32;
+public const SUBOP_F32X4_SUB: u32 = 0xE5u32;
+public const SUBOP_F32X4_MUL: u32 = 0xE6u32;
+public const SUBOP_F32X4_DIV: u32 = 0xE7u32;
+public const SUBOP_F32X4_MIN: u32 = 0xE8u32;
+public const SUBOP_F32X4_MAX: u32 = 0xE9u32;
+public const SUBOP_F64X2_ABS: u32 = 0xECu32;
+public const SUBOP_F64X2_NEG: u32 = 0xEDu32;
+public const SUBOP_F64X2_SQRT: u32 = 0xEFu32;
+public const SUBOP_F64X2_SUB: u32 = 0xF1u32;
+public const SUBOP_F64X2_MUL: u32 = 0xF2u32;
+public const SUBOP_F64X2_DIV: u32 = 0xF3u32;
+public const SUBOP_F64X2_MIN: u32 = 0xF4u32;
+public const SUBOP_F64X2_MAX: u32 = 0xF5u32;
+public const SUBOP_I32X4_TRUNC_SAT_F32X4_S: u32 = 0xF8u32;
+public const SUBOP_F32X4_CONVERT_I32X4_S: u32 = 0xFAu32;
+
+// `PackedIntegerUnaryOperation` tags (1..=82).
+public const OP_INT_UNARY_SHIFT_RIGHT_ARITHMETIC_I16X8: u16 = 1u16;
+public const OP_INT_UNARY_WIDEN_U8X8_TO_I16X8: u16 = 2u16;
+public const OP_INT_UNARY_NARROW_I16X8_TO_U8X8_SATURATING: u16 = 3u16;
+public const OP_INT_UNARY_LOAD_I16X4_ZERO_EXTEND: u16 = 4u16;
+public const OP_INT_UNARY_WIDEN_U8X4_TO_I16X8: u16 = 5u16;
+public const OP_INT_UNARY_NARROW_I16X8_TO_U8X4_SATURATING: u16 = 6u16;
+public const OP_INT_UNARY_ABS_I16X8: u16 = 7u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_ARITHMETIC_I32X4: u16 = 8u16;
+public const OP_INT_UNARY_WIDEN_I16X4_TO_I32X4: u16 = 9u16;
+public const OP_INT_UNARY_NARROW_I32X4_TO_I16X4_SATURATING: u16 = 10u16;
+public const OP_INT_UNARY_DEINTERLEAVE3_U8X16: u16 = 11u16;
+public const OP_INT_UNARY_INTERLEAVE3_U8X16: u16 = 12u16;
+public const OP_INT_UNARY_DEINTERLEAVE4_U8X16: u16 = 13u16;
+public const OP_INT_UNARY_INTERLEAVE4_U8X16: u16 = 14u16;
+public const OP_INT_UNARY_INTERLEAVE4_U8X8: u16 = 15u16;
+public const OP_INT_UNARY_WIDEN_DUP_U8X4_TO_I16X8: u16 = 16u16;
+public const OP_INT_UNARY_ROUNDING_SHIFT_RIGHT_ARITHMETIC_I32X4: u16 = 17u16;
+public const OP_INT_UNARY_WIDEN_LOW_I16X8_TO_I32X4: u16 = 18u16;
+public const OP_INT_UNARY_WIDEN_HIGH_I16X8_TO_I32X4: u16 = 19u16;
+public const OP_INT_UNARY_MOVEMASK_U8X16: u16 = 20u16;
+public const OP_INT_UNARY_MOVEMASK_U32X4: u16 = 21u16;
+public const OP_INT_UNARY_MOVEMASK_U64X2: u16 = 22u16;
+public const OP_INT_UNARY_SHIFT_LEFT_U32X4: u16 = 23u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_LOGICAL_U32X4: u16 = 24u16;
+public const OP_INT_UNARY_LOAD_LE_U32X4: u16 = 25u16;
+public const OP_INT_UNARY_SHIFT_LEFT_I16X8: u16 = 26u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_LOGICAL_I16X8: u16 = 27u16;
+public const OP_INT_UNARY_SHIFT_LEFT_U64X2: u16 = 28u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_LOGICAL_U64X2: u16 = 29u16;
+public const OP_INT_UNARY_ABS_I8X16: u16 = 30u16;
+public const OP_INT_UNARY_ABS_I32X4: u16 = 31u16;
+public const OP_INT_UNARY_SHIFT_LEFT_BYTES_U8X16: u16 = 32u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_BYTES_U8X16: u16 = 33u16;
+public const OP_INT_UNARY_SHUFFLE_U32X4: u16 = 34u16;
+public const OP_INT_UNARY_SHIFT_LEFT_I32X4: u16 = 35u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X4: u16 = 36u16;
+public const OP_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING: u16 = 37u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_ARITHMETIC_I16X16: u16 = 38u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_ARITHMETIC_I32X8: u16 = 39u16;
+public const OP_INT_UNARY_WIDEN_U8X16_TO_I16X16: u16 = 40u16;
+public const OP_INT_UNARY_WIDEN_I16X8_TO_I32X8: u16 = 41u16;
+public const OP_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_I16X8_TO_U8X8_UNSIGNED_SATURATING: u16 = 42u16;
+public const OP_INT_UNARY_REDUCE_ADD_U8X16: u16 = 43u16;
+public const OP_INT_UNARY_REDUCE_MIN_U8X16: u16 = 44u16;
+public const OP_INT_UNARY_REDUCE_MAX_U8X16: u16 = 45u16;
+public const OP_INT_UNARY_REDUCE_ADD_I16X8: u16 = 46u16;
+public const OP_INT_UNARY_REDUCE_MIN_I16X8: u16 = 47u16;
+public const OP_INT_UNARY_REDUCE_MAX_I16X8: u16 = 48u16;
+public const OP_INT_UNARY_REDUCE_MIN_U16X8: u16 = 49u16;
+public const OP_INT_UNARY_REDUCE_MAX_U16X8: u16 = 50u16;
+public const OP_INT_UNARY_REDUCE_ADD_I32X4: u16 = 51u16;
+public const OP_INT_UNARY_REDUCE_MIN_I32X4: u16 = 52u16;
+public const OP_INT_UNARY_REDUCE_MAX_I32X4: u16 = 53u16;
+public const OP_INT_UNARY_REDUCE_MIN_U32X4: u16 = 54u16;
+public const OP_INT_UNARY_REDUCE_MAX_U32X4: u16 = 55u16;
+public const OP_INT_UNARY_LOAD_LE_I16X8: u16 = 56u16;
+public const OP_INT_UNARY_STORE_LE_I16X8: u16 = 57u16;
+public const OP_INT_UNARY_LOAD_LE_U16X8: u16 = 58u16;
+public const OP_INT_UNARY_STORE_LE_U16X8: u16 = 59u16;
+public const OP_INT_UNARY_LOAD_LE_I32X4: u16 = 60u16;
+public const OP_INT_UNARY_STORE_LE_I32X4: u16 = 61u16;
+public const OP_INT_UNARY_STORE_LE_U32X4: u16 = 62u16;
+public const OP_INT_UNARY_CAST_U16X8_TO_I16X8: u16 = 63u16;
+public const OP_INT_UNARY_CAST_I16X8_TO_U16X8: u16 = 64u16;
+public const OP_INT_UNARY_CAST_U32X4_TO_I32X4: u16 = 65u16;
+public const OP_INT_UNARY_CAST_I32X4_TO_U32X4: u16 = 66u16;
+public const OP_INT_UNARY_WIDEN_LOW_IN_LANES_U8X32_TO_I16X16: u16 = 67u16;
+public const OP_INT_UNARY_WIDEN_HIGH_IN_LANES_U8X32_TO_I16X16: u16 = 68u16;
+public const OP_INT_UNARY_LOW_HALF_U8X32: u16 = 69u16;
+public const OP_INT_UNARY_HIGH_HALF_U8X32: u16 = 70u16;
+public const OP_INT_UNARY_LOW_HALF_I16X16: u16 = 71u16;
+public const OP_INT_UNARY_HIGH_HALF_I16X16: u16 = 72u16;
+public const OP_INT_UNARY_LOW_HALF_I32X8: u16 = 73u16;
+public const OP_INT_UNARY_HIGH_HALF_I32X8: u16 = 74u16;
+public const OP_INT_UNARY_WIDEN_U8X8_TO_I32X8: u16 = 75u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8: u16 = 76u16;
+public const OP_INT_UNARY_BITCAST_I32X8_TO_U8X32: u16 = 77u16;
+public const OP_INT_UNARY_SHIFT_LEFT_I16X16: u16 = 78u16;
+public const OP_INT_UNARY_BITCAST_I16X16_TO_U8X32: u16 = 79u16;
+public const OP_INT_UNARY_LOAD_LE_I32X8: u16 = 80u16;
+public const OP_INT_UNARY_CAST_U64X2_TO_U8X16: u16 = 81u16;
+public const OP_INT_UNARY_CAST_U8X16_TO_U64X2: u16 = 82u16;
+public const OP_INT_UNARY_ABS_I8X32: u16 = 83u16;
+public const OP_INT_UNARY_BITCAST_I8X32_TO_U8X32: u16 = 84u16;
+public const OP_INT_UNARY_BITCAST_U8X32_TO_I8X32: u16 = 85u16;
+public const OP_INT_UNARY_MOVEMASK_U8X32: u16 = 86u16;
+public const OP_INT_UNARY_SHIFT_RIGHT_LOGICAL_I16X16: u16 = 87u16;
+public const OP_INT_UNARY_BITCAST_U8X32_TO_I16X16: u16 = 88u16;
+
+// `PackedIntegerBinaryOperation` tags (1..=158).
+public const OP_INT_BINARY_WRAPPING_ADD_I16X8: u16 = 1u16;
+public const OP_INT_BINARY_WRAPPING_SUB_I16X8: u16 = 2u16;
+public const OP_INT_BINARY_SHUFFLE_I16X8: u16 = 3u16;
+public const OP_INT_BINARY_WRAPPING_ADD_U8X16: u16 = 4u16;
+public const OP_INT_BINARY_MIN_I16X8: u16 = 5u16;
+public const OP_INT_BINARY_CMP_GT_I16X8: u16 = 6u16;
+public const OP_INT_BINARY_BIT_AND_I16X8: u16 = 7u16;
+public const OP_INT_BINARY_BIT_AND_NOT_I16X8: u16 = 8u16;
+public const OP_INT_BINARY_WRAPPING_ADD_U32X4: u16 = 9u16;
+public const OP_INT_BINARY_UDOT_U8X16_TO_U32X4: u16 = 10u16;
+public const OP_INT_BINARY_BIT_XOR_U64X2: u16 = 11u16;
+public const OP_INT_BINARY_CLMUL_STEP_U64X2: u16 = 12u16;
+public const OP_INT_BINARY_ABS_DIFF_I16X8: u16 = 13u16;
+public const OP_INT_BINARY_WRAPPING_MUL_I16X8: u16 = 14u16;
+public const OP_INT_BINARY_SHUFFLE_BYTES_U8X16: u16 = 15u16;
+public const OP_INT_BINARY_BIT_OR_U8X16: u16 = 16u16;
+public const OP_INT_BINARY_WRAPPING_ADD_I32X4: u16 = 17u16;
+public const OP_INT_BINARY_WRAPPING_MUL_I32X4: u16 = 18u16;
+public const OP_INT_BINARY_WRAPPING_SUB_I32X4: u16 = 19u16;
+public const OP_INT_BINARY_PACK_I32X4_PAIR_TO_I16X8_SATURATING: u16 = 20u16;
+public const OP_INT_BINARY_CONCAT_U8X8: u16 = 21u16;
+public const OP_INT_BINARY_NARROW_PAIR_I16X8_TO_U8X16_SATURATING: u16 = 22u16;
+public const OP_INT_BINARY_CMP_EQ_U8X16: u16 = 23u16;
+public const OP_INT_BINARY_CMP_GT_I8X16: u16 = 24u16;
+public const OP_INT_BINARY_BIT_AND_U8X16: u16 = 25u16;
+public const OP_INT_BINARY_BIT_AND_U32X4: u16 = 26u16;
+public const OP_INT_BINARY_BIT_AND_NOT_U32X4: u16 = 27u16;
+public const OP_INT_BINARY_BIT_XOR_U32X4: u16 = 28u16;
+public const OP_INT_BINARY_BIT_OR_U32X4: u16 = 29u16;
+public const OP_INT_BINARY_UNPACK_LOW_DOUBLEWORDS_U32X4: u16 = 30u16;
+public const OP_INT_BINARY_UNPACK_HIGH_DOUBLEWORDS_U32X4: u16 = 31u16;
+public const OP_INT_BINARY_UNPACK_LOW_QUADWORDS_U32X4: u16 = 32u16;
+public const OP_INT_BINARY_UNPACK_HIGH_QUADWORDS_U32X4: u16 = 33u16;
+public const OP_INT_BINARY_WRAPPING_SUB_U8X16: u16 = 34u16;
+public const OP_INT_BINARY_MIN_U8X16: u16 = 35u16;
+public const OP_INT_BINARY_MAX_U8X16: u16 = 36u16;
+public const OP_INT_BINARY_CMP_EQ_U32X4: u16 = 37u16;
+public const OP_INT_BINARY_CMP_GT_I32X4: u16 = 38u16;
+public const OP_INT_BINARY_MUL_HIGH_I16X8: u16 = 39u16;
+public const OP_INT_BINARY_MUL_HIGH_ROUND_SCALE_I16X8: u16 = 40u16;
+public const OP_INT_BINARY_WRAPPING_ADD_U64X2: u16 = 41u16;
+public const OP_INT_BINARY_WRAPPING_SUB_U64X2: u16 = 42u16;
+public const OP_INT_BINARY_MAX_I16X8: u16 = 43u16;
+public const OP_INT_BINARY_CMP_EQ_I16X8: u16 = 44u16;
+public const OP_INT_BINARY_WRAPPING_SUB_U32X4: u16 = 45u16;
+public const OP_INT_BINARY_SATURATING_ADD_U8X16: u16 = 46u16;
+public const OP_INT_BINARY_SATURATING_SUB_U8X16: u16 = 47u16;
+public const OP_INT_BINARY_SATURATING_ADD_I8X16: u16 = 48u16;
+public const OP_INT_BINARY_SATURATING_SUB_I8X16: u16 = 49u16;
+public const OP_INT_BINARY_SATURATING_ADD_I16X8: u16 = 50u16;
+public const OP_INT_BINARY_SATURATING_SUB_I16X8: u16 = 51u16;
+public const OP_INT_BINARY_SATURATING_ADD_U16X8: u16 = 52u16;
+public const OP_INT_BINARY_SATURATING_SUB_U16X8: u16 = 53u16;
+public const OP_INT_BINARY_MIN_I8X16: u16 = 54u16;
+public const OP_INT_BINARY_MAX_I8X16: u16 = 55u16;
+public const OP_INT_BINARY_MIN_U16X8: u16 = 56u16;
+public const OP_INT_BINARY_MAX_U16X8: u16 = 57u16;
+public const OP_INT_BINARY_MIN_I32X4: u16 = 58u16;
+public const OP_INT_BINARY_MAX_I32X4: u16 = 59u16;
+public const OP_INT_BINARY_MIN_U32X4: u16 = 60u16;
+public const OP_INT_BINARY_MAX_U32X4: u16 = 61u16;
+public const OP_INT_BINARY_AVG_U8X16: u16 = 62u16;
+public const OP_INT_BINARY_AVG_U8X8: u16 = 63u16;
+public const OP_INT_BINARY_AVG_U16X8: u16 = 64u16;
+public const OP_INT_BINARY_MUL_HIGH_U16X8: u16 = 65u16;
+public const OP_INT_BINARY_MUL_ADD_WORDS_TO_I32X4: u16 = 66u16;
+public const OP_INT_BINARY_CMP_EQ_U64X2: u16 = 67u16;
+public const OP_INT_BINARY_CMP_GT_I64X2: u16 = 68u16;
+public const OP_INT_BINARY_ALIGN_RIGHT_BYTES_U8X16: u16 = 69u16;
+public const OP_INT_BINARY_UNPACK_LOW_DOUBLEWORDS_I32X4: u16 = 70u16;
+public const OP_INT_BINARY_UNPACK_HIGH_DOUBLEWORDS_I32X4: u16 = 71u16;
+public const OP_INT_BINARY_UNPACK_LOW_QUADWORDS_I32X4: u16 = 72u16;
+public const OP_INT_BINARY_UNPACK_HIGH_QUADWORDS_I32X4: u16 = 73u16;
+public const OP_INT_BINARY_BIT_AND_I32X4: u16 = 74u16;
+public const OP_INT_BINARY_BIT_AND_NOT_I32X4: u16 = 75u16;
+public const OP_INT_BINARY_BIT_OR_I32X4: u16 = 76u16;
+public const OP_INT_BINARY_BIT_XOR_I32X4: u16 = 77u16;
+public const OP_INT_BINARY_BIT_OR_I16X8: u16 = 78u16;
+public const OP_INT_BINARY_BIT_XOR_I16X8: u16 = 79u16;
+public const OP_INT_BINARY_BIT_AND_U16X8: u16 = 80u16;
+public const OP_INT_BINARY_BIT_AND_NOT_U16X8: u16 = 81u16;
+public const OP_INT_BINARY_BIT_OR_U16X8: u16 = 82u16;
+public const OP_INT_BINARY_BIT_XOR_U16X8: u16 = 83u16;
+public const OP_INT_BINARY_BIT_AND_I8X16: u16 = 84u16;
+public const OP_INT_BINARY_BIT_AND_NOT_I8X16: u16 = 85u16;
+public const OP_INT_BINARY_BIT_OR_I8X16: u16 = 86u16;
+public const OP_INT_BINARY_BIT_XOR_I8X16: u16 = 87u16;
+public const OP_INT_BINARY_BIT_AND_NOT_U8X16: u16 = 88u16;
+public const OP_INT_BINARY_WIDEN_ADD_U8X8_TO_I16X8: u16 = 89u16;
+public const OP_INT_BINARY_WIDEN_ADD_LOW_U8X16_TO_I16X8: u16 = 90u16;
+public const OP_INT_BINARY_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u16 = 91u16;
+public const OP_INT_BINARY_WIDEN_MUL_U8X8_TO_U16X8: u16 = 92u16;
+public const OP_INT_BINARY_WRAPPING_ADD_I16X16: u16 = 93u16;
+public const OP_INT_BINARY_WRAPPING_SUB_I16X16: u16 = 94u16;
+public const OP_INT_BINARY_MUL_ADD_WORDS_I16X16_TO_I32X8: u16 = 95u16;
+public const OP_INT_BINARY_WRAPPING_ADD_I32X8: u16 = 96u16;
+public const OP_INT_BINARY_WRAPPING_SUB_I32X8: u16 = 97u16;
+public const OP_INT_BINARY_WRAPPING_MUL_I32X8: u16 = 98u16;
+public const OP_INT_BINARY_PACK_I32X8_PAIR_TO_I16X16_SATURATING: u16 = 99u16;
+public const OP_INT_BINARY_NARROW_PAIR_I16X16_TO_U8X32_SATURATING: u16 = 100u16;
+public const OP_INT_BINARY_WRAPPING_ADD_U8X32: u16 = 101u16;
+public const OP_INT_BINARY_WRAPPING_SUB_U8X32: u16 = 102u16;
+public const OP_INT_BINARY_BIT_XOR_U8X32: u16 = 103u16;
+public const OP_INT_BINARY_BIT_AND_U8X32: u16 = 104u16;
+public const OP_INT_BINARY_BIT_OR_U8X32: u16 = 105u16;
+public const OP_INT_BINARY_MIN_U8X32: u16 = 106u16;
+public const OP_INT_BINARY_SHUFFLE_BYTES_U8X32: u16 = 107u16;
+public const OP_INT_BINARY_MAX_U8X32: u16 = 108u16;
+public const OP_INT_BINARY_EQUAL_U8X32: u16 = 109u16;
+public const OP_INT_BINARY_UNPACK_LOW_WORDS_IN_LANES_I16X16: u16 = 110u16;
+public const OP_INT_BINARY_UNPACK_HIGH_WORDS_IN_LANES_I16X16: u16 = 111u16;
+public const OP_INT_BINARY_PACK_I32X8_PAIR_IN_LANES_TO_I16X16_SATURATING: u16 = 112u16;
+public const OP_INT_BINARY_UNPACK_LOW_DOUBLEWORDS_IN_LANES_I16X16: u16 = 113u16;
+public const OP_INT_BINARY_UNPACK_HIGH_DOUBLEWORDS_IN_LANES_I16X16: u16 = 114u16;
+public const OP_INT_BINARY_UNPACK_LOW_QUADWORDS_IN_LANES_I16X16: u16 = 115u16;
+public const OP_INT_BINARY_UNPACK_HIGH_QUADWORDS_IN_LANES_I16X16: u16 = 116u16;
+public const OP_INT_BINARY_NARROW_PAIR_IN_LANES_I16X16_TO_U8X32_SATURATING: u16 = 117u16;
+public const OP_INT_BINARY_BROADCAST_PAIR_I16X4_TO_I16X16: u16 = 118u16;
+public const OP_INT_BINARY_CONCAT_PAIR_U8X16_TO_U8X32: u16 = 119u16;
+public const OP_INT_BINARY_CMP_GE_U16X8: u16 = 120u16;
+public const OP_INT_BINARY_CMP_GT_U16X8: u16 = 121u16;
+public const OP_INT_BINARY_SUB_HALVING_U16X8: u16 = 122u16;
+public const OP_INT_BINARY_SHIFT_LANES_I16X8: u16 = 123u16;
+public const OP_INT_BINARY_SHIFT_LANES_U16X8: u16 = 124u16;
+public const OP_INT_BINARY_WRAPPING_MUL_I16X16: u16 = 125u16;
+public const OP_INT_BINARY_MUL_HIGH_ROUND_SCALE_I16X16: u16 = 126u16;
+public const OP_INT_BINARY_UNPACK_LOW_DWORDS_IN_LANES_I32X8: u16 = 127u16;
+public const OP_INT_BINARY_UNPACK_HIGH_DWORDS_IN_LANES_I32X8: u16 = 128u16;
+public const OP_INT_BINARY_UNPACK_LOW_BYTES_IN_LANES_U8X32: u16 = 129u16;
+public const OP_INT_BINARY_UNPACK_HIGH_BYTES_IN_LANES_U8X32: u16 = 130u16;
+public const OP_INT_BINARY_UNPACK_LOW_WORDS_IN_LANES_U8X32: u16 = 131u16;
+public const OP_INT_BINARY_UNPACK_HIGH_WORDS_IN_LANES_U8X32: u16 = 132u16;
+public const OP_INT_BINARY_MIN_I32X8: u16 = 133u16;
+public const OP_INT_BINARY_MAX_I32X8: u16 = 134u16;
+public const OP_INT_BINARY_BIT_AND_I32X8: u16 = 135u16;
+public const OP_INT_BINARY_BIT_OR_I32X8: u16 = 136u16;
+public const OP_INT_BINARY_PERMUTE_VAR_I32X8: u16 = 137u16;
+public const OP_INT_BINARY_MIN_I16X16: u16 = 138u16;
+public const OP_INT_BINARY_MAX_I16X16: u16 = 139u16;
+public const OP_INT_BINARY_BIT_OR_I16X16: u16 = 140u16;
+public const OP_INT_BINARY_CMP_GT_I16X16: u16 = 141u16;
+public const OP_INT_BINARY_BIT_AND_I16X16: u16 = 142u16;
+public const OP_INT_BINARY_BIT_AND_NOT_I16X16: u16 = 143u16;
+public const OP_INT_BINARY_ABS_DIFF_I16X16: u16 = 144u16;
+public const OP_INT_BINARY_CONCAT_PAIR_I16X8_TO_I16X16: u16 = 145u16;
+public const OP_INT_BINARY_MUL_HIGH_I16X16: u16 = 146u16;
+public const OP_INT_BINARY_MUL_ADD_BYTES_U8X16_I8X16_SATURATING_TO_I16X8: u16 = 147u16;
+public const OP_INT_BINARY_MUL_ADD_BYTES_U8X32_I8X32_SATURATING_TO_I16X16: u16 = 148u16;
+public const OP_INT_BINARY_ALIGN_RIGHT_BYTES_U8X32: u16 = 149u16;
+public const OP_INT_BINARY_PERMUTE_2X128_I16X16: u16 = 150u16;
+public const OP_INT_BINARY_UNPACK_LOW_BYTES_U8X16: u16 = 151u16;
+public const OP_INT_BINARY_UNPACK_HIGH_BYTES_U8X16: u16 = 152u16;
+public const OP_INT_BINARY_UNPACK_LOW_WORDS_U8X16: u16 = 153u16;
+public const OP_INT_BINARY_UNPACK_HIGH_WORDS_U8X16: u16 = 154u16;
+public const OP_INT_BINARY_UNPACK_LOW_DOUBLEWORDS_U8X16: u16 = 155u16;
+public const OP_INT_BINARY_UNPACK_HIGH_DOUBLEWORDS_U8X16: u16 = 156u16;
+public const OP_INT_BINARY_UNPACK_LOW_QUADWORDS_U8X16: u16 = 157u16;
+public const OP_INT_BINARY_UNPACK_HIGH_QUADWORDS_U8X16: u16 = 158u16;
+
+// `PackedIntegerTernaryOperation` tags (1..=10).
+public const OP_INT_TERNARY_TABLE_LOOKUP2_U8X16: u16 = 1u16;
+public const OP_INT_TERNARY_MUL_ADD_I16X8: u16 = 2u16;
+public const OP_INT_TERNARY_MUL_SUB_I16X8: u16 = 3u16;
+public const OP_INT_TERNARY_WIDEN_MUL_ADD_U8X8_TO_U16X8: u16 = 4u16;
+public const OP_INT_TERNARY_UDOT_ADD_U8X16_TO_U32X4: u16 = 5u16;
+public const OP_INT_TERNARY_SDOT_ADD_I8X16_TO_I32X4: u16 = 6u16;
+public const OP_INT_TERNARY_SDOT_ADD_I8X32_TO_I32X8: u16 = 7u16;
+public const OP_INT_TERNARY_USDOT_ADD_U8_I8X16_TO_I32X4: u16 = 8u16;
+public const OP_INT_TERNARY_USDOT_ADD_U8_I8X32_TO_I32X8: u16 = 9u16;
+public const OP_INT_TERNARY_USDOT_ADD_U8_I8X64_TO_I32X16: u16 = 10u16;
+
+// `PackedFloatUnaryOperation` tags (1..=27).
+public const OP_FLOAT_UNARY_SPLAT_F32X8: u16 = 1u16;
+public const OP_FLOAT_UNARY_HSUM_F32X8: u16 = 2u16;
+public const OP_FLOAT_UNARY_SQRT_F32X4: u16 = 3u16;
+public const OP_FLOAT_UNARY_SQRT_F64X2: u16 = 4u16;
+public const OP_FLOAT_UNARY_CONVERT_I32X4_TO_F32X4: u16 = 5u16;
+public const OP_FLOAT_UNARY_CONVERT_F16X4_TO_F32X4: u16 = 6u16;
+public const OP_FLOAT_UNARY_CONVERT_F16X8_TO_F32X8: u16 = 7u16;
+public const OP_FLOAT_UNARY_CONVERT_F32X4_TO_F16X4: u16 = 8u16;
+public const OP_FLOAT_UNARY_CONVERT_F32X8_TO_F16X8: u16 = 9u16;
+public const OP_FLOAT_UNARY_CONVERT_F32X4_TO_I32X4_SATURATING: u16 = 10u16;
+public const OP_FLOAT_UNARY_NEG_F32X4: u16 = 11u16;
+public const OP_FLOAT_UNARY_SHUFFLE_F32X4: u16 = 12u16;
+public const OP_FLOAT_UNARY_ABS_F32X4: u16 = 13u16;
+public const OP_FLOAT_UNARY_ABS_F64X2: u16 = 14u16;
+public const OP_FLOAT_UNARY_NEG_F64X2: u16 = 15u16;
+public const OP_FLOAT_UNARY_HSUM_F32X4: u16 = 16u16;
+public const OP_FLOAT_UNARY_HMIN_F32X4: u16 = 17u16;
+public const OP_FLOAT_UNARY_HMAX_F32X4: u16 = 18u16;
+public const OP_FLOAT_UNARY_HSUM_F64X2: u16 = 19u16;
+public const OP_FLOAT_UNARY_HMIN_F64X2: u16 = 20u16;
+public const OP_FLOAT_UNARY_HMAX_F64X2: u16 = 21u16;
+public const OP_FLOAT_UNARY_LOAD_LE_F32X4: u16 = 22u16;
+public const OP_FLOAT_UNARY_STORE_LE_F32X4: u16 = 23u16;
+public const OP_FLOAT_UNARY_LOAD_LE_F64X2: u16 = 24u16;
+public const OP_FLOAT_UNARY_STORE_LE_F64X2: u16 = 25u16;
+public const OP_FLOAT_UNARY_CONVERT_F32X8_TO_I32X8_SATURATING: u16 = 26u16;
+public const OP_FLOAT_UNARY_CONVERT_I32X8_TO_F32X8: u16 = 27u16;
+
+// `PackedFloatBinaryOperation` tags (1..=25).
+public const OP_FLOAT_BINARY_ADD_F32X4: u16 = 1u16;
+public const OP_FLOAT_BINARY_SUB_F32X4: u16 = 2u16;
+public const OP_FLOAT_BINARY_MUL_F32X4: u16 = 3u16;
+public const OP_FLOAT_BINARY_ADD_F32X8: u16 = 4u16;
+public const OP_FLOAT_BINARY_ADD_F32X16: u16 = 5u16;
+public const OP_FLOAT_BINARY_SUB_F32X8: u16 = 6u16;
+public const OP_FLOAT_BINARY_MUL_F32X8: u16 = 7u16;
+public const OP_FLOAT_BINARY_MUL_F32X16: u16 = 8u16;
+public const OP_FLOAT_BINARY_DIV_F32X4: u16 = 9u16;
+public const OP_FLOAT_BINARY_ADD_F64X2: u16 = 10u16;
+public const OP_FLOAT_BINARY_SUB_F64X2: u16 = 11u16;
+public const OP_FLOAT_BINARY_MUL_F64X2: u16 = 12u16;
+public const OP_FLOAT_BINARY_DIV_F64X2: u16 = 13u16;
+public const OP_FLOAT_BINARY_CMP_EQ_F32X4: u16 = 14u16;
+public const OP_FLOAT_BINARY_CMP_LT_F32X4: u16 = 15u16;
+public const OP_FLOAT_BINARY_CMP_LE_F32X4: u16 = 16u16;
+public const OP_FLOAT_BINARY_CMP_EQ_F64X2: u16 = 17u16;
+public const OP_FLOAT_BINARY_CMP_LT_F64X2: u16 = 18u16;
+public const OP_FLOAT_BINARY_CMP_LE_F64X2: u16 = 19u16;
+public const OP_FLOAT_BINARY_MIN_F32X4: u16 = 20u16;
+public const OP_FLOAT_BINARY_MAX_F32X4: u16 = 21u16;
+public const OP_FLOAT_BINARY_MIN_F64X2: u16 = 22u16;
+public const OP_FLOAT_BINARY_MAX_F64X2: u16 = 23u16;
+public const OP_FLOAT_BINARY_MIN_F32X8: u16 = 24u16;
+public const OP_FLOAT_BINARY_MAX_F32X8: u16 = 25u16;
+
+// `PackedFloatTernaryOperation` tags (1..=5).
+public const OP_FLOAT_TERNARY_FMA_F32X4: u16 = 1u16;
+public const OP_FLOAT_TERNARY_FMA_F32X8: u16 = 2u16;
+public const OP_FLOAT_TERNARY_FMA_F32X16: u16 = 3u16;
+public const OP_FLOAT_TERNARY_FMA_F64X2: u16 = 4u16;
+public const OP_FLOAT_TERNARY_BIT_SELECT_F32X4: u16 = 5u16;
+
+// Internal unpack shuffle selector tags.
+public const UNPACK_SHUFFLE_NONE: u8 = 0u8;
+public const UNPACK_SHUFFLE_LOW_BYTES: u8 = 1u8;
+public const UNPACK_SHUFFLE_HIGH_BYTES: u8 = 2u8;
+public const UNPACK_SHUFFLE_LOW_WORDS: u8 = 3u8;
+public const UNPACK_SHUFFLE_HIGH_WORDS: u8 = 4u8;
+public const UNPACK_SHUFFLE_LOW_DWORDS: u8 = 5u8;
+public const UNPACK_SHUFFLE_HIGH_DWORDS: u8 = 6u8;
+public const UNPACK_SHUFFLE_LOW_QWORDS: u8 = 7u8;
+public const UNPACK_SHUFFLE_HIGH_QWORDS: u8 = 8u8;
+
+/// Scratch-local allocation state matching Rust `SimdScratchAlloc`.
+public data SimdScratchState [copy] {
+    next_local_index: u32;
+    allocated_local_count: u64;
+    is_memory64: bool8;
+}
+
+/// Result returned by every packed SIMD bytecode emitter.
+public data SimdEmitResult [copy] {
+    status: u8;
+    next_cursor: u64;
+    next_local_index: u32;
+    allocated_local_count: u64;
+}
+
+/// Unary packed integer operation descriptor with optional 8-bit immediate.
+public data PackedIntegerUnaryOp [copy] {
+    kind: u16;
+    immediate_byte: u8;
+}
+
+/// Binary packed integer operation descriptor with optional immediate or
+/// 8-lane i16x8 shuffle indices.
+public data PackedIntegerBinaryOp [copy] {
+    kind: u16;
+    immediate_byte: u8;
+    shuffle_lanes: [u8; 8];
+}
+
+/// Unary packed float operation descriptor with optional 8-bit shuffle control.
+public data PackedFloatUnaryOp [copy] {
+    kind: u16;
+    immediate_byte: u8;
+}
+
+public data SimdByteStream [copy] {
+    status: u8;
+    cursor: u64;
+}
+
+public data ScratchAllocOutcome [copy] {
+    ok: bool8;
+    local_index: u32;
+    next_local_index: u32;
+    allocated_local_count: u64;
+}
+
+public machine simd_scratch_init(
+    first_local_index: u32,
+    is_memory64: bool8
+) -> SimdScratchState
+    ensures result.allocated_local_count == 0u64 {
+    SimdScratchState {
+        next_local_index: first_local_index,
+        allocated_local_count: 0u64,
+        is_memory64: is_memory64
+    }
+}
+
+public machine simd_scratch_from_result(
+    previous_result: SimdEmitResult,
+    is_memory64: bool8
+) -> SimdScratchState
+    ensures result.allocated_local_count == previous_result.allocated_local_count {
+    SimdScratchState {
+        next_local_index: previous_result.next_local_index,
+        allocated_local_count: previous_result.allocated_local_count,
+        is_memory64: is_memory64
+    }
+}
+
+public machine packed_int_unary(
+    operation_kind: u16
+) -> PackedIntegerUnaryOp {
+    PackedIntegerUnaryOp { kind: operation_kind, immediate_byte: 0u8 }
+}
+
+public machine packed_int_unary_imm(
+    operation_kind: u16,
+    immediate_byte: u8
+) -> PackedIntegerUnaryOp {
+    PackedIntegerUnaryOp { kind: operation_kind, immediate_byte: immediate_byte }
+}
+
+public machine packed_int_binary(
+    operation_kind: u16
+) -> PackedIntegerBinaryOp {
+    let zero_lanes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    PackedIntegerBinaryOp {
+        kind: operation_kind,
+        immediate_byte: 0u8,
+        shuffle_lanes: zero_lanes
+    }
+}
+
+public machine packed_int_binary_imm(
+    operation_kind: u16,
+    immediate_byte: u8
+) -> PackedIntegerBinaryOp {
+    let zero_lanes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    PackedIntegerBinaryOp {
+        kind: operation_kind,
+        immediate_byte: immediate_byte,
+        shuffle_lanes: zero_lanes
+    }
+}
+
+public machine packed_int_binary_shuffle_i16x8(
+    shuffle_lanes: [u8; 8]
+) -> PackedIntegerBinaryOp {
+    PackedIntegerBinaryOp {
+        kind: OP_INT_BINARY_SHUFFLE_I16X8,
+        immediate_byte: 0u8,
+        shuffle_lanes: shuffle_lanes
+    }
+}
+
+public machine packed_float_unary(
+    operation_kind: u16
+) -> PackedFloatUnaryOp {
+    PackedFloatUnaryOp { kind: operation_kind, immediate_byte: 0u8 }
+}
+
+public machine packed_float_unary_imm(
+    operation_kind: u16,
+    immediate_byte: u8
+) -> PackedFloatUnaryOp {
+    PackedFloatUnaryOp { kind: operation_kind, immediate_byte: immediate_byte }
+}
+
+// ---------------------------------------------------------------------------
+// Low-level Wasm bytecode stream helpers and scratch-local allocator
+// ---------------------------------------------------------------------------
+
+public machine clamp_u8(
+    value: u8,
+    max_value: u8
+) -> u8
+    ensures result <= max_value {
+    match value <= max_value {
+        true -> value,
+        _ -> max_value
+    }
+}
+
+public machine stream_start(
+    start_cursor: u64,
+    out_byte_capacity: u64
+) -> SimdByteStream
+    requires start_cursor <= out_byte_capacity
+    ensures result.cursor <= out_byte_capacity {
+    SimdByteStream { status: SIMD_STATUS_OK, cursor: start_cursor }
+}
+
+public machine finish_emit(
+    stream: SimdByteStream,
+    next_local_index: u32,
+    allocated_local_count: u64,
+    out_byte_capacity: u64,
+    local_capacity: u64
+) -> SimdEmitResult
+    requires stream.cursor <= out_byte_capacity
+    requires allocated_local_count <= local_capacity
+    ensures result.next_cursor <= out_byte_capacity
+    ensures result.allocated_local_count <= local_capacity {
+    SimdEmitResult {
+        status: stream.status,
+        next_cursor: stream.cursor,
+        next_local_index: next_local_index,
+        allocated_local_count: allocated_local_count
+    }
+}
+
+public machine fail_emit(
+    error_status: u8,
+    start_cursor: u64,
+    scratch: SimdScratchState,
+    out_byte_capacity: u64,
+    local_capacity: u64
+) -> SimdEmitResult
+    requires start_cursor <= out_byte_capacity
+    requires scratch.allocated_local_count <= local_capacity
+    ensures result.next_cursor <= out_byte_capacity
+    ensures result.allocated_local_count <= local_capacity {
+    SimdEmitResult {
+        status: error_status,
+        next_cursor: start_cursor,
+        next_local_index: scratch.next_local_index,
+        allocated_local_count: scratch.allocated_local_count
+    }
+}
+
+public machine allocate_scratch_local(
+    allocated_local_types: @mutable [u8],
+    next_local_index: u32,
+    allocated_local_count: u64,
+    value_type: u8
+) -> ScratchAllocOutcome
+    requires allocated_local_count <= allocated_local_types.length
+    ensures result.allocated_local_count <= allocated_local_types.length {
+    match (allocated_local_count < allocated_local_types.length) && (next_local_index < 0xFFFFFFFFu32) {
+        false -> ScratchAllocOutcome {
+                ok: false,
+                local_index: 0u32,
+                next_local_index: next_local_index,
+                allocated_local_count: allocated_local_count
+            },
+        _ -> {
+            allocated_local_types[allocated_local_count] = value_type;
+            ScratchAllocOutcome {
+                ok: true,
+                local_index: next_local_index,
+                next_local_index: next_local_index + 1u32,
+                allocated_local_count: allocated_local_count + 1u64
+            }
+        }
+    }
+}
+
+public machine allocate_chained_local(
+    allocated_local_types: @mutable [u8],
+    previous_alloc: ScratchAllocOutcome,
+    value_type: u8
+) -> ScratchAllocOutcome
+    requires previous_alloc.allocated_local_count <= allocated_local_types.length
+    ensures result.allocated_local_count <= allocated_local_types.length {
+    match previous_alloc.ok {
+        false -> previous_alloc,
+        _ -> allocate_scratch_local(allocated_local_types, previous_alloc.next_local_index, previous_alloc.allocated_local_count, value_type)
+    }
+}
+
+public machine emit_byte(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    byte_value: u8
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    match stream.status != SIMD_STATUS_OK {
+        true -> stream,
+        _ ->
+            match stream.cursor < out_bytes.length {
+                false -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor },
+                _ -> {
+                    out_bytes[stream.cursor] = byte_value;
+                    SimdByteStream { status: SIMD_STATUS_OK, cursor: stream.cursor + 1u64 }
+                }
+            }
+    }
+}
+
+machine emit_uleb_u32(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    value: u32
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    match stream.status != SIMD_STATUS_OK {
+        true -> stream,
+        _ -> {
+            let encoded: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, stream.cursor, value);
+            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+                true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
+                _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
+            }
+        }
+    }
+}
+
+machine emit_uleb_u64(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    value: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    match stream.status != SIMD_STATUS_OK {
+        true -> stream,
+        _ -> {
+            let encoded: |leb|::EncodeResult = |leb|::encode_u64(out_bytes, stream.cursor, value);
+            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+                true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
+                _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
+            }
+        }
+    }
+}
+
+machine emit_sleb_i32_bits(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    value_bits: u32
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    match stream.status != SIMD_STATUS_OK {
+        true -> stream,
+        _ -> {
+            let encoded: |leb|::EncodeResult = |leb|::encode_i32_bits(out_bytes, stream.cursor, value_bits);
+            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+                true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
+                _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
+            }
+        }
+    }
+}
+
+machine emit_sleb_i64_bits(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    value_bits: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    match stream.status != SIMD_STATUS_OK {
+        true -> stream,
+        _ -> {
+            let encoded: |leb|::EncodeResult = |leb|::encode_i64_bits(out_bytes, stream.cursor, value_bits);
+            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+                true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
+                _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
+            }
+        }
+    }
+}
+
+machine emit_prefixed(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    prefixed_op: |simd|::WasmPrefixedOp
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    match stream.status != SIMD_STATUS_OK {
+        true -> stream,
+        _ -> {
+            let encoded: |leb|::EncodeResult = |simd|::encode_prefixed_op(out_bytes, stream.cursor, prefixed_op);
+            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+                true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
+                _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
+            }
+        }
+    }
+}
+
+public machine emit_local_get(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    local_index: u32
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOCAL_GET);
+    emit_uleb_u32(out_bytes, after_opcode, local_index)
+}
+
+public machine emit_local_set(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    local_index: u32
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOCAL_SET);
+    emit_uleb_u32(out_bytes, after_opcode, local_index)
+}
+
+public machine emit_local_tee(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    local_index: u32
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOCAL_TEE);
+    emit_uleb_u32(out_bytes, after_opcode, local_index)
+}
+
+public machine emit_i32_const(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    value_bits: u32
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_I32_CONST);
+    emit_sleb_i32_bits(out_bytes, after_opcode, value_bits)
+}
+
+public machine emit_i64_const(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    value_bits: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_I64_CONST);
+    emit_sleb_i64_bits(out_bytes, after_opcode, value_bits)
+}
+
+public machine emit_mem_instruction(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    opcode: u8,
+    align_log2: u32,
+    byte_offset: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, opcode);
+    let after_align: SimdByteStream = emit_uleb_u32(out_bytes, after_opcode, align_log2);
+    emit_uleb_u64(out_bytes, after_align, byte_offset)
+}
+
+public machine emit_if_empty(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_IF);
+    emit_byte(out_bytes, after_opcode, |am|::BLOCK_EMPTY)
+}
+
+public machine emit_loop_empty(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOOP);
+    emit_byte(out_bytes, after_opcode, |am|::BLOCK_EMPTY)
+}
+
+public machine emit_br_if(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    label_depth: u32
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_BR_IF);
+    emit_uleb_u32(out_bytes, after_opcode, label_depth)
+}
+
+public machine emit_simd_op(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    subopcode: u32
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::simd_op(subopcode))
+}
+
+public machine emit_simd_lane_op(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    subopcode: u32,
+    lane_index: u8
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::simd_lane_op(subopcode, lane_index))
+}
+
+public machine emit_v128_load(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    byte_offset: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::v128_load(byte_offset))
+}
+
+public machine emit_v128_load32_zero(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    byte_offset: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::v128_load32_zero(byte_offset))
+}
+
+public machine emit_v128_load64_zero(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    byte_offset: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::v128_load64_zero(byte_offset))
+}
+
+public machine emit_v128_load32_splat(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    byte_offset: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::v128_load32_splat(byte_offset))
+}
+
+public machine emit_v128_load64_splat(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    byte_offset: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::v128_load64_splat(byte_offset))
+}
+
+public machine emit_v128_store(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    byte_offset: u64
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::v128_store(byte_offset))
+}
+
+public machine emit_v128_store32_lane(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    byte_offset: u64,
+    lane_index: u8
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::v128_store32_lane(byte_offset, lane_index))
+}
+
+public machine emit_v128_store64_lane(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    byte_offset: u64,
+    lane_index: u8
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::v128_store64_lane(byte_offset, lane_index))
+}
+
+public machine emit_v128_const_splat_byte(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    fill_byte: u8
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    let payload: [u8; 16] = [
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte,
+        fill_byte
+    ];
+    emit_prefixed(out_bytes, stream, |simd|::v128_const(payload))
+}
+
+public machine emit_i8x16_shuffle(
+    out_bytes: @mutable [u8],
+    stream: SimdByteStream,
+    lane_mask: [u8; 16]
+) -> SimdByteStream
+    requires stream.cursor <= out_bytes.length
+    ensures result.cursor <= out_bytes.length {
+    emit_prefixed(out_bytes, stream, |simd|::i8x16_shuffle(lane_mask))
+}

@@ -8,7 +8,7 @@
 
 use lowering/atomics_and_memory64.omg as am;
 use lowering/vectorize/vectorize_schedule.omg as vs;
-use simd/simd_emit.omg as semit;
+use simd/simd_stream.omg;
 use simd/simd_v128.omg as simd;
 
 public const VALTYPE_I32: u8 = 0x7Fu8;
@@ -524,16 +524,16 @@ machine emit_load_widening_i16_to_i32(
                     let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 0u32, off));
                     let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, pair_local));
                     let ext_op: u32 = match signed {
-                        true -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_S,
-                        false -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_U
+                        true -> |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_S,
+                        false -> |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_U
                     };
                     push_op(out_ops, s5, |am|::wasm_op_simd_simple(ext_op))
                 },
                 false -> {
                     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair_local));
                     let ext_op: u32 = match signed {
-                        true -> |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S,
-                        false -> |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_U
+                        true -> |simd_stream|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S,
+                        false -> |simd_stream|::SUBOP_I32X4_EXTEND_HIGH_I16X8_U
                     };
                     push_op(out_ops, s1, |am|::wasm_op_simd_simple(ext_op))
                 }
@@ -578,16 +578,16 @@ machine emit_load_widening_i8_to_i16(
                     let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD, 0u32, off));
                     let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, pair_local));
                     let ext_op: u32 = match signed {
-                        true -> |semit|::SUBOP_I16X8_EXTEND_LOW_I8X16_S,
-                        false -> |semit|::SUBOP_I16X8_EXTEND_LOW_I8X16_U
+                        true -> |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_S,
+                        false -> |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U
                     };
                     push_op(out_ops, s5, |am|::wasm_op_simd_simple(ext_op))
                 },
                 false -> {
                     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair_local));
                     let ext_op: u32 = match signed {
-                        true -> |semit|::SUBOP_I16X8_EXTEND_HIGH_I8X16_S,
-                        false -> |semit|::SUBOP_I16X8_EXTEND_HIGH_I8X16_U
+                        true -> |simd_stream|::SUBOP_I16X8_EXTEND_HIGH_I8X16_S,
+                        false -> |simd_stream|::SUBOP_I16X8_EXTEND_HIGH_I8X16_U
                     };
                     push_op(out_ops, s1, |am|::wasm_op_simd_simple(ext_op))
                 }
@@ -636,16 +636,16 @@ machine emit_load_widening_i8_to_i32(
                     let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_mem(load_op, 0u32, off));
                     let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, pair_local));
                     let ext_op: u32 = match signed {
-                        true -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_S,
-                        false -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_U
+                        true -> |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_S,
+                        false -> |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_U
                     };
                     push_op(out_ops, s5, |am|::wasm_op_simd_simple(ext_op))
                 },
                 false -> {
                     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair_local));
                     let ext_op: u32 = match signed {
-                        true -> |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S,
-                        false -> |semit|::SUBOP_I32X4_EXTEND_HIGH_I16X8_U
+                        true -> |simd_stream|::SUBOP_I32X4_EXTEND_HIGH_I16X8_S,
+                        false -> |simd_stream|::SUBOP_I32X4_EXTEND_HIGH_I16X8_U
                     };
                     push_op(out_ops, s1, |am|::wasm_op_simd_simple(ext_op))
                 }
@@ -658,12 +658,12 @@ machine emit_load_widening_i8_to_i32(
             let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
             let s4: |am|::EmitStreamResult = push_op(out_ops, s3, |am|::wasm_op_simd_mem(|simd|::SUBOP_V128_LOAD32_ZERO, 0u32, off));
             let ext8: u32 = match signed {
-                true -> |semit|::SUBOP_I16X8_EXTEND_LOW_I8X16_S,
-                false -> |semit|::SUBOP_I16X8_EXTEND_LOW_I8X16_U
+                true -> |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_S,
+                false -> |simd_stream|::SUBOP_I16X8_EXTEND_LOW_I8X16_U
             };
             let ext16: u32 = match signed {
-                true -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_S,
-                false -> |semit|::SUBOP_I32X4_EXTEND_LOW_I16X8_U
+                true -> |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_S,
+                false -> |simd_stream|::SUBOP_I32X4_EXTEND_LOW_I16X8_U
             };
             let s5: |am|::EmitStreamResult = push_op(out_ops, s4, |am|::wasm_op_simd_simple(ext8));
             push_op(out_ops, s5, |am|::wasm_op_simd_simple(ext16))
@@ -763,49 +763,49 @@ machine emit_abs_diff_node(
             let max_op: u32 = match lane_bytes == 1u64 {
                 true ->
                     match signed {
-                        true -> |semit|::SUBOP_I8X16_MAX_S,
-                        false -> |semit|::SUBOP_I8X16_MAX_U
+                        true -> |simd_stream|::SUBOP_I8X16_MAX_S,
+                        false -> |simd_stream|::SUBOP_I8X16_MAX_U
                     },
                 false ->
                     match lane_bytes == 2u64 {
                         true ->
                             match signed {
-                                true -> |semit|::SUBOP_I16X8_MAX_S,
-                                false -> |semit|::SUBOP_I16X8_MAX_U
+                                true -> |simd_stream|::SUBOP_I16X8_MAX_S,
+                                false -> |simd_stream|::SUBOP_I16X8_MAX_U
                             },
                         false ->
                             match signed {
-                                true -> |semit|::SUBOP_I32X4_MAX_S,
-                                false -> |semit|::SUBOP_I32X4_MAX_U
+                                true -> |simd_stream|::SUBOP_I32X4_MAX_S,
+                                false -> |simd_stream|::SUBOP_I32X4_MAX_U
                             }
                     }
             };
             let min_op: u32 = match lane_bytes == 1u64 {
                 true ->
                     match signed {
-                        true -> |semit|::SUBOP_I8X16_MIN_S,
-                        false -> |semit|::SUBOP_I8X16_MIN_U
+                        true -> |simd_stream|::SUBOP_I8X16_MIN_S,
+                        false -> |simd_stream|::SUBOP_I8X16_MIN_U
                     },
                 false ->
                     match lane_bytes == 2u64 {
                         true ->
                             match signed {
-                                true -> |semit|::SUBOP_I16X8_MIN_S,
-                                false -> |semit|::SUBOP_I16X8_MIN_U
+                                true -> |simd_stream|::SUBOP_I16X8_MIN_S,
+                                false -> |simd_stream|::SUBOP_I16X8_MIN_U
                             },
                         false ->
                             match signed {
-                                true -> |semit|::SUBOP_I32X4_MIN_S,
-                                false -> |semit|::SUBOP_I32X4_MIN_U
+                                true -> |simd_stream|::SUBOP_I32X4_MIN_S,
+                                false -> |simd_stream|::SUBOP_I32X4_MIN_U
                             }
                     }
             };
             let sub_op: u32 = match lane_bytes == 1u64 {
-                true -> |semit|::SUBOP_I8X16_SUB,
+                true -> |simd_stream|::SUBOP_I8X16_SUB,
                 false ->
                     match lane_bytes == 2u64 {
-                        true -> |semit|::SUBOP_I16X8_SUB,
-                        false -> |semit|::SUBOP_I32X4_SUB
+                        true -> |simd_stream|::SUBOP_I16X8_SUB,
+                        false -> |simd_stream|::SUBOP_I32X4_SUB
                     }
             };
             let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, gl.abs_right));
@@ -880,19 +880,19 @@ machine emit_compute_node(
                             transition k == |vs|::NODE_SIGN_EXTEND_HALF {
                                 true -> {
                                     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_I32_CONST, 16u32));
-                                    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simd_simple(|semit|::SUBOP_I32X4_SHL));
+                                    let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simd_simple(|simd_stream|::SUBOP_I32X4_SHL));
                                     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_I32_CONST, 16u32));
-                                    push_op(out_ops, s3, |am|::wasm_op_simd_simple(|semit|::SUBOP_I32X4_SHR_S))
+                                    push_op(out_ops, s3, |am|::wasm_op_simd_simple(|simd_stream|::SUBOP_I32X4_SHR_S))
                                 },
                                 false -> {
                                     transition k == |vs|::NODE_ABS {
                                         true -> {
                                             let abs_op: u32 = match node.lane_bytes == 1u64 {
-                                                true -> |semit|::SUBOP_I8X16_ABS,
+                                                true -> |simd_stream|::SUBOP_I8X16_ABS,
                                                 false ->
                                                     match node.lane_bytes == 2u64 {
-                                                        true -> |semit|::SUBOP_I16X8_ABS,
-                                                        false -> |semit|::SUBOP_I32X4_ABS
+                                                        true -> |simd_stream|::SUBOP_I16X8_ABS,
+                                                        false -> |simd_stream|::SUBOP_I32X4_ABS
                                                     }
                                             };
                                             push_op(out_ops, s, |am|::wasm_op_simd_simple(abs_op))
