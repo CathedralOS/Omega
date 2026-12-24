@@ -956,7 +956,17 @@ machine guarded_index_below_length(
             target_receiver,
             is_length
         ).proved;
-        by_local || by_sum_diff || |projection_bounds|::guarded_field_length(
+        by_local || by_sum_diff || guarded_exact_sub_below(
+            program,
+            facts,
+            verdict,
+            field_index,
+            target_receiver,
+            is_length,
+            @workspace.branches[..],
+            @workspace.dominators[block].positive,
+            @workspace.dominators[block].negative
+        ) || |projection_bounds|::guarded_field_length(
             program,
             facts,
             @workspace.history,
@@ -968,6 +978,121 @@ machine guarded_index_below_length(
             @workspace.dominators[block].positive,
             @workspace.dominators[block].negative
         )
+    }
+
+    machine exact_sub_operands_match(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        left_val: u32,
+        right_val: u32
+    ) -> bool8 {
+        let a_id: u64 = |branch_bounds|::unique_immutable_init(program, left_val) as u64;
+        let b_id: u64 = |branch_bounds|::unique_immutable_init(program, right_val) as u64;
+        transition a_id == 0u64 || b_id == 0u64 || a_id >(program.inst_count as u64) || b_id >(program.inst_count as u64) || a_id > program.insts.length
+                || b_id > program.insts.length || a_id > verdict.exact_arithmetic_proved.length || b_id > verdict.exact_arithmetic_proved.length {
+            true -> false,
+            false -> {
+                let a_inst: |lpir|::LoweredInst = program.insts[a_id - 1u64];
+                let b_inst: |lpir|::LoweredInst = program.insts[b_id - 1u64];
+                let both_sub: bool8 = a_inst.op == |lpir|::OP_SUB && b_inst.op == |lpir|::OP_SUB && a_inst.imm_u64 == 0u64 && b_inst.imm_u64 == 0u64
+                    && a_inst.type_id == |lowered_types|::TYPE_U64 && b_inst.type_id == |lowered_types|::TYPE_U64 && verdict.exact_arithmetic_proved[a_id - 1u64]
+                    && verdict.exact_arithmetic_proved[b_id - 1u64];
+                transition !both_sub {
+                    true -> false,
+                    false -> {
+                        let a_lhs: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, a_inst.arg_a);
+                        let b_lhs: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, b_inst.arg_a);
+                        let a_rhs: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, a_inst.arg_b);
+                        let b_rhs: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, b_inst.arg_b);
+                        let a_lhs_col: bool8 = is_collection_length_val(program, a_inst.arg_a);
+                        let b_lhs_col: bool8 = is_collection_length_val(program, b_inst.arg_a);
+                        let a_rhs_col: bool8 = is_collection_length_val(program, a_inst.arg_b);
+                        let b_rhs_col: bool8 = is_collection_length_val(program, b_inst.arg_b);
+                        a_lhs.local != 0u32 && a_rhs.local != 0u32 && a_lhs_col == b_lhs_col && a_rhs_col == b_rhs_col && a_lhs.local == b_lhs.local
+                            && a_lhs.delta == b_lhs.delta && a_rhs.local == b_rhs.local && a_rhs.delta == b_rhs.delta
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_collection_length_val(
+        program: @|lpir|::LoweredProgram,
+        val: u32
+    ) -> bool8 {
+        let id: u64 = |branch_bounds|::unique_immutable_init(program, val) as u64;
+        id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && program.insts[id - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
+    }
+
+    machine guarded_exact_sub_below(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index_val: u32,
+        target_receiver: u32,
+        is_length: bool8,
+        branches: @[|branch_bounds|::Branch],
+        positive: @|branch_bounds|::BlockSet,
+        negative: @|branch_bounds|::BlockSet
+    ) -> bool8 {
+        let id: u64 = |branch_bounds|::unique_immutable_init(program, index_val) as u64;
+        transition index_val == 0u32 || target_receiver == 0u32 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length
+                || id > verdict.exact_arithmetic_proved.length {
+            true -> false,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[id - 1u64];
+                match row.op == |lpir|::OP_SUB && row.imm_u64 == 0u64 && row.type_id == |lowered_types|::TYPE_U64 && verdict.exact_arithmetic_proved[id - 1u64] {
+                    false -> false,
+                    true -> scan_sub_branches(program, facts, verdict, index_val, target_receiver, is_length, branches, positive, negative, 0u64)
+                }
+            }
+        }
+    }
+
+    machine scan_sub_branches(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index_val: u32,
+        target_receiver: u32,
+        is_length: bool8,
+        branches: @[|branch_bounds|::Branch],
+        positive: @|branch_bounds|::BlockSet,
+        negative: @|branch_bounds|::BlockSet,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot >= branches.length || (slot >= positive.limit && slot >= negative.limit) {
+            true -> false,
+            false -> {
+                let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(negative, slot);
+                let edge: |branch_bounds|::Branch = branches[slot];
+                let op: u8 = edge.op;
+                let lt_forward: bool8 = yes != no && ((yes && op == |lpir|::OP_LT) || (!yes && op == |lpir|::OP_GE)) && edge.right.local == target_receiver
+                    && edge.right.delta == 0i128 && (edge.right_collection != 0u32) == is_length && exact_sub_operands_match(
+                    program,
+                    facts,
+                    verdict,
+                    edge.left_value,
+                    index_val
+                );
+                let lt_reverse: bool8 = yes != no && ((yes && op == |lpir|::OP_GT) || (!yes && op == |lpir|::OP_LE)) && edge.left.local == target_receiver
+                    && edge.left.delta == 0i128 && (edge.left_collection != 0u32) == is_length && exact_sub_operands_match(
+                    program,
+                    facts,
+                    verdict,
+                    edge.right_value,
+                    index_val
+                );
+                match lt_forward || lt_reverse {
+                    true -> true,
+                    false -> scan_sub_branches(program, facts, verdict, index_val, target_receiver, is_length, branches, positive, negative, slot + 1u64)
+                }
+            }
+        }
     }
 
     // i < limit and limit <= collection.length prove the same strict
