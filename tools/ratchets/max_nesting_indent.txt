@@ -1524,7 +1524,6 @@
 56 source/subsystems/package-manager/transaction/proposal_validation.omg
 72 source/subsystems/package-manager/transaction/restricted-build-grants/restricted_build_grants.omg
 80 source/subsystems/package-manager/transaction/review-and-state/change_decisions_render.omg
-128 source/subsystems/package-manager/transaction/review-and-state/publication_journal.omg
 72 source/subsystems/package-manager/transaction/review-and-state/source_review_render.omg
 72 source/subsystems/source/analysis/access/access.omg
 112 source/subsystems/source/analysis/allocation/lifetime.omg

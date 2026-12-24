@@ -81,34 +81,8 @@ machine header_bytes(
 ) -> [u8; 28] {
     // "omega-package-transaction 2\n"
     [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        45u8,
-        112u8,
-        97u8,
-        99u8,
-        107u8,
-        97u8,
-        103u8,
-        101u8,
-        45u8,
-        116u8,
-        114u8,
-        97u8,
-        110u8,
-        115u8,
-        97u8,
-        99u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        32u8,
-        50u8,
-        10u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 45u8, 112u8, 97u8, 99u8, 107u8, 97u8, 103u8, 101u8, 45u8, 116u8, 114u8, 97u8, 110u8, 115u8, 97u8, 99u8, 116u8, 105u8,
+        111u8, 110u8, 32u8, 50u8, 10u8
     ]
 }
 
@@ -128,19 +102,7 @@ machine before_build_prefix_bytes(
 ) -> [u8; 13] {
     // "before-build "
     [
-        98u8,
-        101u8,
-        102u8,
-        111u8,
-        114u8,
-        101u8,
-        45u8,
-        98u8,
-        117u8,
-        105u8,
-        108u8,
-        100u8,
-        32u8
+        98u8, 101u8, 102u8, 111u8, 114u8, 101u8, 45u8, 98u8, 117u8, 105u8, 108u8, 100u8, 32u8
     ]
 }
 
@@ -148,18 +110,7 @@ machine after_build_prefix_bytes(
 ) -> [u8; 12] {
     // "after-build "
     [
-        97u8,
-        102u8,
-        116u8,
-        101u8,
-        114u8,
-        45u8,
-        98u8,
-        117u8,
-        105u8,
-        108u8,
-        100u8,
-        32u8
+        97u8, 102u8, 116u8, 101u8, 114u8, 45u8, 98u8, 117u8, 105u8, 108u8, 100u8, 32u8
     ]
 }
 
@@ -167,18 +118,7 @@ machine before_lock_prefix_bytes(
 ) -> [u8; 12] {
     // "before-lock "
     [
-        98u8,
-        101u8,
-        102u8,
-        111u8,
-        114u8,
-        101u8,
-        45u8,
-        108u8,
-        111u8,
-        99u8,
-        107u8,
-        32u8
+        98u8, 101u8, 102u8, 111u8, 114u8, 101u8, 45u8, 108u8, 111u8, 99u8, 107u8, 32u8
     ]
 }
 
@@ -186,17 +126,7 @@ machine after_lock_prefix_bytes(
 ) -> [u8; 11] {
     // "after-lock "
     [
-        97u8,
-        102u8,
-        116u8,
-        101u8,
-        114u8,
-        45u8,
-        108u8,
-        111u8,
-        99u8,
-        107u8,
-        32u8
+        97u8, 102u8, 116u8, 101u8, 114u8, 45u8, 108u8, 111u8, 99u8, 107u8, 32u8
     ]
 }
 
@@ -306,6 +236,28 @@ machine parse_decimal_digits_loop(
     }
 }
 
+data JournalHeaderParse [copy] {
+    status: u64;
+    command_kind: u8;
+    digest_offset: u64;
+    rows_offset: u64;
+}
+
+data OptionalPayloadParseResult [copy] {
+    status: u64;
+    is_present: bool8;
+    span: JournalByteSpan;
+    next_offset: u64;
+}
+
+machine payload_parse_error(
+    status: u64,
+    next_offset: u64
+) -> PayloadParseResult
+    ensures result.next_offset == next_offset {
+    PayloadParseResult { status: status, span: empty_span(), next_offset: next_offset }
+}
+
 machine read_payload_span(
     input: @[u8],
     offset: u64,
@@ -313,75 +265,234 @@ machine read_payload_span(
 ) -> PayloadParseResult
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     ensures result.next_offset <= input.length {
-    match offset > input.length {
-        true -> PayloadParseResult {
-                status: JOURNAL_ERR_MISSING_TERMINATOR,
-                span: empty_span(),
-                next_offset: input.length
-            },
+    transition offset > input.length {
+        true -> payload_parse_error(JOURNAL_ERR_MISSING_TERMINATOR, input.length),
         false -> {
             let newline_offset: u64 = find_newline_loop(input, offset);
-            match newline_offset >= input.length {
-                true -> PayloadParseResult {
-                        status: JOURNAL_ERR_MISSING_TERMINATOR,
+            transition {
+                newline_offset >= input.length -> payload_parse_error(JOURNAL_ERR_MISSING_TERMINATOR, offset),
+                newline_offset <= offset -> payload_parse_error(JOURNAL_ERR_NONCANONICAL_LENGTH, offset),
+                newline_offset - offset > 1u64 && input[offset] == ASCII_ZERO -> payload_parse_error(JOURNAL_ERR_NONCANONICAL_LENGTH, offset),
+                _ -> read_payload_bytes_after_length(input, offset, newline_offset, maximum_file_bytes)
+            }
+        }
+    }
+}
+
+machine read_payload_bytes_after_length(
+    input: @[u8],
+    offset: u64,
+    newline_offset: u64,
+    maximum_file_bytes: u64
+) -> PayloadParseResult
+    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires offset < newline_offset && newline_offset < input.length
+    ensures result.next_offset <= input.length {
+    let parsed: DecimalParseResult = parse_decimal_digits_loop(input, offset, newline_offset, 0u64);
+    let payload_offset: u64 = newline_offset + 1u64;
+    transition {
+        parsed.status != JOURNAL_OK -> payload_parse_error(parsed.status, offset),
+        parsed.value > maximum_file_bytes -> payload_parse_error(JOURNAL_ERR_BYTE_LIMIT, offset),
+        parsed.value > input.length - payload_offset -> payload_parse_error(JOURNAL_ERR_TRUNCATED_PAYLOAD, offset),
+        _ -> {
+            let terminator_offset: u64 = payload_offset + parsed.value;
+            match terminator_offset < input.length && input[terminator_offset] == NEWLINE_BYTE {
+                false -> payload_parse_error(JOURNAL_ERR_MISSING_TERMINATOR, offset),
+                true ->
+                    PayloadParseResult {
+                        status: JOURNAL_OK,
+                        span: JournalByteSpan { offset: payload_offset, length: parsed.value },
+                        next_offset: terminator_offset + 1u64
+                    }
+            }
+        }
+    }
+}
+
+machine read_prefixed_payload_span(
+    input: @[u8],
+    offset: u64,
+    prefix: @[u8],
+    maximum_file_bytes: u64
+) -> PayloadParseResult
+    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires offset <= input.length
+    ensures result.next_offset <= input.length {
+    match prefix.length > input.length - offset || !has_prefix_at(input, offset, prefix) {
+        true -> payload_parse_error(JOURNAL_ERR_UNEXPECTED_ROW, offset),
+        false -> read_payload_span(input, offset + prefix.length, maximum_file_bytes)
+    }
+}
+
+machine read_optional_prefixed_payload_span(
+    input: @[u8],
+    offset: u64,
+    prefix: @[u8],
+    maximum_file_bytes: u64
+) -> OptionalPayloadParseResult
+    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires offset <= input.length
+    ensures result.next_offset <= input.length {
+    match prefix.length > input.length - offset || !has_prefix_at(input, offset, prefix) {
+        true -> OptionalPayloadParseResult {
+                status: JOURNAL_ERR_UNEXPECTED_ROW,
+                is_present: false,
+                span: empty_span(),
+                next_offset: offset
+            },
+        false -> {
+            let value_offset: u64 = offset + prefix.length;
+            let absent_line: [u8; 7] = absent_line_bytes();
+            match 7u64 <= input.length - value_offset && has_prefix_at(input, value_offset, @absent_line[..]) {
+                true -> OptionalPayloadParseResult {
+                        status: JOURNAL_OK,
+                        is_present: false,
                         span: empty_span(),
-                        next_offset: offset
+                        next_offset: value_offset + 7u64
                     },
                 false -> {
-                    let digit_count: u64 = newline_offset - offset;
-                    match digit_count == 0u64 || (digit_count > 1u64 && input[offset] == ASCII_ZERO) {
-                        true -> PayloadParseResult {
-                                status: JOURNAL_ERR_NONCANONICAL_LENGTH,
-                                span: empty_span(),
-                                next_offset: offset
-                            },
-                        false -> {
-                            let parsed: DecimalParseResult = parse_decimal_digits_loop(input, offset, newline_offset, 0u64);
-                            match parsed.status != JOURNAL_OK {
-                                true -> PayloadParseResult {
-                                        status: parsed.status,
-                                        span: empty_span(),
-                                        next_offset: offset
-                                    },
-                                false ->
-                                    match parsed.value > maximum_file_bytes {
-                                        true -> PayloadParseResult {
-                                                status: JOURNAL_ERR_BYTE_LIMIT,
-                                                span: empty_span(),
-                                                next_offset: offset
-                                            },
-                                        false -> {
-                                            let payload_offset: u64 = newline_offset + 1u64;
-                                            match payload_offset <= input.length && parsed.value <= input.length - payload_offset {
-                                                false -> PayloadParseResult {
-                                                        status: JOURNAL_ERR_TRUNCATED_PAYLOAD,
-                                                        span: empty_span(),
-                                                        next_offset: offset
-                                                    },
-                                                true -> {
-                                                    let terminator_offset: u64 = payload_offset + parsed.value;
-                                                    match terminator_offset < input.length && input[terminator_offset] == NEWLINE_BYTE {
-                                                        false ->
-                                                            PayloadParseResult {
-                                                                status: JOURNAL_ERR_MISSING_TERMINATOR,
-                                                                span: empty_span(),
-                                                                next_offset: offset
-                                                            },
-                                                        true ->
-                                                            PayloadParseResult {
-                                                                status: JOURNAL_OK,
-                                                                span: JournalByteSpan { offset: payload_offset, length: parsed.value },
-                                                                next_offset: terminator_offset + 1u64
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
+                    let parsed: PayloadParseResult = read_payload_span(input, value_offset, maximum_file_bytes);
+                    OptionalPayloadParseResult {
+                        status: parsed.status,
+                        is_present: parsed.status == JOURNAL_OK,
+                        span: parsed.span,
+                        next_offset: parsed.next_offset
                     }
                 }
+            }
+        }
+    }
+}
+
+machine parse_journal_header_and_digest(
+    input: @[u8]
+) -> JournalHeaderParse
+    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    ensures result.rows_offset <= input.length {
+    let header: [u8; 28] = header_bytes();
+    let install_prefix: [u8; 8] = install_prefix_bytes();
+    let update_prefix: [u8; 7] = update_prefix_bytes();
+    let is_install: bool8 = has_prefix_at(input, 28u64, @install_prefix[..]);
+    let is_update: bool8 = !is_install && has_prefix_at(input, 28u64, @update_prefix[..]);
+    transition {
+        !has_prefix_at(input, 0u64, @header[..]) ->
+            JournalHeaderParse {
+                status: JOURNAL_ERR_INVALID_HEADER,
+                command_kind: COMMAND_INSTALL,
+                digest_offset: 0u64,
+                rows_offset: 0u64
+            },
+        !is_install && !is_update ->
+            JournalHeaderParse {
+                status: JOURNAL_ERR_UNEXPECTED_ROW,
+                command_kind: COMMAND_INSTALL,
+                digest_offset: 0u64,
+                rows_offset: 0u64
+            },
+        _ -> {
+            let command_kind: u8 = match is_install {
+                true -> COMMAND_INSTALL,
+                false -> COMMAND_UPDATE
+            };
+            let digest_offset: u64 = match is_install {
+                true -> 36u64,
+                false -> 35u64
+            };
+            transition {
+                digest_offset > input.length || 65u64 > input.length - digest_offset ->
+                    JournalHeaderParse {
+                        status: JOURNAL_ERR_INVALID_DIGEST,
+                        command_kind: command_kind,
+                        digest_offset: 0u64,
+                        rows_offset: 0u64
+                    },
+                !verify_hex_digest_loop(input, digest_offset, 0u64) ->
+                    JournalHeaderParse {
+                        status: JOURNAL_ERR_INVALID_DIGEST,
+                        command_kind: command_kind,
+                        digest_offset: 0u64,
+                        rows_offset: 0u64
+                    },
+                input[digest_offset + 64u64] != NEWLINE_BYTE ->
+                    JournalHeaderParse {
+                        status: JOURNAL_ERR_UNEXPECTED_ROW,
+                        command_kind: command_kind,
+                        digest_offset: 0u64,
+                        rows_offset: 0u64
+                    },
+                _ -> JournalHeaderParse {
+                        status: JOURNAL_OK,
+                        command_kind: command_kind,
+                        digest_offset: digest_offset,
+                        rows_offset: digest_offset + 65u64
+                    }
+            }
+        }
+    }
+}
+
+machine recover_journal_rows(
+    input: @[u8],
+    header: JournalHeaderParse,
+    maximum_file_bytes: u64
+) -> RecoveredJournalView
+    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires header.rows_offset <= input.length {
+    let before_build_prefix: [u8; 13] = before_build_prefix_bytes();
+    let before_build_row: PayloadParseResult = read_prefixed_payload_span(input, header.rows_offset, @before_build_prefix[..], maximum_file_bytes);
+    match before_build_row.status != JOURNAL_OK {
+        true -> invalid_recovered_journal(before_build_row.status),
+        false -> {
+            let after_build_prefix: [u8; 12] = after_build_prefix_bytes();
+            let after_build_row: PayloadParseResult = read_prefixed_payload_span(
+                input,
+                before_build_row.next_offset,
+                @after_build_prefix[..],
+                maximum_file_bytes
+            );
+            match after_build_row.status != JOURNAL_OK {
+                true -> invalid_recovered_journal(after_build_row.status),
+                false -> recover_journal_lock_rows(input, header, before_build_row.span, after_build_row, maximum_file_bytes)
+            }
+        }
+    }
+}
+
+machine recover_journal_lock_rows(
+    input: @[u8],
+    header: JournalHeaderParse,
+    before_build_span: JournalByteSpan,
+    after_build_row: PayloadParseResult,
+    maximum_file_bytes: u64
+) -> RecoveredJournalView
+    requires input.length <= MAX_SAFE_BUFFER_BYTES
+    requires after_build_row.next_offset <= input.length {
+    let before_lock_prefix: [u8; 12] = before_lock_prefix_bytes();
+    let before_lock_row: OptionalPayloadParseResult = read_optional_prefixed_payload_span(
+        input,
+        after_build_row.next_offset,
+        @before_lock_prefix[..],
+        maximum_file_bytes
+    );
+    match before_lock_row.status != JOURNAL_OK {
+        true -> invalid_recovered_journal(before_lock_row.status),
+        false -> {
+            let after_lock_prefix: [u8; 11] = after_lock_prefix_bytes();
+            let after_lock_row: PayloadParseResult = read_prefixed_payload_span(input, before_lock_row.next_offset, @after_lock_prefix[..], maximum_file_bytes);
+            transition {
+                after_lock_row.status != JOURNAL_OK -> invalid_recovered_journal(after_lock_row.status),
+                after_lock_row.next_offset != input.length -> invalid_recovered_journal(JOURNAL_ERR_TRAILING_BYTES),
+                _ ->
+                    RecoveredJournalView {
+                        status: JOURNAL_OK,
+                        command_kind: header.command_kind,
+                        digest_offset: header.digest_offset,
+                        before_build: before_build_span,
+                        after_build: after_build_row.span,
+                        has_before_lock: before_lock_row.is_present,
+                        before_lock: before_lock_row.span,
+                        after_lock: after_lock_row.span
+                    }
             }
         }
     }
@@ -395,146 +506,10 @@ public machine recover_publication_journal(
     match input.length > maximum_journal_bytes || input.length > MAX_SAFE_BUFFER_BYTES {
         true -> invalid_recovered_journal(JOURNAL_ERR_BYTE_LIMIT),
         false -> {
-            let header: [u8; 28] = header_bytes();
-            match !has_prefix_at(input, 0u64, @header[..]) {
-                true -> invalid_recovered_journal(JOURNAL_ERR_INVALID_HEADER),
-                false -> {
-                    let install_prefix: [u8; 8] = install_prefix_bytes();
-                    let update_prefix: [u8; 7] = update_prefix_bytes();
-                    let is_install: bool8 = has_prefix_at(input, 28u64, @install_prefix[..]);
-                    let is_update: bool8 = !is_install && has_prefix_at(input, 28u64, @update_prefix[..]);
-                    match !is_install && !is_update {
-                        true -> invalid_recovered_journal(JOURNAL_ERR_UNEXPECTED_ROW),
-                        false -> {
-                            let command_kind: u8 = match is_install {
-                                true -> COMMAND_INSTALL,
-                                false -> COMMAND_UPDATE
-                            };
-                            let digest_offset: u64 = match is_install {
-                                true -> 36u64,
-                                false -> 35u64
-                            };
-                            match digest_offset <= input.length && 65u64 <= input.length - digest_offset {
-                                false -> invalid_recovered_journal(JOURNAL_ERR_INVALID_DIGEST),
-                                true ->
-                                    match !verify_hex_digest_loop(input, digest_offset, 0u64) {
-                                        true -> invalid_recovered_journal(JOURNAL_ERR_INVALID_DIGEST),
-                                        false ->
-                                            match input[digest_offset + 64u64] != NEWLINE_BYTE {
-                                                true -> invalid_recovered_journal(JOURNAL_ERR_UNEXPECTED_ROW),
-                                                false -> {
-                                                    let rows_offset: u64 = digest_offset + 65u64;
-                                                    let before_build_prefix: [u8; 13] = before_build_prefix_bytes();
-                                                    match !has_prefix_at(input, rows_offset, @before_build_prefix[..]) {
-                                                        true -> invalid_recovered_journal(JOURNAL_ERR_UNEXPECTED_ROW),
-                                                        false -> {
-                                                            let before_build_row: PayloadParseResult = read_payload_span(
-                                                                input,
-                                                                rows_offset + 13u64,
-                                                                maximum_file_bytes
-                                                            );
-                                                            match before_build_row.status != JOURNAL_OK {
-                                                                true -> invalid_recovered_journal(before_build_row.status),
-                                                                false -> {
-                                                                    let after_build_prefix: [u8; 12] = after_build_prefix_bytes();
-                                                                    match !has_prefix_at(input, before_build_row.next_offset, @after_build_prefix[..]) {
-                                                                        true -> invalid_recovered_journal(JOURNAL_ERR_UNEXPECTED_ROW),
-                                                                        false -> {
-                                                                            let after_build_row: PayloadParseResult = read_payload_span(
-                                                                                input,
-                                                                                before_build_row.next_offset + 12u64,
-                                                                                maximum_file_bytes
-                                                                            );
-                                                                            match after_build_row.status != JOURNAL_OK {
-                                                                                true -> invalid_recovered_journal(after_build_row.status),
-                                                                                false -> {
-                                                                                    let before_lock_prefix: [u8; 12] = before_lock_prefix_bytes();
-                                                                                    match !has_prefix_at(
-                                                                                            input,
-                                                                                            after_build_row.next_offset,
-                                                                                            @before_lock_prefix[..]
-                                                                                        ) {
-                                                                                        true -> invalid_recovered_journal(JOURNAL_ERR_UNEXPECTED_ROW),
-                                                                                        false -> {
-                                                                                            let before_lock_value_offset: u64 = after_build_row.next_offset + 12u64;
-                                                                                            let absent_line: [u8; 7] = absent_line_bytes();
-                                                                                            let before_lock_absent: bool8 = has_prefix_at(
-                                                                                                input,
-                                                                                                before_lock_value_offset,
-                                                                                                @absent_line[..]
-                                                                                            );
-                                                                                            let before_lock_row: PayloadParseResult = match before_lock_absent {
-                                                                                                true ->
-                                                                                                    PayloadParseResult {
-                                                                                                        status: JOURNAL_OK,
-                                                                                                        span: empty_span(),
-                                                                                                        next_offset: before_lock_value_offset + 7u64
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    read_payload_span(
-                                                                                                        input,
-                                                                                                        before_lock_value_offset,
-                                                                                                        maximum_file_bytes
-                                                                                                    )
-                                                                                            };
-                                                                                            match before_lock_row.status != JOURNAL_OK {
-                                                                                                true -> invalid_recovered_journal(before_lock_row.status),
-                                                                                                false -> {
-                                                                                                    let after_lock_prefix: [u8; 11] = after_lock_prefix_bytes();
-                                                                                                    match !has_prefix_at(
-                                                                                                            input,
-                                                                                                            before_lock_row.next_offset,
-                                                                                                            @after_lock_prefix[..]
-                                                                                                        ) {
-                                                                                                        true ->
-                                                                                                            invalid_recovered_journal(JOURNAL_ERR_UNEXPECTED_ROW),
-                                                                                                        false -> {
-                                                                                                            let after_lock_row: PayloadParseResult = read_payload_span(
-                                                                                                                input,
-                                                                                                                before_lock_row.next_offset + 11u64,
-                                                                                                                maximum_file_bytes
-                                                                                                            );
-                                                                                                            match after_lock_row.status != JOURNAL_OK {
-                                                                                                                true ->
-                                                                                                                    invalid_recovered_journal(after_lock_row.status),
-                                                                                                                false ->
-                                                                                                                    match after_lock_row.next_offset != input.length {
-                                                                                                                        true ->
-                                                                                                                            invalid_recovered_journal(JOURNAL_ERR_TRAILING_BYTES),
-                                                                                                                        false ->
-                                                                                                                            RecoveredJournalView {
-                                                                                                                                status: JOURNAL_OK,
-                                                                                                                                command_kind: command_kind,
-                                                                                                                                digest_offset: digest_offset,
-                                                                                                                                before_build: before_build_row.span,
-                                                                                                                                after_build: after_build_row.span,
-                                                                                                                                has_before_lock: !before_lock_absent,
-                                                                                                                                before_lock: before_lock_row.span,
-                                                                                                                                after_lock: after_lock_row.span
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
-                }
+            let header: JournalHeaderParse = parse_journal_header_and_digest(input);
+            match header.status != JOURNAL_OK {
+                true -> invalid_recovered_journal(header.status),
+                false -> recover_journal_rows(input, header, maximum_file_bytes)
             }
         }
     }
