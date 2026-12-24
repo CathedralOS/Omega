@@ -645,6 +645,97 @@ public machine emit_import_relocations(
 ) -> ImportRelocationsResult {
     walk_calls(calls, callbacks, symbols, function_symbols, imports, out_records, 0u64, 0u64)
 
+    machine append_call_relocation_record(
+        call_view: PlacedImportCallView,
+        origin: RelocationOrigin,
+        reloc_kind: u8,
+        symbols: @[|nm|::SymbolPlanView],
+        imports: @[|nm|::NormalizedImportRow],
+        out_records: @mutable [RelocationRecord],
+        next_written: u64
+    ) -> ImportRelocationsResult
+        requires next_written <= out_records.length
+        ensures result.record_count <= out_records.length {
+        let import_symbol: |cb|::OptU64 = |nm|::find_unique_import_symbol(imports, symbols, call_view.locator_digest);
+        transition !import_symbol.some || import_symbol.value >= 4294967295u64 {
+            true -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: next_written },
+            false ->
+                match next_written < out_records.length {
+                    false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: next_written },
+                    true -> {
+                        out_records[next_written] = RelocationRecord {
+                            origin: origin,
+                            section: |tm|::SECTION_TEXT,
+                            offset: call_view.field_section_offset,
+                            byte_width: call_view.field_byte_width as u64,
+                            symbol_handle: import_symbol.value as u32,
+                            addend: call_view.addend,
+                            kind: reloc_kind
+                        };
+                        ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: next_written + 1u64 }
+                    }
+                }
+        }
+    }
+
+    machine emit_call_relocation_step(
+        call_view: PlacedImportCallView,
+        callbacks: @[PlacedCallbackArg],
+        symbols: @[|nm|::SymbolPlanView],
+        function_symbols: @[|nm|::FunctionSymbolRow],
+        imports: @[|nm|::NormalizedImportRow],
+        out_records: @mutable [RelocationRecord],
+        written: u64
+    ) -> ImportRelocationsResult
+        requires written <= out_records.length
+        ensures result.record_count <= out_records.length {
+        let caller_index: u64 = call_view.caller_symbol as u64;
+        let caller_valid: bool8 = caller_index < symbols.length && symbols[caller_index].kind == |nm|::SYM_KIND_FUNCTION && symbols[caller_index].section == |nm|::SYM_SECT_TEXT;
+        transition caller_valid {
+            false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
+            true -> {
+                let caller_text_offset: u64 = symbols[caller_index].offset;
+                let origin: RelocationOrigin = invocation_relocation_origin(
+                    call_view.caller_symbol,
+                    call_view.invocation_site_kind,
+                    call_view.invocation_site_id
+                );
+                let reloc_kind: u8 = relocation_kind_from_foreign_resolution(call_view.res_kind);
+                let shape_valid: bool8 = origin.kind != RELOC_ORIGIN_INVALID && reloc_kind != RELOC_KIND_INVALID && call_view.callbacks_start <= callbacks.length
+                    && call_view.callbacks_len <= callbacks.length - call_view.callbacks_start;
+                transition shape_valid {
+                    false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
+                    true -> {
+                        let out_len: u64 = out_records.length;
+                        let callback_result: ImportRelocationsResult = emit_callbacks(
+                            @callbacks[call_view.callbacks_start..call_view.callbacks_start + call_view.callbacks_len],
+                            caller_text_offset,
+                            origin,
+                            symbols,
+                            function_symbols,
+                            @mutable out_records[written..out_len],
+                            0u64,
+                            0u64
+                        );
+                        transition callback_result.code == IMPORT_RELOC_OK && callback_result.record_count <= out_len - written {
+                            false -> ImportRelocationsResult { code: callback_result.code, record_count: written },
+                            true ->
+                                append_call_relocation_record(
+                                    call_view,
+                                    origin,
+                                    reloc_kind,
+                                    symbols,
+                                    imports,
+                                    out_records,
+                                    written + callback_result.record_count
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine walk_calls(
         calls: @[PlacedImportCallView],
         callbacks: @[PlacedCallbackArg],
@@ -652,78 +743,29 @@ public machine emit_import_relocations(
         function_symbols: @[|nm|::FunctionSymbolRow],
         imports: @[|nm|::NormalizedImportRow],
         out_records: @mutable [RelocationRecord],
-        call_idx: u64,
+        call_index: u64,
         written: u64
     ) -> ImportRelocationsResult
-        requires call_idx <= calls.length
+        requires call_index <= calls.length
         requires written <= out_records.length
-        terminates by calls.length - call_idx {
-        transition call_idx < calls.length {
+        terminates by calls.length - call_index {
+        transition call_index < calls.length {
+            false -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written },
             true -> {
-                let c: PlacedImportCallView = calls[call_idx];
-                let caller_u64: u64 = c.caller_symbol as u64;
-                match caller_u64 < symbols.length && symbols[caller_u64].kind == |nm|::SYM_KIND_FUNCTION && symbols[caller_u64].section == |nm|::SYM_SECT_TEXT {
-                    false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
-                    true -> {
-                        let caller_text_offset: u64 = symbols[caller_u64].offset;
-                        let origin: RelocationOrigin = invocation_relocation_origin(c.caller_symbol, c.invocation_site_kind, c.invocation_site_id);
-                        let reloc_kind: u8 = relocation_kind_from_foreign_resolution(c.res_kind);
-                        match origin.kind != RELOC_ORIGIN_INVALID && reloc_kind != RELOC_KIND_INVALID && c.callbacks_start <= callbacks.length
-                                && c.callbacks_len <= callbacks.length - c.callbacks_start {
-                            false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
-                            true -> {
-                                let out_len: u64 = out_records.length;
-                                let cb_res: ImportRelocationsResult = emit_callbacks(
-                                    @callbacks[c.callbacks_start..c.callbacks_start + c.callbacks_len],
-                                    caller_text_offset,
-                                    origin,
-                                    symbols,
-                                    function_symbols,
-                                    @mutable out_records[written..out_len],
-                                    0u64,
-                                    0u64
-                                );
-                                match cb_res.code == IMPORT_RELOC_OK && cb_res.record_count <= out_len - written {
-                                    false -> ImportRelocationsResult { code: cb_res.code, record_count: written },
-                                    true -> {
-                                        let next_written: u64 = written + cb_res.record_count;
-                                        let imp_opt: |cb|::OptU64 = |nm|::find_unique_import_symbol(imports, symbols, c.locator_digest);
-                                        match imp_opt.some && imp_opt.value < 4294967295u64 && next_written < out_len {
-                                            false ->
-                                                match !imp_opt.some || imp_opt.value >= 4294967295u64 {
-                                                    true -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: next_written },
-                                                    false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: next_written }
-                                                },
-                                            true -> {
-                                                out_records[next_written] = RelocationRecord {
-                                                    origin: origin,
-                                                    section: |tm|::SECTION_TEXT,
-                                                    offset: c.field_section_offset,
-                                                    byte_width: c.field_byte_width as u64,
-                                                    symbol_handle: imp_opt.value as u32,
-                                                    addend: c.addend,
-                                                    kind: reloc_kind
-                                                };
-                                                walk_calls(
-                                                    calls,
-                                                    callbacks,
-                                                    symbols,
-                                                    function_symbols,
-                                                    imports,
-                                                    out_records,
-                                                    call_idx + 1u64,
-                                                    next_written + 1u64
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                let step_result: ImportRelocationsResult = emit_call_relocation_step(
+                    calls[call_index],
+                    callbacks,
+                    symbols,
+                    function_symbols,
+                    imports,
+                    out_records,
+                    written
+                );
+                match step_result.code == IMPORT_RELOC_OK {
+                    false -> step_result,
+                    true -> walk_calls(calls, callbacks, symbols, function_symbols, imports, out_records, call_index + 1u64, step_result.record_count)
                 }
-            },
-            false -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written }
+            }
         }
     }
 
