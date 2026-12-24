@@ -26,8 +26,7 @@ use tests/synchronization.omg as sync_cases;
 public data VerificationFixture {
     affine: |affine_cases|::Fixture;
     sync_and_borrows: |sync_cases|::Fixture;
-    returned_sources: |returned_addresses|::ReturnSources;
-    returned_catalog: |returned_addresses|::BodyCatalog;
+    returned: |sync_cases|::ReturnedAddressesState;
 }
 
 public data VerifierTestFn = machine(bundle: @mutable VerificationFixture) crashes? Trap;
@@ -62,7 +61,7 @@ machine init_valid_bundle(
     bundle: @mutable VerificationFixture
 ) {
     |affine_cases|::reset(@mutable bundle.affine);
-    |sync_cases|::reset(@mutable bundle.sync_and_borrows, @mutable bundle.returned_sources, @mutable bundle.returned_catalog);
+    |sync_cases|::reset(@mutable bundle.sync_and_borrows, @mutable bundle.returned);
 }
 
 public machine test_valid_ownership_and_sync_rows(
@@ -78,7 +77,7 @@ public machine test_valid_ownership_and_sync_rows(
     require_true(|affine_cases|::cleanup(@bundle.affine) == 0u8);
     require_true(|refusals|::pillar_refusal_code(|sync_cases|::kernel(@bundle.sync_and_borrows)) == 0u8);
     require_true(|sync_cases|::suspension(@bundle.sync_and_borrows) == 0u8);
-    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == 0u8);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned) == 0u8);
 }
 
 // Negative twins for Pillar 1: every single affine-ownership, move, partial-affine,
@@ -196,27 +195,27 @@ public machine test_negative_sync_suspension_borrows_and_escape_twins(
     // 4. Un-admitted native borrow (Build admission mask is 0 for `OP_BORROW_AT`).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.borrows.build_admitted_native_borrow_mask = 0u64;
-    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_NATIVE_BORROW_UNADMITTED);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned) == |refusals|::REFUSAL_NATIVE_BORROW_UNADMITTED);
 
     // 5a. Escaping returned local address in `native_borrows` (root 1 is `HOME_LOCAL`).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.borrows.native_return_root = 1u64;
-    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
 
     // 5b. Escaping returned local address in `returned_addresses` (machine 2 returns `STORAGE_LOCAL`).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.borrows.address_call.callee_id = 2u64;
-    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned) == |refusals|::REFUSAL_RETURNED_ADDRESS_ESCAPE);
 
     // 6a. Conflicting unbounded shared mutation (`SM_SHAPE_BYTE_SEQ_MUT_VIEW` -> `MUT_UNBOUNDED`).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.shared_types[0u64].shape = |shared_mutation|::SM_SHAPE_BYTE_SEQ_MUT_VIEW;
-    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 
     // 6b. Invalid inline carrier (mismatched payload tag).
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
-    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 }
 
 public machine test_ownership_and_sync_verifier_entrypoints_wiring(
@@ -229,7 +228,7 @@ public machine test_ownership_and_sync_verifier_entrypoints_wiring(
 
     // Negative twin: corrupt inline carrier payload tag and verify refusal propagates through facade.
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
-    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
+    require_true(|sync_cases|::borrows(@bundle.sync_and_borrows, @mutable bundle.returned) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 }
 
 machine init_suspension_births_and_surviving(
@@ -636,12 +635,26 @@ machine test_stage8_10_borrows_shared_mut_slices(
         allow_inline_shared_mutation: false
     };
 
+    mutable returned_active: [bool8; 4];
+    mutable returned_active_slots: [u64; 4];
+    mutable returned_edges: [|returned_addresses|::AddressCallEdge; 8];
+    mutable returned_discover: [u64; 8];
+    mutable returned_in_work: [bool8; 4];
+    mutable returned_queue: [u64; 16];
     let ok_res: |refusals|::PillarVerifyOutcome = |verifier|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
         @cfg,
         @homes[..],
         @segments[..],
-        @mutable bundle.returned_sources,
-        @bundle.returned_catalog,
+        @mutable bundle.returned.header,
+        @mutable bundle.returned.summaries[..],
+        @mutable bundle.returned.slots[..],
+        @bundle.returned.bodies[0u64..2u64],
+        @mutable returned_active[..],
+        @mutable returned_active_slots[..],
+        @mutable returned_edges[..],
+        @mutable returned_discover[..],
+        @mutable returned_in_work[..],
+        @mutable returned_queue[..],
         @shared_types[..],
         @shared_fields[..],
         @mutable mut_frames[..],
@@ -656,8 +669,16 @@ machine test_stage8_10_borrows_shared_mut_slices(
         @cfg,
         @homes[..],
         @segments[..],
-        @mutable bundle.returned_sources,
-        @bundle.returned_catalog,
+        @mutable bundle.returned.header,
+        @mutable bundle.returned.summaries[..],
+        @mutable bundle.returned.slots[..],
+        @bundle.returned.bodies[0u64..2u64],
+        @mutable returned_active[..],
+        @mutable returned_active_slots[..],
+        @mutable returned_edges[..],
+        @mutable returned_discover[..],
+        @mutable returned_in_work[..],
+        @mutable returned_queue[..],
         @shared_types[..],
         @shared_fields[..],
         @mutable mut_frames[..],
@@ -673,8 +694,16 @@ machine test_stage8_10_borrows_shared_mut_slices(
         @cfg,
         @homes[..],
         @segments[..],
-        @mutable bundle.returned_sources,
-        @bundle.returned_catalog,
+        @mutable bundle.returned.header,
+        @mutable bundle.returned.summaries[..],
+        @mutable bundle.returned.slots[..],
+        @bundle.returned.bodies[0u64..2u64],
+        @mutable returned_active[..],
+        @mutable returned_active_slots[..],
+        @mutable returned_edges[..],
+        @mutable returned_discover[..],
+        @mutable returned_in_work[..],
+        @mutable returned_queue[..],
         @shared_types[..],
         @shared_fields[..],
         @mutable mut_frames[..],

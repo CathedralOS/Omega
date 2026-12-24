@@ -35,53 +35,83 @@ machine require_true(
     }
 }
 
+machine resolve_for_test(
+    header: @mutable |ra|::SummaryTableHeader,
+    summaries: @mutable [|ra|::SummaryEntry],
+    slots: @mutable [u64],
+    bodies: @[|ra|::AddressReturnBody],
+    call: @|ra|::AddressCall
+) -> |ra|::ReturnedActuals
+    reaches none {
+    mutable active: [bool8; 8];
+    mutable active_slots: [u64; 8];
+    mutable edges: [|ra|::AddressCallEdge; 16];
+    mutable discover: [u64; 16];
+    mutable in_work: [bool8; 8];
+    mutable queue: [u64; 64];
+    |ra|::resolve_returned_actuals_slice(
+        header,
+        summaries,
+        slots,
+        bodies,
+        call,
+        @mutable active[..],
+        @mutable active_slots[..],
+        @mutable edges[..],
+        @mutable discover[..],
+        @mutable in_work[..],
+        @mutable queue[..]
+    )
+}
+
 // Mirrors Rust `recursive_return_routes_keep_formals_from_later_iterations`.
 public machine test_recursive_permuted_formals()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
     reaches none {
-    mutable catalog: |ra|::BodyCatalog;
-    catalog.body_count = 1;
-    catalog.bodies[0].machine_id = 1;
-    catalog.bodies[0].formal_count = 2;
-    catalog.bodies[0].formals[0] = 1;
-    catalog.bodies[0].formals[1] = 2;
-    catalog.bodies[0].result_count = 1;
-    catalog.bodies[0].results[0] = 4;
-    catalog.bodies[0].def_count = 4;
+    mutable bodies: [|ra|::AddressReturnBody; 1];
+    bodies[0].machine_id = 1;
+    bodies[0].formal_count = 2;
+    bodies[0].formals[0] = 1;
+    bodies[0].formals[1] = 2;
+    bodies[0].result_count = 1;
+    bodies[0].results[0] = 4;
+    bodies[0].def_count = 4;
 
     // Out-of-order definitions to exercise guarded normalize_body sort.
-    catalog.bodies[0].definitions[0].value_id = 4;
-    catalog.bodies[0].definitions[0].kind = |ra|::DEF_INCOMING;
-    catalog.bodies[0].definitions[0].incoming_count = 2;
-    catalog.bodies[0].definitions[0].incoming_has_value[0] = true;
-    catalog.bodies[0].definitions[0].incoming_values[0] = 1;
-    catalog.bodies[0].definitions[0].incoming_has_value[1] = true;
-    catalog.bodies[0].definitions[0].incoming_values[1] = 3;
+    bodies[0].definitions[0].value_id = 4;
+    bodies[0].definitions[0].kind = |ra|::DEF_INCOMING;
+    bodies[0].definitions[0].incoming_count = 2;
+    bodies[0].definitions[0].incoming_has_value[0] = true;
+    bodies[0].definitions[0].incoming_values[0] = 1;
+    bodies[0].definitions[0].incoming_has_value[1] = true;
+    bodies[0].definitions[0].incoming_values[1] = 3;
 
-    catalog.bodies[0].definitions[1].value_id = 3;
-    catalog.bodies[0].definitions[1].kind = |ra|::DEF_CALL;
-    catalog.bodies[0].definitions[1].call.callee_id = 1;
-    catalog.bodies[0].definitions[1].call.scalar_count = 2;
-    catalog.bodies[0].definitions[1].call.scalars[0] = 2;
-    catalog.bodies[0].definitions[1].call.scalars[1] = 1;
+    bodies[0].definitions[1].value_id = 3;
+    bodies[0].definitions[1].kind = |ra|::DEF_CALL;
+    bodies[0].definitions[1].call.callee_id = 1;
+    bodies[0].definitions[1].call.scalar_count = 2;
+    bodies[0].definitions[1].call.scalars[0] = 2;
+    bodies[0].definitions[1].call.scalars[1] = 1;
 
-    catalog.bodies[0].definitions[2].value_id = 2;
-    catalog.bodies[0].definitions[2].kind = |ra|::DEF_PARAMETER;
+    bodies[0].definitions[2].value_id = 2;
+    bodies[0].definitions[2].kind = |ra|::DEF_PARAMETER;
 
-    catalog.bodies[0].definitions[3].value_id = 1;
-    catalog.bodies[0].definitions[3].kind = |ra|::DEF_PARAMETER;
+    bodies[0].definitions[3].value_id = 1;
+    bodies[0].definitions[3].kind = |ra|::DEF_PARAMETER;
 
-    |ra|::normalize_body(@mutable catalog.bodies[0]);
+    |ra|::normalize_body(@mutable bodies[0]);
 
-    mutable sources: |ra|::ReturnSources;
+    mutable header: |ra|::SummaryTableHeader;
+    mutable summaries: [|ra|::SummaryEntry; 8];
+    mutable slots: [u64; 16];
     mutable call: |ra|::AddressCall;
     call.callee_id = 1;
     call.scalar_count = 2;
     call.scalars[0] = 10;
     call.scalars[1] = 20;
 
-    let actuals: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @call);
+    let actuals: |ra|::ReturnedActuals = resolve_for_test(@mutable header, @mutable summaries[..], @mutable slots[..], @bodies[..], @call);
     require_true(actuals.value_count == 2 && actuals.values[0] == 10 && actuals.values[1] == 20);
     require_true(!actuals.exact && !actuals.expired);
 }
@@ -90,52 +120,53 @@ public machine test_exact_forward_storage_projection_and_local_expiry()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
     reaches none {
-    mutable catalog: |ra|::BodyCatalog;
-    catalog.body_count = 3;
+    mutable bodies: [|ra|::AddressReturnBody; 3];
 
     // Machine 1: exact forwarded parameter.
-    catalog.bodies[0].machine_id = 1;
-    catalog.bodies[0].formal_count = 1;
-    catalog.bodies[0].formals[0] = 1;
-    catalog.bodies[0].result_count = 1;
-    catalog.bodies[0].results[0] = 2;
-    catalog.bodies[0].def_count = 2;
-    catalog.bodies[0].definitions[0].value_id = 1;
-    catalog.bodies[0].definitions[0].kind = |ra|::DEF_PARAMETER;
-    catalog.bodies[0].definitions[1].value_id = 2;
-    catalog.bodies[0].definitions[1].kind = |ra|::DEF_FORWARD;
-    catalog.bodies[0].definitions[1].arg0 = 1;
+    bodies[0].machine_id = 1;
+    bodies[0].formal_count = 1;
+    bodies[0].formals[0] = 1;
+    bodies[0].result_count = 1;
+    bodies[0].results[0] = 2;
+    bodies[0].def_count = 2;
+    bodies[0].definitions[0].value_id = 1;
+    bodies[0].definitions[0].kind = |ra|::DEF_PARAMETER;
+    bodies[0].definitions[1].value_id = 2;
+    bodies[0].definitions[1].kind = |ra|::DEF_FORWARD;
+    bodies[0].definitions[1].arg0 = 1;
 
     // Machine 2: returns borrowed storage ordinal 0 with suffix path [7].
-    catalog.bodies[1].machine_id = 2;
-    catalog.bodies[1].result_count = 1;
-    catalog.bodies[1].results[0] = 5;
-    catalog.bodies[1].def_count = 1;
-    catalog.bodies[1].definitions[0].value_id = 5;
-    catalog.bodies[1].definitions[0].kind = |ra|::DEF_STORAGE;
-    catalog.bodies[1].definitions[0].storage.kind = |ra|::STORAGE_BORROWED;
-    catalog.bodies[1].definitions[0].storage.ordinal = 0;
-    catalog.bodies[1].definitions[0].storage.path_len = 1;
-    catalog.bodies[1].definitions[0].storage.path[0] = 7;
-    catalog.bodies[1].definitions[0].storage.exact = true;
+    bodies[1].machine_id = 2;
+    bodies[1].result_count = 1;
+    bodies[1].results[0] = 5;
+    bodies[1].def_count = 1;
+    bodies[1].definitions[0].value_id = 5;
+    bodies[1].definitions[0].kind = |ra|::DEF_STORAGE;
+    bodies[1].definitions[0].storage.kind = |ra|::STORAGE_BORROWED;
+    bodies[1].definitions[0].storage.ordinal = 0;
+    bodies[1].definitions[0].storage.path_len = 1;
+    bodies[1].definitions[0].storage.path[0] = 7;
+    bodies[1].definitions[0].storage.exact = true;
 
     // Machine 3: returns local storage (must mark expired=true, exact=false).
-    catalog.bodies[2].machine_id = 3;
-    catalog.bodies[2].result_count = 1;
-    catalog.bodies[2].results[0] = 9;
-    catalog.bodies[2].def_count = 1;
-    catalog.bodies[2].definitions[0].value_id = 9;
-    catalog.bodies[2].definitions[0].kind = |ra|::DEF_STORAGE;
-    catalog.bodies[2].definitions[0].storage.kind = |ra|::STORAGE_LOCAL;
+    bodies[2].machine_id = 3;
+    bodies[2].result_count = 1;
+    bodies[2].results[0] = 9;
+    bodies[2].def_count = 1;
+    bodies[2].definitions[0].value_id = 9;
+    bodies[2].definitions[0].kind = |ra|::DEF_STORAGE;
+    bodies[2].definitions[0].storage.kind = |ra|::STORAGE_LOCAL;
 
-    mutable sources: |ra|::ReturnSources;
+    mutable header: |ra|::SummaryTableHeader;
+    mutable summaries: [|ra|::SummaryEntry; 8];
+    mutable slots: [u64; 16];
 
     // 1. Exact forward preserves exactness and maps scalar actual.
     mutable c1: |ra|::AddressCall;
     c1.callee_id = 1;
     c1.scalar_count = 1;
     c1.scalars[0] = 42;
-    let r1: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @c1);
+    let r1: |ra|::ReturnedActuals = resolve_for_test(@mutable header, @mutable summaries[..], @mutable slots[..], @bodies[..], @c1);
     require_true(r1.exact && !r1.opaque && !r1.expired && r1.value_count == 1 && r1.values[0] == 42);
 
     // 2. Borrowed storage call concatenates caller prefix [3] with callee suffix [7] -> [3, 7].
@@ -147,20 +178,20 @@ public machine test_exact_forward_storage_projection_and_local_expiry()
     c2.storage[0].path_len = 1;
     c2.storage[0].path[0] = 3;
     c2.storage[0].exact = true;
-    let r2: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @c2);
+    let r2: |ra|::ReturnedActuals = resolve_for_test(@mutable header, @mutable summaries[..], @mutable slots[..], @bodies[..], @c2);
     require_true(r2.exact && !r2.opaque && !r2.expired && r2.storage_count == 1);
     require_true(r2.storage[0].path_len == 2 && r2.storage[0].path[0] == 3 && r2.storage[0].path[1] == 7);
 
     // 3. Local storage marks expired and non-exact.
     mutable c3: |ra|::AddressCall;
     c3.callee_id = 3;
-    let r3: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @c3);
+    let r3: |ra|::ReturnedActuals = resolve_for_test(@mutable header, @mutable summaries[..], @mutable slots[..], @bodies[..], @c3);
     require_true(r3.expired && !r3.exact);
 
     // 4. Unknown callee returns opaque and non-exact.
     mutable c4: |ra|::AddressCall;
     c4.callee_id = 99;
-    let r4: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable sources, @catalog, @c4);
+    let r4: |ra|::ReturnedActuals = resolve_for_test(@mutable header, @mutable summaries[..], @mutable slots[..], @bodies[..], @c4);
     require_true(r4.opaque && !r4.exact);
 
     // 5. Oversized suffix_len in project_storage degrades to STORAGE_OPAQUE instead of clamping.
@@ -198,36 +229,38 @@ public machine test_exact_forward_storage_projection_and_local_expiry()
     let sub_bad_call: |ra|::ReturnedActuals = |ra|::substitute_summary(true, @sum_ok, @call_over);
     require_true(sub_bad_call.opaque && !sub_bad_call.exact && sub_bad_call.value_count == 0u64);
 
-    // 8. Oversized catalog.body_count or incoming_count fails closed to opaque.
-    mutable cat_over: |ra|::BodyCatalog = catalog;
-    cat_over.body_count = |ra|::MAX_MACHINES + 1u64;
-    mutable fresh_sources: |ra|::ReturnSources;
-    let r_cat_over: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable fresh_sources, @cat_over, @c1);
-    require_true(r_cat_over.opaque && !r_cat_over.exact);
+    // 8. Corrupt summary_count or incoming_count fails closed to opaque.
+    mutable bad_header: |ra|::SummaryTableHeader = |ra|::SummaryTableHeader { summary_count: 99u64, using_open_slots: false };
+    mutable fresh_summaries: [|ra|::SummaryEntry; 8];
+    mutable fresh_slots: [u64; 16];
+    let r_sum_over: |ra|::ReturnedActuals = resolve_for_test(@mutable bad_header, @mutable fresh_summaries[..], @mutable fresh_slots[..], @bodies[..], @c1);
+    require_true(r_sum_over.opaque && !r_sum_over.exact);
 
-    mutable cat_inc: |ra|::BodyCatalog;
-    cat_inc.body_count = 1u64;
-    cat_inc.bodies[0u64].machine_id = 77u64;
-    cat_inc.bodies[0u64].formal_count = 1u64;
-    cat_inc.bodies[0u64].formals[0u64] = 1u64;
-    cat_inc.bodies[0u64].result_count = 1u64;
-    cat_inc.bodies[0u64].results[0u64] = 2u64;
-    cat_inc.bodies[0u64].def_count = 2u64;
-    cat_inc.bodies[0u64].definitions[0u64].value_id = 1u64;
-    cat_inc.bodies[0u64].definitions[0u64].kind = |ra|::DEF_PARAMETER;
-    cat_inc.bodies[0u64].definitions[1u64].value_id = 2u64;
-    cat_inc.bodies[0u64].definitions[1u64].kind = |ra|::DEF_INCOMING;
-    cat_inc.bodies[0u64].definitions[1u64].incoming_count = |ra|::MAX_INCOMING + 1u64;
+    mutable fresh_header: |ra|::SummaryTableHeader;
+    mutable inc_bodies: [|ra|::AddressReturnBody; 1];
+    inc_bodies[0u64].machine_id = 77u64;
+    inc_bodies[0u64].formal_count = 1u64;
+    inc_bodies[0u64].formals[0u64] = 1u64;
+    inc_bodies[0u64].result_count = 1u64;
+    inc_bodies[0u64].results[0u64] = 2u64;
+    inc_bodies[0u64].def_count = 2u64;
+    inc_bodies[0u64].definitions[0u64].value_id = 1u64;
+    inc_bodies[0u64].definitions[0u64].kind = |ra|::DEF_PARAMETER;
+    inc_bodies[0u64].definitions[1u64].value_id = 2u64;
+    inc_bodies[0u64].definitions[1u64].kind = |ra|::DEF_INCOMING;
+    inc_bodies[0u64].definitions[1u64].incoming_count = |ra|::MAX_INCOMING + 1u64;
     mutable c_inc: |ra|::AddressCall;
     c_inc.callee_id = 77u64;
     c_inc.scalar_count = 1u64;
     c_inc.scalars[0u64] = 5u64;
-    let r_inc: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable fresh_sources, @cat_inc, @c_inc);
+    let r_inc: |ra|::ReturnedActuals = resolve_for_test(@mutable fresh_header, @mutable fresh_summaries[..], @mutable fresh_slots[..], @inc_bodies[..], @c_inc);
     require_true(r_inc.opaque && !r_inc.exact);
 }
 
 machine insert_return_summaries_reverse_step(
-    sources: @mutable |ra|::ReturnSources,
+    header: @mutable |ra|::SummaryTableHeader,
+    summaries: @mutable [|ra|::SummaryEntry],
+    slots: @mutable [u64],
     remaining: u64
 )
     requires remaining <= 24u64
@@ -241,16 +274,18 @@ machine insert_return_summaries_reverse_step(
             summary.parameter_count = 1u64;
             summary.parameters[0u64] = remaining;
             summary.exact = true;
-            require_true(|ra|::upsert_summary(sources, remaining, summary));
+            require_true(|ra|::upsert_summary_slice(header, summaries, slots, remaining, summary));
             // Idempotent re-insert reports unchanged (false).
-            require_true(!|ra|::upsert_summary(sources, remaining, summary));
-            insert_return_summaries_reverse_step(sources, remaining - 1u64)
+            require_true(!|ra|::upsert_summary_slice(header, summaries, slots, remaining, summary));
+            insert_return_summaries_reverse_step(header, summaries, slots, remaining - 1u64)
         }
     }
 }
 
 machine verify_return_summaries_step(
-    sources: @|ra|::ReturnSources,
+    header: @|ra|::SummaryTableHeader,
+    summaries: @[|ra|::SummaryEntry],
+    slots: @[u64],
     machine_id: u64,
     limit: u64
 )
@@ -262,18 +297,18 @@ machine verify_return_summaries_step(
     transition machine_id > limit {
         true -> {},
         false -> {
-            let slot: u64 = |ra|::find_summary_slot(sources, machine_id);
-            match slot < |ra|::MAX_SUMMARIES {
+            let slot: u64 = |ra|::find_summary_slot_slice(header, summaries, slots, machine_id);
+            match slot < summaries.length {
                 false -> require_true(false),
                 true -> {
                     let expected_param: u64 = match machine_id == 7u64 {
                         true -> 77u64,
                         false -> machine_id
                     };
-                    require_true(sources.summaries[slot].inputs.parameters[0u64] == expected_param);
+                    require_true(summaries[slot].inputs.parameters[0u64] == expected_param);
                 }
             };
-            verify_return_summaries_step(sources, machine_id + 1u64, limit)
+            verify_return_summaries_step(header, summaries, slots, machine_id + 1u64, limit)
         }
     }
 }
@@ -282,17 +317,19 @@ public machine test_return_sources_open_table_promotion()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
     reaches none {
-    mutable sources: |ra|::ReturnSources;
-    insert_return_summaries_reverse_step(@mutable sources, 24u64);
-    require_true(sources.summary_count == 24u64 && sources.using_open_slots);
+    mutable header: |ra|::SummaryTableHeader;
+    mutable summaries: [|ra|::SummaryEntry; 32];
+    mutable slots: [u64; 64];
+    insert_return_summaries_reverse_step(@mutable header, @mutable summaries[..], @mutable slots[..], 24u64);
+    require_true(header.summary_count == 24u64 && header.using_open_slots);
 
     mutable updated: |ra|::ReturnInputs;
     updated.parameter_count = 1u64;
     updated.parameters[0u64] = 77u64;
     updated.expired = true;
-    require_true(|ra|::upsert_summary(@mutable sources, 7u64, updated));
-    verify_return_summaries_step(@sources, 1u64, 24u64);
-    require_true(|ra|::find_summary_slot(@sources, 99u64) == |ra|::MAX_SUMMARIES);
+    require_true(|ra|::upsert_summary_slice(@mutable header, @mutable summaries[..], @mutable slots[..], 7u64, updated));
+    verify_return_summaries_step(@header, @summaries[..], @slots[..], 1u64, 24u64);
+    require_true(|ra|::find_summary_slot_slice(@header, @summaries[..], @slots[..], 99u64) == 32u64);
 }
 
 public machine test_unbounded_returned_addresses_slices()
@@ -553,38 +590,46 @@ public machine test_leaf_and_3_cycle_mutual_recursion_fast_paths()
     crashes? Trap
     reaches none {
     // 1. Leaf single-body fast path (`ec == 0u64`).
-    mutable leaf_sources: |ra|::ReturnSources;
-    mutable leaf_catalog: |ra|::BodyCatalog;
-    leaf_catalog.body_count = 1u64;
-    leaf_catalog.bodies[0u64].machine_id = 10u64;
-    leaf_catalog.bodies[0u64].formal_count = 2u64;
-    leaf_catalog.bodies[0u64].formals[0u64] = 1u64;
-    leaf_catalog.bodies[0u64].formals[1u64] = 2u64;
-    leaf_catalog.bodies[0u64].result_count = 1u64;
-    leaf_catalog.bodies[0u64].results[0u64] = 4u64;
-    leaf_catalog.bodies[0u64].def_count = 2u64;
-    leaf_catalog.bodies[0u64].definitions[0u64].value_id = 2u64;
-    leaf_catalog.bodies[0u64].definitions[0u64].kind = |ra|::DEF_PARAMETER;
-    leaf_catalog.bodies[0u64].definitions[1u64].value_id = 4u64;
-    leaf_catalog.bodies[0u64].definitions[1u64].kind = |ra|::DEF_FORWARD;
-    leaf_catalog.bodies[0u64].definitions[1u64].arg0 = 2u64;
+    mutable leaf_header: |ra|::SummaryTableHeader;
+    mutable leaf_summaries: [|ra|::SummaryEntry; 4];
+    mutable leaf_slots: [u64; 8];
+    mutable leaf_bodies: [|ra|::AddressReturnBody; 1];
+    leaf_bodies[0u64].machine_id = 10u64;
+    leaf_bodies[0u64].formal_count = 2u64;
+    leaf_bodies[0u64].formals[0u64] = 1u64;
+    leaf_bodies[0u64].formals[1u64] = 2u64;
+    leaf_bodies[0u64].result_count = 1u64;
+    leaf_bodies[0u64].results[0u64] = 4u64;
+    leaf_bodies[0u64].def_count = 2u64;
+    leaf_bodies[0u64].definitions[0u64].value_id = 2u64;
+    leaf_bodies[0u64].definitions[0u64].kind = |ra|::DEF_PARAMETER;
+    leaf_bodies[0u64].definitions[1u64].value_id = 4u64;
+    leaf_bodies[0u64].definitions[1u64].kind = |ra|::DEF_FORWARD;
+    leaf_bodies[0u64].definitions[1u64].arg0 = 2u64;
 
     mutable leaf_call: |ra|::AddressCall;
     leaf_call.callee_id = 10u64;
     leaf_call.scalar_count = 2u64;
     leaf_call.scalars[0u64] = 101u64;
     leaf_call.scalars[1u64] = 202u64;
-    let leaf_out: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable leaf_sources, @leaf_catalog, @leaf_call);
+    let leaf_out: |ra|::ReturnedActuals = resolve_for_test(
+        @mutable leaf_header,
+        @mutable leaf_summaries[..],
+        @mutable leaf_slots[..],
+        @leaf_bodies[0u64..1u64],
+        @leaf_call
+    );
     require_true(leaf_out.exact && !leaf_out.opaque && leaf_out.value_count == 1u64 && leaf_out.values[0u64] == 202u64);
 
     // 2. 3-body mutual recursion cycle (30 -> 20 -> 15 -> 30) rotating 3 formals
     // exercises pre-resolved edge rows and inline u64 `in_work` bitmask.
-    mutable cyc_sources: |ra|::ReturnSources;
-    mutable cyc_catalog: |ra|::BodyCatalog;
-    cyc_catalog.body_count = 3u64;
-    init_cycle_body(@mutable cyc_catalog.bodies[0u64], 30u64, 1u64, 20u64);
-    init_cycle_body(@mutable cyc_catalog.bodies[1u64], 20u64, 2u64, 15u64);
-    init_cycle_body(@mutable cyc_catalog.bodies[2u64], 15u64, 3u64, 30u64);
+    mutable cyc_header: |ra|::SummaryTableHeader;
+    mutable cyc_summaries: [|ra|::SummaryEntry; 8];
+    mutable cyc_slots: [u64; 16];
+    mutable cyc_bodies: [|ra|::AddressReturnBody; 3];
+    init_cycle_body(@mutable cyc_bodies[0u64], 30u64, 1u64, 20u64);
+    init_cycle_body(@mutable cyc_bodies[1u64], 20u64, 2u64, 15u64);
+    init_cycle_body(@mutable cyc_bodies[2u64], 15u64, 3u64, 30u64);
 
     mutable cyc_call: |ra|::AddressCall;
     cyc_call.callee_id = 30u64;
@@ -592,7 +637,13 @@ public machine test_leaf_and_3_cycle_mutual_recursion_fast_paths()
     cyc_call.scalars[0u64] = 11u64;
     cyc_call.scalars[1u64] = 22u64;
     cyc_call.scalars[2u64] = 33u64;
-    let cyc_out: |ra|::ReturnedActuals = |ra|::resolve_returned_actuals(@mutable cyc_sources, @cyc_catalog, @cyc_call);
+    let cyc_out: |ra|::ReturnedActuals = resolve_for_test(
+        @mutable cyc_header,
+        @mutable cyc_summaries[..],
+        @mutable cyc_slots[..],
+        @cyc_bodies[0u64..3u64],
+        @cyc_call
+    );
     require_true(!cyc_out.exact && cyc_out.value_count == 3u64);
     require_true(cyc_out.values[0u64] == 11u64 && cyc_out.values[1u64] == 22u64 && cyc_out.values[2u64] == 33u64);
 

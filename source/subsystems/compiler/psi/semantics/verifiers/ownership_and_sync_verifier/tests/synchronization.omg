@@ -38,10 +38,17 @@ public data Fixture {
     inline_carrier_fields: [|inline_carriers|::InlineCarrierFieldRow; 1];
 }
 
+public data ReturnedAddressesState {
+    header: |returned_addresses|::SummaryTableHeader;
+    summaries: [|returned_addresses|::SummaryEntry; 8];
+    slots: [u64; 16];
+    body_count: u64;
+    bodies: [|returned_addresses|::AddressReturnBody; 4];
+}
+
 public machine reset(
     sync_input: @mutable Fixture,
-    returned_sources: @mutable |returned_addresses|::ReturnSources,
-    returned_catalog: @mutable |returned_addresses|::BodyCatalog
+    returned_state: @mutable ReturnedAddressesState
 ) {
     // 1. Empty linear-token summary (acyclic, zero violations).
     sync_input.live_token_count = 0u64;
@@ -111,18 +118,17 @@ public machine reset(
     sync_input.borrows.require_non_escaping_native_return = true;
 
     // 9. Non-escaping returned address: machine 1 returns borrowed storage arg 0.
-    returned_sources.summary_count = 0u64;
-    returned_sources.using_open_slots = false;
-    returned_catalog.body_count = 2u64;
+    returned_state.header = |returned_addresses|::SummaryTableHeader { summary_count: 0u64, using_open_slots: false };
+    returned_state.body_count = 2u64;
     // Machine 1: returns borrowed formal storage (ordinal 0).
-    returned_catalog.bodies[0u64].machine_id = 1u64;
-    returned_catalog.bodies[0u64].formal_count = 0u64;
-    returned_catalog.bodies[0u64].result_count = 1u64;
-    returned_catalog.bodies[0u64].results[0u64] = 1u64;
-    returned_catalog.bodies[0u64].def_count = 1u64;
-    returned_catalog.bodies[0u64].definitions[0u64].value_id = 1u64;
-    returned_catalog.bodies[0u64].definitions[0u64].kind = |returned_addresses|::DEF_STORAGE;
-    returned_catalog.bodies[0u64].definitions[0u64].storage = |returned_addresses|::ReturnedStorage {
+    returned_state.bodies[0u64].machine_id = 1u64;
+    returned_state.bodies[0u64].formal_count = 0u64;
+    returned_state.bodies[0u64].result_count = 1u64;
+    returned_state.bodies[0u64].results[0u64] = 1u64;
+    returned_state.bodies[0u64].def_count = 1u64;
+    returned_state.bodies[0u64].definitions[0u64].value_id = 1u64;
+    returned_state.bodies[0u64].definitions[0u64].kind = |returned_addresses|::DEF_STORAGE;
+    returned_state.bodies[0u64].definitions[0u64].storage = |returned_addresses|::ReturnedStorage {
         kind: |returned_addresses|::STORAGE_BORROWED,
         ordinal: 0u64,
         path_len: 0u64,
@@ -130,22 +136,22 @@ public machine reset(
         exact: true
     };
     // Machine 2: negative twin returning escaping local stack storage.
-    returned_catalog.bodies[1u64].machine_id = 2u64;
-    returned_catalog.bodies[1u64].formal_count = 0u64;
-    returned_catalog.bodies[1u64].result_count = 1u64;
-    returned_catalog.bodies[1u64].results[0u64] = 1u64;
-    returned_catalog.bodies[1u64].def_count = 1u64;
-    returned_catalog.bodies[1u64].definitions[0u64].value_id = 1u64;
-    returned_catalog.bodies[1u64].definitions[0u64].kind = |returned_addresses|::DEF_STORAGE;
-    returned_catalog.bodies[1u64].definitions[0u64].storage = |returned_addresses|::ReturnedStorage {
+    returned_state.bodies[1u64].machine_id = 2u64;
+    returned_state.bodies[1u64].formal_count = 0u64;
+    returned_state.bodies[1u64].result_count = 1u64;
+    returned_state.bodies[1u64].results[0u64] = 1u64;
+    returned_state.bodies[1u64].def_count = 1u64;
+    returned_state.bodies[1u64].definitions[0u64].value_id = 1u64;
+    returned_state.bodies[1u64].definitions[0u64].kind = |returned_addresses|::DEF_STORAGE;
+    returned_state.bodies[1u64].definitions[0u64].storage = |returned_addresses|::ReturnedStorage {
         kind: |returned_addresses|::STORAGE_LOCAL,
         ordinal: 0u64,
         path_len: 0u64,
         path: [0u64, 0u64, 0u64, 0u64],
         exact: true
     };
-    |returned_addresses|::normalize_body(@mutable returned_catalog.bodies[0u64]);
-    |returned_addresses|::normalize_body(@mutable returned_catalog.bodies[1u64]);
+    |returned_addresses|::normalize_body(@mutable returned_state.bodies[0u64]);
+    |returned_addresses|::normalize_body(@mutable returned_state.bodies[1u64]);
     sync_input.borrows.address_call.callee_id = 1u64;
     sync_input.borrows.address_call.scalar_count = 0u64;
     sync_input.borrows.address_call.storage_count = 1u64;
@@ -243,23 +249,43 @@ public machine suspension(
 
 public machine borrows(
     input: @Fixture,
-    returned_sources: @mutable |returned_addresses|::ReturnSources,
-    returned_catalog: @|returned_addresses|::BodyCatalog
+    returned_state: @mutable ReturnedAddressesState
 ) -> u8
     crashes? Trap {
     mutable shared_mut_frames: [|shared_mutation|::MutFrame; 32];
     mutable shared_mut_marks: [u8; 128];
-    |refusals|::pillar_refusal_code(|verifier|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
-        @input.borrows,
-        @input.native_homes[..],
-        @input.native_segments[..0u64],
-        returned_sources,
-        returned_catalog,
-        @input.shared_types[..],
-        @input.shared_fields[..0u64],
-        @mutable shared_mut_frames[..],
-        @mutable shared_mut_marks[..],
-        @input.inline_carrier_types[..],
-        @input.inline_carrier_fields[..]
-    ))
+    mutable returned_active: [bool8; 4];
+    mutable returned_active_slots: [u64; 4];
+    mutable returned_edges: [|returned_addresses|::AddressCallEdge; 8];
+    mutable returned_discover: [u64; 8];
+    mutable returned_in_work: [bool8; 4];
+    mutable returned_queue: [u64; 16];
+    transition returned_state.body_count > returned_state.bodies.length {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            |refusals|::pillar_refusal_code(|verifier|::verifier_verify_native_borrows_escape_and_shared_mutation_slices(
+                @input.borrows,
+                @input.native_homes[..],
+                @input.native_segments[..0u64],
+                @mutable returned_state.header,
+                @mutable returned_state.summaries[..],
+                @mutable returned_state.slots[..],
+                @returned_state.bodies[0u64..returned_state.body_count],
+                @mutable returned_active[..],
+                @mutable returned_active_slots[..],
+                @mutable returned_edges[..],
+                @mutable returned_discover[..],
+                @mutable returned_in_work[..],
+                @mutable returned_queue[..],
+                @input.shared_types[..],
+                @input.shared_fields[..0u64],
+                @mutable shared_mut_frames[..],
+                @mutable shared_mut_marks[..],
+                @input.inline_carrier_types[..],
+                @input.inline_carrier_fields[..]
+            ))
+        }
+    }
 }
