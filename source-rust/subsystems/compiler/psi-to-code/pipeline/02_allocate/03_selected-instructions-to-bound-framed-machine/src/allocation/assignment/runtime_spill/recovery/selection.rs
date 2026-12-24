@@ -789,16 +789,63 @@ impl FunctionRoster {
         }
         let len = roster.pos_by_reg.len();
         roster.remat_kind_by_reg = vec![REMAT_NONE; len];
+        // Precompute fixed-definition flags and dense instruction locations in a
+        // single O(I) pass over `body.blocks` instead of calling `has_fixed_definition`
+        // and `instruction_block` (each an O(B) scan over `OnceLock` entries) per register.
+        let mut has_fixed_def = vec![false; len];
+        let mut total_insts = 0usize;
+        let mut max_inst_id = 0usize;
+        for block in &body.blocks {
+            total_insts += block.instructions.len() + 1;
+            for inst in &block.instructions {
+                max_inst_id = max_inst_id.max(inst.id.0 as usize);
+                for op in &inst.operands {
+                    if op.fixed_view.is_some()
+                        && op.access != register_model::RegisterOperandAccess::Use
+                        && let Some(slot) = has_fixed_def.get_mut(op.virtual_register.0 as usize)
+                    {
+                        *slot = true;
+                    }
+                }
+            }
+            let term = selected_instructions::terminator_instruction(&block.terminator);
+            max_inst_id = max_inst_id.max(term.id.0 as usize);
+            for op in &term.operands {
+                if op.fixed_view.is_some()
+                    && op.access != register_model::RegisterOperandAccess::Use
+                    && let Some(slot) = has_fixed_def.get_mut(op.virtual_register.0 as usize)
+                {
+                    *slot = true;
+                }
+            }
+        }
+        let dense_inst_limit = total_insts.saturating_mul(4).saturating_add(256);
+        let inst_locs = if max_inst_id <= dense_inst_limit {
+            let mut locs = vec![(u32::MAX, u32::MAX); max_inst_id + 1];
+            for (block_idx, block) in body.blocks.iter().enumerate() {
+                for (inst_idx, inst) in block.instructions.iter().enumerate() {
+                    locs[inst.id.0 as usize] = (block_idx as u32, inst_idx as u32);
+                }
+            }
+            Some(locs)
+        } else {
+            None
+        };
         let mut split_count = 0usize;
         let mut remat_count = 0usize;
         for entry_index in 0..roster.entries.len() {
             let reg = roster.entries[entry_index].1;
-            if body.blocks.has_fixed_definition(reg) {
+            if has_fixed_def[reg.0 as usize] {
                 split_count += 1;
             } else {
                 roster.mark_split_inadmissible_raw(reg);
             }
-            match rematerializable_kind(body, roster.architecture, reg) {
+            match rematerializable_kind_indexed(
+                body,
+                roster.architecture,
+                reg,
+                inst_locs.as_deref(),
+            ) {
                 Some(RematerializableKind::CheapImmediate) => {
                     roster.remat_kind_by_reg[reg.0 as usize] = REMAT_CHEAP_IMMEDIATE;
                     remat_count += 1;
@@ -1791,6 +1838,15 @@ fn rematerializable_kind(
     architecture: target::Architecture,
     register: VirtualRegisterId,
 ) -> Option<RematerializableKind> {
+    rematerializable_kind_indexed(body, architecture, register, None)
+}
+
+fn rematerializable_kind_indexed(
+    body: &selected_instructions::SelectedFunction,
+    architecture: target::Architecture,
+    register: VirtualRegisterId,
+    inst_locs: Option<&[(u32, u32)]>,
+) -> Option<RematerializableKind> {
     let vreg = body.virtual_register(register)?;
     if vreg.entry_fixed_view.is_some() {
         return None;
@@ -1811,10 +1867,17 @@ fn rematerializable_kind(
         | selected_instructions::VirtualRegisterOrigin::EntryParameter { .. }
         | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. } => return None,
     };
-    let block_index = body.blocks.instruction_block(definition)?;
-    let inst_index = body
-        .blocks
-        .instruction_index_in_block(block_index, definition)?;
+    let (block_index, inst_index) = if let Some(locs) = inst_locs {
+        let &(b, i) = locs.get(definition.0 as usize)?;
+        if b == u32::MAX {
+            return None;
+        }
+        (b as usize, i as usize)
+    } else {
+        let b = body.blocks.instruction_block(definition)?;
+        let i = body.blocks.instruction_index_in_block(b, definition)?;
+        (b, i)
+    };
     let defined = body.blocks[block_index].instructions.get(inst_index)?;
     use selected_instructions::{RematerializationClass as Class, SelectedInstructionKind as Kind};
     match defined.kind.rematerialization_class() {

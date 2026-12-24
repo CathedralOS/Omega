@@ -22,6 +22,11 @@ pub(crate) struct ConstantBatch {
 }
 
 impl ConstantBatch {
+    pub(crate) fn clear_for_next_function(&mut self) {
+        self.registers.clear();
+        self.insertions.clear();
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.insertions.is_empty()
     }

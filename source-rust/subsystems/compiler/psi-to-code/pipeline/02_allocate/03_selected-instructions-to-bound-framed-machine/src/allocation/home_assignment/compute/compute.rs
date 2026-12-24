@@ -184,6 +184,23 @@ impl FunctionHomeReuse {
         reuse
     }
 
+    /// Clears per-function entries and IPRA state while keeping `PlacementScratch`
+    /// capacities warm across consecutive single-function recovery passes.
+    pub(crate) fn reset_for_single_function(
+        &mut self,
+        ipra_enabled: bool,
+        post_coloring_coalescing: bool,
+    ) {
+        self.register_environment = None;
+        self.functions.clear();
+        self.failures.clear();
+        self.pressure.clear();
+        self.ipra.clear();
+        self.ipra_enabled = ipra_enabled;
+        self.scratch
+            .reset_for_single_function(post_coloring_coalescing);
+    }
+
     pub(crate) fn ipra(&self) -> &ipra::IpraClobberTable {
         &self.ipra
     }

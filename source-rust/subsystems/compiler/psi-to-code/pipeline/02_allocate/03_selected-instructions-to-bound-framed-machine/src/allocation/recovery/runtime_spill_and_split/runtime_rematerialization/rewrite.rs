@@ -45,6 +45,12 @@ pub(crate) struct PendingRematBatch {
 }
 
 impl PendingRematBatch {
+    pub(crate) fn clear_for_next_function(&mut self) {
+        self.function = None;
+        self.templates.clear();
+        self.added_uses = 0;
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.templates.is_empty()
     }

@@ -47,10 +47,32 @@ impl DomainCandidates {
     }
 }
 
+/// Reusable flat scratch buffers for `build_domains_reusing` so repeated
+/// placement probes avoid reallocating `positions`, component lists, and
+/// early-clobber leader tables on every function.
+#[derive(Default)]
+pub(crate) struct DomainScratch {
+    positions: Vec<u32>,
+    member_head: Vec<u32>,
+    member_next: Vec<u32>,
+    clobbered_leaders: Vec<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)>,
+}
+
+#[cfg(test)]
 pub(crate) fn build_domains<'a>(
     function: usize,
     legality: &'a FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
+) -> Result<Vec<AllocationDomain<'a>>, RegisterHomeError> {
+    let mut scratch = DomainScratch::default();
+    build_domains_reusing(function, legality, ranges, &mut scratch)
+}
+
+pub(crate) fn build_domains_reusing<'a>(
+    function: usize,
+    legality: &'a FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+    scratch: &mut DomainScratch,
 ) -> Result<Vec<AllocationDomain<'a>>, RegisterHomeError> {
     let referenced = legality
         .virtual_registers
@@ -107,9 +129,21 @@ pub(crate) fn build_domains<'a>(
         }
         return Ok(domains);
     }
-    let grouped = tied_components(function, legality, ranges)?;
     let mut domains = Vec::with_capacity(legality.virtual_registers.len());
-    for (mut leader, mut extra) in grouped.into_iter().flatten() {
+    validate_and_group_tied_components(function, legality, ranges, scratch)?;
+    let vregs = &legality.virtual_registers;
+    for pos in 0..vregs.len() {
+        let first_idx = scratch.member_head[pos];
+        if first_idx == u32::MAX {
+            continue;
+        }
+        let mut leader = &vregs[first_idx as usize];
+        let mut next_idx = scratch.member_next[first_idx as usize];
+        let mut extra = Vec::new();
+        while next_idx != u32::MAX {
+            extra.push(&vregs[next_idx as usize]);
+            next_idx = scratch.member_next[next_idx as usize];
+        }
         if leader.spans.is_empty() && extra.iter().all(|member| member.spans.is_empty()) {
             continue;
         }
@@ -145,26 +179,24 @@ pub(crate) fn build_domains<'a>(
     Ok(domains)
 }
 
-type TiedComponentSlot<'a> = Option<(
-    &'a VirtualRegisterAllocationLegality,
-    Vec<&'a VirtualRegisterAllocationLegality>,
-)>;
-
-fn tied_components<'a>(
+fn validate_and_group_tied_components(
     function: usize,
-    legality: &'a FunctionAllocationLegality,
+    legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
-) -> Result<Vec<TiedComponentSlot<'a>>, RegisterHomeError> {
+    scratch: &mut DomainScratch,
+) -> Result<(), RegisterHomeError> {
     let max_reg_id = legality
         .virtual_registers
         .iter()
         .map(|register| register.virtual_register.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut positions = vec![u32::MAX; max_reg_id + 1];
+    scratch.positions.clear();
+    scratch.positions.resize(max_reg_id + 1, u32::MAX);
     for (position, register) in legality.virtual_registers.iter().enumerate() {
-        positions[register.virtual_register.0 as usize] = position as u32;
+        scratch.positions[register.virtual_register.0 as usize] = position as u32;
     }
+    let positions = scratch.positions.as_slice();
     let get_pos = |id: VirtualRegisterId| -> Option<usize> {
         positions
             .get(id.0 as usize)
@@ -204,22 +236,26 @@ fn tied_components<'a>(
     }
     let components =
         crate::allocation::assignment::same_home::SameHomeComponents::from_ranges(ranges);
-    let mut grouped: Vec<TiedComponentSlot<'a>> = vec![None; legality.virtual_registers.len()];
-    for (pos, register) in legality.virtual_registers.iter().enumerate() {
+    let vlen = legality.virtual_registers.len();
+    scratch.member_head.clear();
+    scratch.member_head.resize(vlen, u32::MAX);
+    scratch.member_next.clear();
+    scratch.member_next.resize(vlen, u32::MAX);
+    // Iterate in reverse so prepending to each intrusive list preserves
+    // ascending `legality.virtual_registers` order within every component.
+    for pos in (0..vlen).rev() {
+        let register = &legality.virtual_registers[pos];
         let leader = components.leader(register.virtual_register);
         let leader_pos = if leader == register.virtual_register {
             pos
         } else {
             get_pos(leader).expect("component leader is a declared virtual register")
         };
-        if let Some((_, extra)) = &mut grouped[leader_pos] {
-            extra.push(register);
-        } else {
-            grouped[leader_pos] = Some((register, Vec::new()));
-        }
+        scratch.member_next[pos] = scratch.member_head[leader_pos];
+        scratch.member_head[leader_pos] = pos as u32;
     }
-    let mut clobbered_leaders: Vec<(VirtualRegisterId, VirtualRegisterId, VirtualRegisterId)> =
-        Vec::new();
+    let clobbered_leaders = &mut scratch.clobbered_leaders;
+    clobbered_leaders.clear();
     if !ranges.early_clobbers.is_empty() {
         for early in &ranges.early_clobbers {
             let def_leader = components.leader(early.def_virtual_register);
@@ -248,21 +284,33 @@ fn tied_components<'a>(
                 && components.leader(edge.lower) == components.leader(edge.higher)
         });
     if !clobbered_leaders.is_empty() || check_interference {
-        for (leader, extra) in grouped.iter().flatten() {
-            let has_member = |reg: VirtualRegisterId| {
-                leader.virtual_register == reg
-                    || extra.iter().any(|member| member.virtual_register == reg)
-            };
+        let vregs = &legality.virtual_registers;
+        let has_member = |head: u32, reg: VirtualRegisterId| {
+            let mut idx = head;
+            while idx != u32::MAX {
+                if vregs[idx as usize].virtual_register == reg {
+                    return true;
+                }
+                idx = scratch.member_next[idx as usize];
+            }
+            false
+        };
+        for &head in &scratch.member_head {
+            if head == u32::MAX {
+                continue;
+            }
+            let leader = &vregs[head as usize];
+            let has_extra = scratch.member_next[head as usize] != u32::MAX;
             if !clobbered_leaders.is_empty() {
                 let member_leader = components.leader(leader.virtual_register);
                 if let Ok(pos) =
                     clobbered_leaders.binary_search_by_key(&member_leader, |&(id, _, _)| id)
                 {
-                    if !extra.is_empty()
+                    if has_extra
                         && let Some(edge) = ranges
                             .edge_transfers
                             .iter()
-                            .find(|edge| has_member(edge.parameter))
+                            .find(|edge| has_member(head, edge.parameter))
                     {
                         return Err(RegisterHomeError::UnsupportedEdgeTransfer {
                             function,
@@ -277,7 +325,7 @@ fn tied_components<'a>(
                     });
                 }
             }
-            if !extra.is_empty() && check_interference {
+            if has_extra && check_interference {
                 let reject = |left: VirtualRegisterId, right: VirtualRegisterId| {
                     if !registers_interfere(left, right, &ranges.interference) {
                         return Ok(());
@@ -286,7 +334,7 @@ fn tied_components<'a>(
                     if let Some(edge) = ranges
                         .edge_transfers
                         .iter()
-                        .find(|edge| has_member(edge.parameter))
+                        .find(|edge| has_member(head, edge.parameter))
                     {
                         return Err(RegisterHomeError::UnsupportedEdgeTransfer {
                             function,
@@ -299,18 +347,28 @@ fn tied_components<'a>(
                         higher: higher.0,
                     })
                 };
-                for right in extra {
-                    reject(leader.virtual_register, right.virtual_register)?;
+                let mut left_idx = scratch.member_next[head as usize];
+                while left_idx != u32::MAX {
+                    reject(
+                        leader.virtual_register,
+                        vregs[left_idx as usize].virtual_register,
+                    )?;
+                    left_idx = scratch.member_next[left_idx as usize];
                 }
-                for (index, left) in extra.iter().enumerate() {
-                    for right in extra.iter().skip(index + 1) {
-                        reject(left.virtual_register, right.virtual_register)?;
+                let mut outer = scratch.member_next[head as usize];
+                while outer != u32::MAX {
+                    let left_reg = vregs[outer as usize].virtual_register;
+                    let mut inner = scratch.member_next[outer as usize];
+                    while inner != u32::MAX {
+                        reject(left_reg, vregs[inner as usize].virtual_register)?;
+                        inner = scratch.member_next[inner as usize];
                     }
+                    outer = scratch.member_next[outer as usize];
                 }
             }
         }
     }
-    Ok(grouped)
+    Ok(())
 }
 
 fn build_domain<'a>(

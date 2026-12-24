@@ -12,7 +12,7 @@ use std::cmp::Reverse;
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instructions::{ConsecutiveRegisterTuple, LiveRangePoint, VirtualRegisterId};
 
-use super::domain::{AllocationDomain, build_domains};
+use super::domain::{AllocationDomain, DomainScratch, build_domains_reusing};
 use super::prepared_affinities::PreparedAffinities;
 use super::prepared_conflicts::{PreparedConflicts, PreparedConflictsScratch};
 use super::preservation_preference::{PreservationPreference, ViewChoice};
@@ -147,6 +147,7 @@ struct PlacementReadState<'a> {
 /// unit's high-water mark and is cleared without reallocating).
 #[derive(Default)]
 pub(crate) struct PlacementScratch {
+    domain_scratch: DomainScratch,
     domain_of: Vec<u32>, // Maps VirtualRegisterId -> domain index, or `u32::MAX` for inactive/unmapped registers.
     loop_topology: LoopTopologyScratch,
     affinities: PreparedAffinities,
@@ -170,6 +171,14 @@ pub(crate) struct PlacementScratch {
     pub(crate) post_coloring_coalescing: bool,
     pub(crate) reuse_single_function_depths: bool,
     loop_depths_machine: Option<(semantic_vocabulary::MachineId, usize)>,
+}
+
+impl PlacementScratch {
+    pub(crate) fn reset_for_single_function(&mut self, post_coloring_coalescing: bool) {
+        self.post_coloring_coalescing = post_coloring_coalescing;
+        self.reuse_single_function_depths = true;
+        self.loop_depths_machine = None;
+    }
 }
 
 pub(crate) fn compute_function(
@@ -241,7 +250,7 @@ fn assign_with_scratch(
     if legality.virtual_registers.len() != ranges.virtual_registers.len() {
         return Err(RegisterHomeError::FunctionMismatch { function });
     }
-    let domains = build_domains(function, legality, ranges)?;
+    let domains = build_domains_reusing(function, legality, ranges, &mut scratch.domain_scratch)?;
     if domains.is_empty() {
         return Ok(FunctionRegisterHomes {
             machine: legality.machine,
@@ -474,7 +483,8 @@ pub(crate) fn reuse_caller_scratch(
     physical: &ValidatedPhysicalRegisterModel,
     homes: &mut FunctionRegisterHomes,
 ) -> Result<(), RegisterHomeError> {
-    let domains = build_domains(function, legality, ranges)?;
+    let mut domain_scratch = DomainScratch::default();
+    let domains = build_domains_reusing(function, legality, ranges, &mut domain_scratch)?;
     if domains.is_empty() || domains.len() > recolor::exchange::MAX_DOMAINS {
         return Ok(());
     }

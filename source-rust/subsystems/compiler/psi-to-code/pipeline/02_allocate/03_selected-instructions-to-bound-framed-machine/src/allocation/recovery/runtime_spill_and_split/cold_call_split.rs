@@ -193,6 +193,26 @@ pub(crate) struct ColdCallSplitState {
     block_call_indices: Vec<usize>,
 }
 
+impl ColdCallSplitState {
+    pub(crate) fn clear_for_next_function(&mut self) {
+        self.cold_blocks = None;
+        self.has_cold_blocks = false;
+        self.snapshot_function = None;
+        self.snapshot_ranges = None;
+        self.round_valid = false;
+        self.has_work = false;
+        self.word_class = None;
+        self.call_sites.clear();
+        self.pressure.clear();
+        self.range_by_reg.clear();
+        self.class_units.clear();
+        self.rejected_candidates.clear();
+        self.component_non_cold.clear();
+        self.pressure_scratch.clear();
+        self.block_call_indices.clear();
+    }
+}
+
 /// Planned cold-call split for one virtual register on the current immutable
 /// `SelectedFunction` snapshot, ready to be applied alone or in a batch.
 pub(crate) struct PlannedColdCallSplit<'env> {

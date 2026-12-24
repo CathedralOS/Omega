@@ -211,7 +211,8 @@ pub(crate) fn recover_single_function_with_search(
     input: SingleFunctionRecoveryInput<'_>,
     search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
-    recover_with_callees(input, None, search)
+    let mut scratch = SingleFunctionRecoveryScratch::default();
+    recover_with_callees(input, None, search, &mut scratch)
 }
 
 type Callees<'batch> = Option<(
@@ -219,18 +220,54 @@ type Callees<'batch> = Option<(
     &'batch crate::allocation::home_assignment::compute::ipra::IpraClobberTable,
 )>;
 
+/// Reusable high-water scratch buffers hoisted across consecutive failing
+/// functions and retry passes so `recover_single_function_pass` avoids
+/// reallocating placement, reanalysis, index, and rewrite buffers per call.
+#[derive(Default)]
+pub(super) struct SingleFunctionRecoveryScratch {
+    home_reuse: FunctionHomeReuse,
+    batch_indices: Vec<Option<BatchFunctionIndex>>,
+    batch_index_scratch: super::candidates::BatchFunctionIndexScratch,
+    reanalysis_scratch: selected_instruction_analyses::ReanalysisScratch,
+    rosters: Vec<Option<FunctionRoster>>,
+    cold_split_state:
+        crate::allocation::runtime_spill_and_split::cold_call_split::ColdCallSplitState,
+    slot_reuse_scratch: crate::allocation::rewrites::runtime_spill::slot::BatchSlotReuseScratch,
+    constants: crate::allocation::rewrites::runtime_rematerialization::constants::ConstantBatch,
+    pending_remats:
+        crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch,
+    claimed_shared_slots: Vec<selected_instructions::LocalStorageSlotId>,
+}
+
+impl SingleFunctionRecoveryScratch {
+    fn reset_for_pass(&mut self, ipra: bool, post_coloring_coalescing: bool) {
+        self.home_reuse
+            .reset_for_single_function(ipra, post_coloring_coalescing);
+        for index in self.batch_indices.drain(..).flatten() {
+            self.batch_index_scratch.recycle(index);
+        }
+        self.rosters.clear();
+        self.cold_split_state.clear_for_next_function();
+        self.slot_reuse_scratch.clear_for_next_function();
+        self.constants.clear_for_next_function();
+        self.pending_remats.clear_for_next_function();
+        self.claimed_shared_slots.clear();
+    }
+}
+
 pub(super) fn recover_with_callees(
     input: SingleFunctionRecoveryInput<'_>,
     callees: Callees<'_>,
     search: selected_instruction_analyses::RecoverySearch,
+    scratch: &mut SingleFunctionRecoveryScratch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     // A shortage chooses which recovery to try next. It must never be
     // grounds for refusing a program. If no alternative works, run the
     // original search from the same input with pruning disabled.
     let mut skipped = false;
-    let result = try_scopes(&input, callees, search, Some(&mut skipped));
+    let result = try_scopes(&input, callees, search, Some(&mut skipped), scratch);
     if result.is_err() && skipped {
-        return try_scopes(&input, callees, search, None);
+        return try_scopes(&input, callees, search, None, scratch);
     }
     result
 }
@@ -240,9 +277,10 @@ fn try_scopes(
     callees: Callees<'_>,
     search: selected_instruction_analyses::RecoverySearch,
     mut skipped: Option<&mut bool>,
+    scratch: &mut SingleFunctionRecoveryScratch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     let pending_pressure = &input.pending_pressure;
-    let try_pass =
+    let mut try_pass =
         |scope, allow_shared, priorities: &[VirtualRegisterId], skipped: Option<&mut bool>| {
             let mut spilled = false;
             let result = recover_single_function_pass(
@@ -256,10 +294,11 @@ fn try_scopes(
                 },
                 &mut spilled,
                 skipped,
+                scratch,
             );
             (result, spilled)
         };
-    let try_recovery = |scope, allow_shared, mut skipped: Option<&mut bool>| {
+    let mut try_recovery = |scope, allow_shared, mut skipped: Option<&mut bool>| {
         // Large backlogs often need the interfering-domain retry. Each
         // scope must score its own ordinary run before considering a plan.
         if (matches!(scope, RewriteScope::FailedDomain)
@@ -485,6 +524,7 @@ fn recover_single_function_pass(
     options: RecoveryPassOptions<'_>,
     performed_spill: &mut bool,
     mut skipped: Option<&mut bool>,
+    scratch: &mut SingleFunctionRecoveryScratch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     let SingleFunctionRecoveryInput {
         function_index: func_idx,
@@ -508,12 +548,8 @@ fn recover_single_function_pass(
         "pass function={func_idx} local={} shared={allow_shared}",
         matches!(scope, RewriteScope::FailedDomain)
     ));
-    let mut home_reuse =
-        FunctionHomeReuse::with_options(search.ipra, search.post_coloring_coalescing);
-    // Spill, split, and rematerialization rewrites never modify CFG blocks or
-    // edges, so loop depths computed on the first placement probe stay valid
-    // for every subsequent probe of this single function.
-    home_reuse.scratch_mut().reuse_single_function_depths = true;
+    scratch.reset_for_pass(search.ipra, search.post_coloring_coalescing);
+    let home_reuse = &mut scratch.home_reuse;
     let mut recorded = Vec::new();
     // Allow a trial to resolve the initial backlog, but bound additional
     // rewrites. The ordinary pass remains the fallback.
@@ -523,27 +559,22 @@ fn recover_single_function_pass(
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
     let mut analysis_source = current.clone();
     let mut current_facts = initial_facts;
-    let mut batch_indices: Vec<Option<BatchFunctionIndex>> = Vec::new();
-    let mut batch_index_scratch = super::candidates::BatchFunctionIndexScratch::default();
-    let mut reanalysis_scratch = selected_instruction_analyses::ReanalysisScratch::default();
-    let mut rosters: Vec<Option<FunctionRoster>> = Vec::new();
+    let batch_indices = &mut scratch.batch_indices;
+    let batch_index_scratch = &mut scratch.batch_index_scratch;
+    let reanalysis_scratch = &mut scratch.reanalysis_scratch;
+    let rosters = &mut scratch.rosters;
     // Spill, split, and rematerialization rewrites only change instructions
     // inside existing blocks, never blocks or CFG edges, so block dominance
     // and loop block depths stay invariant across every iteration of this
     // function's recovery loop.
     let mut dominance = None;
     let mut cached_topology: Option<std::sync::Arc<candidates::LoopTopology>> = None;
-    let mut cold_split_state =
-        crate::allocation::runtime_spill_and_split::cold_call_split::ColdCallSplitState::default();
-    let mut slot_reuse_scratch =
-        crate::allocation::rewrites::runtime_spill::slot::BatchSlotReuseScratch::default();
+    let cold_split_state = &mut scratch.cold_split_state;
+    let slot_reuse_scratch = &mut scratch.slot_reuse_scratch;
     let mut round_had_single_failure = pending_pressure.is_empty();
     let mut round = shortage::RoundShortage::default();
-    let mut constants =
-        crate::allocation::rewrites::runtime_rematerialization::constants::ConstantBatch::default();
-    let mut pending_remats =
-        crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch::default(
-        );
+    let constants = &mut scratch.constants;
+    let pending_remats = &mut scratch.pending_remats;
     let mut batch_spills = 0usize;
     let mut direct_batch = true;
     let mut pending_spills: Vec<(
@@ -551,7 +582,7 @@ fn recover_single_function_pass(
         crate::allocation::rewrites::runtime_spill::RuntimeSpillDerivation<'_>,
     )> = Vec::new();
     let mut pending_spills_function: Option<usize> = None;
-    let mut claimed_shared_slots: Vec<selected_instructions::LocalStorageSlotId> = Vec::new();
+    let claimed_shared_slots = &mut scratch.claimed_shared_slots;
     let mut pending_cold_splits: Vec<
         crate::allocation::runtime_spill_and_split::cold_call_split::PlannedColdCallSplit<'_>,
     > = Vec::new();
@@ -609,7 +640,7 @@ fn recover_single_function_pass(
                 &analysis_source.selected(),
                 &current_facts,
                 &current.selected(),
-                &mut reanalysis_scratch,
+                reanalysis_scratch,
             )?;
             match home_reuse.probe_all(
                 environment.identity(),
@@ -619,7 +650,7 @@ fn recover_single_function_pass(
                 environment.physical(),
                 callees,
             ) {
-                Ok(()) => return finish(current, unsealed, &mut home_reuse, recorded),
+                Ok(()) => return finish(current, unsealed, home_reuse, recorded),
                 Err(error) if error.admits_runtime_recovery() => {
                     failure = error;
                     current_facts = unsealed;
@@ -719,11 +750,11 @@ fn recover_single_function_pass(
                 Some(environment.physical()),
                 Some(topology),
                 Some(&focus),
-                &mut batch_index_scratch,
+                batch_index_scratch,
             ));
         }
         let domain =
-            FailedDomain::of_indexed(&failure, current_facts.range_functions(), &batch_indices);
+            FailedDomain::of_indexed(&failure, current_facts.range_functions(), batch_indices);
         let Some(pressured) = domain.as_ref().map(FailedDomain::function).or({
             if let crate::allocation::RegisterHomeError::NoCommonCandidate { function, .. } =
                 &failure
@@ -980,7 +1011,7 @@ fn recover_single_function_pass(
                 environment,
                 budget,
                 &mut dominance,
-                &mut pending_remats,
+                pending_remats,
                 allow_queue,
             )?
         } else {
@@ -1003,13 +1034,13 @@ fn recover_single_function_pass(
                 continue;
             }
             drop(domain);
-            current = flush_pending_remats(current, &mut pending_remats)?;
+            current = flush_pending_remats(current, pending_remats)?;
             refresh = true;
             continue;
         }
         if remat.is_none() && round.is_held_open() && !pending_remats.is_empty() {
             drop(domain);
-            current = flush_pending_remats(current, &mut pending_remats)?;
+            current = flush_pending_remats(current, pending_remats)?;
             refresh = true;
             continue;
         }
@@ -1054,7 +1085,7 @@ fn recover_single_function_pass(
                 &batch_index.components,
                 environment,
                 step_dom,
-                &mut cold_split_state,
+                cold_split_state,
             )
         } else {
             None
@@ -1079,7 +1110,7 @@ fn recover_single_function_pass(
             && !pending_remats.is_empty()
         {
             drop(domain);
-            current = flush_pending_remats(current, &mut pending_remats)?;
+            current = flush_pending_remats(current, pending_remats)?;
             continue;
         }
         if (batch.is_some()
@@ -1095,7 +1126,7 @@ fn recover_single_function_pass(
                 current,
                 &mut pending_spills_function,
                 &mut pending_spills,
-                &mut claimed_shared_slots,
+                claimed_shared_slots,
             )?;
             continue;
         }
@@ -1238,7 +1269,7 @@ fn recover_single_function_pass(
         } else {
             if !pending_remats.is_empty() {
                 drop(domain);
-                current = flush_pending_remats(current, &mut pending_remats)?;
+                current = flush_pending_remats(current, pending_remats)?;
                 continue;
             }
             let Some((function, register, pressure_block)) =
@@ -1246,14 +1277,14 @@ fn recover_single_function_pass(
             else {
                 if !pending_remats.is_empty() {
                     drop(domain);
-                    current = flush_pending_remats(current, &mut pending_remats)?;
+                    current = flush_pending_remats(current, pending_remats)?;
                 } else if !pending_spills.is_empty() {
                     drop(domain);
                     current = flush_pending_spills(
                         current,
                         &mut pending_spills_function,
                         &mut pending_spills,
-                        &mut claimed_shared_slots,
+                        claimed_shared_slots,
                     )?;
                 } else {
                     drop(domain);
@@ -1294,7 +1325,7 @@ fn recover_single_function_pass(
             if let Some(rewrite) = remat_result {
                 if !pending_remats.is_empty() {
                     drop(domain);
-                    current = flush_pending_remats(current, &mut pending_remats)?;
+                    current = flush_pending_remats(current, pending_remats)?;
                     continue;
                 }
                 if !pending_spills.is_empty() {
@@ -1302,7 +1333,7 @@ fn recover_single_function_pass(
                         current,
                         &mut pending_spills_function,
                         &mut pending_spills,
-                        &mut claimed_shared_slots,
+                        claimed_shared_slots,
                     )?;
                     let flushed_selected = current.selected();
                     match rematerialize_selected_runtime_value(
@@ -1383,7 +1414,7 @@ fn recover_single_function_pass(
                                 &analysis_source.selected(),
                                 &current_facts,
                                 &SelectedProgramRef::new(&crossing),
-                                &mut reanalysis_scratch,
+                                reanalysis_scratch,
                             )?;
                             match home_reuse.probe_all(
                                 environment.identity(),
@@ -1396,7 +1427,7 @@ fn recover_single_function_pass(
                                 Ok(()) => {
                                     let rewrite = RuntimeSpillStepRewrite::Spill(crossing);
                                     recorded.push(rewrite.transformation());
-                                    return finish(rewrite, probe, &mut home_reuse, recorded);
+                                    return finish(rewrite, probe, home_reuse, recorded);
                                 }
                                 Err(error) if error.admits_runtime_recovery() => {
                                     failed_crossing = Some(SpillPressureProbe {
@@ -1454,7 +1485,7 @@ fn recover_single_function_pass(
                             current,
                             &mut pending_spills_function,
                             &mut pending_spills,
-                            &mut claimed_shared_slots,
+                            claimed_shared_slots,
                         )?;
                     }
                     let selected_for_spill = current.selected();
@@ -1489,10 +1520,10 @@ fn recover_single_function_pass(
                                 span_policy,
                                 budget,
                                 pressure_block,
-                                excluded_slots: &claimed_shared_slots,
+                                excluded_slots: claimed_shared_slots,
                                 ranges: spill_ranges,
                             },
-                            Some(&mut slot_reuse_scratch),
+                            Some(slot_reuse_scratch),
                         ) {
                             Ok(admitted) => admitted,
                             Err(error) if inadmissible(&error) => continue,
@@ -1521,7 +1552,7 @@ fn recover_single_function_pass(
                             || needs_more_victims
                             || !pending_spills.is_empty())
                     {
-                        record_claimed_shared_slots(&admitted, &mut claimed_shared_slots);
+                        record_claimed_shared_slots(&admitted, claimed_shared_slots);
                         pending_spills_function = Some(function);
                         #[cfg(feature = "allocation-research")]
                         super::trace::event(format_args!("enqueue victim={}", register.0));
@@ -1550,7 +1581,7 @@ fn recover_single_function_pass(
                                 current,
                                 &mut pending_spills_function,
                                 &mut pending_spills,
-                                &mut claimed_shared_slots,
+                                claimed_shared_slots,
                             )?;
                             let flushed_selected = flushed.selected();
                             let re_admitted = match crate::allocation::rewrites::runtime_spill::derive_runtime_spill_with_excluded_slots(
@@ -1660,7 +1691,7 @@ fn recover_single_function_pass(
                 rewrite,
                 &mut pending_spills_function,
                 &mut pending_spills,
-                &mut claimed_shared_slots,
+                claimed_shared_slots,
             )?
         } else {
             rewrite
@@ -1776,7 +1807,7 @@ fn recover_single_function_pass(
                 &analysis_source.selected(),
                 &current_facts,
                 &rewrite.selected(),
-                &mut reanalysis_scratch,
+                reanalysis_scratch,
             )?;
             let probe_result = home_reuse.probe_all(
                 environment.identity(),
@@ -1790,7 +1821,7 @@ fn recover_single_function_pass(
         };
         match probe_result {
             Ok(()) => {
-                return finish(rewrite, unsealed, &mut home_reuse, recorded);
+                return finish(rewrite, unsealed, home_reuse, recorded);
             }
             Err(error) if error.admits_runtime_recovery() => {
                 failure = error;

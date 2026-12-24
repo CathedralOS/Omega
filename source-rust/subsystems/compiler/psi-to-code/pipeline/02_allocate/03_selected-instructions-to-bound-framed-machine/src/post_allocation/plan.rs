@@ -20,8 +20,9 @@ use register_homes::{
     AllocatedProgramFacts, FunctionRegisterHomes, RegisterHomePlan, VirtualRegisterHome,
 };
 use register_model::{
-    PreparedRegisterConstraintCatalog, RegisterOperandAccess, RegisterUnitList,
-    TargetRegisterEnvironmentIdentity, ValidatedPhysicalRegisterModel,
+    PreparedRegisterConstraintCatalog, RegisterClassId, RegisterOperandAccess, RegisterUnitId,
+    RegisterUnitList, RegisterWriteSemantics, TargetRegisterEnvironmentIdentity,
+    ValidatedPhysicalRegisterModel,
 };
 use selected_instruction_analyses::{MachineEffectDerivation, MachineEffectStageError};
 use selected_instructions::{
@@ -320,6 +321,36 @@ impl<'homes> PreparedHomes<'homes> {
     }
 }
 
+#[derive(Clone)]
+struct ViewInfo {
+    present: bool,
+    class: RegisterClassId,
+    write_semantics: Option<RegisterWriteSemantics>,
+    read_units: RegisterUnitList,
+    write_units: RegisterUnitList,
+}
+
+fn merge_two_sorted_units(left: &[RegisterUnitId], right: &[RegisterUnitId]) -> RegisterUnitList {
+    if left.is_empty() {
+        return RegisterUnitList::from_slice(right);
+    }
+    if right.is_empty() {
+        return RegisterUnitList::from_slice(left);
+    }
+    if left.len() == 1 && right.len() == 1 {
+        let a = left[0];
+        let b = right[0];
+        return if a == b {
+            RegisterUnitList::from_slice(&[a])
+        } else if a < b {
+            RegisterUnitList::from_slice(&[a, b])
+        } else {
+            RegisterUnitList::from_slice(&[b, a])
+        };
+    }
+    RegisterUnitList::from_sorted_dedup(left.iter().copied().chain(right.iter().copied()))
+}
+
 fn lower_functions(
     selected: &SelectedInstructionPlan,
     effects: &MachineEffectDerivation<'_>,
@@ -337,12 +368,24 @@ fn lower_functions(
         .map(|view| usize::from(view.id.0))
         .max()
         .unwrap_or(0);
-    let mut view_units = vec![(RegisterUnitList::new(), RegisterUnitList::new()); max_view_id + 1];
+    let mut view_info = vec![
+        ViewInfo {
+            present: false,
+            class: RegisterClassId(0),
+            write_semantics: None,
+            read_units: RegisterUnitList::new(),
+            write_units: RegisterUnitList::new(),
+        };
+        max_view_id + 1
+    ];
     for view in &physical.model().views {
-        view_units[usize::from(view.id.0)] = (
-            RegisterUnitList::from_slice(&view.units),
-            RegisterUnitList::from_slice(&view.write_units),
-        );
+        view_info[usize::from(view.id.0)] = ViewInfo {
+            present: true,
+            class: view.class,
+            write_semantics: Some(view.write_semantics),
+            read_units: RegisterUnitList::from_slice(&view.units),
+            write_units: RegisterUnitList::from_slice(&view.write_units),
+        };
     }
     let build_one =
         |function_index: usize, effect_function: &selected_instructions::FunctionMachineEffects| {
@@ -375,7 +418,7 @@ fn lower_functions(
                     &effect_function.blocks[block_index],
                     &prepared_homes,
                     physical,
-                    &view_units,
+                    &view_info,
                 )?);
             }
             Ok(PostAllocationMachineFunction {
@@ -413,7 +456,7 @@ fn build_block(
     effects: &BlockMachineEffects,
     homes: &PreparedHomes<'_>,
     physical: &ValidatedPhysicalRegisterModel,
-    view_units: &[(RegisterUnitList, RegisterUnitList)],
+    view_info: &[ViewInfo],
 ) -> Result<PostAllocationMachineBlock, PostAllocationMachineError> {
     if effects.block != selected.id {
         return Err(PostAllocationMachineError::BlockMismatch {
@@ -435,7 +478,7 @@ fn build_block(
             effects,
             homes,
             physical,
-            view_units,
+            view_info,
         )?);
     }
     Ok(PostAllocationMachineBlock {
@@ -455,7 +498,7 @@ fn build_instruction(
     effects: &InstructionMachineEffects,
     homes: &PreparedHomes<'_>,
     physical: &ValidatedPhysicalRegisterModel,
-    view_units: &[(RegisterUnitList, RegisterUnitList)],
+    view_info: &[ViewInfo],
 ) -> Result<PostAllocationMachineInstruction, PostAllocationMachineError> {
     let mismatch = PostAllocationMachineError::InstructionMismatch {
         function: function_index,
@@ -466,7 +509,13 @@ fn build_instruction(
     }
     let address = Address::resolve(selected.kind).map_err(|_| mismatch)?;
     let mut operands = Vec::with_capacity(selected.operands.len());
-    for operand in &selected.operands {
+    let mut read_op_count = 0usize;
+    let mut first_read_op = 0usize;
+    let mut second_read_op = 0usize;
+    let mut write_op_count = 0usize;
+    let mut first_write_op = 0usize;
+    let mut second_write_op = 0usize;
+    for (op_idx, operand) in selected.operands.iter().enumerate() {
         let home =
             homes
                 .get(operand.virtual_register)
@@ -474,16 +523,15 @@ fn build_instruction(
                     function: function_index,
                     register: operand.virtual_register.0,
                 })?;
-        let view =
-            physical
-                .model()
-                .view(home.view)
-                .ok_or(PostAllocationMachineError::UnknownView {
-                    function: function_index,
-                    register: operand.virtual_register.0,
-                    view: home.view.0,
-                })?;
-        if home.class != operand.class || view.class != operand.class {
+        let info = view_info
+            .get(usize::from(home.view.0))
+            .filter(|info| info.present)
+            .ok_or(PostAllocationMachineError::UnknownView {
+                function: function_index,
+                register: operand.virtual_register.0,
+                view: home.view.0,
+            })?;
+        if home.class != operand.class || info.class != operand.class {
             return Err(PostAllocationMachineError::HomeClassMismatch {
                 function: function_index,
                 register: operand.virtual_register.0,
@@ -497,47 +545,58 @@ fn build_instruction(
         }
         let reads = reads(operand.access);
         let writes = writes(operand.access);
-        let (view_read_units, view_write_units) = &view_units[usize::from(home.view.0)];
+        if reads && !info.read_units.as_slice().is_empty() {
+            if read_op_count == 0 {
+                first_read_op = op_idx;
+            } else if read_op_count == 1 {
+                second_read_op = op_idx;
+            }
+            read_op_count += 1;
+        }
+        if writes && !info.write_units.as_slice().is_empty() {
+            if write_op_count == 0 {
+                first_write_op = op_idx;
+            } else if write_op_count == 1 {
+                second_write_op = op_idx;
+            }
+            write_op_count += 1;
+        }
         operands.push(PhysicalOperandFootprint {
             operand: operand.operand,
             virtual_register: operand.virtual_register,
             class: operand.class,
             view: home.view,
             access: operand.access,
-            storage_units: view_read_units.clone(),
+            storage_units: info.read_units.clone(),
             read_units: if reads {
-                view_read_units.clone()
+                info.read_units.clone()
             } else {
                 RegisterUnitList::new()
             },
             write_units: if writes {
-                view_write_units.clone()
+                info.write_units.clone()
             } else {
                 RegisterUnitList::new()
             },
-            write_semantics: writes.then_some(view.write_semantics),
+            write_semantics: if writes { info.write_semantics } else { None },
         });
     }
     let alternative =
         choose_alternative(selected.id.0, &operands, &effects.alternatives, physical)?;
-    let mut read_op_count = 0usize;
-    let mut single_read_op = 0usize;
-    let mut write_op_count = 0usize;
-    let mut single_write_op = 0usize;
-    for (op_idx, op) in operands.iter().enumerate() {
-        if !op.read_units.as_slice().is_empty() {
-            read_op_count += 1;
-            single_read_op = op_idx;
-        }
-        if !op.write_units.as_slice().is_empty() {
-            write_op_count += 1;
-            single_write_op = op_idx;
-        }
-    }
     let unit_uses = if read_op_count == 0 {
         effects.unit_uses.clone()
     } else if read_op_count == 1 && effects.unit_uses.as_slice().is_empty() {
-        operands[single_read_op].read_units.clone()
+        operands[first_read_op].read_units.clone()
+    } else if read_op_count == 2 && effects.unit_uses.as_slice().is_empty() {
+        merge_two_sorted_units(
+            operands[first_read_op].read_units.as_slice(),
+            operands[second_read_op].read_units.as_slice(),
+        )
+    } else if read_op_count == 1 {
+        merge_two_sorted_units(
+            effects.unit_uses.as_slice(),
+            operands[first_read_op].read_units.as_slice(),
+        )
     } else {
         RegisterUnitList::from_sorted_dedup(
             effects
@@ -550,7 +609,17 @@ fn build_instruction(
     let unit_defs = if write_op_count == 0 {
         effects.unit_defs.clone()
     } else if write_op_count == 1 && effects.unit_defs.as_slice().is_empty() {
-        operands[single_write_op].write_units.clone()
+        operands[first_write_op].write_units.clone()
+    } else if write_op_count == 2 && effects.unit_defs.as_slice().is_empty() {
+        merge_two_sorted_units(
+            operands[first_write_op].write_units.as_slice(),
+            operands[second_write_op].write_units.as_slice(),
+        )
+    } else if write_op_count == 1 {
+        merge_two_sorted_units(
+            effects.unit_defs.as_slice(),
+            operands[first_write_op].write_units.as_slice(),
+        )
     } else {
         RegisterUnitList::from_sorted_dedup(
             effects.unit_defs.iter().copied().chain(
