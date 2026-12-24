@@ -233,7 +233,7 @@ machine block_formals(
                 let fields: u64 = (span.fields as u64) +| parameter.count;
                 let place: u64 = parameter.place;
                 transition {
-                    fields > 320 || place == 0 || place > layout.first.length || place > locals.slots.length -> false,
+                    fields > 512 || place == 0 || place > layout.first.length || place > locals.slots.length -> false,
                     _ -> {
                         let first: u64 = locals.slots[place - 1].first;
                         transition first <= layout.fields.length && parameter.count <= layout.fields.length - first {

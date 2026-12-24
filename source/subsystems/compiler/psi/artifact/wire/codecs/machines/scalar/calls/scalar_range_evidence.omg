@@ -199,8 +199,17 @@ public machine result_interval(
             }
         },
         _ -> {
-            let left: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.left);
-            let right: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.right);
+            let op_block: u64 = |scalar|::operation_block(table, body, prior.length, body.block_count);
+            let raw_left: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.left);
+            let raw_right: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, arguments, params, prior, op.right);
+            let left: |ranges|::ScalarInterval = match op_block < |scalar|::MAX_BLOCKS {
+                true -> guarded_range(table, body, prior, arguments, op_block, op.left, raw_left),
+                false -> raw_left
+            };
+            let right: |ranges|::ScalarInterval = match op_block < |scalar|::MAX_BLOCKS {
+                true -> guarded_range(table, body, prior, arguments, op_block, op.right, raw_right),
+                false -> raw_right
+            };
             match {
                 |leaf_checks|::native_checked_integer(op.kind) -> |ranges|::structural(op.kind, 0, left, right, ty),
                 op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant <= 255 -> |ranges|::structural(op.kind, op.constant as u8, left, right, ty),

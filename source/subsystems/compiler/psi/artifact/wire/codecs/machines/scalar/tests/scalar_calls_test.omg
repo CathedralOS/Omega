@@ -943,7 +943,7 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     mutable table: |inputs|::Table;
     mutable span: |inputs|::Span;
     |fixtures|::require_true(|inputs|::append(@mutable table, @mutable span, |inputs|::Input { place: 1, count: 263,.. }));
-    |fixtures|::require_true(!|inputs|::append(@mutable table, @mutable span, |inputs|::Input { place: 2, count: 58,.. }));
+    |fixtures|::require_true(!|inputs|::append(@mutable table, @mutable span, |inputs|::Input { place: 2, count: 250,.. }));
 
     mutable ops: [|body|::ScalarOperation; 2];
     ops[0].kind = |body|::UNIT_CALL;
@@ -991,18 +991,18 @@ public machine test_flattened_fields_are_independent_of_place_count()
     locals.count = 2;
     locals.slots[0].first = 0;
     locals.slots[1].first = 256;
-    locals.total = 320;
-    locals.scalars[319] = |places|::ScalarTypeWire {
+    locals.total = 512;
+    locals.scalars[511] = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_UNSIGNED,
         width_bits: 32,
         ..
     };
     |fixtures|::require_true(|field_layout|::field_layout(@locals, @mutable layout));
-    |fixtures|::require_true(layout.field_count == 320 && |body|::same_type(|body|::local_field_type(@layout, 2, 63), |body|::unsigned_type(32)));
-    locals.total = 321;
+    |fixtures|::require_true(layout.field_count == 512 && |body|::same_type(|body|::local_field_type(@layout, 2, 255), |body|::unsigned_type(32)));
+    locals.total = 513;
     |fixtures|::require_true(!|field_layout|::field_layout(@locals, @mutable layout));
-    locals.total = 320;
+    locals.total = 512;
     locals.count = 257;
     |fixtures|::require_true(!|field_layout|::field_layout(@locals, @mutable layout));
 }

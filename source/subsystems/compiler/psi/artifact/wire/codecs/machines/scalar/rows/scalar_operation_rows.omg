@@ -186,7 +186,7 @@ public machine admit_operation(
                 true -> {
                     match op.kind != |scalar|::CALL_MACHINE {
                         true -> {
-                            body.has_direct_call = true;
+                            body.has_direct_call = body.has_direct_call || !boundary;
                             body.site_count = body.site_count +| 1;
                         },
                         false -> {}
@@ -255,6 +255,7 @@ public machine read_operands(
                                     let target: |local_records|::Place = locals.slots[store.destination - 1];
                                     let fixed_indexed: bool8 = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIXED_INDEX;
                                     let runtime_indexed: bool8 = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX;
+                                    let field_replace: bool8 = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIELD;
                                     transition runtime_indexed {
                                         true -> {
                                             locals.ordered = locals.ordered || !entry;
@@ -282,15 +283,24 @@ public machine read_operands(
                                             }
                                         },
                                         false -> {
-                                            op.constant = match fixed_indexed {
-                                                true -> target.fields_per_element,
-                                                false -> target.count
+                                            let replaced: |local_records|::Member = match field_replace {
+                                                true -> |local_records|::copy_member(locals, store.destination, @store.path),
+                                                false -> |local_records|::Member { .. }
                                             };
-                                            op.constant_high = match fixed_indexed {
-                                                true -> store.path.segments[0].u64_a *| target.fields_per_element,
-                                                false -> 0
+                                            op.constant = match {
+                                                fixed_indexed -> target.fields_per_element,
+                                                field_replace -> replaced.width,
+                                                _ -> target.count
                                             };
-                                            entry || |sets|::contains (locals.addressed, store.destination)
+                                            op.constant_high = match {
+                                                fixed_indexed -> store.path.segments[0].u64_a *| target.fields_per_element,
+                                                field_replace -> replaced.first,
+                                                _ -> 0
+                                            };
+                                            (!field_replace || (replaced.storage != 0 && replaced.width != 0)) && (entry || |sets|::contains (
+                                                locals.addressed,
+                                                store.destination
+                                            ))
                                         }
                                     }
                                 }

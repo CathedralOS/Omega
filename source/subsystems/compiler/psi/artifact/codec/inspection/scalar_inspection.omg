@@ -530,6 +530,32 @@ machine bind_operation_seals(
             let op: |scalar|::ScalarOperation = operations[i];
             transition {
                 op.runtime_index.value != 0 -> {
+                    let outer_ok: bool8 = match op.runtime_index.outer_value != 0 {
+                        false -> true,
+                        true -> {
+                            let outer_link: |evidence|::GoalLink = |evidence|::projection_goal(
+                                keys,
+                                goals,
+                                owner,
+                                op.id,
+                                op.runtime_index.outer_value,
+                                op.runtime_index.outer_obligation,
+                                work
+                            );
+                            let outer_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex {
+                                value: op.runtime_index.outer_value,
+                                obligation: op.runtime_index.outer_obligation,
+                                extent: op.runtime_index.outer_extent,
+                                carrier: op.runtime_index.outer_carrier,
+                                ..
+                            };
+                            mutable outer_expected: |integer|::Payload;
+                            outer_link.fingerprint_start <= section.length && section.length - outer_link.fingerprint_start >= 32 && |integer|::encode_index_goal(
+                                @mutable outer_expected,
+                                outer_index
+                            ) && |records|::goal_matches(section, outer_link, @outer_expected)
+                        }
+                    };
                     let link: |evidence|::GoalLink = |evidence|::projection_goal(
                         keys,
                         goals,
@@ -539,7 +565,7 @@ machine bind_operation_seals(
                         op.runtime_index.obligation,
                         work
                     );
-                    transition bind_index(section, link, proofs, @mutable operations[i]) {
+                    transition outer_ok && bind_index(section, link, proofs, @mutable operations[i]) {
                         true -> bind_operation_seals(section, keys, goals, work, owner, proofs, operations, i + 1),
                         false -> false
                     }
