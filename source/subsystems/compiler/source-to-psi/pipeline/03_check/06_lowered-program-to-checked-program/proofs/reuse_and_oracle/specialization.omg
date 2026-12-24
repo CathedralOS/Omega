@@ -1,0 +1,1668 @@
+// Generic instantiation and specialization (mirrors Rust `src/proofs/reuse/specialization.rs`).
+
+use model.omg;
+use terms_and_equality.omg;
+use term_transport.omg;
+
+// --- 5. Generic Instantiation & Specialization (`specialization.rs`) ---
+
+public data InstantiationBuildResult [copy] {
+    status: u8;
+    state: |model|::InstantiationState;
+}
+
+public data StructuralMatchResult [copy] {
+    matched: bool8;
+    next_visited_count: u64;
+}
+
+machine find_structural_type_row_step(
+    types: @[|model|::StructuralTypeRow],
+    target_type_id: u64,
+    row_index: u64
+) -> u64
+    requires row_index <= types.length
+    ensures result < types.length || result == |model|::INVALID_INDEX
+    terminates by types.length - row_index {
+    match row_index < types.length {
+        false -> |model|::INVALID_INDEX,
+        true ->
+            match types[row_index].type_id == target_type_id {
+                true -> row_index,
+                false -> find_structural_type_row_step(types, target_type_id, row_index + 1u64)
+            }
+    }
+}
+
+machine find_generic_storage_binding_step(
+    bindings: @[|model|::GenericStorageBinding],
+    storage_type_id: u64,
+    binding_index: u64
+) -> u64
+    requires binding_index <= bindings.length
+    ensures result < bindings.length || result == |model|::INVALID_INDEX
+    terminates by bindings.length - binding_index {
+    match binding_index < bindings.length {
+        false -> |model|::INVALID_INDEX,
+        true ->
+            match bindings[binding_index].storage_type_id == storage_type_id {
+                true -> binding_index,
+                false -> find_generic_storage_binding_step(bindings, storage_type_id, binding_index + 1u64)
+            }
+    }
+}
+
+machine visited_contains_pair_step(
+    visited: @[|model|::StructuralTypePair],
+    visited_count: u64,
+    generic_type_id: u64,
+    specialization_type_id: u64,
+    pair_index: u64
+) -> bool8
+    requires visited_count <= visited.length
+    requires pair_index <= visited_count
+    terminates by visited_count - pair_index {
+    match pair_index < visited_count {
+        false -> false,
+        true ->
+            match visited[pair_index].generic_type_id == generic_type_id && visited[pair_index].specialization_type_id == specialization_type_id {
+                true -> true,
+                false -> visited_contains_pair_step(visited, visited_count, generic_type_id, specialization_type_id, pair_index + 1u64)
+            }
+    }
+}
+
+data StructuralStepAction [copy] {
+    matched: bool8;
+    next_depth: u64;
+}
+
+machine match_structural_type_parameter(
+    state: @mutable |model|::InstantiationState,
+    generic_storage: @[|model|::GenericStorageBinding],
+    theirs: |model|::StructuralTypeRow,
+    mine: |model|::StructuralTypeRow
+) -> bool8 {
+    let binding_slot: u64 = find_generic_storage_binding_step(generic_storage, theirs.type_id, 0u64);
+    match binding_slot < generic_storage.length {
+        false -> false,
+        true -> {
+            let binding: |model|::GenericStorageBinding = generic_storage[binding_slot];
+            let multiplicity_ok: bool8 = binding.multiplicity == |model|::MULTIPLICITY_AFFINE || binding.multiplicity == mine.multiplicity;
+            match mine.shape_kind == |model|::STRUCT_SHAPE_TYPE_PARAMETER || !multiplicity_ok {
+                true -> false,
+                false -> {
+                    let is_plain_scalar: bool8 = mine.shape_kind == |model|::STRUCT_SHAPE_PRIMITIVE_SCALAR && !mine.has_scalar_restriction && !mine.has_quotient_carrier
+                        && mine.requires_count == 0u64;
+                    let argument: |model|::TypeArgument = match is_plain_scalar {
+                        true ->
+                            |model|::TypeArgument {
+                                kind: |model|::TYPE_ARG_SCALAR,
+                                scalar_type: mine.primitive_scalar,
+                                has_storage: true,
+                                storage_type_id: mine.type_id
+                            },
+                        false ->
+                            |model|::TypeArgument {
+                                kind: |model|::TYPE_ARG_STRUCTURAL,
+                                scalar_type: |terms_and_equality|::scalar_type_boolean(),
+                                has_storage: true,
+                                storage_type_id: mine.type_id
+                            }
+                    };
+                    |term_transport|::instantiation_bind_type(state, binding.ordinal, argument)
+                }
+            }
+        }
+    }
+}
+
+machine match_fixed_array_extent(
+    state: @mutable |model|::InstantiationState,
+    generic_machine_id: u64,
+    generic_values: @[|model|::ValueTableRow],
+    theirs: |model|::StructuralTypeRow,
+    mine: |model|::StructuralTypeRow
+) -> bool8 {
+    let is_param_extent: bool8 = theirs.array_extent_kind == |model|::ARRAY_EXTENT_PARAMETER && mine.array_extent_kind == |model|::ARRAY_EXTENT_LITERAL
+        && theirs.array_extent_owner_machine_id == generic_machine_id;
+    match is_param_extent {
+        true -> {
+            let param_row: u64 = |term_transport|::find_value_row(generic_values, theirs.array_extent_parameter_value_id);
+            match param_row < generic_values.length {
+                false -> false,
+                true -> {
+                    let param_scalar: |model|::ScalarTypeDesc = generic_values[param_row].scalar_type;
+                    let extent_lit: |model|::IntegerLiteralValue = |terms_and_equality|::integer_literal_unsigned(mine.array_extent_literal);
+                    |terms_and_equality|::integer_literal_fits_type(param_scalar, extent_lit) && |term_transport|::instantiation_bind_value_parameter(
+                        state,
+                        theirs.array_extent_parameter_value_id,
+                        param_scalar,
+                        extent_lit
+                    )
+                }
+            }
+        },
+        false ->
+            theirs.array_extent_kind == |model|::ARRAY_EXTENT_LITERAL && mine.array_extent_kind == |model|::ARRAY_EXTENT_LITERAL && theirs.array_extent_literal == mine.array_extent_literal
+    }
+}
+
+machine match_structural_type_pair(
+    state: @mutable |model|::InstantiationState,
+    generic_machine_id: u64,
+    generic_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    theirs: |model|::StructuralTypeRow,
+    mine: |model|::StructuralTypeRow,
+    work_pairs: @mutable [|model|::StructuralTypePair],
+    top_index: u64
+) -> StructuralStepAction
+    requires top_index < work_pairs.length
+    ensures result.next_depth <= work_pairs.length {
+    match theirs.shape_kind == |model|::STRUCT_SHAPE_TYPE_PARAMETER {
+        true -> StructuralStepAction {
+                matched: match_structural_type_parameter(state, generic_storage, theirs, mine),
+                next_depth: top_index
+            },
+        false -> {
+            let header_ok: bool8 = theirs.declaration_identity_hash == mine.declaration_identity_hash && !theirs.has_quotient_carrier && !mine.has_quotient_carrier
+                && !theirs.has_structural_scalar_restriction && !mine.has_structural_scalar_restriction && !theirs.has_nominal_cleanup && !mine.has_nominal_cleanup
+                && theirs.multiplicity == mine.multiplicity && theirs.metadata_fingerprint == mine.metadata_fingerprint && theirs.has_scalar_restriction == mine.has_scalar_restriction
+                && theirs.requires_count == mine.requires_count;
+            let is_leaf_opaque: bool8 = theirs.shape_kind == |model|::STRUCT_SHAPE_OPAQUE || theirs.shape_kind == |model|::STRUCT_SHAPE_BYTE_SEQUENCE
+                || theirs.shape_kind == |model|::STRUCT_SHAPE_ATOMIC_CELL;
+            match {
+                !header_ok -> StructuralStepAction { matched: false, next_depth: top_index },
+                theirs.shape_kind == |model|::STRUCT_SHAPE_PRIMITIVE_SCALAR && mine.shape_kind == |model|::STRUCT_SHAPE_PRIMITIVE_SCALAR -> {
+                    let resolved: |model|::ScalarTypeLookup = |term_transport|::instantiation_resolve_scalar_type(state, theirs.primitive_scalar);
+                    StructuralStepAction {
+                        matched: resolved.present && |terms_and_equality|::scalar_types_equal(resolved.scalar_type, mine.primitive_scalar),
+                        next_depth: top_index
+                    }
+                },
+                theirs.shape_kind == |model|::STRUCT_SHAPE_REFERENCE && mine.shape_kind == |model|::STRUCT_SHAPE_REFERENCE && theirs.reference_access == mine.reference_access -> {
+                    work_pairs[top_index] = |model|::StructuralTypePair {
+                        generic_type_id: theirs.referent_type_id,
+                        specialization_type_id: mine.referent_type_id
+                    };
+                    StructuralStepAction { matched: true, next_depth: top_index + 1u64 }
+                },
+                theirs.shape_kind == |model|::STRUCT_SHAPE_FIXED_ARRAY && mine.shape_kind == |model|::STRUCT_SHAPE_FIXED_ARRAY -> {
+                    match match_fixed_array_extent(state, generic_machine_id, generic_values, theirs, mine) {
+                        false -> StructuralStepAction { matched: false, next_depth: top_index },
+                        true -> {
+                            work_pairs[top_index] = |model|::StructuralTypePair {
+                                generic_type_id: theirs.element_type_id,
+                                specialization_type_id: mine.element_type_id
+                            };
+                            StructuralStepAction { matched: true, next_depth: top_index + 1u64 }
+                        }
+                    }
+                },
+                _ ->
+                    StructuralStepAction {
+                        matched: is_leaf_opaque && theirs.shape_kind == mine.shape_kind && theirs.opaque_payload_tag == mine.opaque_payload_tag
+                            && theirs.identity_hash == mine.identity_hash && theirs.declaration_identity_hash == mine.declaration_identity_hash,
+                        next_depth: top_index
+                    }
+            }
+        }
+    }
+}
+
+machine match_structural_type_step(
+    state: @mutable |model|::InstantiationState,
+    generic_machine_id: u64,
+    generic_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    generic_types: @[|model|::StructuralTypeRow],
+    specialization_types: @[|model|::StructuralTypeRow],
+    visited: @mutable [|model|::StructuralTypePair],
+    visited_count: u64,
+    work_pairs: @mutable [|model|::StructuralTypePair],
+    work_depth: u64,
+    remaining_steps: u64
+) -> StructuralMatchResult
+    requires visited_count <= visited.length
+    requires work_depth <= work_pairs.length
+    ensures result.next_visited_count <= visited.length
+    terminates by remaining_steps {
+    match work_depth == 0u64 {
+        true -> StructuralMatchResult { matched: true, next_visited_count: visited_count },
+        false ->
+            match remaining_steps == 0u64 {
+                true -> StructuralMatchResult { matched: false, next_visited_count: visited_count },
+                false -> {
+                    let top_index: u64 = work_depth - 1u64;
+                    let pair: |model|::StructuralTypePair = work_pairs[top_index];
+                    let already_visited: bool8 = visited_contains_pair_step(
+                        @visited[..],
+                        visited_count,
+                        pair.generic_type_id,
+                        pair.specialization_type_id,
+                        0u64
+                    );
+                    match already_visited {
+                        true ->
+                            match_structural_type_step(
+                                state,
+                                generic_machine_id,
+                                generic_values,
+                                generic_storage,
+                                generic_types,
+                                specialization_types,
+                                visited,
+                                visited_count,
+                                work_pairs,
+                                top_index,
+                                remaining_steps - 1u64
+                            ),
+                        false -> {
+                            let generic_slot: u64 = find_structural_type_row_step(generic_types, pair.generic_type_id, 0u64);
+                            let spec_slot: u64 = find_structural_type_row_step(specialization_types, pair.specialization_type_id, 0u64);
+                            match generic_slot < generic_types.length && spec_slot < specialization_types.length && visited_count < visited.length {
+                                false -> StructuralMatchResult { matched: false, next_visited_count: visited_count },
+                                true -> {
+                                    let theirs: |model|::StructuralTypeRow = generic_types[generic_slot];
+                                    let mine: |model|::StructuralTypeRow = specialization_types[spec_slot];
+                                    visited[visited_count] = |model|::StructuralTypePair {
+                                        generic_type_id: theirs.type_id,
+                                        specialization_type_id: mine.type_id
+                                    };
+                                    let next_visited: u64 = visited_count + 1u64;
+                                    let act: StructuralStepAction = match_structural_type_pair(
+                                        state,
+                                        generic_machine_id,
+                                        generic_values,
+                                        generic_storage,
+                                        theirs,
+                                        mine,
+                                        work_pairs,
+                                        top_index
+                                    );
+                                    match act.matched {
+                                        false -> StructuralMatchResult { matched: false, next_visited_count: next_visited },
+                                        true ->
+                                            match_structural_type_step(
+                                                state,
+                                                generic_machine_id,
+                                                generic_values,
+                                                generic_storage,
+                                                generic_types,
+                                                specialization_types,
+                                                visited,
+                                                next_visited,
+                                                work_pairs,
+                                                act.next_depth,
+                                                remaining_steps - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `Instantiation::structural_type` (`specialization.rs:523-675`) over caller-owned scratch slices.
+public machine instantiation_match_structural_type_slice(
+    state: @mutable |model|::InstantiationState,
+    generic_machine_id: u64,
+    generic_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    generic_types: @[|model|::StructuralTypeRow],
+    specialization_types: @[|model|::StructuralTypeRow],
+    generic_type_id: u64,
+    specialization_type_id: u64,
+    visited: @mutable [|model|::StructuralTypePair],
+    visited_count: u64,
+    work_pairs: @mutable [|model|::StructuralTypePair],
+    max_steps: u64
+) -> StructuralMatchResult
+    requires visited_count <= visited.length
+    ensures result.next_visited_count <= visited.length {
+    match work_pairs.length == 0u64 {
+        true -> StructuralMatchResult { matched: false, next_visited_count: visited_count },
+        false -> {
+            work_pairs[0u64] = |model|::StructuralTypePair {
+                generic_type_id: generic_type_id,
+                specialization_type_id: specialization_type_id
+            };
+            match_structural_type_step(
+                state,
+                generic_machine_id,
+                generic_values,
+                generic_storage,
+                generic_types,
+                specialization_types,
+                visited,
+                visited_count,
+                work_pairs,
+                1u64,
+                max_steps
+            )
+        }
+    }
+}
+
+machine unify_bind_leaf_pair(
+    state: @mutable |model|::InstantiationState,
+    generic_terms: @[|model|::ScalarTermNode],
+    spec_terms: @[|model|::ScalarTermNode],
+    generic_id: u64,
+    spec_id: u64
+) -> bool8 {
+    match generic_id < generic_terms.length && spec_id < spec_terms.length {
+        false -> false,
+        true -> {
+            let theirs: |model|::ScalarTermNode = generic_terms[generic_id];
+            let mine: |model|::ScalarTermNode = spec_terms[spec_id];
+            let is_candidate: bool8 = theirs.kind == |model|::SCALAR_TERM_VALUE && mine.kind == |model|::SCALAR_TERM_INTEGER && theirs.value_id >= 1u64;
+            match is_candidate {
+                false -> true,
+                true -> {
+                    let zero_based: u64 = theirs.value_id - 1u64;
+                    let authored: u64 = state.authored_formal_count;
+                    let rigid_count: u64 = state.rigid_value_parameter_count;
+                    match zero_based >= authored {
+                        false -> true,
+                        true -> {
+                            let param_position: u64 = zero_based - authored;
+                            match param_position < rigid_count && param_position < |model|::MAX_VALUE_PARAMETERS {
+                                false -> true,
+                                true ->
+                                    |terms_and_equality|::scalar_types_equal(theirs.scalar_type, mine.scalar_type) && |term_transport|::instantiation_bind_value_parameter(
+                                        state,
+                                        theirs.value_id,
+                                        mine.scalar_type,
+                                        mine.integer_value
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unify_bind_leaves_step(
+    state: @mutable |model|::InstantiationState,
+    generic_terms: @[|model|::ScalarTermNode],
+    spec_terms: @[|model|::ScalarTermNode],
+    generic_leaves: @[u64],
+    spec_leaves: @[u64],
+    leaf_count: u64,
+    leaf_index: u64
+) -> bool8
+    requires leaf_count <= generic_leaves.length
+    requires leaf_count <= spec_leaves.length
+    requires leaf_index <= leaf_count
+    terminates by leaf_count - leaf_index {
+    match leaf_index < leaf_count {
+        false -> true,
+        true ->
+            match unify_bind_leaf_pair(state, generic_terms, spec_terms, generic_leaves[leaf_index], spec_leaves[leaf_index]) {
+                false -> false,
+                true -> unify_bind_leaves_step(state, generic_terms, spec_terms, generic_leaves, spec_leaves, leaf_count, leaf_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `Instantiation::unify` (`specialization.rs:775-825`) over caller-owned scratch slices.
+public machine instantiation_unify_proposition_slice(
+    state: @mutable |model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
+    generic_prop_children: @[u64],
+    generic_prop_root: u64,
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
+    spec_prop_children: @[u64],
+    spec_prop_root: u64,
+    generic_leaves: @mutable [u64],
+    spec_leaves: @mutable [u64],
+    scratch_terms: @mutable [|model|::ScalarTermNode],
+    scratch_maths: @mutable [|model|::IntegerMathTermNode],
+    scratch_props: @mutable [|model|::PropositionNode],
+    scratch_prop_children: @mutable [u64],
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
+    cmp_left_stack: @mutable [u64],
+    cmp_right_stack: @mutable [u64],
+    max_steps: u64
+) -> bool8 {
+    let generic_collected: |terms_and_equality|::LeafCollectResult = |terms_and_equality|::collect_proposition_leaf_terms_slice(
+        generic_terms,
+        generic_props,
+        generic_prop_children,
+        generic_prop_root,
+        generic_leaves,
+        cmp_left_stack,
+        max_steps
+    );
+    let spec_collected: |terms_and_equality|::LeafCollectResult = |terms_and_equality|::collect_proposition_leaf_terms_slice(
+        spec_terms,
+        spec_props,
+        spec_prop_children,
+        spec_prop_root,
+        spec_leaves,
+        cmp_right_stack,
+        max_steps
+    );
+    match generic_collected.succeeded && spec_collected.succeeded && generic_collected.leaf_count == spec_collected.leaf_count {
+        false -> false,
+        true ->
+            match unify_bind_leaves_step(state, generic_terms, spec_terms, @generic_leaves[..], @spec_leaves[..], generic_collected.leaf_count, 0u64) {
+                false -> false,
+                true -> {
+                    mutable empty_actuals: [u64; 1];
+                    mutable empty_explicit: [|model|::ExplicitValueMapping; 1];
+                    let policy: |model|::TransportPolicy = |model|::TransportPolicy {
+                        mode: |model|::TRANSPORT_MODE_INSTANTIATION,
+                        override_scalar_type: false,
+                        forced_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+                        assumption_index_offset: 0u64,
+                        axiom_index_offset: 0u64,
+                        witness_formal_count: 0u64,
+                        witness_has_result_value: false,
+                        witness_result_value_id: 0u64,
+                        caller_has_result_value: false,
+                        caller_result_value_id: 0u64,
+                        evidence_assumption_count: 0u64,
+                        target_assumption_count: 0u64,
+                        forbid_axioms: false
+                    };
+                    let zero_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+                        scalar_term_count: 0u64,
+                        math_term_count: 0u64,
+                        proposition_count: 0u64,
+                        prop_child_count: 0u64,
+                        proof_node_count: 0u64,
+                        proof_child_count: 0u64,
+                        def_axiom_count: 0u64,
+                        lit_axiom_count: 0u64,
+                        transport_index_entry_count: 0u64
+                    };
+                    let moved: |model|::NodeTransportResult = |term_transport|::transport_proposition_slice(
+                        policy,
+                        state,
+                        specialization_values,
+                        @empty_actuals[0u64..0u64],
+                        @empty_explicit[0u64..0u64],
+                        generic_terms,
+                        generic_maths,
+                        generic_props,
+                        generic_prop_children,
+                        generic_prop_root,
+                        scratch_terms,
+                        scratch_maths,
+                        scratch_props,
+                        scratch_prop_children,
+                        zero_counts,
+                        work_stack,
+                        local_map,
+                        max_steps
+                    );
+                    match moved.status == |model|::STATUS_OK {
+                        false -> false,
+                        true ->
+                            |terms_and_equality|::propositions_equal_slice(
+                                @scratch_terms[..],
+                                @scratch_maths[..],
+                                @scratch_props[..],
+                                @scratch_prop_children[..],
+                                moved.result_node_index,
+                                spec_terms,
+                                spec_maths,
+                                spec_props,
+                                spec_prop_children,
+                                spec_prop_root,
+                                cmp_left_stack,
+                                cmp_right_stack,
+                                max_steps
+                            )
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `Instantiation::unify` (`specialization.rs:775-825`).
+machine local_instantiation_unify_proposition(
+    state: @mutable |model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
+    generic_prop_children: @[u64],
+    generic_prop_root: u64,
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
+    spec_prop_children: @[u64],
+    spec_prop_root: u64
+) -> bool8 {
+    mutable generic_leaves: [u64; 32];
+    mutable spec_leaves: [u64; 32];
+    mutable scratch_terms: [|model|::ScalarTermNode; 32];
+    mutable scratch_maths: [|model|::IntegerMathTermNode; 32];
+    mutable scratch_props: [|model|::PropositionNode; 32];
+    mutable scratch_prop_children: [u64; 64];
+    mutable work_stack: [|model|::WorkFrame; 32];
+    mutable local_map: [|model|::ExplicitValueMapping; 32];
+    mutable cmp_left_stack: [u64; 32];
+    mutable cmp_right_stack: [u64; 32];
+    instantiation_unify_proposition_slice(
+        state,
+        specialization_values,
+        generic_terms,
+        generic_maths,
+        generic_props,
+        generic_prop_children,
+        generic_prop_root,
+        spec_terms,
+        spec_maths,
+        spec_props,
+        spec_prop_children,
+        spec_prop_root,
+        @mutable generic_leaves[..],
+        @mutable spec_leaves[..],
+        @mutable scratch_terms[..],
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable scratch_prop_children[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left_stack[..],
+        @mutable cmp_right_stack[..],
+        |model|::MAX_TRANSPORT_WORK_STEPS
+    )
+}
+
+machine copy_bound_params_step(
+    source_bound: @[|model|::BoundValueParameter],
+    dest_bound: @mutable [|model|::BoundValueParameter],
+    slot_index: u64
+)
+    requires slot_index <= |model|::MAX_VALUE_PARAMETERS
+    requires |model|::MAX_VALUE_PARAMETERS <= source_bound.length
+    requires |model|::MAX_VALUE_PARAMETERS <= dest_bound.length
+    terminates by |model|::MAX_VALUE_PARAMETERS - slot_index {
+    match slot_index < |model|::MAX_VALUE_PARAMETERS {
+        false -> {},
+        true -> {
+            dest_bound[slot_index] = source_bound[slot_index];
+            copy_bound_params_step(source_bound, dest_bound, slot_index + 1u64)
+        }
+    }
+}
+
+machine pair_requires_try_candidate(
+    state: @mutable |model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
+    generic_prop_children: @[u64],
+    generic_req_prop: u64,
+    generic_requires_count: u64,
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
+    spec_prop_children: @[u64],
+    spec_req_prop: u64,
+    taken: @mutable [bool8],
+    frames: @mutable [|model|::RequiresPairFrame],
+    depth: u64,
+    candidate: u64
+) -> u64
+    requires generic_requires_count <= |model|::MAX_REQUIRES_PAIRING_CLAUSES
+    requires |model|::MAX_REQUIRES_PAIRING_CLAUSES <= frames.length
+    requires depth < generic_requires_count
+    requires candidate < taken.length
+    ensures result <= generic_requires_count {
+    match taken[candidate] {
+        true -> depth,
+        false -> {
+            copy_bound_params_step(@state.bound_parameters[..], @mutable frames[depth].saved_bound[..], 0u64);
+            let unified: bool8 = local_instantiation_unify_proposition(
+                state,
+                specialization_values,
+                generic_terms,
+                generic_maths,
+                generic_props,
+                generic_prop_children,
+                generic_req_prop,
+                spec_terms,
+                spec_maths,
+                spec_props,
+                spec_prop_children,
+                spec_req_prop
+            );
+            match unified {
+                false -> {
+                    copy_bound_params_step(@frames[depth].saved_bound[..], @mutable state.bound_parameters[..], 0u64);
+                    depth
+                },
+                true -> {
+                    taken[candidate] = true;
+                    frames[depth].chosen_candidate = candidate;
+                    let next_depth: u64 = depth + 1u64;
+                    match next_depth < generic_requires_count && next_depth < |model|::MAX_REQUIRES_PAIRING_CLAUSES {
+                        true -> {
+                            frames[next_depth].next_candidate = 0u64;
+                            frames[next_depth].chosen_candidate = |model|::INVALID_INDEX;
+                        },
+                        false -> {}
+                    };
+                    next_depth
+                }
+            }
+        }
+    }
+}
+
+machine pair_requires_backtrack_step(
+    state: @mutable |model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
+    generic_prop_children: @[u64],
+    generic_requires: @[u64],
+    generic_requires_start: u64,
+    generic_requires_count: u64,
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
+    spec_prop_children: @[u64],
+    spec_requires: @[u64],
+    spec_requires_start: u64,
+    spec_requires_count: u64,
+    taken: @mutable [bool8],
+    frames: @mutable [|model|::RequiresPairFrame],
+    depth: u64,
+    remaining_steps: u64
+) -> u8
+    requires generic_requires_count <= |model|::MAX_REQUIRES_PAIRING_CLAUSES
+    requires |model|::MAX_REQUIRES_PAIRING_CLAUSES <= frames.length
+    requires generic_requires_start <= generic_requires.length
+    requires generic_requires_count <= generic_requires.length - generic_requires_start
+    requires spec_requires_start <= spec_requires.length
+    requires spec_requires_count <= spec_requires.length - spec_requires_start
+    requires spec_requires_count <= taken.length
+    requires depth <= generic_requires_count
+    terminates by remaining_steps {
+    match depth == generic_requires_count {
+        true -> |model|::STATUS_OK,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> |model|::STATUS_CAPACITY_EXCEEDED,
+                false -> {
+                    // Release previous candidate choice if backtracking into this depth.
+                    let previous_choice: u64 = frames[depth].chosen_candidate;
+                    match previous_choice < spec_requires_count {
+                        true -> {
+                            taken[previous_choice] = false;
+                            copy_bound_params_step(@frames[depth].saved_bound[..], @mutable state.bound_parameters[..], 0u64);
+                            frames[depth].chosen_candidate = |model|::INVALID_INDEX;
+                        },
+                        false -> {}
+                    };
+                    let candidate: u64 = frames[depth].next_candidate;
+                    match candidate < spec_requires_count {
+                        false ->
+                            match depth == 0u64 {
+                                true -> |model|::STATUS_FOREIGN_IDENTITY,
+                                false ->
+                                    pair_requires_backtrack_step(
+                                        state,
+                                        specialization_values,
+                                        generic_terms,
+                                        generic_maths,
+                                        generic_props,
+                                        generic_prop_children,
+                                        generic_requires,
+                                        generic_requires_start,
+                                        generic_requires_count,
+                                        spec_terms,
+                                        spec_maths,
+                                        spec_props,
+                                        spec_prop_children,
+                                        spec_requires,
+                                        spec_requires_start,
+                                        spec_requires_count,
+                                        taken,
+                                        frames,
+                                        depth - 1u64,
+                                        remaining_steps - 1u64
+                                    )
+                            },
+                        true -> {
+                            frames[depth].next_candidate = candidate + 1u64;
+                            let next_depth: u64 = pair_requires_try_candidate(
+                                state,
+                                specialization_values,
+                                generic_terms,
+                                generic_maths,
+                                generic_props,
+                                generic_prop_children,
+                                generic_requires[generic_requires_start + depth],
+                                generic_requires_count,
+                                spec_terms,
+                                spec_maths,
+                                spec_props,
+                                spec_prop_children,
+                                spec_requires[spec_requires_start + candidate],
+                                taken,
+                                frames,
+                                depth,
+                                candidate
+                            );
+                            pair_requires_backtrack_step(
+                                state,
+                                specialization_values,
+                                generic_terms,
+                                generic_maths,
+                                generic_props,
+                                generic_prop_children,
+                                generic_requires,
+                                generic_requires_start,
+                                generic_requires_count,
+                                spec_terms,
+                                spec_maths,
+                                spec_props,
+                                spec_prop_children,
+                                spec_requires,
+                                spec_requires_start,
+                                spec_requires_count,
+                                taken,
+                                frames,
+                                next_depth,
+                                remaining_steps - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine clear_taken_flags_step(
+    taken: @mutable [bool8],
+    count: u64,
+    idx: u64
+)
+    requires idx <= count
+    requires count <= taken.length
+    terminates by count - idx {
+    match idx == count {
+        true -> {},
+        false -> {
+            taken[idx] = false;
+            clear_taken_flags_step(taken, count, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `Instantiation::pair_requires` (`specialization.rs:509-521`, `827-868`)
+// over a caller-owned `taken` slice, retaining the `> 8` generic requires clause
+// complexity cap (`STATUS_UNSUPPORTED`) while lifting the 32-clause specialization cap.
+public machine instantiation_pair_requires_clauses_slice(
+    state: @mutable |model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
+    generic_prop_children: @[u64],
+    generic_requires: @[u64],
+    generic_requires_start: u64,
+    generic_requires_count: u64,
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
+    spec_prop_children: @[u64],
+    spec_requires: @[u64],
+    spec_requires_start: u64,
+    spec_requires_count: u64,
+    taken: @mutable [bool8],
+    max_steps: u64
+) -> u8 {
+    match generic_requires_count > |model|::MAX_REQUIRES_PAIRING_CLAUSES {
+        true -> |model|::STATUS_UNSUPPORTED,
+        false ->
+            match generic_requires_count > spec_requires_count {
+                true -> |model|::STATUS_FOREIGN_IDENTITY,
+                false ->
+                    match generic_requires_start <= generic_requires.length && spec_requires_start <= spec_requires.length && spec_requires_count <= taken.length {
+                        false -> |model|::STATUS_CAPACITY_EXCEEDED,
+                        true ->
+                            match generic_requires_count <= generic_requires.length - generic_requires_start && spec_requires_count <= spec_requires.length - spec_requires_start {
+                                false -> |model|::STATUS_FOREIGN_IDENTITY,
+                                true -> {
+                                    clear_taken_flags_step(taken, spec_requires_count, 0u64);
+                                    mutable frames: [|model|::RequiresPairFrame; 8];
+                                    frames[0u64].next_candidate = 0u64;
+                                    frames[0u64].chosen_candidate = |model|::INVALID_INDEX;
+                                    pair_requires_backtrack_step(
+                                        state,
+                                        specialization_values,
+                                        generic_terms,
+                                        generic_maths,
+                                        generic_props,
+                                        generic_prop_children,
+                                        generic_requires,
+                                        generic_requires_start,
+                                        generic_requires_count,
+                                        spec_terms,
+                                        spec_maths,
+                                        spec_props,
+                                        spec_prop_children,
+                                        spec_requires,
+                                        spec_requires_start,
+                                        spec_requires_count,
+                                        taken,
+                                        @mutable frames[..],
+                                        0u64,
+                                        max_steps
+                                    )
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine bind_rigid_types_from_values_step(
+    state: @mutable |model|::InstantiationState,
+    generic_values: @[|model|::ValueTableRow],
+    specialization_values: @[|model|::ValueTableRow],
+    row_index: u64
+) -> u8
+    requires row_index <= generic_values.length
+    terminates by generic_values.length - row_index {
+    match row_index < generic_values.length {
+        false -> |model|::STATUS_OK,
+        true -> {
+            let theirs: |model|::ValueTableRow = generic_values[row_index];
+            match theirs.has_rigid_type {
+                false -> bind_rigid_types_from_values_step(state, generic_values, specialization_values, row_index + 1u64),
+                true -> {
+                    let moved: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(state, theirs.value_id);
+                    match moved.kind == |model|::MOVED_VALUE {
+                        false -> |model|::STATUS_FOREIGN_IDENTITY,
+                        true -> {
+                            let spec_slot: u64 = |term_transport|::find_value_row(specialization_values, moved.value_id);
+                            match spec_slot < specialization_values.length {
+                                false -> |model|::STATUS_FOREIGN_IDENTITY,
+                                true -> {
+                                    let arg: |model|::TypeArgument = |model|::TypeArgument {
+                                        kind: |model|::TYPE_ARG_SCALAR,
+                                        scalar_type: specialization_values[spec_slot].scalar_type,
+                                        has_storage: false,
+                                        storage_type_id: 0u64
+                                    };
+                                    match |term_transport|::instantiation_bind_type(state, theirs.rigid_type_ordinal, arg) {
+                                        false -> |model|::STATUS_UNSUPPORTED,
+                                        true -> bind_rigid_types_from_values_step(state, generic_values, specialization_values, row_index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind_width_from_spec_value(
+    state: @mutable |model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    theirs: |model|::ValueTableRow,
+    u64_type: |model|::ScalarTypeDesc
+) -> u8 {
+    let moved: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(state, theirs.value_id);
+    match moved.kind == |model|::MOVED_VALUE {
+        false -> |model|::STATUS_FOREIGN_IDENTITY,
+        true -> {
+            let spec_slot: u64 = |term_transport|::find_value_row(specialization_values, moved.value_id);
+            match spec_slot < specialization_values.length {
+                false -> |model|::STATUS_FOREIGN_IDENTITY,
+                true -> {
+                    let actual_type: |model|::ScalarTypeDesc = specialization_values[spec_slot].scalar_type;
+                    let same_int_shape: bool8 = actual_type.kind == |model|::SCALAR_KIND_INTEGER && actual_type.integer_sign == theirs.scalar_type.integer_sign
+                        && actual_type.integer_carrier == theirs.scalar_type.integer_carrier && actual_type.width_kind == |model|::INT_WIDTH_FIXED
+                        && actual_type.fixed_bits >= 1u64 && actual_type.fixed_bits <= |model|::MAXIMUM_FIXED_INTEGER_WIDTH;
+                    match same_int_shape {
+                        false -> |model|::STATUS_FOREIGN_IDENTITY,
+                        true -> {
+                            let width_lit: |model|::IntegerLiteralValue = |terms_and_equality|::integer_literal_unsigned(actual_type.fixed_bits);
+                            match |term_transport|::instantiation_bind_value_parameter(state, theirs.scalar_type.width_parameter_value_id, u64_type, width_lit) {
+                                false -> |model|::STATUS_FOREIGN_IDENTITY,
+                                true -> |model|::STATUS_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind_width_from_value_row(
+    state: @mutable |model|::InstantiationState,
+    generic_machine_id: u64,
+    generic_values: @[|model|::ValueTableRow],
+    specialization_values: @[|model|::ValueTableRow],
+    theirs: |model|::ValueTableRow
+) -> u8 {
+    let has_param_width: bool8 = theirs.scalar_type.kind == |model|::SCALAR_KIND_INTEGER && theirs.scalar_type.width_kind == |model|::INT_WIDTH_PARAMETER;
+    match has_param_width {
+        false -> |model|::STATUS_OK,
+        true ->
+            match theirs.scalar_type.width_owner_machine_id == generic_machine_id {
+                false -> |model|::STATUS_FOREIGN_IDENTITY,
+                true -> {
+                    let binder_slot: u64 = |term_transport|::find_value_row(generic_values, theirs.scalar_type.width_parameter_value_id);
+                    match binder_slot < generic_values.length {
+                        false -> |model|::STATUS_FOREIGN_IDENTITY,
+                        true -> {
+                            let binder: |model|::ValueTableRow = generic_values[binder_slot];
+                            let u64_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 64u64);
+                            match |terms_and_equality|::scalar_types_equal(binder.scalar_type, u64_type) && binder.origin_kind == |model|::VALUE_ORIGIN_MACHINE_PARAMETER {
+                                false -> |model|::STATUS_FOREIGN_IDENTITY,
+                                true -> bind_width_from_spec_value(state, specialization_values, theirs, u64_type)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine bind_widths_from_values_step(
+    state: @mutable |model|::InstantiationState,
+    generic_machine_id: u64,
+    generic_values: @[|model|::ValueTableRow],
+    specialization_values: @[|model|::ValueTableRow],
+    row_index: u64
+) -> u8
+    requires row_index <= generic_values.length
+    terminates by generic_values.length - row_index {
+    match row_index < generic_values.length {
+        false -> |model|::STATUS_OK,
+        true -> {
+            let status: u8 = bind_width_from_value_row(state, generic_machine_id, generic_values, specialization_values, generic_values[row_index]);
+            match status == |model|::STATUS_OK {
+                false -> status,
+                true -> bind_widths_from_values_step(state, generic_machine_id, generic_values, specialization_values, row_index + 1u64)
+            }
+        }
+    }
+}
+
+machine match_structural_params_step(
+    state: @mutable |model|::InstantiationState,
+    generic_machine_id: u64,
+    generic_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    generic_types: @[|model|::StructuralTypeRow],
+    specialization_types: @[|model|::StructuralTypeRow],
+    generic_structural_params: @[|model|::StructuralParamRow],
+    spec_structural_params: @[|model|::StructuralParamRow],
+    param_count: u64,
+    param_index: u64,
+    visited: @mutable [|model|::StructuralTypePair],
+    visited_count: u64,
+    work_pairs: @mutable [|model|::StructuralTypePair],
+    max_structural_steps: u64
+) -> StructuralMatchResult
+    requires param_count <= generic_structural_params.length
+    requires param_count <= spec_structural_params.length
+    requires param_index <= param_count
+    requires visited_count <= visited.length
+    ensures result.next_visited_count <= visited.length
+    terminates by param_count - param_index {
+    match param_index < param_count {
+        false -> StructuralMatchResult { matched: true, next_visited_count: visited_count },
+        true -> {
+            let theirs: |model|::StructuralParamRow = generic_structural_params[param_index];
+            let mine: |model|::StructuralParamRow = spec_structural_params[param_index];
+            match theirs.metadata_fingerprint == mine.metadata_fingerprint {
+                false -> StructuralMatchResult { matched: false, next_visited_count: visited_count },
+                true -> {
+                    let step_res: StructuralMatchResult = instantiation_match_structural_type_slice(
+                        state,
+                        generic_machine_id,
+                        generic_values,
+                        generic_storage,
+                        generic_types,
+                        specialization_types,
+                        theirs.structural_type_id,
+                        mine.structural_type_id,
+                        visited,
+                        visited_count,
+                        work_pairs,
+                        max_structural_steps
+                    );
+                    match step_res.matched {
+                        false -> step_res,
+                        true ->
+                            match_structural_params_step(
+                                state,
+                                generic_machine_id,
+                                generic_values,
+                                generic_storage,
+                                generic_types,
+                                specialization_types,
+                                generic_structural_params,
+                                spec_structural_params,
+                                param_count,
+                                param_index + 1u64,
+                                visited,
+                                step_res.next_visited_count,
+                                work_pairs,
+                                max_structural_steps
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unify_ensures_step(
+    state: @mutable |model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
+    generic_prop_children: @[u64],
+    generic_ensures: @[u64],
+    generic_ensures_start: u64,
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
+    spec_prop_children: @[u64],
+    spec_ensures: @[u64],
+    spec_ensures_start: u64,
+    clause_count: u64,
+    clause_index: u64
+) -> bool8
+    requires generic_ensures_start <= generic_ensures.length
+    requires clause_count <= generic_ensures.length - generic_ensures_start
+    requires spec_ensures_start <= spec_ensures.length
+    requires clause_count <= spec_ensures.length - spec_ensures_start
+    requires clause_index <= clause_count
+    terminates by clause_count - clause_index {
+    match clause_index < clause_count {
+        false -> true,
+        true ->
+            match local_instantiation_unify_proposition(
+                    state,
+                    specialization_values,
+                    generic_terms,
+                    generic_maths,
+                    generic_props,
+                    generic_prop_children,
+                    generic_ensures[generic_ensures_start + clause_index],
+                    spec_terms,
+                    spec_maths,
+                    spec_props,
+                    spec_prop_children,
+                    spec_ensures[spec_ensures_start + clause_index]
+                ) {
+                false -> false,
+                true ->
+                    unify_ensures_step(
+                        state,
+                        specialization_values,
+                        generic_terms,
+                        generic_maths,
+                        generic_props,
+                        generic_prop_children,
+                        generic_ensures,
+                        generic_ensures_start,
+                        spec_terms,
+                        spec_maths,
+                        spec_props,
+                        spec_prop_children,
+                        spec_ensures,
+                        spec_ensures_start,
+                        clause_count,
+                        clause_index + 1u64
+                    )
+            }
+    }
+}
+
+machine instantiation_match_result_shape(
+    state: @mutable |model|::InstantiationState,
+    generic_summary: |model|::MachineContractSummary,
+    spec_summary: |model|::MachineContractSummary,
+    generic_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    generic_types: @[|model|::StructuralTypeRow],
+    specialization_types: @[|model|::StructuralTypeRow],
+    visited: @mutable [|model|::StructuralTypePair],
+    visited_count: u64,
+    work_pairs: @mutable [|model|::StructuralTypePair],
+    max_structural_steps: u64
+) -> bool8
+    requires visited_count <= visited.length {
+    match generic_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL && spec_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL {
+        true ->
+            match generic_summary.result_metadata_fingerprint == spec_summary.result_metadata_fingerprint {
+                false -> false,
+                true -> {
+                    let res_match: StructuralMatchResult = instantiation_match_structural_type_slice(
+                        state,
+                        generic_summary.machine_id,
+                        generic_values,
+                        generic_storage,
+                        generic_types,
+                        specialization_types,
+                        generic_summary.result_structural_type_id,
+                        spec_summary.result_structural_type_id,
+                        visited,
+                        visited_count,
+                        work_pairs,
+                        max_structural_steps
+                    );
+                    res_match.matched
+                }
+            },
+        false -> !(generic_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL || spec_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL)
+    }
+}
+
+machine instantiation_match_structural_signature(
+    state: @mutable |model|::InstantiationState,
+    generic_summary: |model|::MachineContractSummary,
+    spec_summary: |model|::MachineContractSummary,
+    generic_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    generic_types: @[|model|::StructuralTypeRow],
+    specialization_types: @[|model|::StructuralTypeRow],
+    generic_structural_params: @[|model|::StructuralParamRow],
+    spec_structural_params: @[|model|::StructuralParamRow],
+    visited: @mutable [|model|::StructuralTypePair],
+    work_pairs: @mutable [|model|::StructuralTypePair],
+    max_structural_steps: u64
+) -> bool8 {
+    let counts_ok: bool8 = generic_summary.structural_parameter_count == spec_summary.structural_parameter_count && generic_summary.structural_parameter_count <= generic_structural_params.length
+        && spec_summary.structural_parameter_count <= spec_structural_params.length;
+    match counts_ok {
+        false -> false,
+        true -> {
+            let params_matched: StructuralMatchResult = match_structural_params_step(
+                state,
+                generic_summary.machine_id,
+                generic_values,
+                generic_storage,
+                generic_types,
+                specialization_types,
+                generic_structural_params,
+                spec_structural_params,
+                generic_summary.structural_parameter_count,
+                0u64,
+                visited,
+                0u64,
+                work_pairs,
+                max_structural_steps
+            );
+            match params_matched.matched {
+                false -> false,
+                true ->
+                    instantiation_match_result_shape(
+                        state,
+                        generic_summary,
+                        spec_summary,
+                        generic_values,
+                        generic_storage,
+                        generic_types,
+                        specialization_types,
+                        visited,
+                        params_matched.next_visited_count,
+                        work_pairs,
+                        max_structural_steps
+                    )
+            }
+        }
+    }
+}
+
+machine instantiation_unify_and_pair_contracts(
+    state: @mutable |model|::InstantiationState,
+    generic_summary: |model|::MachineContractSummary,
+    spec_summary: |model|::MachineContractSummary,
+    specialization_values: @[|model|::ValueTableRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
+    generic_prop_children: @[u64],
+    generic_requires: @[u64],
+    generic_ensures: @[u64],
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
+    spec_prop_children: @[u64],
+    spec_requires: @[u64],
+    spec_ensures: @[u64],
+    taken: @mutable [bool8],
+    max_pairing_steps: u64
+) -> u8 {
+    match generic_summary.ensures_count > spec_summary.ensures_count || generic_summary.requires_count > spec_summary.requires_count {
+        true -> |model|::STATUS_FOREIGN_IDENTITY,
+        false -> {
+            let ensures_bounds_ok: bool8 = generic_summary.ensures_start <= generic_ensures.length && spec_summary.ensures_start <= spec_ensures.length
+                && generic_summary.ensures_count <= generic_ensures.length - generic_summary.ensures_start && generic_summary.ensures_count <= spec_ensures.length - spec_summary.ensures_start;
+            match ensures_bounds_ok {
+                false -> |model|::STATUS_FOREIGN_IDENTITY,
+                true -> {
+                    let unified_ensures: bool8 = unify_ensures_step(
+                        state,
+                        specialization_values,
+                        generic_terms,
+                        generic_maths,
+                        generic_props,
+                        generic_prop_children,
+                        generic_ensures,
+                        generic_summary.ensures_start,
+                        spec_terms,
+                        spec_maths,
+                        spec_props,
+                        spec_prop_children,
+                        spec_ensures,
+                        spec_summary.ensures_start,
+                        generic_summary.ensures_count,
+                        0u64
+                    );
+                    match unified_ensures {
+                        false -> |model|::STATUS_FOREIGN_IDENTITY,
+                        true ->
+                            instantiation_pair_requires_clauses_slice(
+                                state,
+                                specialization_values,
+                                generic_terms,
+                                generic_maths,
+                                generic_props,
+                                generic_prop_children,
+                                generic_requires,
+                                generic_summary.requires_start,
+                                generic_summary.requires_count,
+                                spec_terms,
+                                spec_maths,
+                                spec_props,
+                                spec_prop_children,
+                                spec_requires,
+                                spec_summary.requires_start,
+                                spec_summary.requires_count,
+                                taken,
+                                max_pairing_steps
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Instantiation::of` (`specialization.rs:309-518`) over caller-owned scratch slices.
+public machine instantiation_build_from_machines_slice_into(
+    same_module: bool8,
+    generic_summary: |model|::MachineContractSummary,
+    spec_summary: |model|::MachineContractSummary,
+    generic_values: @[|model|::ValueTableRow],
+    specialization_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    generic_types: @[|model|::StructuralTypeRow],
+    specialization_types: @[|model|::StructuralTypeRow],
+    generic_structural_params: @[|model|::StructuralParamRow],
+    spec_structural_params: @[|model|::StructuralParamRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
+    generic_prop_children: @[u64],
+    generic_requires: @[u64],
+    generic_ensures: @[u64],
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
+    spec_prop_children: @[u64],
+    spec_requires: @[u64],
+    spec_ensures: @[u64],
+    visited: @mutable [|model|::StructuralTypePair],
+    work_pairs: @mutable [|model|::StructuralTypePair],
+    taken: @mutable [bool8],
+    max_structural_steps: u64,
+    max_pairing_steps: u64,
+    out_state: @mutable |model|::InstantiationState
+) -> u8 {
+    let authored: u64 = spec_summary.scalar_parameter_count;
+    let rigid: u64 = generic_summary.rigid_value_parameter_count;
+    |terms_and_equality|::instantiation_state_init_into(out_state, generic_summary.machine_id, authored, rigid);
+    let scalar_counts_ok: bool8 = rigid <= |model|::MAX_VALUE_PARAMETERS && authored <= |model|::MAX_PROOF_ARENA_CAPACITY && generic_summary.scalar_parameter_count == authored + rigid;
+    match scalar_counts_ok {
+        false -> |model|::STATUS_FOREIGN_IDENTITY,
+        true -> {
+            let rigid_status: u8 = bind_rigid_types_from_values_step(out_state, generic_values, specialization_values, 0u64);
+            match rigid_status == |model|::STATUS_OK {
+                false -> rigid_status,
+                true -> {
+                    let width_status: u8 = bind_widths_from_values_step(out_state, generic_summary.machine_id, generic_values, specialization_values, 0u64);
+                    match width_status == |model|::STATUS_OK {
+                        false -> width_status,
+                        true -> {
+                            let sig_ok: bool8 = instantiation_match_structural_signature(
+                                out_state,
+                                generic_summary,
+                                spec_summary,
+                                generic_values,
+                                generic_storage,
+                                generic_types,
+                                specialization_types,
+                                generic_structural_params,
+                                spec_structural_params,
+                                visited,
+                                work_pairs,
+                                max_structural_steps
+                            );
+                            match sig_ok {
+                                false -> |model|::STATUS_FOREIGN_IDENTITY,
+                                true -> {
+                                    let has_membership: bool8 = generic_summary.membership_requires_count > 0u64 || spec_summary.membership_requires_count > 0u64
+                                        || generic_summary.membership_ensures_count > 0u64 || spec_summary.membership_ensures_count > 0u64;
+                                    let membership_exact: bool8 = same_module && generic_summary.membership_requires_count == spec_summary.membership_requires_count
+                                        && generic_summary.membership_ensures_count == spec_summary.membership_ensures_count && generic_summary.membership_requires_fingerprint == spec_summary.membership_requires_fingerprint
+                                        && generic_summary.membership_ensures_fingerprint == spec_summary.membership_ensures_fingerprint;
+                                    match {
+                                        has_membership && !membership_exact -> |model|::STATUS_UNSUPPORTED,
+                                        rigid == 0u64 -> |model|::STATUS_OK,
+                                        _ -> {
+                                            let contract_status: u8 = instantiation_unify_and_pair_contracts(
+                                                out_state,
+                                                generic_summary,
+                                                spec_summary,
+                                                specialization_values,
+                                                generic_terms,
+                                                generic_maths,
+                                                generic_props,
+                                                generic_prop_children,
+                                                generic_requires,
+                                                generic_ensures,
+                                                spec_terms,
+                                                spec_maths,
+                                                spec_props,
+                                                spec_prop_children,
+                                                spec_requires,
+                                                spec_ensures,
+                                                taken,
+                                                max_pairing_steps
+                                            );
+                                            contract_status
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Instantiation::of` (`specialization.rs:309-518`) over caller-owned scratch slices.
+public machine instantiation_build_from_machines_slice(
+    same_module: bool8,
+    generic_summary: |model|::MachineContractSummary,
+    spec_summary: |model|::MachineContractSummary,
+    generic_values: @[|model|::ValueTableRow],
+    specialization_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    generic_types: @[|model|::StructuralTypeRow],
+    specialization_types: @[|model|::StructuralTypeRow],
+    generic_structural_params: @[|model|::StructuralParamRow],
+    spec_structural_params: @[|model|::StructuralParamRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
+    generic_prop_children: @[u64],
+    generic_requires: @[u64],
+    generic_ensures: @[u64],
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
+    spec_prop_children: @[u64],
+    spec_requires: @[u64],
+    spec_ensures: @[u64],
+    visited: @mutable [|model|::StructuralTypePair],
+    work_pairs: @mutable [|model|::StructuralTypePair],
+    taken: @mutable [bool8],
+    max_structural_steps: u64,
+    max_pairing_steps: u64
+) -> InstantiationBuildResult {
+    mutable state: |model|::InstantiationState;
+    let status: u8 = instantiation_build_from_machines_slice_into(
+        same_module,
+        generic_summary,
+        spec_summary,
+        generic_values,
+        specialization_values,
+        generic_storage,
+        generic_types,
+        specialization_types,
+        generic_structural_params,
+        spec_structural_params,
+        generic_terms,
+        generic_maths,
+        generic_props,
+        generic_prop_children,
+        generic_requires,
+        generic_ensures,
+        spec_terms,
+        spec_maths,
+        spec_props,
+        spec_prop_children,
+        spec_requires,
+        spec_ensures,
+        visited,
+        work_pairs,
+        taken,
+        max_structural_steps,
+        max_pairing_steps,
+        @mutable state
+    );
+    InstantiationBuildResult { status: status, state: state }
+}
+
+machine closed_operations_contains_step(
+    operations: @[|model|::IndexOperationPair],
+    required_id: u64,
+    selected_id: u64,
+    pair_index: u64
+) -> bool8
+    requires pair_index <= operations.length
+    terminates by operations.length - pair_index {
+    match pair_index < operations.length {
+        false -> false,
+        true ->
+            match operations[pair_index].required_declaration_id == required_id && operations[pair_index].selected_declaration_id == selected_id {
+                true -> true,
+                false -> closed_operations_contains_step(operations, required_id, selected_id, pair_index + 1u64)
+            }
+    }
+}
+
+machine closed_scalars_matches_symbol_step(
+    closed_scalars: @[|model|::IndexScalarBinding],
+    symbol_id: u64,
+    after: |model|::ClauseIdentityOperand,
+    scalar_index: u64
+) -> bool8
+    requires scalar_index <= closed_scalars.length
+    terminates by closed_scalars.length - scalar_index {
+    match scalar_index < closed_scalars.length {
+        false -> false,
+        true -> {
+            let candidate: |model|::IndexScalarBinding = closed_scalars[scalar_index];
+            let symbol_matches: bool8 = candidate.symbol_id == symbol_id;
+            let operand_matches: bool8 = (after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_VALUE && candidate.is_value && candidate.value_id == after.scalar_value_id
+                && |terms_and_equality|::scalar_types_equal(candidate.scalar_type, after.scalar_type)) || (after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_INTEGER
+                && !candidate.is_value && |terms_and_equality|::scalar_types_equal(candidate.scalar_type, after.scalar_type) && |terms_and_equality|::integer_literals_equal(
+                candidate.integer_value,
+                after.integer_value
+            )) || (after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_BOOLEAN && !candidate.is_value && candidate.scalar_type.kind == |model|::SCALAR_KIND_BOOLEAN
+                && candidate.boolean_value == after.boolean_value);
+            match symbol_matches && operand_matches {
+                true -> true,
+                false -> closed_scalars_matches_symbol_step(closed_scalars, symbol_id, after, scalar_index + 1u64)
+            }
+        }
+    }
+}
+
+machine open_scalars_matches_value_step(
+    open_scalars: @[|model|::IndexScalarBinding],
+    closed_scalars: @[|model|::IndexScalarBinding],
+    before: |model|::ClauseIdentityOperand,
+    after: |model|::ClauseIdentityOperand,
+    scalar_index: u64
+) -> bool8
+    requires scalar_index <= open_scalars.length
+    terminates by open_scalars.length - scalar_index {
+    match scalar_index < open_scalars.length {
+        false -> false,
+        true -> {
+            let open_entry: |model|::IndexScalarBinding = open_scalars[scalar_index];
+            let matches_before: bool8 = open_entry.is_value && open_entry.value_id == before.scalar_value_id && |terms_and_equality|::scalar_types_equal(
+                open_entry.scalar_type,
+                before.scalar_type
+            );
+            match matches_before && closed_scalars_matches_symbol_step(closed_scalars, open_entry.symbol_id, after, 0u64) {
+                true -> true,
+                false -> open_scalars_matches_value_step(open_scalars, closed_scalars, before, after, scalar_index + 1u64)
+            }
+        }
+    }
+}
+
+machine specialized_index_operand_matches(
+    before: |model|::ClauseIdentityOperand,
+    after: |model|::ClauseIdentityOperand,
+    open_scalars: @[|model|::IndexScalarBinding],
+    closed_scalars: @[|model|::IndexScalarBinding],
+    closed_operations: @[|model|::IndexOperationPair]
+) -> bool8 {
+    match before.operand_kind == |model|::CLAUSE_OPERAND_APPLICATION && after.operand_kind == |model|::CLAUSE_OPERAND_APPLICATION {
+        true ->
+            before.arguments_hash == after.arguments_hash && closed_operations_contains_step(
+                closed_operations,
+                before.declaration_id,
+                after.declaration_id,
+                0u64
+            ),
+        false ->
+            match before.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_VALUE && (after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_VALUE || after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_BOOLEAN
+                    || after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_INTEGER) {
+                true -> open_scalars_matches_value_step(open_scalars, closed_scalars, before, after, 0u64),
+                false ->
+                    match before.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_BOOLEAN && after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_BOOLEAN {
+                        true -> before.boolean_value == after.boolean_value,
+                        false ->
+                            match before.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_INTEGER && after.operand_kind == |model|::CLAUSE_OPERAND_SCALAR_INTEGER {
+                                true ->
+                                    |terms_and_equality|::scalar_types_equal(before.scalar_type, after.scalar_type) && |terms_and_equality|::integer_literals_equal(
+                                        before.integer_value,
+                                        after.integer_value
+                                    ),
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine specialized_index_operands_step(
+    template_operands: @[|model|::ClauseIdentityOperand],
+    template_start: u64,
+    goal_operands: @[|model|::ClauseIdentityOperand],
+    goal_start: u64,
+    operand_count: u64,
+    operand_offset: u64,
+    open_scalars: @[|model|::IndexScalarBinding],
+    closed_scalars: @[|model|::IndexScalarBinding],
+    closed_operations: @[|model|::IndexOperationPair]
+) -> bool8
+    requires template_start <= template_operands.length
+    requires operand_count <= template_operands.length - template_start
+    requires goal_start <= goal_operands.length
+    requires operand_count <= goal_operands.length - goal_start
+    requires operand_offset <= operand_count
+    terminates by operand_count - operand_offset {
+    match operand_offset < operand_count {
+        false -> true,
+        true -> {
+            let before: |model|::ClauseIdentityOperand = template_operands[template_start + operand_offset];
+            let after: |model|::ClauseIdentityOperand = goal_operands[goal_start + operand_offset];
+            let carrier_ok: bool8 = before.carrier_kind == |model|::CLAUSE_CARRIER_SCALAR && after.carrier_kind == |model|::CLAUSE_CARRIER_SCALAR
+                && before.carrier_tag == after.carrier_tag;
+            match carrier_ok && specialized_index_operand_matches(before, after, open_scalars, closed_scalars, closed_operations) {
+                false -> false,
+                true ->
+                    specialized_index_operands_step(
+                        template_operands,
+                        template_start,
+                        goal_operands,
+                        goal_start,
+                        operand_count,
+                        operand_offset + 1u64,
+                        open_scalars,
+                        closed_scalars,
+                        closed_operations
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `specialization.rs::specialized_index` (`specialization.rs:115-167`).
+public machine check_specialized_index_identity(
+    template_clause: |model|::ClauseIdentityDescriptor,
+    template_operands: @[|model|::ClauseIdentityOperand],
+    goal_clause: |model|::ClauseIdentityDescriptor,
+    goal_operands: @[|model|::ClauseIdentityOperand],
+    open_scalars: @[|model|::IndexScalarBinding],
+    closed_scalars: @[|model|::IndexScalarBinding],
+    closed_operations: @[|model|::IndexOperationPair]
+) -> bool8 {
+    match template_clause.left_id == goal_clause.left_id && template_clause.right_id == goal_clause.right_id && template_clause.value_count == goal_clause.value_count
+            && template_clause.value_start <= template_operands.length && goal_clause.value_start <= goal_operands.length {
+        false -> false,
+        true ->
+            match template_clause.value_count <= template_operands.length - template_clause.value_start && goal_clause.value_count <= goal_operands.length - goal_clause.value_start {
+                false -> false,
+                true ->
+                    specialized_index_operands_step(
+                        template_operands,
+                        template_clause.value_start,
+                        goal_operands,
+                        goal_clause.value_start,
+                        template_clause.value_count,
+                        0u64,
+                        open_scalars,
+                        closed_scalars,
+                        closed_operations
+                    )
+            }
+    }
+}

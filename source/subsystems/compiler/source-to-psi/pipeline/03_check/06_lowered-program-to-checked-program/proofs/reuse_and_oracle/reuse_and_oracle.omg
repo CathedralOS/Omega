@@ -2,11 +2,22 @@
 //
 // Directory map:
 // - `reuse_and_oracle.omg`: package entry point wiring proof reuse, transport, and oracle tables.
-// - `specialization_and_transport.omg`: specialization proof transport routines.
+// - `model.omg`: constants and `[copy]` data records for proof reuse and transport.
+// - `terms_and_equality.omg`: constructors, equality, ordering, lifting, and leaf collection.
+// - `term_transport.omg`: instantiation core and scalar/math/proposition transport.
+// - `proof_dag_transport.omg`: proof DAG transport over `TransportedProofIndex`.
+// - `specialization.omg`: generic instantiation and specialization (`reuse/specialization.rs`).
+// - `carry.omg`: carry preservation, selection, witness validation, and relation lifting.
+// - `reverify_at_call.omg`: call-site reverification (`reuse/transport.rs::reverify_at_call`).
 // - `transport_and_oracle_tables.omg`: hash tables and node-address lookup for proof reuse.
 // - `proof_reuse_and_oracle_test.omg`, `specialization_and_transport_test.omg`: Psi + native verification suites.
 
-use specialization_and_transport.omg as st;
+use model.omg;
+use terms_and_equality.omg;
+use term_transport.omg;
+use proof_dag_transport.omg;
+use specialization.omg;
+use carry.omg;
 use transport_and_oracle_tables.omg as tables;
 
 public machine reuse_hash_node_address(
@@ -101,79 +112,79 @@ public machine reuse_oracle_fixed_index_table_insert(
 public machine reuse_scalar_type_fixed_integer(
     integer_sign: u8,
     fixed_bits: u64
-) -> |st|::ScalarTypeDesc {
-    |st|::scalar_type_fixed_integer(integer_sign, fixed_bits)
+) -> |model|::ScalarTypeDesc {
+    |terms_and_equality|::scalar_type_fixed_integer(integer_sign, fixed_bits)
 }
 
 public machine reuse_scalar_type_boolean(
-) -> |st|::ScalarTypeDesc {
-    |st|::scalar_type_boolean()
+) -> |model|::ScalarTypeDesc {
+    |terms_and_equality|::scalar_type_boolean()
 }
 
 public machine reuse_compare_scalar_terms_slice(
-    left_arena: @[|st|::ScalarTermNode],
+    left_arena: @[|model|::ScalarTermNode],
     left_root: u64,
-    right_arena: @[|st|::ScalarTermNode],
+    right_arena: @[|model|::ScalarTermNode],
     right_root: u64,
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
 ) -> u8 {
-    |st|::compare_scalar_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
+    |terms_and_equality|::compare_scalar_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
 }
 
 public machine reuse_scalar_terms_equal_slice(
-    left_arena: @[|st|::ScalarTermNode],
+    left_arena: @[|model|::ScalarTermNode],
     left_root: u64,
-    right_arena: @[|st|::ScalarTermNode],
+    right_arena: @[|model|::ScalarTermNode],
     right_root: u64,
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
 ) -> bool8 {
-    |st|::scalar_terms_equal_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
+    |terms_and_equality|::scalar_terms_equal_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
 }
 
 public machine reuse_compare_math_terms_slice(
-    left_arena: @[|st|::IntegerMathTermNode],
+    left_arena: @[|model|::IntegerMathTermNode],
     left_root: u64,
-    right_arena: @[|st|::IntegerMathTermNode],
+    right_arena: @[|model|::IntegerMathTermNode],
     right_root: u64,
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
 ) -> u8 {
-    |st|::compare_math_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
+    |terms_and_equality|::compare_math_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
 }
 
 public machine reuse_math_terms_equal_slice(
-    left_arena: @[|st|::IntegerMathTermNode],
+    left_arena: @[|model|::IntegerMathTermNode],
     left_root: u64,
-    right_arena: @[|st|::IntegerMathTermNode],
+    right_arena: @[|model|::IntegerMathTermNode],
     right_root: u64,
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
 ) -> bool8 {
-    |st|::math_terms_equal_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
+    |terms_and_equality|::math_terms_equal_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps)
 }
 
 public machine reuse_propositions_equal_slice(
-    left_terms: @[|st|::ScalarTermNode],
-    left_maths: @[|st|::IntegerMathTermNode],
-    left_props: @[|st|::PropositionNode],
+    left_terms: @[|model|::ScalarTermNode],
+    left_maths: @[|model|::IntegerMathTermNode],
+    left_props: @[|model|::PropositionNode],
     left_children: @[u64],
     left_root: u64,
-    right_terms: @[|st|::ScalarTermNode],
-    right_maths: @[|st|::IntegerMathTermNode],
-    right_props: @[|st|::PropositionNode],
+    right_terms: @[|model|::ScalarTermNode],
+    right_maths: @[|model|::IntegerMathTermNode],
+    right_props: @[|model|::PropositionNode],
     right_children: @[u64],
     right_root: u64,
     left_stack: @mutable [u64],
     right_stack: @mutable [u64],
     max_steps: u64
 ) -> bool8 {
-    |st|::propositions_equal_slice(
+    |terms_and_equality|::propositions_equal_slice(
         left_terms,
         left_maths,
         left_props,
@@ -191,32 +202,32 @@ public machine reuse_propositions_equal_slice(
 }
 
 public machine reuse_collect_proposition_leaf_terms_slice(
-    terms: @[|st|::ScalarTermNode],
-    props: @[|st|::PropositionNode],
+    terms: @[|model|::ScalarTermNode],
+    props: @[|model|::PropositionNode],
     children: @[u64],
     prop_root: u64,
     out_leaves: @mutable [u64],
     work_stack: @mutable [u64],
     max_steps: u64
-) -> |st|::LeafCollectResult
+) -> |terms_and_equality|::LeafCollectResult
     ensures result.leaf_count <= out_leaves.length {
-    |st|::collect_proposition_leaf_terms_slice(terms, props, children, prop_root, out_leaves, work_stack, max_steps)
+    |terms_and_equality|::collect_proposition_leaf_terms_slice(terms, props, children, prop_root, out_leaves, work_stack, max_steps)
 }
 
 public machine reuse_transport_scalar_term_slice(
-    policy: |st|::TransportPolicy,
-    instantiation: @|st|::InstantiationState,
-    specialization_values: @[|st|::ValueTableRow],
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
     call_actuals: @[u64],
-    explicit_values: @[|st|::ExplicitValueMapping],
-    source_terms: @[|st|::ScalarTermNode],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    source_terms: @[|model|::ScalarTermNode],
     root_term_index: u64,
-    dest_terms: @mutable [|st|::ScalarTermNode],
-    counts: |st|::ArenaCounts,
-    work_stack: @mutable [|st|::WorkFrame],
-    local_map: @mutable [|st|::ExplicitValueMapping],
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    counts: |model|::ArenaCounts,
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
     max_steps: u64
-) -> |st|::NodeTransportResult
+) -> |model|::NodeTransportResult
     requires counts.scalar_term_count <= dest_terms.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count == counts.math_term_count
@@ -227,7 +238,7 @@ public machine reuse_transport_scalar_term_slice(
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    |st|::transport_scalar_term_slice(
+    |term_transport|::transport_scalar_term_slice(
         policy,
         instantiation,
         specialization_values,
@@ -244,19 +255,19 @@ public machine reuse_transport_scalar_term_slice(
 }
 
 public machine reuse_transport_integer_math_term_slice(
-    policy: |st|::TransportPolicy,
-    instantiation: @|st|::InstantiationState,
-    specialization_values: @[|st|::ValueTableRow],
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
     call_actuals: @[u64],
-    explicit_values: @[|st|::ExplicitValueMapping],
-    source_maths: @[|st|::IntegerMathTermNode],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    source_maths: @[|model|::IntegerMathTermNode],
     root_math_index: u64,
-    dest_maths: @mutable [|st|::IntegerMathTermNode],
-    counts: |st|::ArenaCounts,
-    work_stack: @mutable [|st|::WorkFrame],
-    local_map: @mutable [|st|::ExplicitValueMapping],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    counts: |model|::ArenaCounts,
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
     max_steps: u64
-) -> |st|::NodeTransportResult
+) -> |model|::NodeTransportResult
     requires counts.math_term_count <= dest_maths.length
     ensures result.counts.scalar_term_count == counts.scalar_term_count
     ensures result.counts.math_term_count <= dest_maths.length
@@ -267,7 +278,7 @@ public machine reuse_transport_integer_math_term_slice(
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    |st|::transport_integer_math_term_slice(
+    |term_transport|::transport_integer_math_term_slice(
         policy,
         instantiation,
         specialization_values,
@@ -284,25 +295,25 @@ public machine reuse_transport_integer_math_term_slice(
 }
 
 public machine reuse_transport_proposition_slice(
-    policy: |st|::TransportPolicy,
-    instantiation: @|st|::InstantiationState,
-    specialization_values: @[|st|::ValueTableRow],
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
     call_actuals: @[u64],
-    explicit_values: @[|st|::ExplicitValueMapping],
-    source_terms: @[|st|::ScalarTermNode],
-    source_maths: @[|st|::IntegerMathTermNode],
-    source_props: @[|st|::PropositionNode],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    source_terms: @[|model|::ScalarTermNode],
+    source_maths: @[|model|::IntegerMathTermNode],
+    source_props: @[|model|::PropositionNode],
     source_prop_children: @[u64],
     root_prop_index: u64,
-    dest_terms: @mutable [|st|::ScalarTermNode],
-    dest_maths: @mutable [|st|::IntegerMathTermNode],
-    dest_props: @mutable [|st|::PropositionNode],
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
     dest_prop_children: @mutable [u64],
-    counts: |st|::ArenaCounts,
-    work_stack: @mutable [|st|::WorkFrame],
-    local_map: @mutable [|st|::ExplicitValueMapping],
+    counts: |model|::ArenaCounts,
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
     max_steps: u64
-) -> |st|::NodeTransportResult
+) -> |model|::NodeTransportResult
     requires counts.scalar_term_count <= dest_terms.length
     requires counts.math_term_count <= dest_maths.length
     requires counts.proposition_count <= dest_props.length
@@ -316,7 +327,7 @@ public machine reuse_transport_proposition_slice(
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    |st|::transport_proposition_slice(
+    |term_transport|::transport_proposition_slice(
         policy,
         instantiation,
         specialization_values,
@@ -339,36 +350,36 @@ public machine reuse_transport_proposition_slice(
 }
 
 public machine reuse_transport_proof_dag_slice(
-    policy: |st|::TransportPolicy,
-    instantiation: @|st|::InstantiationState,
-    specialization_values: @[|st|::ValueTableRow],
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
     call_actuals: @[u64],
-    explicit_values: @[|st|::ExplicitValueMapping],
-    explicit_assumptions: @[|st|::ExplicitAssumptionSubstitution],
-    explicit_axioms: @[|st|::ExplicitAxiomMapping],
-    source_terms: @[|st|::ScalarTermNode],
-    source_maths: @[|st|::IntegerMathTermNode],
-    source_props: @[|st|::PropositionNode],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    explicit_assumptions: @[|model|::ExplicitAssumptionSubstitution],
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_terms: @[|model|::ScalarTermNode],
+    source_maths: @[|model|::IntegerMathTermNode],
+    source_props: @[|model|::PropositionNode],
     source_prop_children: @[u64],
-    source_proofs: @[|st|::ProofNodeRecord],
+    source_proofs: @[|model|::ProofNodeRecord],
     source_proof_children: @[u64],
     source_def_axioms: @[u64],
-    source_lit_axioms: @[|st|::AffineLiteralAxiomSlot],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
     root_proof_index: u64,
-    dest_terms: @mutable [|st|::ScalarTermNode],
-    dest_maths: @mutable [|st|::IntegerMathTermNode],
-    dest_props: @mutable [|st|::PropositionNode],
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
     dest_prop_children: @mutable [u64],
-    dest_proofs: @mutable [|st|::ProofNodeRecord],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
     dest_proof_children: @mutable [u64],
     dest_def_axioms: @mutable [u64],
-    dest_lit_axioms: @mutable [|st|::AffineLiteralAxiomSlot],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
     transport_entries: @mutable [|tables|::TransportedProofEntry],
     transport_buckets: @mutable [u32],
-    counts: |st|::ArenaCounts,
-    work_stack: @mutable [|st|::WorkFrame],
+    counts: |model|::ArenaCounts,
+    work_stack: @mutable [|model|::WorkFrame],
     max_steps: u64
-) -> |st|::NodeTransportResult
+) -> |model|::NodeTransportResult
     requires counts.scalar_term_count <= dest_terms.length
     requires counts.math_term_count <= dest_maths.length
     requires counts.proposition_count <= dest_props.length
@@ -387,7 +398,7 @@ public machine reuse_transport_proof_dag_slice(
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
     ensures result.counts.transport_index_entry_count <= transport_entries.length {
-    |st|::transport_proof_dag_slice(
+    |proof_dag_transport|::transport_proof_dag_slice(
         policy,
         instantiation,
         specialization_values,
@@ -421,22 +432,22 @@ public machine reuse_transport_proof_dag_slice(
 }
 
 public machine reuse_instantiation_match_structural_type_slice(
-    state: @mutable |st|::InstantiationState,
+    state: @mutable |model|::InstantiationState,
     generic_machine_id: u64,
-    generic_values: @[|st|::ValueTableRow],
-    generic_storage: @[|st|::GenericStorageBinding],
-    generic_types: @[|st|::StructuralTypeRow],
-    specialization_types: @[|st|::StructuralTypeRow],
+    generic_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    generic_types: @[|model|::StructuralTypeRow],
+    specialization_types: @[|model|::StructuralTypeRow],
     generic_type_id: u64,
     specialization_type_id: u64,
-    visited: @mutable [|st|::StructuralTypePair],
+    visited: @mutable [|model|::StructuralTypePair],
     visited_count: u64,
-    work_pairs: @mutable [|st|::StructuralTypePair],
+    work_pairs: @mutable [|model|::StructuralTypePair],
     max_steps: u64
-) -> |st|::StructuralMatchResult
+) -> |specialization|::StructuralMatchResult
     requires visited_count <= visited.length
     ensures result.next_visited_count <= visited.length {
-    |st|::instantiation_match_structural_type_slice(
+    |specialization|::instantiation_match_structural_type_slice(
         state,
         generic_machine_id,
         generic_values,
@@ -453,31 +464,31 @@ public machine reuse_instantiation_match_structural_type_slice(
 }
 
 public machine reuse_instantiation_unify_proposition_slice(
-    state: @mutable |st|::InstantiationState,
-    specialization_values: @[|st|::ValueTableRow],
-    generic_terms: @[|st|::ScalarTermNode],
-    generic_maths: @[|st|::IntegerMathTermNode],
-    generic_props: @[|st|::PropositionNode],
+    state: @mutable |model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
     generic_prop_children: @[u64],
     generic_prop_root: u64,
-    spec_terms: @[|st|::ScalarTermNode],
-    spec_maths: @[|st|::IntegerMathTermNode],
-    spec_props: @[|st|::PropositionNode],
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
     spec_prop_children: @[u64],
     spec_prop_root: u64,
     generic_leaves: @mutable [u64],
     spec_leaves: @mutable [u64],
-    scratch_terms: @mutable [|st|::ScalarTermNode],
-    scratch_maths: @mutable [|st|::IntegerMathTermNode],
-    scratch_props: @mutable [|st|::PropositionNode],
+    scratch_terms: @mutable [|model|::ScalarTermNode],
+    scratch_maths: @mutable [|model|::IntegerMathTermNode],
+    scratch_props: @mutable [|model|::PropositionNode],
     scratch_prop_children: @mutable [u64],
-    work_stack: @mutable [|st|::WorkFrame],
-    local_map: @mutable [|st|::ExplicitValueMapping],
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
     cmp_left_stack: @mutable [u64],
     cmp_right_stack: @mutable [u64],
     max_steps: u64
 ) -> bool8 {
-    |st|::instantiation_unify_proposition_slice(
+    |specialization|::instantiation_unify_proposition_slice(
         state,
         specialization_values,
         generic_terms,
@@ -505,18 +516,18 @@ public machine reuse_instantiation_unify_proposition_slice(
 }
 
 public machine reuse_instantiation_pair_requires_clauses_slice(
-    state: @mutable |st|::InstantiationState,
-    specialization_values: @[|st|::ValueTableRow],
-    generic_terms: @[|st|::ScalarTermNode],
-    generic_maths: @[|st|::IntegerMathTermNode],
-    generic_props: @[|st|::PropositionNode],
+    state: @mutable |model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
     generic_prop_children: @[u64],
     generic_requires: @[u64],
     generic_requires_start: u64,
     generic_requires_count: u64,
-    spec_terms: @[|st|::ScalarTermNode],
-    spec_maths: @[|st|::IntegerMathTermNode],
-    spec_props: @[|st|::PropositionNode],
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
     spec_prop_children: @[u64],
     spec_requires: @[u64],
     spec_requires_start: u64,
@@ -524,7 +535,7 @@ public machine reuse_instantiation_pair_requires_clauses_slice(
     taken: @mutable [bool8],
     max_steps: u64
 ) -> u8 {
-    |st|::instantiation_pair_requires_clauses_slice(
+    |specialization|::instantiation_pair_requires_clauses_slice(
         state,
         specialization_values,
         generic_terms,
@@ -548,34 +559,34 @@ public machine reuse_instantiation_pair_requires_clauses_slice(
 
 public machine reuse_instantiation_build_from_machines_slice(
     same_module: bool8,
-    generic_summary: |st|::MachineContractSummary,
-    spec_summary: |st|::MachineContractSummary,
-    generic_values: @[|st|::ValueTableRow],
-    specialization_values: @[|st|::ValueTableRow],
-    generic_storage: @[|st|::GenericStorageBinding],
-    generic_types: @[|st|::StructuralTypeRow],
-    specialization_types: @[|st|::StructuralTypeRow],
-    generic_structural_params: @[|st|::StructuralParamRow],
-    spec_structural_params: @[|st|::StructuralParamRow],
-    generic_terms: @[|st|::ScalarTermNode],
-    generic_maths: @[|st|::IntegerMathTermNode],
-    generic_props: @[|st|::PropositionNode],
+    generic_summary: |model|::MachineContractSummary,
+    spec_summary: |model|::MachineContractSummary,
+    generic_values: @[|model|::ValueTableRow],
+    specialization_values: @[|model|::ValueTableRow],
+    generic_storage: @[|model|::GenericStorageBinding],
+    generic_types: @[|model|::StructuralTypeRow],
+    specialization_types: @[|model|::StructuralTypeRow],
+    generic_structural_params: @[|model|::StructuralParamRow],
+    spec_structural_params: @[|model|::StructuralParamRow],
+    generic_terms: @[|model|::ScalarTermNode],
+    generic_maths: @[|model|::IntegerMathTermNode],
+    generic_props: @[|model|::PropositionNode],
     generic_prop_children: @[u64],
     generic_requires: @[u64],
     generic_ensures: @[u64],
-    spec_terms: @[|st|::ScalarTermNode],
-    spec_maths: @[|st|::IntegerMathTermNode],
-    spec_props: @[|st|::PropositionNode],
+    spec_terms: @[|model|::ScalarTermNode],
+    spec_maths: @[|model|::IntegerMathTermNode],
+    spec_props: @[|model|::PropositionNode],
     spec_prop_children: @[u64],
     spec_requires: @[u64],
     spec_ensures: @[u64],
-    visited: @mutable [|st|::StructuralTypePair],
-    work_pairs: @mutable [|st|::StructuralTypePair],
+    visited: @mutable [|model|::StructuralTypePair],
+    work_pairs: @mutable [|model|::StructuralTypePair],
     taken: @mutable [bool8],
     max_structural_steps: u64,
     max_pairing_steps: u64
-) -> |st|::InstantiationBuildResult {
-    |st|::instantiation_build_from_machines_slice(
+) -> |specialization|::InstantiationBuildResult {
+    |specialization|::instantiation_build_from_machines_slice(
         same_module,
         generic_summary,
         spec_summary,
@@ -607,18 +618,18 @@ public machine reuse_instantiation_build_from_machines_slice(
 }
 
 public machine reuse_lift_fixed_integer_relation_slice(
-    source_terms: @[|st|::ScalarTermNode],
-    source_props: @[|st|::PropositionNode],
+    source_terms: @[|model|::ScalarTermNode],
+    source_props: @[|model|::PropositionNode],
     prop_index: u64,
-    dest_maths: @mutable [|st|::IntegerMathTermNode],
-    dest_props: @mutable [|st|::PropositionNode],
-    counts: |st|::ArenaCounts,
-    work_stack: @mutable [|st|::WorkFrame],
-    local_map: @mutable [|st|::ExplicitValueMapping],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    counts: |model|::ArenaCounts,
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
     cmp_left_stack: @mutable [u64],
     cmp_right_stack: @mutable [u64],
     max_steps: u64
-) -> |st|::NodeTransportResult
+) -> |model|::NodeTransportResult
     requires counts.math_term_count <= dest_maths.length
     requires counts.proposition_count <= dest_props.length
     ensures result.counts.scalar_term_count == counts.scalar_term_count
@@ -630,7 +641,7 @@ public machine reuse_lift_fixed_integer_relation_slice(
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
     ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    |st|::lift_fixed_integer_relation_slice(
+    |carry|::lift_fixed_integer_relation_slice(
         source_terms,
         source_props,
         prop_index,
@@ -646,21 +657,21 @@ public machine reuse_lift_fixed_integer_relation_slice(
 }
 
 public machine reuse_carry_same_relation_slice(
-    terms: @[|st|::ScalarTermNode],
-    maths: @[|st|::IntegerMathTermNode],
-    props: @[|st|::PropositionNode],
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
     prop_children: @[u64],
     left_prop: u64,
     right_prop: u64,
-    scratch_maths: @mutable [|st|::IntegerMathTermNode],
-    scratch_props: @mutable [|st|::PropositionNode],
-    work_stack: @mutable [|st|::WorkFrame],
-    local_map: @mutable [|st|::ExplicitValueMapping],
+    scratch_maths: @mutable [|model|::IntegerMathTermNode],
+    scratch_props: @mutable [|model|::PropositionNode],
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
     cmp_left_stack: @mutable [u64],
     cmp_right_stack: @mutable [u64],
     max_steps: u64
 ) -> bool8 {
-    |st|::carry_same_relation_slice(
+    |carry|::carry_same_relation_slice(
         terms,
         maths,
         props,
@@ -678,30 +689,30 @@ public machine reuse_carry_same_relation_slice(
 }
 
 public machine reuse_carry_match_unique_proof_slice(
-    candidates: @[|st|::CandidateProofMatchInput],
+    candidates: @[|model|::CandidateProofMatchInput],
     goal_prop: u64,
     target_assumption_count: u64,
-    terms: @[|st|::ScalarTermNode],
-    maths: @mutable [|st|::IntegerMathTermNode],
-    props: @mutable [|st|::PropositionNode],
+    terms: @[|model|::ScalarTermNode],
+    maths: @mutable [|model|::IntegerMathTermNode],
+    props: @mutable [|model|::PropositionNode],
     prop_children: @[u64],
-    proofs: @mutable [|st|::ProofNodeRecord],
-    counts: |st|::ArenaCounts,
-    scratch_maths: @mutable [|st|::IntegerMathTermNode],
-    scratch_props: @mutable [|st|::PropositionNode],
-    work_stack: @mutable [|st|::WorkFrame],
-    local_map: @mutable [|st|::ExplicitValueMapping],
+    proofs: @mutable [|model|::ProofNodeRecord],
+    counts: |model|::ArenaCounts,
+    scratch_maths: @mutable [|model|::IntegerMathTermNode],
+    scratch_props: @mutable [|model|::PropositionNode],
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
     cmp_left_stack: @mutable [u64],
     cmp_right_stack: @mutable [u64],
     max_steps: u64
-) -> |st|::UniqueProofMatchResult
+) -> |model|::UniqueProofMatchResult
     requires counts.math_term_count <= maths.length
     requires counts.proposition_count <= props.length
     requires counts.proof_node_count <= proofs.length
     ensures result.counts.math_term_count <= maths.length
     ensures result.counts.proposition_count <= props.length
     ensures result.counts.proof_node_count <= proofs.length {
-    |st|::carry_match_unique_proof_slice(
+    |carry|::carry_match_unique_proof_slice(
         candidates,
         goal_prop,
         target_assumption_count,

@@ -1,0 +1,461 @@
+// Call-site reverification (mirrors Rust `src/proofs/reuse/transport.rs::reverify_at_call`).
+
+use transport_and_oracle_tables.omg as tables;
+use model.omg;
+use terms_and_equality.omg;
+use term_transport.omg;
+use proof_dag_transport.omg;
+
+// --- 7. Call-Site Reverification (`transport.rs::reverify_at_call`) ---
+
+machine find_obligation_discharged_step(
+    obligations: @[|model|::ObligationRow],
+    obligation_id: u64,
+    row_index: u64
+) -> bool8
+    requires row_index <= obligations.length
+    terminates by obligations.length - row_index {
+    match row_index < obligations.length {
+        false -> false,
+        true ->
+            match obligations[row_index].obligation_id == obligation_id {
+                true -> obligations[row_index].verdict_discharged,
+                false -> find_obligation_discharged_step(obligations, obligation_id, row_index + 1u64)
+            }
+    }
+}
+
+machine all_call_requirements_discharged_step(
+    requirement_ids: @[u64],
+    req_start: u64,
+    req_count: u64,
+    req_offset: u64,
+    caller_obligations: @[|model|::ObligationRow]
+) -> bool8
+    requires req_start <= requirement_ids.length
+    requires req_count <= requirement_ids.length - req_start
+    requires req_offset <= req_count
+    terminates by req_count - req_offset {
+    match req_offset < req_count {
+        false -> true,
+        true ->
+            match find_obligation_discharged_step(caller_obligations, requirement_ids[req_start + req_offset], 0u64) {
+                false -> false,
+                true -> all_call_requirements_discharged_step(requirement_ids, req_start, req_count, req_offset + 1u64, caller_obligations)
+            }
+    }
+}
+
+machine transport_callee_requires_list_step(
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    caller_values: @[|model|::ValueTableRow],
+    call_actuals: @[u64],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    callee_terms: @[|model|::ScalarTermNode],
+    callee_maths: @[|model|::IntegerMathTermNode],
+    callee_props: @[|model|::PropositionNode],
+    callee_prop_children: @[u64],
+    callee_requires: @[u64],
+    req_index: u64,
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_prop_children: @mutable [u64],
+    out_requires_props: @mutable [u64],
+    dest_term_count: u64,
+    dest_math_count: u64,
+    dest_prop_count: u64,
+    dest_prop_child_count: u64
+) -> |model|::NodeTransportResult
+    requires req_index <= callee_requires.length
+    requires callee_requires.length <= out_requires_props.length
+    requires dest_term_count <= dest_terms.length
+    requires dest_math_count <= dest_maths.length
+    requires dest_prop_count <= dest_props.length
+    requires dest_prop_child_count <= dest_prop_children.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+    terminates by callee_requires.length - req_index {
+    let entry_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+        scalar_term_count: dest_term_count,
+        math_term_count: dest_math_count,
+        proposition_count: dest_prop_count,
+        prop_child_count: dest_prop_child_count,
+        proof_node_count: 0u64,
+        proof_child_count: 0u64,
+        def_axiom_count: 0u64,
+        lit_axiom_count: 0u64,
+        transport_index_entry_count: 0u64
+    };
+    match req_index < callee_requires.length {
+        false -> |model|::NodeTransportResult {
+                status: |model|::STATUS_OK,
+                result_node_index: req_index,
+                counts: entry_counts
+            },
+        true -> {
+            let moved: |model|::NodeTransportResult = |term_transport|::local_transport_proposition(
+                policy,
+                instantiation,
+                caller_values,
+                call_actuals,
+                explicit_values,
+                callee_terms,
+                callee_maths,
+                callee_props,
+                callee_prop_children,
+                callee_requires[req_index],
+                dest_terms,
+                dest_maths,
+                dest_props,
+                dest_prop_children,
+                entry_counts
+            );
+            match moved.status == |model|::STATUS_OK {
+                false -> |model|::NodeTransportResult {
+                        status: |model|::STATUS_UNPROVED_NO_DERIVATION,
+                        result_node_index: req_index,
+                        counts: moved.counts
+                    },
+                true -> {
+                    out_requires_props[req_index] = moved.result_node_index;
+                    transport_callee_requires_list_step(
+                        policy,
+                        instantiation,
+                        caller_values,
+                        call_actuals,
+                        explicit_values,
+                        callee_terms,
+                        callee_maths,
+                        callee_props,
+                        callee_prop_children,
+                        callee_requires,
+                        req_index + 1u64,
+                        dest_terms,
+                        dest_maths,
+                        dest_props,
+                        dest_prop_children,
+                        out_requires_props,
+                        moved.counts.scalar_term_count,
+                        moved.counts.math_term_count,
+                        moved.counts.proposition_count,
+                        moved.counts.prop_child_count
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine reverify_at_call_err(
+    status: u8,
+    counts: |model|::ArenaCounts
+) -> |model|::ReverifyAtCallResult
+    ensures result.counts.scalar_term_count == counts.scalar_term_count
+    ensures result.counts.math_term_count == counts.math_term_count
+    ensures result.counts.proposition_count == counts.proposition_count
+    ensures result.counts.prop_child_count == counts.prop_child_count
+    ensures result.counts.proof_node_count == counts.proof_node_count
+    ensures result.counts.proof_child_count == counts.proof_child_count
+    ensures result.counts.def_axiom_count == counts.def_axiom_count
+    ensures result.counts.lit_axiom_count == counts.lit_axiom_count
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    |model|::ReverifyAtCallResult {
+        status: status,
+        substituted_goal_prop: |model|::INVALID_INDEX,
+        substituted_requires_count: 0u64,
+        transported_proof_node: |model|::INVALID_INDEX,
+        counts: counts
+    }
+}
+
+machine reverify_at_call_transport(
+    caller_values: @[|model|::ValueTableRow],
+    call_scalar_actuals: @[u64],
+    callee_terms: @[|model|::ScalarTermNode],
+    callee_maths: @[|model|::IntegerMathTermNode],
+    callee_props: @[|model|::PropositionNode],
+    callee_prop_children: @[u64],
+    callee_requires: @[u64],
+    callee_ensures_prop: u64,
+    saved_proofs: @[|model|::ProofNodeRecord],
+    saved_proof_children: @[u64],
+    saved_def_axioms: @[u64],
+    saved_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    saved_root_proof_index: u64,
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_prop_children: @mutable [u64],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    dest_proof_children: @mutable [u64],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    out_requires_props: @mutable [u64],
+    transport_entries: @mutable [|tables|::TransportedProofEntry],
+    transport_buckets: @mutable [u32],
+    counts: |model|::ArenaCounts
+) -> |model|::ReverifyAtCallResult
+    requires callee_requires.length <= out_requires_props.length
+    requires counts.scalar_term_count <= dest_terms.length
+    requires counts.math_term_count <= dest_maths.length
+    requires counts.proposition_count <= dest_props.length
+    requires counts.prop_child_count <= dest_prop_children.length
+    requires counts.proof_node_count <= dest_proofs.length
+    requires counts.proof_child_count <= dest_proof_children.length
+    requires counts.def_axiom_count <= dest_def_axioms.length
+    requires counts.lit_axiom_count <= dest_lit_axioms.length
+    requires counts.transport_index_entry_count <= transport_entries.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+    ensures result.counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.proof_child_count <= dest_proof_children.length
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
+    mutable dummy_state: |model|::InstantiationState = |terms_and_equality|::instantiation_state_new(0u64, 0u64, 0u64);
+    mutable empty_explicit_vals: [|model|::ExplicitValueMapping; 1];
+    mutable empty_explicit_assumptions: [|model|::ExplicitAssumptionSubstitution; 1];
+    mutable empty_explicit_axioms: [|model|::ExplicitAxiomMapping; 1];
+    let call_policy: |model|::TransportPolicy = |model|::TransportPolicy {
+        mode: |model|::TRANSPORT_MODE_FORMAL_ACTUAL,
+        override_scalar_type: false,
+        forced_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+        assumption_index_offset: 0u64,
+        axiom_index_offset: 0u64,
+        witness_formal_count: 0u64,
+        witness_has_result_value: false,
+        witness_result_value_id: 0u64,
+        caller_has_result_value: false,
+        caller_result_value_id: 0u64,
+        evidence_assumption_count: 0u64,
+        target_assumption_count: 0u64,
+        forbid_axioms: false
+    };
+    let moved_goal: |model|::NodeTransportResult = |term_transport|::local_transport_proposition(
+        call_policy,
+        @dummy_state,
+        caller_values,
+        call_scalar_actuals,
+        @empty_explicit_vals[0u64..0u64],
+        callee_terms,
+        callee_maths,
+        callee_props,
+        callee_prop_children,
+        callee_ensures_prop,
+        dest_terms,
+        dest_maths,
+        dest_props,
+        dest_prop_children,
+        counts
+    );
+    match moved_goal.status == |model|::STATUS_OK {
+        false -> reverify_at_call_err(|model|::STATUS_UNPROVED_NO_DERIVATION, moved_goal.counts),
+        true -> {
+            let moved_reqs: |model|::NodeTransportResult = transport_callee_requires_list_step(
+                call_policy,
+                @dummy_state,
+                caller_values,
+                call_scalar_actuals,
+                @empty_explicit_vals[0u64..0u64],
+                callee_terms,
+                callee_maths,
+                callee_props,
+                callee_prop_children,
+                callee_requires,
+                0u64,
+                dest_terms,
+                dest_maths,
+                dest_props,
+                dest_prop_children,
+                out_requires_props,
+                moved_goal.counts.scalar_term_count,
+                moved_goal.counts.math_term_count,
+                moved_goal.counts.proposition_count,
+                moved_goal.counts.prop_child_count
+            );
+            let reqs_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+                scalar_term_count: moved_reqs.counts.scalar_term_count,
+                math_term_count: moved_reqs.counts.math_term_count,
+                proposition_count: moved_reqs.counts.proposition_count,
+                prop_child_count: moved_reqs.counts.prop_child_count,
+                proof_node_count: counts.proof_node_count,
+                proof_child_count: counts.proof_child_count,
+                def_axiom_count: counts.def_axiom_count,
+                lit_axiom_count: counts.lit_axiom_count,
+                transport_index_entry_count: counts.transport_index_entry_count
+            };
+            match moved_reqs.status == |model|::STATUS_OK {
+                false ->
+                    |model|::ReverifyAtCallResult {
+                        status: moved_reqs.status,
+                        substituted_goal_prop: moved_goal.result_node_index,
+                        substituted_requires_count: moved_reqs.result_node_index,
+                        transported_proof_node: |model|::INVALID_INDEX,
+                        counts: reqs_counts
+                    },
+                true -> {
+                    let moved_proof: |model|::NodeTransportResult = |proof_dag_transport|::local_transport_proof_dag(
+                        call_policy,
+                        @dummy_state,
+                        caller_values,
+                        call_scalar_actuals,
+                        @empty_explicit_vals[0u64..0u64],
+                        @empty_explicit_assumptions[0u64..0u64],
+                        @empty_explicit_axioms[0u64..0u64],
+                        callee_terms,
+                        callee_maths,
+                        callee_props,
+                        callee_prop_children,
+                        saved_proofs,
+                        saved_proof_children,
+                        saved_def_axioms,
+                        saved_lit_axioms,
+                        saved_root_proof_index,
+                        dest_terms,
+                        dest_maths,
+                        dest_props,
+                        dest_prop_children,
+                        dest_proofs,
+                        dest_proof_children,
+                        dest_def_axioms,
+                        dest_lit_axioms,
+                        transport_entries,
+                        transport_buckets,
+                        reqs_counts
+                    );
+                    match moved_proof.status == |model|::STATUS_OK {
+                        true ->
+                            |model|::ReverifyAtCallResult {
+                                status: |model|::STATUS_OK,
+                                substituted_goal_prop: moved_goal.result_node_index,
+                                substituted_requires_count: callee_requires.length,
+                                transported_proof_node: moved_proof.result_node_index,
+                                counts: moved_proof.counts
+                            },
+                        false ->
+                            |model|::ReverifyAtCallResult {
+                                status: |model|::STATUS_FOREIGN_IDENTITY,
+                                substituted_goal_prop: moved_goal.result_node_index,
+                                substituted_requires_count: callee_requires.length,
+                                transported_proof_node: |model|::INVALID_INDEX,
+                                counts: moved_proof.counts
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `transport.rs::reverify_at_call` (`transport.rs:108-221`):
+// verifies all call requirements are discharged, validates the ensures clause
+// index, substitutes callee formals -> caller actuals in ensures and requires,
+// and transports the saved proof DAG with `TransportedProofIndex` sharing.
+public machine reverify_at_call_prepare(
+    invocation_row: |model|::InvocationTableRow,
+    caller_requirement_ids: @[u64],
+    caller_obligations: @[|model|::ObligationRow],
+    caller_values: @[|model|::ValueTableRow],
+    call_scalar_actuals: @[u64],
+    callee_terms: @[|model|::ScalarTermNode],
+    callee_maths: @[|model|::IntegerMathTermNode],
+    callee_props: @[|model|::PropositionNode],
+    callee_prop_children: @[u64],
+    callee_requires: @[u64],
+    callee_ensures: @[u64],
+    ensures_clause_index: u64,
+    saved_proofs: @[|model|::ProofNodeRecord],
+    saved_proof_children: @[u64],
+    saved_def_axioms: @[u64],
+    saved_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    saved_root_proof_index: u64,
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_prop_children: @mutable [u64],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    dest_proof_children: @mutable [u64],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    out_requires_props: @mutable [u64],
+    transport_entries: @mutable [|tables|::TransportedProofEntry],
+    transport_buckets: @mutable [u32],
+    counts: |model|::ArenaCounts
+) -> |model|::ReverifyAtCallResult
+    requires counts.scalar_term_count <= dest_terms.length
+    requires counts.math_term_count <= dest_maths.length
+    requires counts.proposition_count <= dest_props.length
+    requires counts.prop_child_count <= dest_prop_children.length
+    requires counts.proof_node_count <= dest_proofs.length
+    requires counts.proof_child_count <= dest_proof_children.length
+    requires counts.def_axiom_count <= dest_def_axioms.length
+    requires counts.lit_axiom_count <= dest_lit_axioms.length
+    requires counts.transport_index_entry_count <= transport_entries.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+    ensures result.counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.proof_child_count <= dest_proof_children.length
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
+    let req_range_ok: bool8 = invocation_row.requirement_start <= caller_requirement_ids.length && invocation_row.requirement_count <= caller_requirement_ids.length - invocation_row.requirement_start;
+    match req_range_ok {
+        false -> reverify_at_call_err(|model|::STATUS_FOREIGN_IDENTITY, counts),
+        true -> {
+            let reqs_ok: bool8 = all_call_requirements_discharged_step(
+                caller_requirement_ids,
+                invocation_row.requirement_start,
+                invocation_row.requirement_count,
+                0u64,
+                caller_obligations
+            );
+            match reqs_ok {
+                false -> reverify_at_call_err(|model|::STATUS_UNPROVED_NO_DERIVATION, counts),
+                true ->
+                    match ensures_clause_index < callee_ensures.length {
+                        false -> reverify_at_call_err(|model|::STATUS_FOREIGN_IDENTITY, counts),
+                        true ->
+                            match callee_requires.length <= out_requires_props.length {
+                                false -> reverify_at_call_err(|model|::STATUS_CAPACITY_EXCEEDED, counts),
+                                true ->
+                                    reverify_at_call_transport(
+                                        caller_values,
+                                        call_scalar_actuals,
+                                        callee_terms,
+                                        callee_maths,
+                                        callee_props,
+                                        callee_prop_children,
+                                        callee_requires,
+                                        callee_ensures[ensures_clause_index],
+                                        saved_proofs,
+                                        saved_proof_children,
+                                        saved_def_axioms,
+                                        saved_lit_axioms,
+                                        saved_root_proof_index,
+                                        dest_terms,
+                                        dest_maths,
+                                        dest_props,
+                                        dest_prop_children,
+                                        dest_proofs,
+                                        dest_proof_children,
+                                        dest_def_axioms,
+                                        dest_lit_axioms,
+                                        out_requires_props,
+                                        transport_entries,
+                                        transport_buckets,
+                                        counts
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}

@@ -1,0 +1,616 @@
+// Constants and `[copy]` data records for Stage 06 proof reuse and transport.
+// --- 1. Constants & Status Codes ---
+
+public const INVALID_INDEX: u64 = 18446744073709551615u64;
+public const MAXIMUM_FIXED_INTEGER_WIDTH: u64 = 4096u64;
+public const MAX_REQUIRES_PAIRING_CLAUSES: u64 = 8u64;
+
+public const MAX_VALUE_PARAMETERS: u64 = 16u64;
+public const MAX_RIGID_TYPE_BINDINGS: u64 = 16u64;
+public const MAX_STRUCTURAL_VISITED: u64 = 32u64;
+public const MAX_LEAF_TERMS: u64 = 32u64;
+public const MAX_TERM_WORK_STACK: u64 = 32u64;
+public const MAX_PROOF_WORK_STACK: u64 = 64u64;
+public const MAX_TRANSPORT_WORK_STEPS: u64 = 512u64;
+public const MAX_STRUCTURAL_WORK_STEPS: u64 = 256u64;
+public const MAX_PAIRING_WORK_STEPS: u64 = 65536u64;
+public const MAX_PROOF_ARENA_CAPACITY: u64 = 1048576u64;
+
+// Refusal and transport status codes mirroring `RefusalReason` and `Transport` results.
+public const STATUS_OK: u8 = 0u8;
+public const STATUS_FOREIGN_IDENTITY: u8 = 1u8;
+public const STATUS_UNSUPPORTED: u8 = 2u8;
+public const STATUS_UNPROVED_NO_DERIVATION: u8 = 3u8;
+public const STATUS_UNPROVED_KERNEL_REFUSED: u8 = 4u8;
+public const STATUS_UNMAPPED_NODE: u8 = 5u8;
+public const STATUS_CAPACITY_EXCEEDED: u8 = 6u8;
+
+// Ordering results for canonical symmetric comparisons.
+public const CMP_LESS: u8 = 0u8;
+public const CMP_EQUAL: u8 = 1u8;
+public const CMP_GREATER: u8 = 2u8;
+
+// Scalar type descriptors mirroring `ScalarType`, `IntegerType`, `IeeeFloatFormat`.
+public const SCALAR_KIND_BOOLEAN: u8 = 0u8;
+public const SCALAR_KIND_INTEGER: u8 = 1u8;
+public const SCALAR_KIND_IEEE_FLOAT: u8 = 2u8;
+
+public const INT_SIGN_UNSIGNED: u8 = 0u8;
+public const INT_SIGN_SIGNED: u8 = 1u8;
+
+public const INT_CARRIER_FIXED: u8 = 0u8;
+public const INT_CARRIER_ADDRESS: u8 = 1u8;
+
+public const INT_WIDTH_FIXED: u8 = 0u8;
+public const INT_WIDTH_PARAMETER: u8 = 1u8;
+
+public const FLOAT_FORMAT_BINARY32: u8 = 0u8;
+public const FLOAT_FORMAT_BINARY64: u8 = 1u8;
+
+// IEEE float comparison kinds mirroring `IeeeFloatComparisonKind`.
+public const FLOAT_CMP_EQUAL: u8 = 0u8;
+public const FLOAT_CMP_NOT_EQUAL: u8 = 1u8;
+public const FLOAT_CMP_LESS_THAN: u8 = 2u8;
+public const FLOAT_CMP_LESS_OR_EQUAL: u8 = 3u8;
+public const FLOAT_CMP_NOT_LESS_THAN: u8 = 4u8;
+public const FLOAT_CMP_NOT_LESS_OR_EQUAL: u8 = 5u8;
+
+// Value origins mirroring `terminal_check_tables::values::ValueOrigin`.
+public const VALUE_ORIGIN_MACHINE_PARAMETER: u8 = 0u8;
+public const VALUE_ORIGIN_MACHINE_RESULT: u8 = 1u8;
+public const VALUE_ORIGIN_OPERATION: u8 = 2u8;
+public const VALUE_ORIGIN_STORAGE_OBSERVATION: u8 = 3u8;
+public const VALUE_ORIGIN_OTHER: u8 = 4u8;
+
+// Structural multiplicity & shapes mirroring `terminal_psi::StructuralTypeShape`.
+public const MULTIPLICITY_AFFINE: u8 = 0u8;
+public const MULTIPLICITY_COPY: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const STRUCT_SHAPE_TYPE_PARAMETER: u8 = 0u8;
+public const STRUCT_SHAPE_PRIMITIVE_SCALAR: u8 = 1u8;
+public const STRUCT_SHAPE_REFERENCE: u8 = 2u8;
+public const STRUCT_SHAPE_FIXED_ARRAY: u8 = 3u8;
+public const STRUCT_SHAPE_OPAQUE: u8 = 4u8;
+public const STRUCT_SHAPE_BYTE_SEQUENCE: u8 = 5u8;
+public const STRUCT_SHAPE_ATOMIC_CELL: u8 = 6u8;
+public const STRUCT_SHAPE_CONTAINER: u8 = 7u8;
+
+public const ARRAY_EXTENT_LITERAL: u8 = 0u8;
+public const ARRAY_EXTENT_PARAMETER: u8 = 1u8;
+
+public const RESULT_KIND_NONE: u8 = 0u8;
+public const RESULT_KIND_SCALAR: u8 = 1u8;
+public const RESULT_KIND_STRUCTURAL: u8 = 2u8;
+
+// Rigid type argument classification mirroring `specialization.rs::TypeArgument`.
+public const TYPE_ARG_SCALAR: u8 = 0u8;
+public const TYPE_ARG_STRUCTURAL: u8 = 1u8;
+
+// Moved value classification mirroring `transport.rs::Moved`.
+public const MOVED_NONE: u8 = 0u8;
+public const MOVED_VALUE: u8 = 1u8;
+public const MOVED_LITERAL: u8 = 2u8;
+
+// Cited hypothesis classification mirroring `transport.rs::Cited`.
+public const CITED_INDEX: u8 = 0u8;
+public const CITED_PROOF: u8 = 1u8;
+public const CITED_NEED_REQUIREMENT_GUARANTEE: u8 = 2u8;
+public const CITED_NEED_CALL_REQUIREMENT_PROOF: u8 = 3u8;
+
+// Invocation actual, callee, site, obligation, and knowledge justification tags.
+public const ACTUAL_KIND_VALUE: u8 = 0u8;
+public const ACTUAL_KIND_OTHER: u8 = 1u8;
+
+public const CALLEE_KIND_DECLARED_MACHINE: u8 = 0u8;
+public const CALLEE_KIND_OTHER: u8 = 1u8;
+
+public const INVOCATION_SITE_OPERATION: u8 = 0u8;
+public const INVOCATION_SITE_OTHER: u8 = 1u8;
+
+public const OBLIGATION_CALL_REQUIREMENT: u8 = 0u8;
+public const OBLIGATION_NORMAL_GUARANTEE: u8 = 1u8;
+public const OBLIGATION_OPERATION_SAFETY: u8 = 2u8;
+public const OBLIGATION_ASSEMBLY_CONTRACT: u8 = 3u8;
+public const OBLIGATION_COLLECTION_REQUIREMENT: u8 = 4u8;
+public const OBLIGATION_DATA_DOMAIN: u8 = 5u8;
+public const OBLIGATION_RECORD_INDEX_COMPATIBILITY: u8 = 6u8;
+public const OBLIGATION_CONSERVED: u8 = 7u8;
+public const OBLIGATION_PUBLISHED_GUARANTEE: u8 = 8u8;
+public const OBLIGATION_OTHER: u8 = 9u8;
+
+public const JUSTIFICATION_ENTRY_REQUIREMENT: u8 = 0u8;
+public const JUSTIFICATION_CALLEE_GUARANTEE: u8 = 1u8;
+public const JUSTIFICATION_BRANCH_GUARD: u8 = 2u8;
+public const JUSTIFICATION_OPERATION_AXIOM: u8 = 3u8;
+public const JUSTIFICATION_OTHER: u8 = 4u8;
+
+// Clause identity operand kinds mirroring `specialization.rs::specialized_index`.
+public const CLAUSE_CARRIER_SCALAR: u8 = 0u8;
+public const CLAUSE_CARRIER_OTHER: u8 = 1u8;
+
+public const CLAUSE_OPERAND_APPLICATION: u8 = 0u8;
+public const CLAUSE_OPERAND_SCALAR_VALUE: u8 = 1u8;
+public const CLAUSE_OPERAND_SCALAR_BOOLEAN: u8 = 2u8;
+public const CLAUSE_OPERAND_SCALAR_INTEGER: u8 = 3u8;
+public const CLAUSE_OPERAND_OTHER: u8 = 4u8;
+
+// Scalar term kinds mirroring `Transport::term`.
+public const SCALAR_TERM_VALUE: u8 = 0u8;
+public const SCALAR_TERM_INTEGER: u8 = 1u8;
+public const SCALAR_TERM_BOOLEAN: u8 = 2u8;
+public const SCALAR_TERM_IEEE_FLOAT_LITERAL: u8 = 3u8;
+public const SCALAR_TERM_EXACT_ADD: u8 = 4u8;
+public const SCALAR_TERM_EXACT_SUBTRACT: u8 = 5u8;
+public const SCALAR_TERM_EXACT_MULTIPLY: u8 = 6u8;
+public const SCALAR_TERM_UNSUPPORTED: u8 = 7u8;
+
+// Integer math term kinds mirroring `Transport::math`.
+public const MATH_TERM_LITERAL: u8 = 0u8;
+public const MATH_TERM_VALUE: u8 = 1u8;
+public const MATH_TERM_ADD: u8 = 2u8;
+public const MATH_TERM_SUBTRACT: u8 = 3u8;
+public const MATH_TERM_MULTIPLY: u8 = 4u8;
+public const MATH_TERM_SHIFT_LEFT: u8 = 5u8;
+public const MATH_TERM_QUOTIENT: u8 = 6u8;
+public const MATH_TERM_REMAINDER: u8 = 7u8;
+public const MATH_TERM_EMBED: u8 = 8u8;
+
+// Proposition kinds mirroring `Transport::proposition`.
+public const PROP_TRUTH: u8 = 0u8;
+public const PROP_FALSEHOOD: u8 = 1u8;
+public const PROP_EQUAL: u8 = 2u8;
+public const PROP_LESS_THAN: u8 = 3u8;
+public const PROP_LESS_OR_EQUAL: u8 = 4u8;
+public const PROP_SCALAR_IEEE_FLOAT_COMPARISON: u8 = 5u8;
+public const PROP_INT_MATH_EQUAL: u8 = 6u8;
+public const PROP_INT_MATH_LESS_THAN: u8 = 7u8;
+public const PROP_INT_MATH_LESS_OR_EQUAL: u8 = 8u8;
+public const PROP_CONJUNCTION: u8 = 9u8;
+public const PROP_DISJUNCTION: u8 = 10u8;
+public const PROP_IMPLICATION: u8 = 11u8;
+public const PROP_DECLARATION_IDENTITY: u8 = 12u8;
+public const PROP_FLOAT_INT_CONVERSION: u8 = 13u8;
+public const PROP_IEEE_FLOAT_INT_EXACT: u8 = 14u8;
+public const PROP_INT_IEEE_FLOAT_EXACT: u8 = 15u8;
+public const PROP_UNSUPPORTED: u8 = 16u8;
+
+// Proof rule kinds mirroring every arm of `Transport::node` (`transport.rs:582-790`).
+public const PROOF_RULE_PRIMITIVE: u8 = 0u8;
+public const PROOF_RULE_SEMANTIC_AXIOM: u8 = 1u8;
+public const PROOF_RULE_ASSUMPTION: u8 = 2u8;
+public const PROOF_RULE_VALUE_EQUALITY_TRANSPORT: u8 = 3u8;
+public const PROOF_RULE_PREDICATE_DENOTATION: u8 = 4u8;
+public const PROOF_RULE_CONJUNCTION_INTRODUCTION: u8 = 5u8;
+public const PROOF_RULE_IEEE_FLOAT_ORDER_CHAIN: u8 = 6u8;
+public const PROOF_RULE_INTEGER_FLOAT_EXACT: u8 = 7u8;
+public const PROOF_RULE_STRUCTURAL_CASE_EXHAUSTION: u8 = 8u8;
+public const PROOF_RULE_FLOAT_INTEGER_CONVERSION: u8 = 9u8;
+public const PROOF_RULE_FLOAT_MEANING_NORMALIZATION: u8 = 10u8;
+public const PROOF_RULE_CONJUNCTION_ELIMINATION: u8 = 11u8;
+public const PROOF_RULE_DISJUNCTION_INTRODUCTION: u8 = 12u8;
+public const PROOF_RULE_DISJUNCTION_ELIMINATION: u8 = 13u8;
+public const PROOF_RULE_IMPLICATION_INTRODUCTION: u8 = 14u8;
+public const PROOF_RULE_IMPLICATION_ELIMINATION: u8 = 15u8;
+public const PROOF_RULE_EQUALITY_TRANSITIVITY: u8 = 16u8;
+public const PROOF_RULE_EQUALITY_SYMMETRY: u8 = 17u8;
+public const PROOF_RULE_INTEGER_ORDER_WEAKENING: u8 = 18u8;
+public const PROOF_RULE_INTEGER_ORDER_DISCRETENESS: u8 = 19u8;
+public const PROOF_RULE_INTEGER_POWER_OF_TWO_ORDER: u8 = 20u8;
+public const PROOF_RULE_INTEGER_MATH_ORDER_TRANSLATION: u8 = 21u8;
+public const PROOF_RULE_INTEGER_MULTIPLY_ORDER: u8 = 22u8;
+public const PROOF_RULE_INTEGER_ORDER_ANTISYMMETRY: u8 = 23u8;
+public const PROOF_RULE_INTEGER_SUBTRACT_ORDER: u8 = 24u8;
+public const PROOF_RULE_INTEGER_ADD_ORDER: u8 = 25u8;
+public const PROOF_RULE_INTEGER_SUBTRACT_ANTITONE: u8 = 26u8;
+public const PROOF_RULE_INTEGER_LESS_OR_EQUAL_TRANSITIVITY: u8 = 27u8;
+public const PROOF_RULE_INTEGER_STRICT_ORDER_TRANSITIVITY: u8 = 28u8;
+public const PROOF_RULE_INTEGER_ORDER_SUBSTITUTION: u8 = 29u8;
+public const PROOF_RULE_INTEGER_AFFINE_BOUND: u8 = 30u8;
+public const PROOF_RULE_INTEGER_EXACT_ADD_DEFINITION_BOUND: u8 = 31u8;
+public const PROOF_RULE_INTEGER_EXACT_SUBTRACT_DEFINITION_BOUND: u8 = 32u8;
+public const PROOF_RULE_INTEGER_CAST_BOUND: u8 = 33u8;
+public const PROOF_RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS: u8 = 34u8;
+public const PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO: u8 = 35u8;
+
+// Transport mode selectors replacing Rust closures without dynamic dispatch.
+public const TRANSPORT_MODE_INSTANTIATION: u8 = 0u8;
+public const TRANSPORT_MODE_WITNESS: u8 = 1u8;
+public const TRANSPORT_MODE_FORMAL_ACTUAL: u8 = 2u8;
+public const TRANSPORT_MODE_EXPLICIT_MAP: u8 = 3u8;
+
+// Work stack phases for post-order traversal.
+public const WORK_PHASE_ENTER: u8 = 0u8;
+public const WORK_PHASE_BUILD: u8 = 1u8;
+
+// --- 2. Data Records (all `[copy]`) ---
+
+public data ScalarTypeDesc [copy] {
+    kind: u8;
+    integer_sign: u8;
+    integer_carrier: u8;
+    width_kind: u8;
+    fixed_bits: u64;
+    width_owner_machine_id: u64;
+    width_parameter_value_id: u64;
+    float_format: u8;
+}
+
+public data ScalarTypeLookup [copy] {
+    present: bool8;
+    scalar_type: ScalarTypeDesc;
+}
+
+public data IntegerLiteralValue [copy] {
+    is_signed: bool8;
+    signed_value: i64;
+    unsigned_value: u64;
+}
+
+public data TypeArgument [copy] {
+    kind: u8;
+    scalar_type: ScalarTypeDesc;
+    has_storage: bool8;
+    storage_type_id: u64;
+}
+
+public data RigidTypeBinding [copy] {
+    rigid_ordinal: u64;
+    argument: TypeArgument;
+}
+
+public data BoundValueParameter [copy] {
+    is_bound: bool8;
+    scalar_type: ScalarTypeDesc;
+    literal_value: IntegerLiteralValue;
+}
+
+public data InstantiationState [copy] {
+    owner_machine_id: u64;
+    authored_formal_count: u64;
+    rigid_value_parameter_count: u64;
+    bound_parameters: [BoundValueParameter; 16];
+    type_binding_count: u64;
+    type_bindings: [RigidTypeBinding; 16];
+}
+
+public data MovedValueResult [copy] {
+    kind: u8;
+    value_id: u64;
+    literal_value: IntegerLiteralValue;
+}
+
+public data ValueTableRow [copy] {
+    value_id: u64;
+    scalar_type: ScalarTypeDesc;
+    origin_kind: u8;
+    origin_position: u64;
+    has_rigid_type: bool8;
+    rigid_type_ordinal: u64;
+}
+
+public data GenericStorageBinding [copy] {
+    storage_type_id: u64;
+    ordinal: u64;
+    multiplicity: u8;
+}
+
+public data StructuralTypeRow [copy] {
+    type_id: u64;
+    identity_hash: u64;
+    declaration_identity_hash: u64;
+    multiplicity: u8;
+    metadata_fingerprint: u64;
+    has_quotient_carrier: bool8;
+    has_scalar_restriction: bool8;
+    has_structural_scalar_restriction: bool8;
+    has_nominal_cleanup: bool8;
+    requires_count: u64;
+    shape_kind: u8;
+    primitive_scalar: ScalarTypeDesc;
+    referent_type_id: u64;
+    reference_access: u8;
+    element_type_id: u64;
+    array_extent_kind: u8;
+    array_extent_literal: u64;
+    array_extent_owner_machine_id: u64;
+    array_extent_parameter_value_id: u64;
+    opaque_payload_tag: u64;
+}
+
+public data StructuralParamRow [copy] {
+    structural_type_id: u64;
+    metadata_fingerprint: u64;
+}
+
+public data StructuralTypePair [copy] {
+    generic_type_id: u64;
+    specialization_type_id: u64;
+}
+
+public data InvocationActualRow [copy] {
+    kind: u8;
+    value_id: u64;
+    payload_tag: u64;
+}
+
+public data InvocationTableRow [copy] {
+    invocation_id: u64;
+    site_kind: u8;
+    site_operation_id: u64;
+    callee_kind: u8;
+    callee_machine_id: u64;
+    actual_start: u64;
+    actual_count: u64;
+    requirement_start: u64;
+    requirement_count: u64;
+    has_result_value: bool8;
+    result_value_id: u64;
+}
+
+public data KnowledgeRow [copy] {
+    knowledge_id: u64;
+    justification_kind: u8;
+    justification_invocation_id: u64;
+    justification_tag: u64;
+}
+
+public data ObligationRow [copy] {
+    obligation_id: u64;
+    kind: u8;
+    invocation_id: u64;
+    exit_id: u64;
+    clause_index: u64;
+    detail_tag: u64;
+    verdict_discharged: bool8;
+    evidence_index: u64;
+}
+
+public data SelectionRow [copy] {
+    requirement_machine_id: u64;
+    witness_index: u64;
+}
+
+public data WitnessDescriptor [copy] {
+    valid_machine: bool8;
+    checked_verdicts: bool8;
+    lowered_parameter_count: u64;
+    invocation_count: u64;
+    invocation_id: u64;
+    invocation_site_kind: u8;
+    has_result_value: bool8;
+    result_value_id: u64;
+    actual_start: u64;
+    actual_count: u64;
+}
+
+public data WitnessValidationResult [copy] {
+    status: u8;
+    invocation_id: u64;
+    formal_count: u64;
+    has_result_value: bool8;
+    result_value_id: u64;
+}
+
+public data ScalarTermNode [copy] {
+    kind: u8;
+    value_id: u64;
+    scalar_type: ScalarTypeDesc;
+    integer_value: IntegerLiteralValue;
+    boolean_value: bool8;
+    float_format: u8;
+    float_bits: u64;
+    left_term: u64;
+    right_term: u64;
+}
+
+public data IntegerMathTermNode [copy] {
+    kind: u8;
+    source_type: ScalarTypeDesc;
+    value_id: u64;
+    literal_value: IntegerLiteralValue;
+    left_term: u64;
+    right_term: u64;
+}
+
+public data PropositionNode [copy] {
+    kind: u8;
+    left_index: u64;
+    right_index: u64;
+    float_cmp_kind: u8;
+    float_format: u8;
+    target_scalar_type: ScalarTypeDesc;
+    operation_identity: u64;
+    is_float_meaning: bool8;
+    child_start: u64;
+    child_count: u64;
+}
+
+public data AffineLiteralAxiomSlot [copy] {
+    present: bool8;
+    axiom_index: u64;
+}
+
+public data ProofNodeRecord [copy] {
+    conclusion_prop_index: u64;
+    rule_kind: u8;
+    primitive_tag: u64;
+    cited_index: u64;
+    first_child_proof: u64;
+    second_child_proof: u64;
+    third_child_proof: u64;
+    has_optional_child: bool8;
+    child_list_start: u64;
+    child_list_count: u64;
+    math_addend_index: u64;
+    affine_root_term: u64;
+    affine_target_term: u64;
+    affine_def_axiom_start: u64;
+    affine_def_axiom_count: u64;
+    affine_lit_axiom_start: u64;
+    affine_lit_axiom_count: u64;
+}
+
+public data ExplicitValueMapping [copy] {
+    source_value_id: u64;
+    target_value_id: u64;
+}
+
+public data ExplicitAssumptionSubstitution [copy] {
+    source_assumption_index: u64;
+    cited_kind: u8;
+    target_index_or_proof_id: u64;
+}
+
+public data ExplicitAxiomMapping [copy] {
+    source_axiom_index: u64;
+    target_axiom_index: u64;
+}
+
+public data TransportPolicy [copy] {
+    mode: u8;
+    override_scalar_type: bool8;
+    forced_scalar_type: ScalarTypeDesc;
+    assumption_index_offset: u64;
+    axiom_index_offset: u64;
+    witness_formal_count: u64;
+    witness_has_result_value: bool8;
+    witness_result_value_id: u64;
+    caller_has_result_value: bool8;
+    caller_result_value_id: u64;
+    evidence_assumption_count: u64;
+    target_assumption_count: u64;
+    forbid_axioms: bool8;
+}
+
+public data ArenaCounts [copy] {
+    scalar_term_count: u64;
+    math_term_count: u64;
+    proposition_count: u64;
+    prop_child_count: u64;
+    proof_node_count: u64;
+    proof_child_count: u64;
+    def_axiom_count: u64;
+    lit_axiom_count: u64;
+    transport_index_entry_count: u64;
+}
+
+public data NodeTransportResult [copy] {
+    status: u8;
+    result_node_index: u64;
+    counts: ArenaCounts;
+}
+
+public data ClauseIdentityOperand [copy] {
+    carrier_kind: u8;
+    carrier_tag: u64;
+    operand_kind: u8;
+    declaration_id: u64;
+    arguments_hash: u64;
+    scalar_value_id: u64;
+    scalar_type: ScalarTypeDesc;
+    boolean_value: bool8;
+    integer_value: IntegerLiteralValue;
+}
+
+public data ClauseIdentityDescriptor [copy] {
+    left_id: u64;
+    right_id: u64;
+    value_start: u64;
+    value_count: u64;
+}
+
+public data IndexScalarBinding [copy] {
+    symbol_id: u64;
+    is_value: bool8;
+    value_id: u64;
+    scalar_type: ScalarTypeDesc;
+    integer_value: IntegerLiteralValue;
+    boolean_value: bool8;
+}
+
+public data IndexOperationPair [copy] {
+    required_declaration_id: u64;
+    selected_declaration_id: u64;
+}
+
+public data MachineContractSummary [copy] {
+    machine_id: u64;
+    scalar_parameter_count: u64;
+    rigid_value_parameter_count: u64;
+    structural_parameter_count: u64;
+    result_kind: u8;
+    result_structural_type_id: u64;
+    result_metadata_fingerprint: u64;
+    membership_requires_count: u64;
+    membership_ensures_count: u64;
+    membership_requires_fingerprint: u64;
+    membership_ensures_fingerprint: u64;
+    requires_start: u64;
+    requires_count: u64;
+    ensures_start: u64;
+    ensures_count: u64;
+}
+
+public data SelectionLookupResult [copy] {
+    status: u8;
+    found: bool8;
+    selection_index: u64;
+    witness_index: u64;
+}
+
+public data ObligationEvidenceLookup [copy] {
+    status: u8;
+    obligation_id: u64;
+    evidence_index: u64;
+}
+
+public data KnowledgePositionResult [copy] {
+    status: u8;
+    position: u64;
+}
+
+public data CitedResolutionResult [copy] {
+    status: u8;
+    cited_kind: u8;
+    target_index: u64;
+    invocation_id: u64;
+    selection_index: u64;
+}
+
+public data FormalActualResult [copy] {
+    status: u8;
+    actual_value_id: u64;
+}
+
+public data CandidateProofMatchInput [copy] {
+    discharged: bool8;
+    transported_status: u8;
+    proof_node_index: u64;
+}
+
+public data UniqueProofMatchResult [copy] {
+    status: u8;
+    matched_proof_node_index: u64;
+    restated: bool8;
+    counts: ArenaCounts;
+}
+
+public data ReverifyAtCallResult [copy] {
+    status: u8;
+    substituted_goal_prop: u64;
+    substituted_requires_count: u64;
+    transported_proof_node: u64;
+    counts: ArenaCounts;
+}
+
+public data WorkFrame [copy] {
+    node_index: u64;
+    phase: u8;
+}
+
+public data RequiresPairFrame [copy] {
+    next_candidate: u64;
+    chosen_candidate: u64;
+    saved_bound: [BoundValueParameter; 16];
+}
