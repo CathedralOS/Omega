@@ -3724,8 +3724,12 @@ public machine type_machine_header(
     bind_const_parameters(tables, resolved, machine_sym, declaration.generics.type_parameters, 0, typed);
     let span: |rel|::PageHandleSpan = declaration.parameters;
     let count: u64 = span.count as u64;
+    let first: u64 = span.start.arena_index as u64;
     let start: u64 = typed.pool.args_count as u64;
+    let invalid_span: bool8 = count > 0 && (first == 0 || (first - 1) > parameters.items.length || count > parameters.items.length - (first - 1)
+        || (first - 1) + count >(parameters.used as u64));
     transition {
+        invalid_span -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         start > |tside|::MAX_TYPE_ARGS || count > |tside|::MAX_TYPE_ARGS - start -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> {
             // Nested generic arguments must follow the complete signature.
