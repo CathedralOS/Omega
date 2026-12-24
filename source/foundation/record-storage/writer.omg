@@ -5,6 +5,7 @@
 
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/fnv_table.omg as fnv;
 use limits.omg as lim;
 use {omega}/language/core/wire/compact_binary.omg as compact;
 use {omega}/language/core/wire/wire.omg as framing;
@@ -727,7 +728,7 @@ machine is_pow2_slots(
     slot_cap: u64
 ) -> bool8
     reaches none {
-    slot_cap >= 2u64 && (slot_cap & (slot_cap - 1u64)) == 0u64
+    slot_cap >= 2u64 && |fnv|::fnv_is_power_of_two(slot_cap)
 }
 
 /// Returns true when inserting one more entry into a table of `slot_cap` slots
