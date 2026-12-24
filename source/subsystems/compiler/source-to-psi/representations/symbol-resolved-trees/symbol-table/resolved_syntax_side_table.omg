@@ -2391,6 +2391,15 @@ machine is_runtime_binding(
     kind == KIND_LOCAL || kind == KIND_PARAMETER || kind == KIND_PATTERN_BINDING
 }
 
+machine is_live_value_binding(
+    resolved: @ResolvedSyntaxSideTable,
+    slot: u64
+) -> bool8
+    requires slot < MAX_SYMBOLS {
+    let kind: u8 = resolved.symbol_kind[slot];
+    is_runtime_binding(kind) || (kind == KIND_GENERIC_PARAM && resolved.parameter_role[slot] == PARAMETER_VALUE)
+}
+
 public machine record_non_inheritable_data_value_param(
     resolved: @mutable ResolvedSyntaxSideTable,
     symbol: u32
@@ -2585,7 +2594,7 @@ public machine live_binding(
                 transition slot < count {
                     false -> SYMBOL_NONE,
                     true -> {
-                        transition id > lower_exclusive && id < upper_exclusive && is_runtime_binding(resolved.symbol_kind[slot]) {
+                        transition id > lower_exclusive && id < upper_exclusive && is_live_value_binding(resolved, slot) {
                             true -> cursor,
                             false -> walk_chain(resolved, resolved.parent_name_prev[slot], lower_exclusive, upper_exclusive, count, fuel - 1u64)
                         }
@@ -2612,7 +2621,7 @@ public machine live_binding(
                 transition {
                     remaining == (scope as u64) && kind == KIND_BLOCK_SCOPE -> scan(resolved, parent, name_id, slot),
                     remaining == (scope as u64) -> SYMBOL_NONE,
-                    parent == scope && resolved.symbol_name[slot] == name_id && is_runtime_binding(kind) -> remaining as u32,
+                    parent == scope && resolved.symbol_name[slot] == name_id && is_live_value_binding(resolved, slot) -> remaining as u32,
                     _ -> scan(resolved, scope, name_id, slot)
                 }
             }
