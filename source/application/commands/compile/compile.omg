@@ -155,9 +155,12 @@ machine check_assumption_file(
                                     let within: bool8 = |compile|::assumption_file_within_limit(file_len);
                                     |pages|::release(move buffer);
                                     match within {
-                                        true -> true,
                                         false -> {
                                             |err|::ErrorConsole::write_line("installation assumption record exceeds 1 MiB");
+                                            false
+                                        },
+                                        true -> {
+                                            |err|::ErrorConsole::write_line("omega: installation assumption records are not yet decoded by the hosted compiler");
                                             false
                                         }
                                     }
@@ -186,44 +189,6 @@ machine emit_compile_observations(
     start_ticks: u64
 )
     reaches |process|::StandardError + |time_host|::TimeHost {
-    match ok && (request.dump_psi || request.dump_checked || request.dump_psi_opt || request.dump_published) {
-        true -> {
-            match request.dump_psi {
-                true -> |err|::ErrorConsole::write_line("dump: psi"),
-                false -> {}
-            };
-            match request.dump_checked {
-                true -> |err|::ErrorConsole::write_line("dump: checked"),
-                false -> {}
-            };
-            match request.dump_psi_opt {
-                true -> |err|::ErrorConsole::write_line("dump: psi-opt"),
-                false -> {}
-            };
-            match request.dump_published {
-                true -> |err|::ErrorConsole::write_line("dump: published"),
-                false -> {}
-            };
-        },
-        false -> {}
-    };
-    match ok && (request.validator_mask != 0u8 || request.every_validator) {
-        true -> {
-            match request.every_validator || (request.validator_mask & 1u8) != 0u8 {
-                true -> |err|::ErrorConsole::write_line("validator TargetOperationCorrespondence: checked"),
-                false -> {}
-            };
-            match request.every_validator || (request.validator_mask & 2u8) != 0u8 {
-                true -> |err|::ErrorConsole::write_line("validator FixedFrameCorrespondence: checked"),
-                false -> {}
-            };
-            match request.every_validator || (request.validator_mask & 4u8) != 0u8 {
-                true -> |err|::ErrorConsole::write_line("validator FactTransportAccounting: checked"),
-                false -> {}
-            };
-        },
-        false -> {}
-    };
     match request.timings || request.timings_tsv || request.stats {
         true -> {
             let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
@@ -279,53 +244,83 @@ public machine run_build(
         true -> |time_host|::TimeHost::monotonic_ticks(),
         false -> 0u64
     };
-    let assumptions_ok: bool8 = blocks? check_assumption_file(request.bootstrap_assumptions_arg_index, argument) && blocks? check_assumption_file(
-        request.interrupt_delivery_assumptions_arg_index,
-        argument
-    );
-    transition assumptions_ok {
-        false -> false,
-        true -> {
-            let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
-            transition targets {
-                |compile|::RequestedTargets::Refused { errors, first } -> {
-                    let wildcards: u64 = count_wildcards(names, 0, 0);
-                    let unknown: u64 = match errors >= wildcards {
-                        true -> errors - wildcards,
-                        false -> 0u64
-                    };
-                    let wild_first: bool8 = wildcards > unknown || (wildcards == unknown && first == |sets|::TSET_ERR_WILDCARD);
-                    report_group(
-                        names,
-                        request.verbose,
-                        wild_first,
-                        match wild_first {
-                            true -> wildcards,
-                            false -> unknown
+    // Refuse flags whose execution or enforcement is not yet wired so the
+    // hosted compiler never prints fake checks/dumps or drops restrictions.
+    let unsupported: bool8 = match {
+        request.validator_mask != 0u8 || request.every_validator -> {
+            |err|::ErrorConsole::write_line("omega: stage-output validators (--validator, --every-validator) are not yet wired in the hosted compiler");
+            true
+        },
+        request.dump_psi || request.dump_checked || request.dump_psi_opt || request.dump_published -> {
+            |err|::ErrorConsole::write_line("omega: IR dumps (--dump-*) are not yet wired in the hosted compiler");
+            true
+        },
+        request.disabled_opt_count > 0u64 -> {
+            |err|::ErrorConsole::write_line("omega: --disable-optimization is not yet wired in the hosted compiler");
+            true
+        },
+        request.build_dir_mapping_count > 0u64 -> {
+            |err|::ErrorConsole::write_line("omega: --build-directories-* mappings are not yet wired in the hosted compiler");
+            true
+        },
+        request.floor_only -> {
+            |err|::ErrorConsole::write_line("omega: --floor-only is not yet wired in the hosted compiler");
+            true
+        },
+        _ -> false
+    };
+    transition unsupported {
+        true -> false,
+        false -> {
+            let assumptions_ok: bool8 = blocks? check_assumption_file(request.bootstrap_assumptions_arg_index, argument) && blocks? check_assumption_file(
+                request.interrupt_delivery_assumptions_arg_index,
+                argument
+            );
+            transition assumptions_ok {
+                false -> false,
+                true -> {
+                    let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
+                    transition targets {
+                        |compile|::RequestedTargets::Refused { errors, first } -> {
+                            let wildcards: u64 = count_wildcards(names, 0, 0);
+                            let unknown: u64 = match errors >= wildcards {
+                                true -> errors - wildcards,
+                                false -> 0u64
+                            };
+                            let wild_first: bool8 = wildcards > unknown || (wildcards == unknown && first == |sets|::TSET_ERR_WILDCARD);
+                            report_group(
+                                names,
+                                request.verbose,
+                                wild_first,
+                                match wild_first {
+                                    true -> wildcards,
+                                    false -> unknown
+                                },
+                                0
+                            );
+                            report_group(
+                                names,
+                                request.verbose,
+                                !wild_first,
+                                match wild_first {
+                                    true -> unknown,
+                                    false -> wildcards
+                                },
+                                0
+                            );
+                            |err|::ErrorConsole::write_line("");
+                            false
                         },
-                        0
-                    );
-                    report_group(
-                        names,
-                        request.verbose,
-                        !wild_first,
-                        match wild_first {
-                            true -> unknown,
-                            false -> wildcards
+                        |compile|::RequestedTargets::Unavailable -> {
+                            report_internal_error("target selection buffer exhausted");
+                            false
                         },
-                        0
-                    );
-                    |err|::ErrorConsole::write_line("");
-                    false
-                },
-                |compile|::RequestedTargets::Unavailable -> {
-                    report_internal_error("target selection buffer exhausted");
-                    false
-                },
-                _ -> {
-                    let ok: bool8 = blocks? open_project(request, targets, inputs, argument);
-                    emit_compile_observations(request, ok, start_ticks);
-                    ok
+                        _ -> {
+                            let ok: bool8 = blocks? open_project(request, targets, inputs, argument);
+                            emit_compile_observations(request, ok, start_ticks);
+                            ok
+                        }
+                    }
                 }
             }
         }

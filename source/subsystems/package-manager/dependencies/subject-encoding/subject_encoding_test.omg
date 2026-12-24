@@ -618,4 +618,16 @@ public machine test_counting_git_resolution_scp_port_and_identity_parity()
     assert_true(|fs|::encode_source_identity(@mutable parity_enc, mismatch_git_bundled, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
     assert_true(!parity_enc.failed && parity_enc.len == 0u64 && parity_enc.budget_used == 0u64);
     assert_true(enc_buf_is_sentinel(@parity_enc, 0u64, 165u8));
+
+    // 4. Non-Git resolution and lineage digests occupy a full 32 bytes (no 4-byte stub).
+    let bundled_res: |fs|::EncResolution = |fs|::EncResolution {
+        tag: |fs|::TAG_RES_BUNDLED,
+        git_hex_len: 0u64,
+        commit_fill: 0u8,
+        tree_fill: 0u8,
+        content_byte: 0xABu8
+    };
+    mutable digest_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
+    assert_true(|fs|::encode_resolution(@mutable digest_enc, bundled_res) == |fs|::ENC_OK);
+    assert_true(digest_enc.len == 33u64 && digest_enc.buf[0] == |fs|::TAG_RES_BUNDLED && digest_enc.buf[1] == 0xABu8 && digest_enc.buf[32] == 0xABu8);
 }
