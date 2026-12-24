@@ -13,7 +13,7 @@ use dynamic/imports.omg as imp;
 use image_elf.omg as iee;
 
 public data ElfTestBufs {
-    file_buf: [u8; 16384];
+    file_buf: [u8; 262144];
     table_buf: [u8; 512];
     linker: |linker|::Workspace;
     dyn_plan: |dl|::DynamicLayoutPlan;
@@ -69,10 +69,10 @@ public machine test_static_elf_sections_and_emission(
         0,
         1
     );
-    require_ok(framed.status == |se|::ELF_OK && framed.entry_address == |se|::IMAGE_BASE + 4100u64);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[4100], bufs.file_buf[4101], bufs.file_buf[4102], bufs.file_buf[4103]) == 0x97ffffffu32);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[4104], bufs.file_buf[4105], bufs.file_buf[4106], bufs.file_buf[4107]) == 0xd2800bc8u32);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[4108], bufs.file_buf[4109], bufs.file_buf[4110], bufs.file_buf[4111]) == 0xd4000001u32);
+    require_ok(framed.status == |se|::ELF_OK && framed.entry_address == |se|::IMAGE_BASE + 65540u64);
+    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65540], bufs.file_buf[65541], bufs.file_buf[65542], bufs.file_buf[65543]) == 0x97ffffffu32);
+    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65544], bufs.file_buf[65545], bufs.file_buf[65546], bufs.file_buf[65547]) == 0xd2800bc8u32);
+    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65548], bufs.file_buf[65549], bufs.file_buf[65550], bufs.file_buf[65551]) == 0xd4000001u32);
     require_ok(|se|::emit_linux_framed_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @mutable bufs.table_buf[..19], 4, 0, @empty[..], 0, 1).status == |se|::ELF_ERR_BUFFER_TOO_SMALL);
     require_ok(|se|::emit_linux_framed_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @mutable bufs.table_buf[..20], 3, 0, @empty[..], 0, 1).status == |se|::ELF_ERR_INVALID_ENTRY);
 
@@ -86,33 +86,34 @@ public machine test_static_elf_sections_and_emission(
         0,
         1
     );
-    require_ok(mapped.status == |se|::ELF_OK && mapped.entry_address == |se|::IMAGE_BASE + 4100u64);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[4100], bufs.file_buf[4101], bufs.file_buf[4102], bufs.file_buf[4103]) == 0xa9bf07e0u32);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[4204], bufs.file_buf[4205], bufs.file_buf[4206], bufs.file_buf[4207]) == 0x97ffffe5u32);
+    require_ok(mapped.status == |se|::ELF_OK && mapped.entry_address == |se|::IMAGE_BASE + 65540u64);
+    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65540], bufs.file_buf[65541], bufs.file_buf[65542], bufs.file_buf[65543]) == 0xa9bf07e0u32);
+    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65644], bufs.file_buf[65645], bufs.file_buf[65646], bufs.file_buf[65647]) == 0x97ffffe5u32);
 
-    // x86-64 static layout without initialized data terminates at text_end.
+    // x86-64 static layout without initialized data aligns PT_LOAD to 64 KiB and terminates at text_end.
     let s_nodata: |se|::ElfSections = |se|::plan_elf_sections(|tp|::ARCH_X86_64, 32u64, 0u64, 64u64, 16u64);
     require_ok(s_nodata.ok);
-    require_ok(s_nodata.page_size == 4096u64);
-    require_ok(s_nodata.text_offset == 4096u64);
+    require_ok(s_nodata.page_size == 65536u64);
+    require_ok(s_nodata.text_offset == 65536u64);
     require_ok(s_nodata.data_offset == 0u64);
-    require_ok(s_nodata.text_address == 4198400u64);
-    require_ok(s_nodata.data_address == 4202496u64);
+    require_ok(s_nodata.text_address == 4259840u64);
+    require_ok(s_nodata.data_address == 4325376u64);
     require_ok(s_nodata.data_memory_size == 64u64);
-    require_ok(s_nodata.total_file_size == 4128u64);
+    require_ok(s_nodata.total_file_size == 65568u64);
 
-    // AArch64 uses 64 KiB PT_LOAD page size so data segment aligns to 0x1_0000.
+    // AArch64 uses 64 KiB PT_LOAD page size so both text and data segments align to 0x1_0000.
     let s_arm: |se|::ElfSections = |se|::plan_elf_sections(|tp|::ARCH_AARCH64, 16u64, 8u64, 16u64, 8u64);
     require_ok(s_arm.ok);
     require_ok(s_arm.page_size == 65536u64);
-    require_ok(s_arm.text_offset == 4096u64);
-    require_ok(s_arm.data_offset == 65536u64);
-    require_ok(s_arm.data_address == 4259840u64);
+    require_ok(s_arm.text_offset == 65536u64);
+    require_ok(s_arm.data_offset == 131072u64);
+    require_ok(s_arm.data_address == 4325376u64);
     require_ok(s_arm.data_offset % 65536u64 == s_arm.data_address % 65536u64);
 
     // Negative twins: unknown architecture, zero alignment, and non-power-of-two alignment fail closed.
-    require_ok(|se|::elf_page_size(|tp|::ARCH_X86_64) == 4096u64);
+    require_ok(|se|::elf_page_size(|tp|::ARCH_X86_64) == 65536u64);
     require_ok(|se|::elf_page_size(|tp|::ARCH_AARCH64) == 65536u64);
+    require_ok(|se|::elf_page_size(|tp|::ARCH_RISCV64) == 65536u64);
     require_ok(|se|::elf_page_size(|tp|::ARCH_WASM32) == 0u64);
     require_ok(|se|::elf_page_size(99u8) == 0u64);
     require_ok(!|se|::checked_align_u64(16u64, 0u64).some);
@@ -155,9 +156,9 @@ public machine test_static_elf_sections_and_emission(
         8u64
     );
     require_ok(emitted.status == |se|::ELF_OK);
-    require_ok(emitted.total_bytes == 8200u64);
-    require_ok(bufs.file_buf[8192u64] == 1u8 && bufs.file_buf[8199u64] == 8u8);
-    // Also verify data-free executable terminates at text_end (4100 bytes).
+    require_ok(emitted.total_bytes == 131080u64);
+    require_ok(bufs.file_buf[131072u64] == 1u8 && bufs.file_buf[131079u64] == 8u8);
+    // Also verify data-free executable terminates at text_end (65540 bytes).
     let emitted_small: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
         |tp|::ARCH_X86_64,
@@ -168,8 +169,8 @@ public machine test_static_elf_sections_and_emission(
         8u64
     );
     require_ok(emitted_small.status == |se|::ELF_OK);
-    require_ok(emitted_small.total_bytes == 4100u64);
-    require_ok(emitted_small.entry_address == 4198400u64);
+    require_ok(emitted_small.total_bytes == 65540u64);
+    require_ok(emitted_small.entry_address == 4259840u64);
     // Check ELF magic, class64, little-endian, ET_EXEC, EM_X86_64, and entry address.
     require_ok(bufs.file_buf[0u64] == 127u8 && bufs.file_buf[1u64] == 69u8 && bufs.file_buf[2u64] == 76u8 && bufs.file_buf[3u64] == 70u8);
     require_ok(bufs.file_buf[4u64] == 2u8 && bufs.file_buf[5u64] == 1u8);
@@ -184,9 +185,9 @@ public machine test_static_elf_sections_and_emission(
         bufs.file_buf[29u64],
         bufs.file_buf[30u64],
         bufs.file_buf[31u64]
-    ) == 4198400u64);
-    // Check emitted .text payload at offset 4096.
-    require_ok(bufs.file_buf[4096u64] == 144u8 && bufs.file_buf[4099u64] == 195u8);
+    ) == 4259840u64);
+    // Check emitted .text payload at offset 65536.
+    require_ok(bufs.file_buf[65536u64] == 144u8 && bufs.file_buf[65539u64] == 195u8);
     // Check unsupported target refusal.
     let bad_arch: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
@@ -465,7 +466,7 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
         dynamic_len: 304u64
     };
     require_ok(|dl|::plan_dynamic_layout(inp, @mutable bufs.dyn_plan));
-    require_ok(bufs.dyn_plan.ok && bufs.dyn_plan.text_file_offset == 4096u64 && bufs.dyn_plan.total_file_size <= 16384u64);
+    require_ok(bufs.dyn_plan.ok && bufs.dyn_plan.text_file_offset == 65536u64 && bufs.dyn_plan.total_file_size <= 262144u64);
     require_ok(bufs.dyn_plan.program_headers[0u64].segment_type == |se|::PT_INTERP);
     require_ok(bufs.dyn_plan.program_headers[1u64].flags == |se|::PF_R);
     require_ok(bufs.dyn_plan.program_headers[2u64].flags == (|se|::PF_R | |se|::PF_X));
@@ -513,7 +514,7 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
     require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[56u64], bufs.file_buf[57u64]) == 5u16);
     require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[60u64], bufs.file_buf[61u64]) == 14u16);
     require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[62u64], bufs.file_buf[63u64]) == 13u16);
-    require_ok(bufs.file_buf[4096u64] == 0x31u8 && bufs.file_buf[4103u64] == 0xc3u8);
+    require_ok(bufs.file_buf[65536u64] == 0x31u8 && bufs.file_buf[65543u64] == 0xc3u8);
 
     // Payload size drift must be rejected cleanly.
     let drifted: |de|::DynamicEmitResult = |de|::emit_dynamic_elf_executable(
@@ -998,12 +999,12 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
         verneed_count: 1u64
     };
     let plan: |sc|::SharedLayoutPlan = |sc|::plan_shared_component_layout(layout_in);
-    require_ok(plan.status == |sc|::SHARED_OK && plan.page_size == 4096u64);
-    require_ok(plan.text_offset == 4096u64 && plan.procedure_offset == 32u64 && plan.text_size == 48u64);
-    require_ok(plan.data_offset == 8192u64 && plan.got_offset == 8224u64 && plan.got_size == 32u64);
+    require_ok(plan.status == |sc|::SHARED_OK && plan.page_size == 65536u64);
+    require_ok(plan.text_offset == 65536u64 && plan.procedure_offset == 32u64 && plan.text_size == 48u64);
+    require_ok(plan.data_offset == 131072u64 && plan.got_offset == 131104u64 && plan.got_size == 32u64);
     // 1 needed + 1 soname + 8 mandatory + 3 rela + 3 jmprel + 3 verneed + 1 null = 20 entries * 16 = 320 bytes
-    require_ok(plan.dynamic_offset == 8256u64 && plan.dynamic_entry_count == 20u64 && plan.dynamic_size == 320u64);
-    require_ok(plan.initialized_end == 8576u64 && plan.bss_offset == 8576u64 && plan.memory_end == 8592u64);
+    require_ok(plan.dynamic_offset == 131136u64 && plan.dynamic_entry_count == 20u64 && plan.dynamic_size == 320u64);
+    require_ok(plan.initialized_end == 131456u64 && plan.bss_offset == 131456u64 && plan.memory_end == 131472u64);
 
     // 4. Encode all 20 Elf64_Dyn entries + .rela.dyn + .rela.plt + section header + export bounds.
     let needed: [u32; 1] = [1u32];
@@ -1051,7 +1052,7 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
         entry_size: 0u64
     };
     require_ok(|sc|::encode_shared_section_header(@mutable bufs.table_buf[368u64..432u64], shdr) == |sc|::SHARED_OK);
-    require_ok(read_test_u64(@bufs.table_buf[..], 384u64) == 4096u64 && read_test_u64(@bufs.table_buf[..], 400u64) == 48u64);
+    require_ok(read_test_u64(@bufs.table_buf[..], 384u64) == 65536u64 && read_test_u64(@bufs.table_buf[..], 400u64) == 48u64);
 
     require_ok(|sc|::verify_export_within_load_segment(1u16, 4096u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
     require_ok(!|sc|::verify_export_within_load_segment(1u16, 4140u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
@@ -1602,16 +1603,16 @@ public machine test_linked_elf_exit(
         @mutable bufs.linker,
         @mutable bufs.file_buf[..]
     );
-    require_ok(image.status == |de|::DYN_EMIT_OK && image.total_bytes > 4096);
+    require_ok(image.status == |de|::DYN_EMIT_OK && image.total_bytes > 65536);
     let versym: u64 = bufs.linker.plan.sections[5].file_offset;
     let verneed: u64 = bufs.linker.plan.sections[6].file_offset;
-    match versym < 16380 && verneed < 16352 {
+    match versym < 262140 && verneed < 262112 {
         true -> require_ok(bufs.file_buf[versym + 2] == 2 && bufs.file_buf[verneed + 4] == 18 && bufs.file_buf[verneed + 24] == 1),
         false -> {
             crash Trap;
         }
     };
-    require_ok(bufs.file_buf[4102] == 22 && bufs.file_buf[4103] == 0 && bufs.file_buf[4104] == 0 && bufs.file_buf[4105] == 0);
+    require_ok(bufs.file_buf[65542] == 22 && bufs.file_buf[65543] == 0 && bufs.file_buf[65544] == 0 && bufs.file_buf[65545] == 0);
     // Validate the second architecture with its own interpreter and GLIBC baseline.
     let arm: [u8; 12] = [160, 4, 128, 82, 0, 0, 0, 148, 0, 0, 32, 212];
     imports[0].target_arch = |tp|::ARCH_AARCH64;
@@ -1715,7 +1716,7 @@ public machine test_linked_elf_shared_provider(
     require_ok(bufs.linker.plan.sections[6].info == 1 && bufs.linker.plan.sections[6].byte_size == 32);
     require_ok(bufs.linker.plan.sections[10].byte_size == 48 && bufs.linker.plan.sections[12].byte_size == 304);
     require_ok(bufs.linker.versions[1] == 2 && bufs.linker.versions[2] == 2);
-    require_ok(bufs.file_buf[4097] == 27 && bufs.file_buf[4102] == 22 && bufs.file_buf[4107] == 33);
+    require_ok(bufs.file_buf[65537] == 27 && bufs.file_buf[65542] == 22 && bufs.file_buf[65547] == 33);
 
     // Both orders force the heap to promote a child. The same text and
     // dynamic ordinals must result when either child holds the last call.
@@ -1723,12 +1724,12 @@ public machine test_linked_elf_shared_provider(
     rows[0] = getpid;
     rows[1] = last;
     require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_OK);
-    require_ok(bufs.file_buf[4097] == 27 && bufs.file_buf[4102] == 22 && bufs.file_buf[4107] == 33);
+    require_ok(bufs.file_buf[65537] == 27 && bufs.file_buf[65542] == 22 && bufs.file_buf[65547] == 33);
     rows[1] = getpid;
     rows[2] = last;
     rows[0].offset = 6;
     require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_OK);
-    require_ok(bufs.file_buf[4097] == 27 && bufs.file_buf[4102] == 22 && bufs.file_buf[4107] == 33);
+    require_ok(bufs.file_buf[65537] == 27 && bufs.file_buf[65542] == 22 && bufs.file_buf[65547] == 33);
 
     // None of the invalid placements may overwrite the destination.
     bufs.file_buf[0] = 19;
@@ -2141,7 +2142,7 @@ public machine test_wired_all_image_elf_entrypoints(
     require_ok(|iee|::elf_encode_shared_jump_slot_relocations(|tp|::ARCH_X86_64, 12288u64, @bad_binding[..], @mutable rela_plt_buf[..]).status == |sc|::SHARED_ERR_INVALID);
 
     // 8. static_executable.omg (positive known arch vs fail-closed unknown arch)
-    require_ok(|iee|::elf_page_size(|tp|::ARCH_X86_64) == 4096u64);
+    require_ok(|iee|::elf_page_size(|tp|::ARCH_X86_64) == 65536u64);
     require_ok(|iee|::elf_page_size(99u8) == 0u64);
 
     // 9. version_requirements.omg (positive valid NUL-terminated span vs fail-closed empty span)

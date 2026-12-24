@@ -790,13 +790,9 @@ public machine plan_shared_component_layout(
     inputs: SharedLayoutInputs
 ) -> SharedLayoutPlan
     reaches none {
-    let page_size: u64 = match inputs.arch == |tp|::ARCH_X86_64 {
-        true -> 4096u64,
-        false ->
-            match inputs.arch == |tp|::ARCH_AARCH64 {
-                true -> 65536u64,
-                false -> 0u64
-            }
+    let page_size: u64 = match inputs.arch == |tp|::ARCH_X86_64 || inputs.arch == |tp|::ARCH_AARCH64 || inputs.arch == |tp|::ARCH_RISCV64 {
+        true -> 65536u64,
+        false -> 0u64
     };
     match page_size == 0u64 {
         true -> empty_plan(SHARED_ERR_INVALID),

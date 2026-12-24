@@ -162,12 +162,14 @@ machine plan_loader(
 ) -> Plan {
     let target: |tp|::NativeTarget = |tp|::profile_native_target(request.profile, |tp|::target_linux_x64());
     let needed: u64 = request.measured.known_stack_bytes +% entry.call_overhead;
+    let supply: |tp|::OptU64 = |tp|::loader_stack_supply_bytes(target, needed);
     let reserve: |tp|::OptU64 = match target.object_format == |tp|::FMT_MACHO {
         true -> |tp|::macho_stack_size(target, needed),
-        false -> |tp|::loader_stack_supply_bytes(target, needed)
+        false -> supply
     };
     transition {
-        needed < request.measured.known_stack_bytes || !reserve.some -> Plan::StackOverflow,
+        needed < request.measured.known_stack_bytes || !supply.some || supply.value < |tp|::LOADER_STACK_HEADROOM_BYTES || needed > supply.value - |tp|::LOADER_STACK_HEADROOM_BYTES || !reserve.some ->
+            Plan::StackOverflow,
         _ -> publish(request, entry, |recipe|::HostedStackBacking::Loader { reserve: reserve.value })
     }
 }
