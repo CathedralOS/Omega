@@ -661,8 +661,10 @@ machine direct_signature(
         owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
         resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
             raw,
-        !is_sealed_prim && !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
-            raw,
+        !is_sealed_prim && !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) -> {
+            lower_static_type_refs(tables, resolved, args, typed);
+            raw
+        },
         args.count > resolved.type_parameters[owner - 1].count -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);
             |tside|::TYPE_NONE
@@ -717,6 +719,67 @@ machine direct_signature(
                     };
                     signature
                 }
+            }
+        }
+    }
+}
+
+machine lower_static_type_refs(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    args: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let base: u64 = (args.start.arena_index as u64) -| 1u64;
+    let count: u64 = args.count as u64;
+    transition args.start.arena_index > 0u32 && base <= tables.expressions.static_arguments.length && count <= tables.expressions.static_arguments.length - base
+            && base <= typed.static_types.length && count <= typed.static_types.length - base {
+        true -> step(tables, resolved, base, 0u64, count, typed),
+        false -> {}
+    }
+
+    machine step(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        base: u64,
+        offset: u64,
+        count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count
+            && base <= tables.expressions.static_arguments.length
+            && count <= tables.expressions.static_arguments.length - base
+            && base <= typed.static_types.length
+            && count <= typed.static_types.length - base
+        terminates by count - offset {
+        transition offset < count && |tside|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let slot: u64 = base + offset;
+                match typed.static_types[slot] == |tside|::TYPE_NONE {
+                    true ->
+                        match tables.expressions.static_arguments[slot] {
+                            |exprs|::StaticMachineArgument::TypeReference { type_reference } -> {
+                                let lowered: u32 = |type_declarations|::lower_type_or_application(
+                                    tables,
+                                    resolved,
+                                    type_reference,
+                                    0u32,
+                                    |rel|::PageHandleSpan { .. },
+                                    typed
+                                );
+                                match lowered != |tside|::TYPE_NONE {
+                                    true -> {
+                                        typed.static_types[slot] = lowered;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            _ -> {}
+                        },
+                    false -> {}
+                };
+                step(tables, resolved, base, offset + 1u64, count, typed)
             }
         }
     }
