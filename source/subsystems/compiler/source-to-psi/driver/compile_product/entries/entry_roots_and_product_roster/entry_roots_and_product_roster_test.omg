@@ -116,19 +116,34 @@ public machine test_entry_roots_cohort_origins_specialization_and_invocation()
         ]
     };
 
-    let direct: |roots_mod|::DirectRootsResult = |roots_mod|::direct_roots(cohort_roots);
+    mutable direct_bindings: [|roots_mod|::EntryRootBinding; 8];
+    let direct: |roots_mod|::DirectRootsOutcome = |roots_mod|::direct_roots_into(
+        cohort_roots.mode,
+        @cohort_roots.direct_bindings[0u64..cohort_roots.direct_count],
+        @cohort_roots.cohort_slots[0u64..cohort_roots.cohort_count],
+        @mutable direct_bindings[..]
+    );
     require_true(direct.count == 1u64);
-    require_true(direct.bindings[0u64].implementation_symbol.arena_index == 10u64);
+    require_true(direct_bindings[0u64].implementation_symbol.arena_index == 10u64);
 
-    mutable origins: |roots_mod|::LayoutOriginsResult;
-    let origins_status: u8 = |roots_mod|::layout_origins(cohort_roots, @mutable origins);
-    require_true(origins_status == |roots_mod|::ENTRY_ROOTS_OK);
+    mutable seen_adapters: [|roots_mod|::EntrySymbolKey; 8];
+    mutable origins: [|roots_mod|::EntryRootBinding; 16];
+    let origins_outcome: |roots_mod|::LayoutOriginsOutcome = |roots_mod|::layout_origins_with_scratch(
+        cohort_roots.mode,
+        @cohort_roots.direct_bindings[0u64..cohort_roots.direct_count],
+        cohort_roots.applied_test,
+        cohort_roots.applied_application,
+        @cohort_roots.cohort_slots[0u64..cohort_roots.cohort_count],
+        @mutable seen_adapters[..],
+        @mutable origins[..]
+    );
+    require_true(origins_outcome.status == |roots_mod|::ENTRY_ROOTS_OK);
     // Cohort shares adapter 90 across test_one and test_two -> deduplicated to 4 origins.
-    require_true(origins.count == 4u64);
-    require_true(origins.origins[0u64].implementation_symbol.arena_index == 10u64);
-    require_true(origins.origins[1u64].implementation_symbol.arena_index == 90u64);
-    require_true(origins.origins[2u64].implementation_symbol.arena_index == 20u64);
-    require_true(origins.origins[3u64].implementation_symbol.arena_index == 21u64);
+    require_true(origins_outcome.count == 4u64);
+    require_true(origins[0u64].implementation_symbol.arena_index == 10u64);
+    require_true(origins[1u64].implementation_symbol.arena_index == 90u64);
+    require_true(origins[2u64].implementation_symbol.arena_index == 20u64);
+    require_true(origins[3u64].implementation_symbol.arena_index == 21u64);
 
     mutable specialized: |roots_mod|::SpecializedEntriesResult;
     let specialized_status: u8 = |roots_mod|::specialized_entries(cohort_roots, @mutable specialized);
@@ -149,8 +164,16 @@ public machine test_entry_roots_cohort_origins_specialization_and_invocation()
         cohort_count: 0u64,
         cohort_slots: cohort_roots.cohort_slots
     };
-    mutable missing_origin: |roots_mod|::LayoutOriginsResult;
-    require_true(|roots_mod|::layout_origins(missing_source_roots, @mutable missing_origin) == |roots_mod|::ENTRY_ROOTS_ADAPTER_OUT_OF_SOURCE);
+    let missing_origin: |roots_mod|::LayoutOriginsOutcome = |roots_mod|::layout_origins_with_scratch(
+        missing_source_roots.mode,
+        @missing_source_roots.direct_bindings[0u64..missing_source_roots.direct_count],
+        missing_source_roots.applied_test,
+        missing_source_roots.applied_application,
+        @missing_source_roots.cohort_slots[0u64..missing_source_roots.cohort_count],
+        @mutable seen_adapters[..],
+        @mutable origins[..]
+    );
+    require_true(missing_origin.status == |roots_mod|::ENTRY_ROOTS_ADAPTER_OUT_OF_SOURCE);
     mutable missing_spec: |roots_mod|::SpecializedEntriesResult;
     require_true(|roots_mod|::specialized_entries(missing_source_roots, @mutable missing_spec) == |roots_mod|::ENTRY_ROOTS_SPECIALIZATION_LOST);
 
@@ -177,14 +200,19 @@ public machine test_product_roster_roots_policies_frontier_and_inspection()
         make_binding(3u64, 5u64, 1u64),
         make_binding(4u64, 2u64, 1u64)
     ];
-    mutable sorted_roots: |roster_mod|::ProgramRootsResult;
-    |roster_mod|::program_roots(bindings[0u64..4u64], @mutable sorted_roots);
-    require_true(sorted_roots.count == 3u64);
-    require_true(sorted_roots.roots[0u64].arena_index == 2u64);
-    require_true(sorted_roots.roots[1u64].arena_index == 5u64);
-    require_true(sorted_roots.roots[1u64].generation == 1u64);
-    require_true(sorted_roots.roots[2u64].arena_index == 5u64);
-    require_true(sorted_roots.roots[2u64].generation == 2u64);
+    mutable sorted_scratch: [|roots_mod|::EntrySymbolKey; 8];
+    mutable sorted_roots: [|roots_mod|::EntrySymbolKey; 8];
+    let sorted_outcome: |roster_mod|::ProgramRootsOutcome = |roster_mod|::program_roots_with_scratch(
+        bindings[0u64..4u64],
+        @mutable sorted_scratch[..],
+        @mutable sorted_roots[..]
+    );
+    require_true(sorted_outcome.count == 3u64);
+    require_true(sorted_roots[0u64].arena_index == 2u64);
+    require_true(sorted_roots[1u64].arena_index == 5u64);
+    require_true(sorted_roots[1u64].generation == 1u64);
+    require_true(sorted_roots[2u64].arena_index == 5u64);
+    require_true(sorted_roots[2u64].generation == 2u64);
 
     let ok_profiles: [|roster_mod|::TargetPolicyProfile; 3] = [
         |roster_mod|::TargetPolicyProfile {
@@ -206,9 +234,12 @@ public machine test_product_roster_roots_policies_frontier_and_inspection()
             address_bits: 0u64
         }
     ];
-    mutable ok_policy: |roster_mod|::TargetPolicySummary;
-    let ok_status: u8 = |roster_mod|::collect_target_policies_and_address_model(ok_profiles[0u64..3u64], @mutable ok_policy);
-    require_true(ok_status == |roster_mod|::ROSTER_POLICY_OK);
+    mutable policy_out: [u64; 8];
+    let ok_policy: |roster_mod|::TargetPolicyOutcome = |roster_mod|::collect_target_policies_and_address_model_into(
+        ok_profiles[0u64..3u64],
+        @mutable policy_out[..]
+    );
+    require_true(ok_policy.status == |roster_mod|::ROSTER_POLICY_OK);
     require_true(ok_policy.has_address_model);
     require_true(ok_policy.address_bits == 64u64);
     require_true(ok_policy.policy_count == 2u64);
@@ -222,16 +253,25 @@ public machine test_product_roster_roots_policies_frontier_and_inspection()
             address_bits: 32u64
         }
     ];
-    mutable mixed_policy: |roster_mod|::TargetPolicySummary;
-    require_true(|roster_mod|::collect_target_policies_and_address_model(mixed_profiles[0u64..2u64], @mutable mixed_policy) == |roster_mod|::ROSTER_POLICY_MIXED_ADDRESS_WIDTH);
+    let mixed_policy: |roster_mod|::TargetPolicyOutcome = |roster_mod|::collect_target_policies_and_address_model_into(
+        mixed_profiles[0u64..2u64],
+        @mutable policy_out[..]
+    );
+    require_true(mixed_policy.status == |roster_mod|::ROSTER_POLICY_MIXED_ADDRESS_WIDTH);
 
     let base_selected: [|roots_mod|::EntrySymbolKey; 2] = [make_symbol(2u64, 1u64), make_symbol(5u64, 1u64)];
     let exported: [|roots_mod|::EntrySymbolKey; 2] = [make_symbol(5u64, 1u64), make_symbol(9u64, 1u64)];
-    mutable frontier: |roster_mod|::SelectedFrontierResult;
-    |roster_mod|::collect_selected_with_exports(base_selected[0u64..2u64], exported[0u64..2u64], true, make_symbol(12u64, 1u64), @mutable frontier);
+    mutable frontier_selected: [|roots_mod|::EntrySymbolKey; 16];
+    let frontier: |roster_mod|::SelectedFrontierOutcome = |roster_mod|::collect_selected_with_exports_into(
+        base_selected[0u64..2u64],
+        exported[0u64..2u64],
+        true,
+        make_symbol(12u64, 1u64),
+        @mutable frontier_selected[..]
+    );
     require_true(frontier.count == 4u64);
-    require_true(frontier.selected[2u64].arena_index == 9u64);
-    require_true(frontier.selected[3u64].arena_index == 12u64);
+    require_true(frontier_selected[2u64].arena_index == 9u64);
+    require_true(frontier_selected[3u64].arena_index == 12u64);
 
     let machines: [|roster_mod|::InspectionMachineCandidate; 4] = [
         |roster_mod|::InspectionMachineCandidate {

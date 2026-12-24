@@ -17,16 +17,6 @@ public machine entry_targets_select_entry_slot(
     |contracts|::select_entry_slot(bindings, selected_profile, all_targets)
 }
 
-public machine entry_targets_project_bound_entry_shape(
-    binding: |shapes|::BoundEntryShapeInput,
-    all_targets: @[|targets|::SourceTargetProfile],
-    requirements: @[|shapes|::ArrivalRequirementDescriptor],
-    output: @mutable |shapes|::ProjectedEntryShape
-) -> u8
-    reaches none {
-    |shapes|::project_bound_entry_shape(binding, all_targets, requirements, output)
-}
-
 public machine entry_targets_schema_uses_target_arrival(
     schema_kind: u8
 ) -> bool8

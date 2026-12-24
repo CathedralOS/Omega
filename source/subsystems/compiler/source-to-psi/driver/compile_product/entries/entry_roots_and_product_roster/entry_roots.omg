@@ -64,17 +64,6 @@ public data ProductRootsRecord [copy] {
     cohort_slots: [CohortSlotRecord; 8];
 }
 
-public data DirectRootsResult [copy] {
-    count: u64;
-    bindings: [EntryRootBinding; 8];
-}
-
-public data LayoutOriginsResult [copy] {
-    status: u8;
-    count: u64;
-    origins: [EntryRootBinding; 16];
-}
-
 public data AppliedCheckRecord [copy] {
     test_binding: EntryRootBinding;
     application_id: u64;
@@ -190,21 +179,6 @@ public machine direct_roots_into(
             }
         }
     }
-}
-
-public machine direct_roots(
-    roots: ProductRootsRecord
-) -> DirectRootsResult
-    reaches none
-    requires roots.direct_count <= MAX_ROOT_SLOTS && roots.cohort_count <= MAX_ROOT_SLOTS {
-    mutable out_bindings: [EntryRootBinding; 8];
-    let outcome: DirectRootsOutcome = direct_roots_into(
-        roots.mode,
-        @roots.direct_bindings[0u64..roots.direct_count],
-        @roots.cohort_slots[0u64..roots.cohort_count],
-        @mutable out_bindings[..]
-    );
-    DirectRootsResult { count: outcome.count, bindings: out_bindings }
 }
 
 machine adapter_seen_in_slice(
@@ -366,27 +340,6 @@ public machine layout_origins_with_scratch(
             }
         }
     }
-}
-
-public machine layout_origins(
-    roots: ProductRootsRecord,
-    output: @mutable LayoutOriginsResult
-) -> u8
-    reaches none
-    requires roots.direct_count <= MAX_ROOT_SLOTS && roots.cohort_count <= MAX_ROOT_SLOTS {
-    mutable seen_adapters: [EntrySymbolKey; 8];
-    let outcome: LayoutOriginsOutcome = layout_origins_with_scratch(
-        roots.mode,
-        @roots.direct_bindings[0u64..roots.direct_count],
-        roots.applied_test,
-        roots.applied_application,
-        @roots.cohort_slots[0u64..roots.cohort_count],
-        @mutable seen_adapters[..],
-        @mutable output.origins[..]
-    );
-    output.status = outcome.status;
-    output.count = outcome.count;
-    outcome.status
 }
 
 public machine specialized_entries_into(
