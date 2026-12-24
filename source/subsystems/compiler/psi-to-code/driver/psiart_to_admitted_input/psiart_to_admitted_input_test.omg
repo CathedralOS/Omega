@@ -1,4 +1,8 @@
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/slab_stream.omg;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {wire}/hashes/digest_encoder.omg as de;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -306,4 +310,62 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
     require_ok(bufs.input_program.operations[3u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
     require_ok(bufs.input_program.operations[3u64].comparison.left_type == |abstract_ir|::SCALAR_TYPE_BOOL);
     require_ok(bufs.input_program.operations[3u64].comparison.right_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+}
+
+public machine test_native_machine_summary_stream_reads_aligned_rows(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    crashes? Trap {
+    mutable enc: |de|::DomainDigestEncoder;
+    mutable fp: [u8; 32];
+    fp[0u64] = 3u8;
+    mutable content_sha: [u8; 32];
+    content_sha[0u64] = 5u8;
+    let machines: [|sec6|::MachineSummary; 2] = [
+        |sec6|::MachineSummary {
+            decl_id: 2u64,
+            reaches_mask: 1u64,
+            write_frame: 0u64,
+            ret_lo: 1i64,
+            ret_hi: 7i64,
+            abi_hash: 11u64,
+            crashes_mask: 0u32,
+            flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY,
+            frame_bytes: 16u32,
+            code_offset: 0u32
+        },
+        |sec6|::MachineSummary {
+            decl_id: 9u64,
+            reaches_mask: 3u64,
+            write_frame: 4u64,
+            ret_lo: -8i64,
+            ret_hi: 8i64,
+            abi_hash: 22u64,
+            crashes_mask: |sec6|::CRASH_ROUTE_TRAP,
+            flags: |sec6|::MACHINE_FLAG_SUMMARIZED,
+            frame_bytes: 48u32,
+            code_offset: 64u32
+        }
+    ];
+    mutable slab_bytes: [u8; 256];
+    let encoded: |sec6|::AlignedMachineSummaryEncodeResult = |sec6|::encode_aligned_machine_summaries(
+        @mutable enc,
+        |loading|::TerminalPsiIdentity {
+            vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
+            program_fingerprint: fp
+        },
+        content_sha,
+        @machines[..],
+        @mutable slab_bytes[..]
+    );
+    require_ok(encoded.status == |sec6|::SUMMARY_OK && encoded.written_bytes == 256u64);
+    let view: |slab_stream|::AlignedMachineSlabView = |bridge|::open_native_machine_summary_slab(@mutable enc, @slab_bytes[..]);
+    require_ok(view.status == |slab_stream|::STREAM_OK && view.header.machine_count == 2u32);
+    require_ok(|bridge|::verify_native_machine_summary_stream(@slab_bytes[..], @view) == |slab_stream|::STREAM_OK);
+    let row1: |slab_stream|::AlignedMachineRowRead = |bridge|::read_native_machine_summary_at(@slab_bytes[..], @view, 1u64);
+    require_ok(row1.status == |slab_stream|::STREAM_OK && row1.record.decl_id == 9u64 && row1.record.ret_lo == -8i64 && row1.record.frame_bytes == 48u32);
+    require_ok(|bridge|::read_native_machine_summary_at(@slab_bytes[..], @view, 2u64).status == |slab_stream|::STREAM_ERR_INDEX_OUT_OF_RANGE);
+    slab_bytes[48u64] = slab_bytes[48u64] ^ 1u8;
+    require_ok(|bridge|::open_native_machine_summary_slab(@mutable enc, @slab_bytes[..]).status == |slab_stream|::STREAM_ERR_DIGEST_MISMATCH);
 }

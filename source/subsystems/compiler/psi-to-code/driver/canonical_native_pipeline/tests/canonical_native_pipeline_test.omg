@@ -336,11 +336,12 @@ public machine test_full_operation_span_and_capacity_refusal(
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap {
-    // Four stores per block keep both tables full without exhausting the
-    // per-function value namespace. The first parameter is the destination.
+    // Two stores in the first `count - blocks` blocks and one store in the
+    // remaining blocks fill both tables without exhausting the per-function
+    // value namespace. The first parameter is the destination.
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
     let blocks: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
-    require_ok(count >= 8192u64 && count == blocks * 4u64);
+    require_ok(count >= 8192u64 && blocks <= count && count <= blocks * 2u64);
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.bridge_workspace.input_program.scalar_types.count = 2u64;
     bufs.bridge_workspace.input_program.scalar_types.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
@@ -349,7 +350,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     bufs.bridge_workspace.input_program.functions[0].blocks_len = blocks;
     bufs.bridge_workspace.input_program.block_count = blocks;
     bufs.bridge_workspace.input_program.operation_count = count;
-    fill(@mutable bufs.bridge_workspace.input_program, 0u64);
+    fill(@mutable bufs.bridge_workspace.input_program, 0u64, blocks, count);
     let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.bridge_workspace.input_program,
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -373,11 +374,27 @@ public machine test_full_operation_span_and_capacity_refusal(
 
     machine fill(
         input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-        index: u64
+        index: u64,
+        blocks: u64,
+        count: u64
     )
-        requires index < |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        terminates by |abstract_ir|::MAX_ABSTRACT_BLOCKS - index {
-        let start: u64 = index * 4u64;
+        requires index <
+        blocks &&
+        blocks == |abstract_ir|::MAX_ABSTRACT_BLOCKS && count == |abstract_ir|::MAX_ABSTRACT_OPERATIONS &&
+        blocks <= count && count <=
+        blocks * 2u64
+        terminates by
+        blocks - index {
+        let extra_blocks: u64 = count - blocks;
+        let has_second: bool8 = index < extra_blocks;
+        let start: u64 = match has_second {
+            true -> index * 2u64,
+            false -> index + extra_blocks
+        };
+        let block_ops: u64 = match has_second {
+            true -> 2u64,
+            false -> 1u64
+        };
         let store: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
             operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
             register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -390,28 +407,29 @@ public machine test_full_operation_span_and_capacity_refusal(
             ..
         };
         input.operations[start] = store;
-        input.operations[start + 1u64] = store;
-        input.operations[start + 1u64].storage_byte_offset = 8u32;
-        input.operations[start + 2u64] = store;
-        input.operations[start + 2u64].storage_byte_offset = 16u32;
-        input.operations[start + 3u64] = store;
-        input.operations[start + 3u64].storage_byte_offset = 24u32;
+        match has_second {
+            true -> {
+                input.operations[start + 1u64] = store;
+                input.operations[start + 1u64].storage_byte_offset = 8u32;
+            },
+            false -> {}
+        };
         input.blocks[index] = |abstract_ir|::AdmittedBlockInput {
             block_id: index + 1u64,
             operations_start: start,
-            operations_len: 4u64,
+            operations_len: block_ops,
             terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
             terminator_value_id: 2u64,
             terminator_return_kind: 1u8,
             ..
         };
-        transition index + 1u64 < |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+        transition index + 1u64 < blocks {
             true -> {
                 input.blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
                 input.blocks[index].terminator_value_id = 0u64;
                 input.blocks[index].terminator_return_kind = 0u8;
                 input.blocks[index].true_target_block = index + 2u64;
-                fill(input, index + 1u64)
+                fill(input, index + 1u64, blocks, count)
             },
             false -> {}
         }
