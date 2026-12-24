@@ -32,13 +32,16 @@ machine same_window_endpoint(
     depth: u64
 ) -> bool8
     terminates by depth {
-    let l: u32 = |bounds|::before_widening(program, facts, left);
-    let r: u32 = |bounds|::before_widening(program, facts, right);
+    let l_u: u32 = |bounds|::unique_immutable_init(program, left);
+    let r_u: u32 = |bounds|::unique_immutable_init(program, right);
+    let l: u32 = |bounds|::before_widening(program, facts, l_u);
+    let r: u32 = |bounds|::before_widening(program, facts, r_u);
     let a: u64 = l as u64;
     let b: u64 = r as u64;
     transition {
         depth == 0u64 || a == 0u64 || b == 0u64 || a > program.insts.length || b > program.insts.length -> false,
-        l == r -> true,
+        left == right || l_u == r_u || l == r -> true,
+        |bounds|::stable_local(program, left) != 0u32 && |bounds|::stable_local(program, left) == |bounds|::stable_local(program, right) -> true,
         |bounds|::stable_local(program, l) != 0u32 && |bounds|::stable_local(program, l) == |bounds|::stable_local(program, r) -> true,
         |projection|::same_path_with_types(program, facts, history, l, r, 0u64, 16u64) -> true,
         _ -> {
@@ -656,10 +659,24 @@ public machine window(
             let p_start: u64 = parent_win.arg_b as u64;
             let p_start_zero: bool8 = p_start == 0u64 || (p_start <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, p_start - 1u64)
                 && |checks|::value_range_at(verdict, p_start - 1u64).minimum == 0i128 && |checks|::value_range_at(verdict, p_start - 1u64).maximum == 0i128);
-            match p_start_zero && parent_win.imm_u64 > 0u64 && parent_win.imm_u64 <= program.insts.length && parent_win.imm_u64 <= 4294967295u64
-                    && program.insts[parent_win.imm_u64 - 1u64].type_id == |types|::TYPE_U64 {
-                true -> parent_win.imm_u64 as u32,
-                false -> 0u32
+            let p_stop_id: u64 = match parent_win.imm_u64 > 0u64 && parent_win.imm_u64 <= program.insts.length && parent_win.imm_u64 <= 4294967295u64 {
+                true -> |bounds|::unique_immutable_init(program, parent_win.imm_u64 as u32) as u64,
+                false -> 0u64
+            };
+            match {
+                p_start_zero && parent_win.imm_u64 > 0u64 && parent_win.imm_u64 <= program.insts.length && parent_win.imm_u64 <= 4294967295u64 && program.insts[parent_win.imm_u64 - 1u64].type_id == |types|::TYPE_U64 ->
+                    parent_win.imm_u64 as u32,
+                p_start > 0u64 && p_stop_id > 0u64 && p_stop_id <= program.insts.length && p_stop_id <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[p_stop_id - 1u64] && program.insts[p_stop_id - 1u64].op == |ir|::OP_ADD && program.insts[p_stop_id - 1u64].imm_u64 == 0u64 && program.insts[p_stop_id - 1u64].type_id == |types|::TYPE_U64 -> {
+                    let add_inst: |ir|::LoweredInst = program.insts[p_stop_id - 1u64];
+                    match {
+                        |projection|::same_path_with_types(program, facts, history, parent_win.arg_b, add_inst.arg_a, 0u64, program.insts.length) || same_window_expr(program, facts, history, parent_win.arg_b, add_inst.arg_a) ->
+                            add_inst.arg_b,
+                        |projection|::same_path_with_types(program, facts, history, parent_win.arg_b, add_inst.arg_b, 0u64, program.insts.length) || same_window_expr(program, facts, history, parent_win.arg_b, add_inst.arg_b) ->
+                            add_inst.arg_a,
+                        _ -> 0u32
+                    }
+                },
+                _ -> 0u32
             }
         }
     };
