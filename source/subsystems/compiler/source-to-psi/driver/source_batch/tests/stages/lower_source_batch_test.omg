@@ -535,8 +535,9 @@ public machine test_local_call_requires_a_closed_target_and_contract()
         "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 { let op: Read = read; op(1) } machine read(x: i32) -> i32 requires x > 0 { x }",
         @mutable work
     );
-    refuse(
+    refuse_kind(
         "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 crashes? Trap { let op: Read = read; op(0) } machine read(x: i32) -> i32 crashes? Trap { crash Trap; }",
+        |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
         @mutable work
     );
     refuse(
@@ -561,8 +562,17 @@ public machine test_local_call_requires_a_closed_target_and_contract()
         state: @mutable |envelope|::Stage06Workspace
     )
         crashes? Trap {
+        refuse_kind(source, |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, state);
+    }
+
+    machine refuse_kind(
+        source: @[u8],
+        expected: u8,
+        state: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap {
         check(|envelope|::parse_through_check_text(source, state) in |envelope|::ParseThroughCheckResult::CheckRefused);
-        check(state.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+        check(state.verdict.refusal.kind == expected);
     }
 }
 

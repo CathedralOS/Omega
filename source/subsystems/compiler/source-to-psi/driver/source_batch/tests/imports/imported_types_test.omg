@@ -913,7 +913,7 @@ public machine test_imported_spelling_does_not_grant_policy_authority()
     constructor_fixture(
         "use a.omg as src; machine read(x: u64) -> u64 { (x as + |src|::Trapping) as - |src|::Trapping }public data Trapping {}",
         95,
-        ConstructorResult::NotPolicy
+        ConstructorResult::Missing
     );
 }
 

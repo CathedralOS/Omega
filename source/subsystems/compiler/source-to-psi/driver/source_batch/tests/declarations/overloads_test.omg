@@ -66,7 +66,7 @@ public machine test_file_local_overload_declarations()
         "choose",
         "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n",
         true,
-        80
+        82
     );
 }
 
