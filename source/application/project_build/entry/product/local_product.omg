@@ -463,14 +463,17 @@ public machine admit(
                 true -> roots.enabled_unsafe_atoms.bits == 0,
                 false -> roots.enabled_unsafe_atoms.bits != 0 && (roots.enabled_unsafe_atoms.bits & 240u8) == 0u8
             };
-            let empty_artifacts: [|checked|::RequiredArtifactRow; 0] = [];
-            let artifact_status: u8 = |checked|::validate_artifact_only_completion(
-                session.host.artifact_only_requests != 0u64,
-                roots.committed,
-                roots.provider_count,
-                @empty_artifacts[..],
-                0u64
-            );
+            let artifact_status: u8 = match session.host.artifact_count <= session.host.artifacts.length {
+                false -> |checked|::ARTIFACT_ERR_CAPACITY,
+                true ->
+                    |checked|::validate_artifact_only_completion(
+                        session.host.artifact_only_requests != 0u64,
+                        roots.committed,
+                        roots.provider_count,
+                        @session.host.artifacts[..session.host.artifact_count],
+                        session.host.artifact_count
+                    )
+            };
             let local: bool8 = |installed|::pending(session) == 0;
             transition {
                 !named -> Admission::NotApplication,

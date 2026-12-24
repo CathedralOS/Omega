@@ -78,6 +78,8 @@ public machine clear(
     session.host.parent_grant_count = 0;
     session.host.remapped_count = 0;
     session.host.artifact_only_requests = 0;
+    session.host.artifact_count = 0;
+    session.host.artifact_name_used = 0;
     session.host.validation_count = 0;
     session.host.used = 0;
     session.host.registrations = |registrations|::Registrations { .. };
@@ -257,6 +259,9 @@ machine collect(
                         |source|::Request::ArtifactOnly -> true,
                         |source|::Request::InheritNetwork -> true,
                         |source|::Request::ValidateDependency -> true,
+                        |source|::Request::FilesystemRequire -> true,
+                        |source|::Request::FilesystemComplete -> true,
+                        |source|::Request::FilesystemFail -> true,
                         |source|::Request::ProductQuery { .. } -> true,
                         |source|::Request::ExtendReach -> {
                             rows.extends = true;

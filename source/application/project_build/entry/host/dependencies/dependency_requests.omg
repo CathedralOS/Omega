@@ -5,6 +5,7 @@ use host/bindings/binding_arguments.omg as arguments;
 use host/bindings/binding_requests.omg as bindings;
 use host/native/native_sites.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_planning_product}/checked_product.omg as checked;
 use {build_host_requests}/registrations.omg;
 use {build_host_requests}/dependency_options.omg as sets;
 use {build_host_requests}/workspace_catalogs.omg as paths;
@@ -34,6 +35,19 @@ public data Site [copy] {
 public const MAX_DELEGATED_PROGRAMS: u64 = 128u64;
 public const MAX_DELEGATED_REMAPS: u64 = 128u64;
 public const MAX_PARENT_PROGRAM_GRANTS: u64 = 128u64;
+public const MAX_REQUIRED_ARTIFACTS: u64 = 128u64;
+public const ARTIFACT_NAME_BYTES: u64 = 4096u64;
+
+const ARTIFACT_MARKER_TOP: u64 = 18446744073709551614u64;
+const RECEIPT_MARKER_TOP: u64 = 18446744073709551613u64;
+
+public data ArtifactObligation [copy] {
+    opaque_identity: u64;
+    structural_type: u64;
+    receipt_identity: u64;
+    name_start: u64;
+    name_len: u64;
+}
 
 public data Dependency [copy] {
     source: Source;
@@ -71,6 +85,11 @@ public data Host {
     allow_network: bool8;
     allow_program_launch: bool8;
     artifact_only_requests: u64;
+    artifact_count: u64;
+    artifacts: [|checked|::RequiredArtifactRow; MAX_REQUIRED_ARTIFACTS];
+    artifact_obligations: [ArtifactObligation; MAX_REQUIRED_ARTIFACTS];
+    artifact_name_used: u64;
+    artifact_names: [u8; ARTIFACT_NAME_BYTES];
     validation_count: u64;
     validations: [Validation; |publish|::CANONICAL_MAX_STRUCT_OPS];
     site_count: u64;
@@ -234,25 +253,20 @@ machine retain_reach(
                                             let delegated_slice: @[|paths|::PathSpan] = @prog_tail[..prog_count];
                                             let timeout_slice: @[u64] = @timeouts[..prog_count];
                                             let remap_slice: @[|sets|::DirectoryRemapSpan] = @remap_tail[..remap_count];
-                                            transition delegated_slice.length == timeout_slice.length {
-                                                false -> false,
+                                            let checked: |sets|::DelegatedProgramValidationResult = |sets|::validate_and_remap_delegated_programs(
+                                                @host.roots.service_paths[..used],
+                                                delegated_slice,
+                                                timeout_slice,
+                                                @host.parent_grants[..host.parent_grant_count],
+                                                remap_slice,
+                                                @mutable host.remapped_grants[prog_start..]
+                                            );
+                                            match checked.status == |sets|::DELEG_OK {
                                                 true -> {
-                                                    let checked: |sets|::DelegatedProgramValidationResult = |sets|::validate_and_remap_delegated_programs(
-                                                        @host.roots.service_paths[..used],
-                                                        delegated_slice,
-                                                        timeout_slice,
-                                                        @host.parent_grants[..host.parent_grant_count],
-                                                        remap_slice,
-                                                        @mutable host.remapped_grants[prog_start..]
-                                                    );
-                                                    match checked.status == |sets|::DELEG_OK {
-                                                        true -> {
-                                                            host.remapped_count = prog_start +| checked.count;
-                                                            true
-                                                        },
-                                                        false -> false
-                                                    }
-                                                }
+                                                    host.remapped_count = prog_start +| checked.count;
+                                                    true
+                                                },
+                                                false -> false
                                             }
                                         }
                                     }
@@ -432,6 +446,195 @@ public machine inherit_network(
     }
 }
 
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool8
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    transition {
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> bytes_equal(left, right, index + 1u64)
+    }
+}
+
+machine find_artifact_name(
+    obligations: @[ArtifactObligation],
+    count: u64,
+    pool: @[u8],
+    name: @[u8],
+    index: u64
+) -> u64
+    requires count <= obligations.length && index <= count
+    terminates by count - index {
+    transition index == count {
+        true -> count,
+        false -> {
+            let entry: ArtifactObligation = obligations[index];
+            let valid: bool8 = entry.name_len == name.length && entry.name_start <= pool.length && entry.name_len <= pool.length - entry.name_start;
+            transition valid && bytes_equal(@pool[entry.name_start..entry.name_start + entry.name_len], name, 0u64) {
+                true -> index,
+                false -> find_artifact_name(obligations, count, pool, name, index + 1u64)
+            }
+        }
+    }
+}
+
+machine find_artifact_marker(
+    obligations: @[ArtifactObligation],
+    count: u64,
+    opaque_identity: u64,
+    structural_type: u64,
+    index: u64
+) -> u64
+    requires count <= obligations.length && index <= count
+    terminates by count - index {
+    transition {
+        index == count -> count,
+        obligations[index].opaque_identity == opaque_identity && obligations[index].structural_type == structural_type -> index,
+        _ -> find_artifact_marker(obligations, count, opaque_identity, structural_type, index + 1u64)
+    }
+}
+
+machine valid_filesystem_plan(
+    host: @Host,
+    vm: @|storage|::InterpreterState,
+    call: |requests|::Pending,
+    structural_count: u64
+) -> bool8 {
+    let plan: |storage|::PlaceBinding = vm.tmp_places[0];
+    host.roots.active && call.available && call.serial != 0u64 && call.serial == vm.waiting.serial && !call.aggregate && !call.scoped_reference
+        && call.scalar_count == 0u64 && call.structural_count == structural_count && call.receiver_root != 0u64 && call.receiver_root == host.roots.original.root
+        && call.receiver_root <= vm.next_root_id && host.receiver_type != 0u64 && host.roots.original.record_type == host.receiver_type && host.roots.owner.invocation == host.registrations.owner.activation_id
+        && |closed|::digest32_eq(@host.roots.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) && plan.kind == |storage|::PLACE_HOME
+        && plan.access == |tags|::ACCESS_SHARED_BORROW && plan.path.len == 0u64 && plan.root_id == call.receiver_root && plan.type_id == host.receiver_type
+}
+
+// Record `BuildFilesystemOperations::require(builder, name)`.
+// Duplicate names fail closed through `require_artifact_transition`.
+public machine filesystem_require(
+    host: @mutable Host,
+    semantic: @[u8],
+    vm: @|storage|::InterpreterState
+) -> |requests|::Reply {
+    let call: |requests|::Pending = vm.waiting.call;
+    let denied: |requests|::Reply = |requests|::Reply {
+        serial: call.serial,
+        result_type: call.result_type,
+        identity: 0u64
+    };
+    let name: |storage|::PlaceBinding = vm.tmp_places[1];
+    let slot: u64 = host.artifact_count;
+    let start: u64 = host.artifact_name_used;
+    transition {
+        !valid_filesystem_plan(host, vm, call, 2u64) -> denied,
+        call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
+        slot >= host.artifacts.length || slot >= host.artifact_obligations.length || start > host.artifact_names.length -> denied,
+        name.len == 0u64 || name.len > host.artifact_names.length - start -> denied,
+        !|request_text|::retain(semantic, vm, name, @mutable host.artifact_names[..], start) -> denied,
+        _ -> {
+            let name_slice: @[u8] = @host.artifact_names[start..start + name.len];
+            let dup: u64 = find_artifact_name(@host.artifact_obligations[..slot], slot, @host.artifact_names[..start], name_slice, 0u64);
+            transition dup < slot {
+                true -> denied,
+                false -> {
+                    let status: u8 = |checked|::require_artifact_transition(@mutable host.artifacts[..], @mutable host.artifact_count, slot + 1u64);
+                    transition status != |checked|::ARTIFACT_OK {
+                        true -> denied,
+                        false -> {
+                            let marker: u64 = ARTIFACT_MARKER_TOP - (slot * 2u64);
+                            host.artifact_obligations[slot] = ArtifactObligation {
+                                opaque_identity: marker,
+                                structural_type: call.result_type,
+                                receipt_identity: 0u64,
+                                name_start: start,
+                                name_len: name.len
+                            };
+                            host.artifact_name_used = start + name.len;
+                            |requests|::Reply {
+                                serial: call.serial,
+                                result_type: call.result_type,
+                                identity: marker
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Record `BuildFilesystemOperations::complete(builder, obligation, file)`.
+// Authenticates the obligation marker and rejects forged empty `BuildPath`s.
+public machine filesystem_complete(
+    host: @mutable Host,
+    vm: @|storage|::InterpreterState
+) -> |requests|::Reply {
+    let call: |requests|::Pending = vm.waiting.call;
+    let denied: |requests|::Reply = |requests|::Reply {
+        serial: call.serial,
+        result_type: call.result_type,
+        identity: 0u64
+    };
+    let obligation: |storage|::PlaceBinding = vm.tmp_places[1];
+    let file: |storage|::PlaceBinding = vm.tmp_places[2];
+    let obligation_marker: u64 = |storage|::opaque_identity(vm, obligation);
+    let file_marker: u64 = |storage|::opaque_identity(vm, file);
+    let count: u64 = host.artifact_count;
+    transition {
+        !valid_filesystem_plan(host, vm, call, 3u64) -> denied,
+        call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
+        obligation_marker == 0u64 || obligation.type_id == 0u64 || file_marker == 0u64 -> denied,
+        count > host.artifacts.length || count > host.artifact_obligations.length -> denied,
+        _ -> {
+            let slot: u64 = find_artifact_marker(@host.artifact_obligations[..count], count, obligation_marker, obligation.type_id, 0u64);
+            transition slot >= count {
+                true -> denied,
+                false -> {
+                    let status: u8 = |checked|::complete_artifact_transition(@mutable host.artifacts[..], count, slot + 1u64, file_marker, 0u64);
+                    transition status != |checked|::ARTIFACT_OK {
+                        true -> denied,
+                        false -> {
+                            let receipt: u64 = RECEIPT_MARKER_TOP - (slot * 2u64);
+                            host.artifact_obligations[slot].receipt_identity = receipt;
+                            |requests|::Reply {
+                                serial: call.serial,
+                                result_type: call.result_type,
+                                identity: receipt
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Record `BuildFilesystemOperations::fail(builder, obligation, diagnostic)`.
+public machine filesystem_fail(
+    host: @mutable Host,
+    vm: @|storage|::InterpreterState
+) -> bool8 {
+    let call: |requests|::Pending = vm.waiting.call;
+    let obligation: |storage|::PlaceBinding = vm.tmp_places[1];
+    let obligation_marker: u64 = |storage|::opaque_identity(vm, obligation);
+    let count: u64 = host.artifact_count;
+    transition {
+        !valid_filesystem_plan(host, vm, call, 3u64) -> false,
+        call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_type != 0u64 || call.result_scalar != 0u64 || call.result_place != 0u64 -> false,
+        obligation_marker == 0u64 || obligation.type_id == 0u64 || count > host.artifacts.length || count > host.artifact_obligations.length -> false,
+        _ -> {
+            let slot: u64 = find_artifact_marker(@host.artifact_obligations[..count], count, obligation_marker, obligation.type_id, 0u64);
+            transition slot >= count {
+                true -> false,
+                false -> |checked|::fail_artifact_transition(@mutable host.artifacts[..], count, slot + 1u64) == |checked|::ARTIFACT_OK
+            }
+        }
+    }
+}
+
 // Authenticate `Build::validate(builder, registration)` against registrations
 // issued by this activation and record the validation request.
 public machine validate_dependency(
@@ -539,6 +742,8 @@ machine complete(
             host.parent_grant_count = 0;
             host.remapped_count = 0;
             host.artifact_only_requests = 0;
+            host.artifact_count = 0;
+            host.artifact_name_used = 0;
             host.validation_count = 0;
             host.used = 0;
             host.roots.committed = 0;

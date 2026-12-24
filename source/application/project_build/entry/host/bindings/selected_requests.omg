@@ -135,7 +135,7 @@ machine response(
             host.last_serial = call.serial;
             |group_response|::respond(@mutable host.roots, host.registrations.owner.activation_id, vm)
         },
-        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count -> structural(@companion.calls[..count], host, artifact, vm, 0),
+        call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count -> structural(@companion.calls[..count], host, artifact, semantic, vm, 0),
         !(setting in |group_response|::Setting::Other) -> {
             host.last_serial = call.serial;
             match |group_response|::configure(@mutable host.roots, host.registrations.owner.activation_id, setting, semantic, types, vm) {
@@ -221,6 +221,13 @@ machine unit_request(
                         false -> UnitOutcome::Refused
                     }
                 },
+                row.request in |source|::Request::FilesystemFail -> {
+                    host.last_serial = call.serial;
+                    match |dependencies|::filesystem_fail(host, vm) {
+                        true -> UnitOutcome::Accepted,
+                        false -> UnitOutcome::Refused
+                    }
+                },
                 _ -> UnitOutcome::Other
             }
         }
@@ -231,6 +238,7 @@ machine structural(
     rows: @[|source|::Call],
     host: @mutable |dependencies|::Host,
     artifact: @[u8],
+    semantic: @[u8],
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> |requests|::Response
@@ -242,11 +250,22 @@ machine structural(
         false -> {
             let row: |source|::Call = rows[index];
             transition {
-                row.machine_id != call.site.machine_id || row.operation_id != call.site.operation_id -> structural(rows, host, artifact, vm, index + 1),
+                row.machine_id != call.site.machine_id || row.operation_id != call.site.operation_id ->
+                    structural(rows, host, artifact, semantic, vm, index + 1),
                 row.boundary_id != call.site.boundary_id || call.result_scalar != 0 -> |binding_response|::refuse(),
                 row.request in |source|::Request::InheritNetwork -> {
                     host.last_serial = call.serial;
                     |requests|::Response::Opaque { reply: |dependencies|::inherit_network(host, vm) }
+                },
+                row.request in |source|::Request::FilesystemRequire -> {
+                    host.last_serial = call.serial;
+                    |requests|::Response::Opaque {
+                        reply: |dependencies|::filesystem_require(host, semantic, vm)
+                    }
+                },
+                row.request in |source|::Request::FilesystemComplete -> {
+                    host.last_serial = call.serial;
+                    |requests|::Response::Opaque { reply: |dependencies|::filesystem_complete(host, vm) }
                 },
                 (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService) || (row.request in |source|::Request::ExtendReach) -> {
                     host.last_serial = call.serial;

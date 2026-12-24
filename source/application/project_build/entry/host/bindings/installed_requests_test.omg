@@ -24,6 +24,7 @@ use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use activation/receiver_inputs_test.omg as fixtures;
+use {build_planning_product}/checked_product.omg as checked;
 
 public trait InstalledRequestTests {
     machine run(
@@ -625,7 +626,7 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
     buffers.companion.entry_id = 2;
     buffers.companion.fingerprint[31] = 19;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
-    // Negative twin: unwired ValidateBinding and FilesystemRequire remain fail-closed.
+    // Negative twin: unwired ValidateBinding remains fail-closed.
     buffers.companion.count = 1;
     buffers.companion.calls[0] = |source|::Call {
         machine_id: 1,
@@ -635,7 +636,7 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
     };
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
     buffers.companion.calls[0].request = |source|::Request::FilesystemRequire;
-    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
 
     // Positive twin: ArtifactOnly, InheritNetwork, RegisterBundled, and ValidateDependency install cleanly.
     buffers.companion.count = 4;
@@ -757,4 +758,213 @@ public machine test_aud5_artifact_only_inherit_network_and_validate_dependency(
     buffers.vm.tmp_places[1] = |storage|::frame_get_place(@buffers.vm, 11).binding;
     |fixtures|::check(|dependencies|::validate_dependency(@mutable buffers.session.host, @buffers.vm));
     |fixtures|::check(buffers.session.host.validation_count == 1u64 && buffers.session.host.validations[0].ordinal == 0u64);
+}
+
+public machine test_aud5_filesystem_artifact_lifecycle_and_artifact_only_completion(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap {
+    buffers.companion = |source|::Companions { .. };
+    buffers.companion.entry_id = 2;
+    buffers.companion.fingerprint[31] = 23;
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    buffers.companion.count = 3;
+    buffers.companion.calls[0] = |source|::Call {
+        machine_id: 1,
+        operation_id: 1,
+        boundary_id: 1,
+        request: |source|::Request::FilesystemRequire
+    };
+    buffers.companion.calls[1] = |source|::Call {
+        machine_id: 1,
+        operation_id: 2,
+        boundary_id: 2,
+        request: |source|::Request::FilesystemComplete
+    };
+    buffers.companion.calls[2] = |source|::Call {
+        machine_id: 1,
+        operation_id: 3,
+        boundary_id: 3,
+        request: |source|::Request::FilesystemFail
+    };
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.session.host.roots.active = true;
+    buffers.session.host.roots.owner.invocation = buffers.session.host.registrations.owner.activation_id;
+    buffers.session.host.roots.owner.fingerprint = fingerprint;
+    buffers.session.host.roots.original.root = 2;
+    buffers.session.host.roots.original.record_type = 7;
+    buffers.session.host.receiver_type = 7;
+    buffers.vm.next_root_id = 12;
+    buffers.vm.waiting.summary.identity.program_fingerprint = fingerprint;
+    buffers.vm.frame_depth = 1;
+    buffers.vm.frames[0].place_base = 0;
+    buffers.vm.frames[0].place_count = 0;
+    buffers.vm.cell_count = 0;
+    buffers.vm.tmp_places[0] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        root_id: 2,
+        type_id: 7,
+        ..
+    };
+
+    let semantic: @[u8] = "out.binfail.bin";
+    // 1. Require "out.bin" succeeds; duplicate and empty fail closed.
+    buffers.vm.waiting.serial = 1;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 1,
+        receiver_root: 2,
+        site: buffers.session.calls[0],
+        scalar_count: 0,
+        structural_count: 2,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        result_place: 4,
+        result_type: 21,
+        ..
+    };
+    buffers.vm.tmp_places[1] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_SEMANTIC,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        offset: 0,
+        len: 7,
+        ..
+    };
+    let req1: |requests|::Reply = |dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm);
+    |fixtures|::check(req1.identity != 0u64 && buffers.session.host.artifact_count == 1u64);
+
+    // Duplicate name refused.
+    buffers.vm.waiting.serial = 2;
+    buffers.vm.waiting.call.serial = 2;
+    |fixtures|::check(|dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm).identity == 0u64);
+    |fixtures|::check(buffers.session.host.artifact_count == 1u64);
+
+    // Empty name refused.
+    buffers.vm.waiting.serial = 3;
+    buffers.vm.waiting.call.serial = 3;
+    buffers.vm.tmp_places[1].len = 0;
+    |fixtures|::check(|dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm).identity == 0u64);
+
+    // Bind obligation #1 and a fake zero BuildPath.
+    |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 11, 21, req1.identity));
+    buffers.vm.tmp_places[1] = |storage|::frame_get_place(@buffers.vm, 11).binding;
+    buffers.vm.tmp_places[2] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        access: |tags|::ACCESS_OWNED,
+        root_id: 5,
+        type_id: 22,
+        ..
+    };
+    buffers.vm.waiting.serial = 4;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 4,
+        receiver_root: 2,
+        site: buffers.session.calls[1],
+        scalar_count: 0,
+        structural_count: 3,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        result_place: 5,
+        result_type: 23,
+        ..
+    };
+    // Negative twin: forged zero BuildPath marker refused.
+    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm).identity == 0u64);
+    |fixtures|::check(buffers.session.host.artifacts[0].state == |checked|::ARTIFACT_STATE_REQUIRED);
+
+    // Pending artifact fails artifact_only completion check.
+    |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..1], 1u64) == |checked|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
+
+    // Positive twin: issued non-zero BuildPath marker completes obligation #1.
+    |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 12, 22, 18446744073709551000u64));
+    buffers.vm.tmp_places[2] = |storage|::frame_get_place(@buffers.vm, 12).binding;
+    let rc1: |requests|::Reply = |dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm);
+    |fixtures|::check(rc1.identity != 0u64 && buffers.session.host.artifacts[0].state == |checked|::ARTIFACT_STATE_COMPLETED);
+    |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..1], 1u64) == |checked|::ARTIFACT_OK);
+
+    // Negative twin: double-complete and failing a completed obligation are refused.
+    buffers.vm.waiting.serial = 5;
+    buffers.vm.waiting.call.serial = 5;
+    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm).identity == 0u64);
+    buffers.vm.waiting.serial = 6;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 6,
+        receiver_root: 2,
+        site: buffers.session.calls[2],
+        scalar_count: 0,
+        structural_count: 3,
+        result_tag: |tags|::CALL_RESULT_UNIT,
+        ..
+    };
+    buffers.vm.tmp_places[2] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_SEMANTIC,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        offset: 0,
+        len: 0,
+        ..
+    };
+    |fixtures|::check(!|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.vm));
+
+    // Require "fail.bin", fail it (idempotent), verify sticky against complete.
+    buffers.vm.waiting.serial = 7;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 7,
+        receiver_root: 2,
+        site: buffers.session.calls[0],
+        scalar_count: 0,
+        structural_count: 2,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        result_place: 4,
+        result_type: 21,
+        ..
+    };
+    buffers.vm.tmp_places[1] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_BYTES_SEMANTIC,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        offset: 7,
+        len: 8,
+        ..
+    };
+    let req2: |requests|::Reply = |dependencies|::filesystem_require(@mutable buffers.session.host, semantic, @buffers.vm);
+    |fixtures|::check(req2.identity != 0u64 && buffers.session.host.artifact_count == 2u64);
+    |fixtures|::check(|storage|::bind_opaque_result(@mutable buffers.vm, 13, 21, req2.identity));
+    buffers.vm.tmp_places[1] = |storage|::frame_get_place(@buffers.vm, 13).binding;
+    buffers.vm.waiting.serial = 8;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 8,
+        receiver_root: 2,
+        site: buffers.session.calls[2],
+        scalar_count: 0,
+        structural_count: 3,
+        result_tag: |tags|::CALL_RESULT_UNIT,
+        ..
+    };
+    |fixtures|::check(|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.vm));
+    |fixtures|::check(buffers.session.host.artifacts[1].state == |checked|::ARTIFACT_STATE_FAILED);
+    // Idempotent fail.
+    buffers.vm.waiting.serial = 9;
+    buffers.vm.waiting.call.serial = 9;
+    |fixtures|::check(|dependencies|::filesystem_fail(@mutable buffers.session.host, @buffers.vm));
+    // Sticky against complete.
+    buffers.vm.tmp_places[2] = |storage|::frame_get_place(@buffers.vm, 12).binding;
+    buffers.vm.waiting.serial = 10;
+    buffers.vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 10,
+        receiver_root: 2,
+        site: buffers.session.calls[1],
+        scalar_count: 0,
+        structural_count: 3,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        result_place: 5,
+        result_type: 23,
+        ..
+    };
+    |fixtures|::check(|dependencies|::filesystem_complete(@mutable buffers.session.host, @buffers.vm).identity == 0u64);
+    |fixtures|::check(|checked|::validate_artifact_only_completion(true, 0u64, 0u64, @buffers.session.host.artifacts[..2], 2u64) == |checked|::ARTIFACT_ERR_ONLY_PENDING_OR_FAILED);
 }
