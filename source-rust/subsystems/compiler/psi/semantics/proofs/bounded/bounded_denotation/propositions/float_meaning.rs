@@ -1602,7 +1602,7 @@ fn isqrt_u128(n: u128) -> (u128, u128) {
         }
         x = next;
     }
-    while x.checked_mul(x).is_none_or(|sq| sq > n) {
+    while !x.checked_mul(x).is_some_and(|sq| sq <= n) {
         x -= 1;
     }
     while (x + 1).checked_mul(x + 1).is_some_and(|sq| sq <= n) {

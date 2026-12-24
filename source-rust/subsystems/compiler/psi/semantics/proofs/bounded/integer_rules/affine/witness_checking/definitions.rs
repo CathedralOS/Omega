@@ -465,9 +465,9 @@ pub(super) fn apply_shift_definition<'a>(
             definition_index,
         )));
     };
-    if integer_type
+    if !integer_type
         .bits()
-        .is_none_or(|bits| count >= u32::from(bits))
+        .is_some_and(|bits| count < u32::from(bits))
     {
         return Some(Err(IntegerAffineWitnessError::ShiftCountOutsideValueWidth(
             definition_index,

@@ -1240,11 +1240,11 @@ impl Denotation {
                 let Some(cand) = endpoint else {
                     continue;
                 };
-                if sel.is_none_or(|(_, cur)| {
+                if !sel.is_some_and(|(_, cur)| {
                     if lower {
-                        cmp_integer_values(cand, cur).is_gt()
+                        !cmp_integer_values(cand, cur).is_gt()
                     } else {
-                        cmp_integer_values(cand, cur).is_lt()
+                        !cmp_integer_values(cand, cur).is_lt()
                     }
                 }) {
                     sel = Some((i, cand));

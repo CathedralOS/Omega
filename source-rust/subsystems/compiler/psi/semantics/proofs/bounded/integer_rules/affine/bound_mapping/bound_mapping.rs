@@ -1244,9 +1244,9 @@ fn map_direct_division_bound(
         // remainder's magnitude is also strictly below the divisor's.
         if scalar_type.sign() == IntegerSign::Signed
             && right_upper.to_i64() == Some(-1)
-            && scalar_type
+            && !scalar_type
                 .minimum_big()
-                .is_none_or(|minimum| left_lower <= minimum)
+                .is_some_and(|minimum| left_lower > minimum)
         {
             return Err(IntegerAffineBoundConversionError::DirectMultiplyBoundOverflow);
         }
@@ -1737,8 +1737,8 @@ fn map_direct_shift_bound(
                         IntegerAffineBoundConversionError::DirectShiftCountEvidenceMismatch,
                     );
                 }
-                if count_lower.is_none_or(|prior| {
-                    count_type.compare(prior, value) == Some(std::cmp::Ordering::Less)
+                if !count_lower.is_some_and(|prior| {
+                    count_type.compare(prior, value) != Some(std::cmp::Ordering::Less)
                 }) {
                     count_lower = Some(value);
                 }

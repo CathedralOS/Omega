@@ -1561,10 +1561,10 @@ impl Denotation {
                             let Some((c, a, b)) = self.identity_parts(id) else {
                                 return Ok(None);
                             };
-                            let swapped = if left
+                            let swapped = if !left
                         .scalar_type()
                         .as_integer()
-                        .is_none_or(|ty| !ty.is_computational())
+                        .is_some_and(|ty| ty.is_computational())
                     {
                         Some(false)
                     } else if let (Some(ml), Some(mr)) = (

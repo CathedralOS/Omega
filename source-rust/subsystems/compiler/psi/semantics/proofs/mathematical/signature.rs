@@ -187,17 +187,21 @@ impl Signature {
             return self.clone();
         }
         let limit = len as u32;
-        let constructors = if self
+        let constructors = if !self
             .constructors
             .last()
-            .is_none_or(|&(last, _)| last < limit)
+            .is_some_and(|&(last, _)| last >= limit)
         {
             Arc::clone(&self.constructors)
         } else {
             let ctor_cut = self.constructors.partition_point(|&(idx, _)| idx < limit);
             Arc::new(self.constructors[..ctor_cut].to_vec())
         };
-        let recursors = if self.recursors.last().is_none_or(|&(last, _)| last < limit) {
+        let recursors = if !self
+            .recursors
+            .last()
+            .is_some_and(|&(last, _)| last >= limit)
+        {
             Arc::clone(&self.recursors)
         } else {
             let rec_cut = self.recursors.partition_point(|&(idx, _)| idx < limit);
