@@ -1,6 +1,6 @@
 use const_value_framing.omg as cvf;
 use type_framing_and_partitions.omg as tfp;
-use const_and_framing_entrypoints.omg as ep;
+use const_and_framing.omg as ep;
 
 public trait ConstAndFramingTests {
     machine run()
@@ -35,22 +35,7 @@ public machine test_canonical_const_hex_decimal_and_piece_framing()
 
     // "000000000000002a" -> 42
     let f64_ok: [u8; 16] = [
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        48u8,
-        50u8,
-        97u8
+        48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 50u8, 97u8
     ];
     let r2: |cvf|::HexParseResult = |cvf|::parse_canonical_lowercase_hex(@f64_ok[..], 16u64);
     require_true(r2.ok);
@@ -101,17 +86,7 @@ public machine test_lifetime_partition_and_framed_atom_scanning()
 
     // 2. Raw framed atom scan: "(a\,b\(1\))" -> raw_start=1, raw_end=10, decoded_len=6, next_pos=11
     let atom_esc: [u8; 11] = [
-        40u8,
-        97u8,
-        92u8,
-        44u8,
-        98u8,
-        92u8,
-        40u8,
-        49u8,
-        92u8,
-        41u8,
-        41u8
+        40u8, 97u8, 92u8, 44u8, 98u8, 92u8, 40u8, 49u8, 92u8, 41u8, 41u8
     ];
     let scan_ok: |tfp|::RawFramedScanResult = |tfp|::scan_raw_framed_value(@atom_esc[..], 0u64);
     require_true(scan_ok.ok);

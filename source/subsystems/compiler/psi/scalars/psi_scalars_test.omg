@@ -3,7 +3,7 @@
 use scalar_applications.omg as sa;
 use scalar_conditions.omg as sc;
 use folded_constants.omg as fc;
-use psi_scalars_entrypoints.omg as entry;
+use scalars.omg as entry;
 
 public data TestBufs {
     decls: [|sa|::ScalarApplication; 8];

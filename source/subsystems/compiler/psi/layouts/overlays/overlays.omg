@@ -1,5 +1,7 @@
-// Unified package entrypoints for `psi/layouts/overlays`.
-// Wires `overlay.omg` and `target_layouts.omg` behind a single package facade.
+// Entry point for `psi/layouts/overlays`.
+// Directory map:
+// - `overlay.omg`: bit addressing, overlay value checking, and member group lookup
+// - `target_layouts.omg`: sorted bit-interval overlap sweep and target overlay groups
 
 use overlay.omg as ov;
 use target_layouts.omg as tl;

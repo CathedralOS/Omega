@@ -1,7 +1,7 @@
 use callable_display.omg as display;
 use callable_display_parser.omg as cdp;
 use package_application_matcher.omg as pam;
-use display_and_package_apps_entrypoints.omg as ep;
+use display_and_package_apps.omg as ep;
 
 public trait DisplayAndPackageAppsTests {
     machine run()
@@ -26,17 +26,7 @@ public machine test_callable_display_call_parsing_and_top_level_splitter()
     crashes? Trap {
     // 1. parse_call_bounds: "ref(a(b),c)" -> ok, tag_len=3, inner_start=4, inner_end=10
     let call_ok: [u8; 11] = [
-        114u8,
-        101u8,
-        102u8,
-        40u8,
-        97u8,
-        40u8,
-        98u8,
-        41u8,
-        44u8,
-        99u8,
-        41u8
+        114u8, 101u8, 102u8, 40u8, 97u8, 40u8, 98u8, 41u8, 44u8, 99u8, 41u8
     ];
     let r_ok: |cdp|::CallBoundsResult = |cdp|::parse_call_bounds(@call_ok[..]);
     require_true(r_ok.ok);
@@ -50,19 +40,7 @@ public machine test_callable_display_call_parsing_and_top_level_splitter()
 
     // 2. Streaming top-level comma splitter: "a(1,2),b\,c,d" -> 3 parts: [0..6], [7..11], [12..13]
     let list_bytes: [u8; 13] = [
-        97u8,
-        40u8,
-        49u8,
-        44u8,
-        50u8,
-        41u8,
-        44u8,
-        98u8,
-        92u8,
-        44u8,
-        99u8,
-        44u8,
-        100u8
+        97u8, 40u8, 49u8, 44u8, 50u8, 41u8, 44u8, 98u8, 92u8, 44u8, 99u8, 44u8, 100u8
     ];
     let p1: |cdp|::TopLevelPartResult = |cdp|::next_top_level_part(@list_bytes[..], 0u64, false);
     require_true(p1.has_part);

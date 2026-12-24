@@ -1,5 +1,9 @@
-// Service surface membership projections, canonical segment ordering, and validation rules.
-// Mirrors `source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs` 1:1.
+// Entry point for `psi/interfaces/service-surface` (mirrors
+// `source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs`).
+// Directory map:
+// - `service_surface.omg`: membership projections, canonical segment ordering, and validation
+// - `identities.omg`: provider identity table interning and slice lookup
+// - `commitment.omg`: service schema v9 digest commitment initialization
 
 use identities.omg as id;
 

@@ -1,3 +1,9 @@
+// Entry point for `psi/identities/applications/display_and_package_apps`.
+// Directory map:
+// - `callable_display.omg`: canonical callable display formatting
+// - `callable_display_parser.omg`: call-bound and callable display parsing
+// - `package_application_matcher.omg`: type-application witness matching
+
 use callable_display_parser.omg as cdp;
 use package_application_matcher.omg as pam;
 

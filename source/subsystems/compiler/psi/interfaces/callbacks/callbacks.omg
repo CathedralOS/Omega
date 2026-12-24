@@ -1,5 +1,8 @@
-// Unified entrypoints for all 3 `psi_interfaces_callbacks` modules:
-// `callback_declarations`, `calling_policies`, and `result_regions`.
+// Entry point for `psi/interfaces/callbacks`.
+// Directory map:
+// - `callback_declarations.omg`: callback requirement declarations and completeness
+// - `calling_policies.omg`: calling ABI identity validation
+// - `result_regions.omg`: callback reference leaf and structural parameter counts
 
 use callback_declarations.omg as cd;
 use calling_policies.omg as cp;

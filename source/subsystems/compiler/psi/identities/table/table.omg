@@ -1,5 +1,8 @@
-// TerminalIdentityTable interning, invocation-local scoping, and wire validation.
-// 1:1 port of source-rust/subsystems/compiler/psi/identities/table.rs.
+// Entry point for `psi/identities/table` (port of
+// `source-rust/subsystems/compiler/psi/identities/table.rs`).
+// Directory map:
+// - `table.omg`: TerminalIdentityTable interning, invocation-local scoping, and wire validation
+// - `declarations.omg`: cross-table nominal and checked declaration identity comparison
 
 public const INDEX_ABSENT: u32 = 0u32;
 
