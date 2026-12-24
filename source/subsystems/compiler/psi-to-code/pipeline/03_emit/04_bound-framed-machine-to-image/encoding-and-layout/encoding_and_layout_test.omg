@@ -14,6 +14,7 @@ use post_alloc_opt/aarch64/control.omg as actl;
 use post_alloc_opt/aarch64/ldpstp.omg as ldp;
 use post_alloc_opt/aarch64/neon.omg as aneon;
 use post_alloc_opt/aarch64/pairwise.omg as apair;
+use post_alloc_opt/aarch64/vector_copy.omg as avc;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use encoding/publication_and_control_encoding.omg as pce;
 use resolve_layout.omg as rl;
@@ -4787,4 +4788,18 @@ public machine test_aarch64_neon_and_pairwise_folding()
     require_true(|apair|::fold_pairwise_words(@mutable pw_seq[..], 0u32, dead_v));
     require_true(pw_seq[0u64] == |ldp|::WORD_ELIDED && pw_seq[1u64] == |ldp|::WORD_ELIDED && pw_seq[2u64] == |ldp|::WORD_ELIDED && pw_seq[3u64] == |ldp|::WORD_ELIDED
         && pw_seq[4u64] == 0x4e32_be31u32);
+
+    // 5. `aarch64_vector_copy`: constant tracking, ZeroBytes retention, and straight-line ldp/stp q.
+    mutable tracker: |avc|::ConstTracker;
+    |avc|::tracker_clear(@mutable tracker);
+    // `movz x1, #0x48` (72 B), followed by `ZeroBytes` (movz x3, #32; cmp x3, x1).
+    |avc|::tracker_step_word(@mutable tracker, 0xd280_0901u32);
+    require_true(tracker.known[1u64] && tracker.values[1u64] == 72u64);
+    require_true(|avc|::tracker_step_zero_bytes(@mutable tracker, 0xd280_0403u32, 0xeb01_007fu32));
+    require_true(tracker.known[1u64] && tracker.values[1u64] == 72u64);
+    mutable vc_words: [u32; 24];
+    require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 64u64, @mutable vc_words[..]) == 4u64);
+    require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 72u64, @mutable vc_words[..]) == 6u64);
+    require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 136u64, @mutable vc_words[..]) == 10u64);
+    require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 73u64, @mutable vc_words[..]) == 4294967295u64);
 }

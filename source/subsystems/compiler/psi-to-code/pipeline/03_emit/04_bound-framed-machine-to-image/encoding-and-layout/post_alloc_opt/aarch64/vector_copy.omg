@@ -1,0 +1,290 @@
+// 1:1 mirror of `post_alloc_opt/aarch64/vector_copy.rs` and
+// `isa-aarch64/src/selected_form_encoding/operations/fixed_length.rs`.
+//
+// Tracks intra-block 64-bit AArch64 constants (`movz`, `movk`, `mov xD, xS`)
+// and retains the count register across canonical `ZeroBytes` rows so
+// constant-size `VectorCopyBytes` (0..=256 B) lower to straight-line
+// `ldp q / stp q` + overlap-safe tails with zero branches or loop counters.
+
+public const COPY_CONST_UNKNOWN: u8 = 0u8;
+public const COPY_CONST_KNOWN: u8 = 1u8;
+
+public data ConstTracker [copy] {
+    known: [bool8; 31];
+    values: [u64; 31];
+}
+
+public machine tracker_clear(
+    tracker: @mutable ConstTracker
+) {
+    clear_loop(tracker, 0u64);
+
+    machine clear_loop(
+        tracker: @mutable ConstTracker,
+        index: u64
+    )
+        requires index <= 31u64
+        terminates by 31u64 - index {
+        transition index < 31u64 {
+            true -> {
+                tracker.known[index] = false;
+                tracker.values[index] = 0u64;
+                clear_loop(tracker, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine tracker_step_word(
+    tracker: @mutable ConstTracker,
+    word: u32
+) {
+    let rd: u64 = (word & 31u32) as u64;
+    // `movz xD, #imm16, lsl #(hw*16)`: 0xd280_0000
+    transition {
+        (word & 0xff80_0000u32) == 0xd280_0000u32 -> {
+            transition rd < 31u64 {
+                true -> {
+                    let hw: u64 = (((word >> 21u32) & 3u32) * 16u32) as u64;
+                    let imm16: u64 = ((word >> 5u32) & 0xffffu32) as u64;
+                    tracker.known[rd] = true;
+                    tracker.values[rd] = imm16 << hw;
+                },
+                false -> {}
+            }
+        },
+        // `movk xD, #imm16, lsl #(hw*16)`: 0xf280_0000
+        (word & 0xff80_0000u32) == 0xf280_0000u32 -> {
+            transition rd < 31u64 && tracker.known[rd] {
+                true -> {
+                    let hw: u64 = (((word >> 21u32) & 3u32) * 16u32) as u64;
+                    let imm16: u64 = ((word >> 5u32) & 0xffffu32) as u64;
+                    let mask: u64 = 0xffffu64 << hw;
+                    tracker.values[rd] = (tracker.values[rd] & ~mask) | (imm16 << hw);
+                },
+                false -> {}
+            }
+        },
+        // `mov xD, xM` (`orr xD, xzr, xM`): 0xaa00_03e0
+        (word & 0xffe0_ffe0u32) == 0xaa00_03e0u32 -> {
+            let rm: u64 = ((word >> 16u32) & 31u32) as u64;
+            transition rd < 31u64 {
+                true -> {
+                    transition rm < 31u64 {
+                        true -> {
+                            tracker.known[rd] = tracker.known[rm];
+                            tracker.values[rd] = tracker.values[rm];
+                        },
+                        false -> {
+                            tracker.known[rd] = true;
+                            tracker.values[rd] = 0u64;
+                        }
+                    }
+                },
+                false -> {}
+            }
+        },
+        // Unknown instruction: conservatively invalidate tracked constants.
+        _ -> tracker_clear(tracker)
+    }
+}
+
+// Preserve the count register across a canonical AArch64 `ZeroBytes` row
+// (`movz cur, #32; cmp cur, count`), returning `true` when recognized.
+public machine tracker_step_zero_bytes(
+    tracker: @mutable ConstTracker,
+    word0: u32,
+    word1: u32
+) -> bool8 {
+    transition (word0 & 0xffe0_ffe0u32) == 0xd280_0400u32 && (word1 & 0xffe0_fc1fu32) == 0xeb00_001fu32 {
+        true -> {
+            let cur: u64 = (word0 & 31u32) as u64;
+            let count: u64 = ((word1 >> 16u32) & 31u32) as u64;
+            transition cur < 31u64 && count < 31u64 && cur != count {
+                true -> {
+                    let was_known: bool8 = tracker.known[count];
+                    let saved_value: u64 = tracker.values[count];
+                    tracker_clear(tracker);
+                    tracker.known[count] = was_known;
+                    tracker.values[count] = saved_value;
+                    true
+                },
+                false -> {
+                    tracker_clear(tracker);
+                    false
+                }
+            }
+        },
+        false -> {
+            tracker_clear(tracker);
+            false
+        }
+    }
+}
+
+// Returns the emitted word count for straight-line `ldp q / stp q` lowering
+// of `count_bytes` (0..=256 B, multiples of 8 B), or 0xFFFFFFFF if unsupported.
+public machine emit_const_vector_copy_words(
+    src: u8,
+    dst: u8,
+    scratch: u8,
+    count_bytes: u64,
+    out_words: @mutable [u32]
+) -> u64 {
+    transition src <= 30u8 && dst <= 30u8 && scratch <= 30u8 && scratch != src && scratch != dst && count_bytes <= 256u64 && count_bytes % 8u64 == 0u64 {
+        true -> emit_chunks(src, dst, scratch, 0u64, count_bytes, 0u64, out_words),
+        false -> 4294967295u64
+    }
+
+    machine ldp_q(
+        rt1: u8,
+        rt2: u8,
+        rn: u8,
+        imm7: u32
+    ) -> u32 {
+        0xad40_0000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | ((rn as u32) << 5u32) | (rt1 as u32)
+    }
+
+    machine stp_q(
+        rt1: u8,
+        rt2: u8,
+        rn: u8,
+        imm7: u32
+    ) -> u32 {
+        0xad00_0000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | ((rn as u32) << 5u32) | (rt1 as u32)
+    }
+
+    machine emit_chunks(
+        src: u8,
+        dst: u8,
+        scratch: u8,
+        offset: u64,
+        total: u64,
+        cursor: u64,
+        out_words: @mutable [u32]
+    ) -> u64
+        requires offset <= total && total <= 256u64 && total % 8u64 == 0u64 && offset % 16u64 == 0u64 && cursor <= 16u64
+        terminates by total - offset {
+        transition total - offset >= 64u64 {
+            true -> {
+                transition cursor <= 12u64 && cursor + 3u64 < out_words.length {
+                    true -> {
+                        let imm7: u64 = offset / 16u64;
+                        out_words[cursor] = ldp_q(0u8, 1u8, src, imm7 as u32);
+                        out_words[cursor + 1u64] = ldp_q(2u8, 3u8, src, (imm7 + 2u64) as u32);
+                        out_words[cursor + 2u64] = stp_q(0u8, 1u8, dst, imm7 as u32);
+                        out_words[cursor + 3u64] = stp_q(2u8, 3u8, dst, (imm7 + 2u64) as u32);
+                        emit_chunks(src, dst, scratch, offset + 64u64, total, cursor + 4u64, out_words)
+                    },
+                    false -> 4294967295u64
+                }
+            },
+            false -> {
+                let rem: u64 = total - offset;
+                transition rem % 8u64 == 0u64 {
+                    true -> emit_tail(src, dst, scratch, offset, rem, cursor, out_words),
+                    false -> 4294967295u64
+                }
+            }
+        }
+    }
+
+    machine emit_tail(
+        src: u8,
+        dst: u8,
+        scratch: u8,
+        offset: u64,
+        rem: u64,
+        cursor: u64,
+        out_words: @mutable [u32]
+    ) -> u64
+        requires offset <= 256u64 && rem < 64u64 && offset % 16u64 == 0u64 && rem % 8u64 == 0u64 && cursor <= 16u64 {
+        let imm7: u64 = offset / 16u64;
+        let q_imm: u64 = offset / 16u64;
+        let x_imm: u64 = offset / 8u64;
+        transition {
+            rem == 0u64 -> cursor,
+            rem == 8u64 -> {
+                transition out_words.length >= 2u64 && cursor <= out_words.length - 2u64 {
+                    true -> {
+                        out_words[cursor] = 0xf940_0000u32 | ((x_imm as u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32);
+                        out_words[cursor + 1u64] = 0xf900_0000u32 | ((x_imm as u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32);
+                        cursor + 2u64
+                    },
+                    false -> 4294967295u64
+                }
+            },
+            rem == 16u64 -> {
+                transition out_words.length >= 2u64 && cursor <= out_words.length - 2u64 {
+                    true -> {
+                        out_words[cursor] = 0x3dc0_0000u32 | ((q_imm as u32) << 10u32) | ((src as u32) << 5u32);
+                        out_words[cursor + 1u64] = 0x3d80_0000u32 | ((q_imm as u32) << 10u32) | ((dst as u32) << 5u32);
+                        cursor + 2u64
+                    },
+                    false -> 4294967295u64
+                }
+            },
+            rem == 24u64 -> {
+                transition out_words.length >= 4u64 && cursor <= out_words.length - 4u64 {
+                    true -> {
+                        out_words[cursor] = 0x3dc0_0000u32 | ((q_imm as u32) << 10u32) | ((src as u32) << 5u32);
+                        out_words[cursor + 1u64] = 0xf940_0000u32 | (((x_imm + 2u64) as u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32);
+                        out_words[cursor + 2u64] = 0x3d80_0000u32 | ((q_imm as u32) << 10u32) | ((dst as u32) << 5u32);
+                        out_words[cursor + 3u64] = 0xf900_0000u32 | (((x_imm + 2u64) as u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32);
+                        cursor + 4u64
+                    },
+                    false -> 4294967295u64
+                }
+            },
+            rem == 32u64 -> {
+                transition out_words.length >= 2u64 && cursor <= out_words.length - 2u64 {
+                    true -> {
+                        out_words[cursor] = ldp_q(0u8, 1u8, src, imm7 as u32);
+                        out_words[cursor + 1u64] = stp_q(0u8, 1u8, dst, imm7 as u32);
+                        cursor + 2u64
+                    },
+                    false -> 4294967295u64
+                }
+            },
+            rem == 40u64 -> {
+                transition out_words.length >= 4u64 && cursor <= out_words.length - 4u64 {
+                    true -> {
+                        out_words[cursor] = ldp_q(0u8, 1u8, src, imm7 as u32);
+                        out_words[cursor + 1u64] = 0xf940_0000u32 | (((x_imm + 4u64) as u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32);
+                        out_words[cursor + 2u64] = stp_q(0u8, 1u8, dst, imm7 as u32);
+                        out_words[cursor + 3u64] = 0xf900_0000u32 | (((x_imm + 4u64) as u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32);
+                        cursor + 4u64
+                    },
+                    false -> 4294967295u64
+                }
+            },
+            rem == 48u64 -> {
+                transition out_words.length >= 4u64 && cursor <= out_words.length - 4u64 {
+                    true -> {
+                        out_words[cursor] = ldp_q(0u8, 1u8, src, imm7 as u32);
+                        out_words[cursor + 1u64] = 0x3dc0_0000u32 | (((q_imm + 2u64) as u32) << 10u32) | ((src as u32) << 5u32) | 2u32;
+                        out_words[cursor + 2u64] = stp_q(0u8, 1u8, dst, imm7 as u32);
+                        out_words[cursor + 3u64] = 0x3d80_0000u32 | (((q_imm + 2u64) as u32) << 10u32) | ((dst as u32) << 5u32) | 2u32;
+                        cursor + 4u64
+                    },
+                    false -> 4294967295u64
+                }
+            },
+            _ -> {
+                transition out_words.length >= 6u64 && cursor <= out_words.length - 6u64 {
+                    true -> {
+                        out_words[cursor] = ldp_q(0u8, 1u8, src, imm7 as u32);
+                        out_words[cursor + 1u64] = 0x3dc0_0000u32 | (((q_imm + 2u64) as u32) << 10u32) | ((src as u32) << 5u32) | 2u32;
+                        out_words[cursor + 2u64] = 0xf940_0000u32 | (((x_imm + 6u64) as u32) << 10u32) | ((src as u32) << 5u32) | (scratch as u32);
+                        out_words[cursor + 3u64] = stp_q(0u8, 1u8, dst, imm7 as u32);
+                        out_words[cursor + 4u64] = 0x3d80_0000u32 | (((q_imm + 2u64) as u32) << 10u32) | ((dst as u32) << 5u32) | 2u32;
+                        out_words[cursor + 5u64] = 0xf900_0000u32 | (((x_imm + 6u64) as u32) << 10u32) | ((dst as u32) << 5u32) | (scratch as u32);
+                        cursor + 6u64
+                    },
+                    false -> 4294967295u64
+                }
+            }
+        }
+    }
+}

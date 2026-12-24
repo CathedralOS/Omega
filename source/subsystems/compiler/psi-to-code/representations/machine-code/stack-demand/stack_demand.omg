@@ -5,7 +5,7 @@
 use model/physical_stack.omg as ps;
 
 const U64_MAX: u64 = 18446744073709551615u64;
-const NO_CALLEE: u64 = 18446744073709551615u64;
+const NO_CALLEE: u32 = 4294967295u32;
 
 public const ERR_OK: u8 = 0u8;
 public const ERR_DIFFERENT_ENTRY: u8 = 1u8;
@@ -23,14 +23,14 @@ const VISIT_ACTIVE: u8 = 1u8;
 const VISIT_DONE: u8 = 2u8;
 
 public data VisitNode [copy] {
-    state: u8;
     peak: u64;
-    peak_callee: u64;
+    peak_callee: u32;
+    state: u8;
 }
 
 public data DfsFrame [copy] {
     peak: u64;
-    peak_callee: u64;
+    peak_callee: u32;
     func_idx: u32;
     next_call: u32;
 }
@@ -81,7 +81,7 @@ data ForeignSummary [copy] {
     error_machine: u64;
     error_owner: u64;
     peak: u64;
-    peak_callee: u64;
+    peak_callee: u32;
     has_hosted_bindings: bool8;
     has_compiler_imports: bool8;
     has_hosted_instruction: bool8;
@@ -465,7 +465,7 @@ machine run_composition(
             false -> len,
             true -> {
                 out[len] = fns[curr].machine_id;
-                let next_callee: u64 = nodes[curr].peak_callee;
+                let next_callee: u64 = nodes[curr].peak_callee as u64;
                 transition next_callee < fns.length {
                     false -> (len + 1u64),
                     true -> build_peak_path(next_callee, fns, nodes, out, len + 1u64)
@@ -624,8 +624,8 @@ machine dfs_step(
                                                                 true -> composed,
                                                                 false -> frame.peak
                                                             };
-                                                            let next_callee: u64 = match composed > frame.peak {
-                                                                true -> callee,
+                                                            let next_callee: u32 = match composed > frame.peak {
+                                                                true -> callee as u32,
                                                                 false -> frame.peak_callee
                                                             };
                                                             stack[top_idx] = DfsFrame {
@@ -830,7 +830,7 @@ machine eval_foreign_calls(
     func: |ps|::PhysicalStackFunction,
     limit: u64,
     peak: u64,
-    peak_callee: u64,
+    peak_callee: u32,
     has_hosted: bool8,
     has_imports: bool8,
     has_hosted_inst: bool8,
@@ -899,7 +899,7 @@ machine eval_foreign_calls(
                                         true -> live,
                                         false -> peak
                                     };
-                                    let next_callee: u64 = match live > peak {
+                                    let next_callee: u32 = match live > peak {
                                         true -> NO_CALLEE,
                                         false -> peak_callee
                                     };
@@ -1010,7 +1010,7 @@ machine eval_foreign_calls(
                                                                 true -> composed,
                                                                 false -> peak
                                                             };
-                                                            let next_callee: u64 = match composed > peak {
+                                                            let next_callee: u32 = match composed > peak {
                                                                 true -> NO_CALLEE,
                                                                 false -> peak_callee
                                                             };
