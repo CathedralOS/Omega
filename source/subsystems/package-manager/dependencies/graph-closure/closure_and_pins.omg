@@ -1638,44 +1638,33 @@ machine find_cycle_outer_u16_loop(
 machine sift_down_u32(
     values: @mutable [u32],
     count: u64,
-    start_root: u64,
-    fuel: u64
+    start_root: u64
 )
-    requires count <= values.length && start_root <= count
-    terminates by fuel {
-    transition fuel == 0u64 || start_root >= count {
-        true -> {},
-        false -> {
-            let left: u64 = match start_root < count - start_root {
-                false -> count,
+    requires count <= values.length && start_root < count
+    terminates by count - start_root {
+    let remaining_after_root: u64 = (count - start_root) - 1u64;
+    transition start_root < remaining_after_root {
+        false -> {},
+        true -> {
+            let tail_count: u64 = remaining_after_root - start_root;
+            let left: u64 = count - tail_count;
+            let largest: u64 = match tail_count > 1u64 {
                 true -> {
-                    let doubled: u64 = start_root + start_root;
-                    match doubled < count - 1u64 {
-                        true -> doubled + 1u64,
-                        false -> count
+                    let right: u64 = count - (tail_count - 1u64);
+                    match values[right] > values[left] {
+                        true -> right,
+                        false -> left
                     }
-                }
+                },
+                false -> left
             };
-            match left >= count {
-                true -> {},
-                false -> {
-                    let right_candidate: u64 = match left + 1u64 < count {
-                        true -> left + 1u64,
-                        false -> left
-                    };
-                    let largest: u64 = match values[right_candidate] > values[left] {
-                        true -> right_candidate,
-                        false -> left
-                    };
-                    match values[largest] > values[start_root] {
-                        false -> {},
-                        true -> {
-                            let saved: u32 = values[start_root];
-                            values[start_root] = values[largest];
-                            values[largest] = saved;
-                            sift_down_u32(values, count, largest, fuel - 1u64)
-                        }
-                    }
+            transition count - largest < count - start_root && values[largest] > values[start_root] {
+                false -> {},
+                true -> {
+                    let saved: u32 = values[start_root];
+                    values[start_root] = values[largest];
+                    values[largest] = saved;
+                    sift_down_u32(values, count, largest)
                 }
             }
         }
@@ -1693,7 +1682,7 @@ machine build_max_heap_u32(
         true -> {},
         false -> {
             let index: u64 = remaining - 1u64;
-            sift_down_u32(values, count, index, count);
+            sift_down_u32(values, count, index);
             build_max_heap_u32(values, count, index)
         }
     }
@@ -1712,7 +1701,7 @@ machine drain_max_heap_u32(
             let saved: u32 = values[0u64];
             values[0u64] = values[last];
             values[last] = saved;
-            sift_down_u32(values, last, 0u64, last);
+            sift_down_u32(values, last, 0u64);
             drain_max_heap_u32(values, last)
         }
     }
