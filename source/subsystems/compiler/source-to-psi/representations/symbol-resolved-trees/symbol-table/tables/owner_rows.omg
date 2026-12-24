@@ -1,8 +1,6 @@
 // Owner-sorted side rows with O(1) monotonic tail push and single-bsearch range lookup,
 // ported 1:1 from `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table/owner_rows.rs`.
 
-public const OSR_MAX_ROWS: u64 = 64u64;
-
 public data OwnerKey [copy] {
     arena_index: u32;
     generation: u32;
@@ -16,11 +14,6 @@ public data OwnedEntry [copy] {
 public data OwnerRange [copy] {
     start: u64;
     end: u64;
-}
-
-public data OwnerSortedRows {
-    len: u64;
-    rows: [OwnedEntry; 64];
 }
 
 public data OsrPushSliceResult [copy] {
@@ -47,12 +40,6 @@ public machine owner_key_le(
     b: OwnerKey
 ) -> bool8 {
     owner_key_lt(a, b) || owner_key_eq(a, b)
-}
-
-public machine osr_init(
-    tbl: @mutable OwnerSortedRows
-) {
-    tbl.len = 0u64;
 }
 
 machine osr_slice_upper_bound(
@@ -249,40 +236,4 @@ public machine osr_is_sorted_valid_slice(
             _ -> true
         }
     }
-}
-
-// Appends `entry` after existing rows of the same owner (preserving insertion order),
-// with an O(1) fast path when the table is empty or `last.owner <= entry.owner`.
-public machine osr_push(
-    tbl: @mutable OwnerSortedRows,
-    entry: OwnedEntry
-) -> bool8 {
-    let res: OsrPushSliceResult = osr_push_slice(@mutable tbl.rows[..], tbl.len, entry);
-    match res.ok {
-        true -> {
-            tbl.len = res.next_len;
-            true
-        },
-        false -> false
-    }
-}
-
-// Returns the half-open range `[start, end)` of rows owned by `owner` in insertion order.
-// Skips the second binary search for misses and single-row owners.
-public machine osr_positions_owned_by(
-    tbl: @OwnerSortedRows,
-    owner: OwnerKey
-) -> OwnerRange {
-    osr_positions_owned_by_slice(@tbl.rows[..], tbl.len, owner)
-}
-
-// Verifies that rows are non-decreasing by owner key (matching `Record::read` validation).
-public machine osr_is_sorted_valid(
-    tbl: @OwnerSortedRows
-) -> bool8 {
-    let len: u64 = match tbl.len <= OSR_MAX_ROWS {
-        true -> tbl.len,
-        _ -> OSR_MAX_ROWS
-    };
-    osr_is_sorted_valid_slice(@tbl.rows[..], len)
 }

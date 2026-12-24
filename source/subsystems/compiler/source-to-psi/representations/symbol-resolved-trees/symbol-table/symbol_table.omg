@@ -18,12 +18,6 @@ use tables/source_tables.omg as st;
 use storage.omg as stor;
 
 // 1. indices.omg
-public machine symt_mcr_init(
-    roster: @mutable |idx|::ModuleChildRoster
-) {
-    |idx|::mcr_init(roster);
-}
-
 public machine symt_mcr_from_members_into(
     pairs: @mutable [|idx|::ModuleMemberPair],
     count: u64,
@@ -143,12 +137,6 @@ public machine symt_build_selected_toolchain_identities_slices(
 }
 
 // 5. source_tables.omg
-public machine symt_sdt_init_default(
-    tbl: @mutable |st|::SemanticDomainTable
-) {
-    |st|::sdt_init_default(tbl);
-}
-
 public machine symt_sdt_slice_init_default(
     spans: @mutable [|st|::DomainNameSpan],
     byte_pool: @mutable [u8]

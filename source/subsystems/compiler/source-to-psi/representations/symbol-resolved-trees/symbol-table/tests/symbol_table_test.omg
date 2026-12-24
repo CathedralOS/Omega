@@ -13,15 +13,24 @@ use storage.omg as stor;
 use symbol_table.omg as ste;
 
 public data SymbolTableBufs {
-    rows: |osr|::OwnerSortedRows;
-    domains: |st|::SemanticDomainTable;
-    name_buf: |st|::DomainName;
-    reaches: |st|::ServiceReachRowTable;
-    raw_set: |st|::ServiceSet;
-    resolved_set: |st|::ServiceSet;
+    osr_rows: [|osr|::OwnedEntry; 16];
+    dom_spans: [|st|::DomainNameSpan; 8];
+    dom_bytes: [u8; 64];
+    srr_rows: [|st|::ServiceReachRowSpan; 8];
+    srr_pool: [u32; 16];
+    norm_scratch: [u32; 8];
+    vis: [bool8; 8];
+    resolved_svcs: [u32; 8];
 }
 
 public trait SymbolTableTests {
+    machine run(
+        bufs: @mutable SymbolTableBufs
+    )
+        crashes? Trap;
+}
+
+public trait SymbolTableSliceTests {
     machine run(
         bufs: @mutable SymbolTableBufs
     )
@@ -57,107 +66,190 @@ machine require_true(
 public machine test_owner_sorted_rows_push_and_queries(
     bufs: @mutable SymbolTableBufs
 )
-    satisfies SymbolTableTests::run
+    satisfies SymbolTableSliceTests::run
     crashes? Trap {
-    |osr|::osr_init(@mutable bufs.rows);
     // Mixed out-of-order and monotonic tail pushes: (3,0), (1,1), (3,2), (2,3), (1,4), (5,5).
-    require_true(|osr|::osr_push(@mutable bufs.rows, |osr|::OwnedEntry { owner: |osr|::OwnerKey { arena_index: 3u32, generation: 1u32 }, label: 0u32 }));
-    require_true(|osr|::osr_push(@mutable bufs.rows, |osr|::OwnedEntry { owner: |osr|::OwnerKey { arena_index: 1u32, generation: 1u32 }, label: 1u32 }));
-    require_true(|osr|::osr_push(@mutable bufs.rows, |osr|::OwnedEntry { owner: |osr|::OwnerKey { arena_index: 3u32, generation: 1u32 }, label: 2u32 }));
-    require_true(|osr|::osr_push(@mutable bufs.rows, |osr|::OwnedEntry { owner: |osr|::OwnerKey { arena_index: 2u32, generation: 1u32 }, label: 3u32 }));
-    require_true(|osr|::osr_push(@mutable bufs.rows, |osr|::OwnedEntry { owner: |osr|::OwnerKey { arena_index: 1u32, generation: 1u32 }, label: 4u32 }));
-    require_true(|osr|::osr_push(@mutable bufs.rows, |osr|::OwnedEntry { owner: |osr|::OwnerKey { arena_index: 5u32, generation: 1u32 }, label: 5u32 }));
-    require_true(bufs.rows.len == 6u64);
-    require_true(|osr|::osr_is_sorted_valid(@bufs.rows));
+    let p0: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
+        @mutable bufs.osr_rows[..],
+        0u64,
+        |osr|::OwnedEntry {
+            owner: |osr|::OwnerKey { arena_index: 3u32, generation: 1u32 },
+            label: 0u32
+        }
+    );
+    require_true(p0.ok);
+    let p1: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
+        @mutable bufs.osr_rows[..],
+        p0.next_len,
+        |osr|::OwnedEntry {
+            owner: |osr|::OwnerKey { arena_index: 1u32, generation: 1u32 },
+            label: 1u32
+        }
+    );
+    require_true(p1.ok);
+    let p2: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
+        @mutable bufs.osr_rows[..],
+        p1.next_len,
+        |osr|::OwnedEntry {
+            owner: |osr|::OwnerKey { arena_index: 3u32, generation: 1u32 },
+            label: 2u32
+        }
+    );
+    require_true(p2.ok);
+    let p3: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
+        @mutable bufs.osr_rows[..],
+        p2.next_len,
+        |osr|::OwnedEntry {
+            owner: |osr|::OwnerKey { arena_index: 2u32, generation: 1u32 },
+            label: 3u32
+        }
+    );
+    require_true(p3.ok);
+    let p4: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
+        @mutable bufs.osr_rows[..],
+        p3.next_len,
+        |osr|::OwnedEntry {
+            owner: |osr|::OwnerKey { arena_index: 1u32, generation: 1u32 },
+            label: 4u32
+        }
+    );
+    require_true(p4.ok);
+    let p5: |osr|::OsrPushSliceResult = |osr|::osr_push_slice(
+        @mutable bufs.osr_rows[..],
+        p4.next_len,
+        |osr|::OwnedEntry {
+            owner: |osr|::OwnerKey { arena_index: 5u32, generation: 1u32 },
+            label: 5u32
+        }
+    );
+    require_true(p5.ok && p5.next_len == 6u64);
+    require_true(|osr|::osr_is_sorted_valid_slice(@bufs.osr_rows[..], p5.next_len));
 
     // Owner 1 has 2 rows in exact insertion order [1, 4].
-    let r1: |osr|::OwnerRange = |osr|::osr_positions_owned_by(@bufs.rows, |osr|::OwnerKey { arena_index: 1u32, generation: 1u32 });
+    let r1: |osr|::OwnerRange = |osr|::osr_positions_owned_by_slice(@bufs.osr_rows[..], p5.next_len, |osr|::OwnerKey { arena_index: 1u32, generation: 1u32 });
     require_true(r1.start == 0u64 && r1.end == 2u64);
-    require_true(bufs.rows.rows[0u64].label == 1u32 && bufs.rows.rows[1u64].label == 4u32);
+    require_true(bufs.osr_rows[0u64].label == 1u32 && bufs.osr_rows[1u64].label == 4u32);
 
     // Owner 2 has 1 row [3] (hits single-row fast path).
-    let r2: |osr|::OwnerRange = |osr|::osr_positions_owned_by(@bufs.rows, |osr|::OwnerKey { arena_index: 2u32, generation: 1u32 });
+    let r2: |osr|::OwnerRange = |osr|::osr_positions_owned_by_slice(@bufs.osr_rows[..], p5.next_len, |osr|::OwnerKey { arena_index: 2u32, generation: 1u32 });
     require_true(r2.start == 2u64 && r2.end == 3u64);
-    require_true(bufs.rows.rows[2u64].label == 3u32);
+    require_true(bufs.osr_rows[2u64].label == 3u32);
 
     // Owner 3 has 2 rows [0, 2].
-    let r3: |osr|::OwnerRange = |osr|::osr_positions_owned_by(@bufs.rows, |osr|::OwnerKey { arena_index: 3u32, generation: 1u32 });
+    let r3: |osr|::OwnerRange = |osr|::osr_positions_owned_by_slice(@bufs.osr_rows[..], p5.next_len, |osr|::OwnerKey { arena_index: 3u32, generation: 1u32 });
     require_true(r3.start == 3u64 && r3.end == 5u64);
-    require_true(bufs.rows.rows[3u64].label == 0u32 && bufs.rows.rows[4u64].label == 2u32);
+    require_true(bufs.osr_rows[3u64].label == 0u32 && bufs.osr_rows[4u64].label == 2u32);
 
     // Negative twin: absent owner returns empty range; corrupted order fails validation.
-    let r4: |osr|::OwnerRange = |osr|::osr_positions_owned_by(@bufs.rows, |osr|::OwnerKey { arena_index: 4u32, generation: 1u32 });
+    let r4: |osr|::OwnerRange = |osr|::osr_positions_owned_by_slice(@bufs.osr_rows[..], p5.next_len, |osr|::OwnerKey { arena_index: 4u32, generation: 1u32 });
     require_true(r4.start == r4.end);
-    bufs.rows.rows[0u64].owner.arena_index = 99u32;
-    require_true(!|osr|::osr_is_sorted_valid(@bufs.rows));
+    bufs.osr_rows[0u64].owner.arena_index = 99u32;
+    require_true(!|osr|::osr_is_sorted_valid_slice(@bufs.osr_rows[..], p5.next_len));
 }
 
 public machine test_semantic_domains_and_service_reach_rows(
     bufs: @mutable SymbolTableBufs
 )
-    satisfies SymbolTableTests::run
+    satisfies SymbolTableSliceTests::run
     crashes? Trap {
-    |st|::sdt_init_default(@mutable bufs.domains);
-    // "Wrapping" -> 1, "Positive" -> interned at 4 and deduplicated on repeat.
-    bufs.name_buf.len = 8u64;
-    bufs.name_buf.bytes[0u64] = 87u8;
-    bufs.name_buf.bytes[1u64] = 114u8;
-    bufs.name_buf.bytes[2u64] = 97u8;
-    bufs.name_buf.bytes[3u64] = 112u8;
-    bufs.name_buf.bytes[4u64] = 112u8;
-    bufs.name_buf.bytes[5u64] = 105u8;
-    bufs.name_buf.bytes[6u64] = 110u8;
-    bufs.name_buf.bytes[7u64] = 103u8;
-    require_true(|st|::sdt_lookup(@bufs.domains, @bufs.name_buf) == |st|::DOMAIN_WRAPPING);
+    let init_dom: |st|::SdtSliceInitResult = |st|::sdt_slice_init_default(@mutable bufs.dom_spans[..], @mutable bufs.dom_bytes[..]);
+    require_true(init_dom.ok && init_dom.domain_count == 3u64);
+    // "Wrapping" -> 1, "Pos" -> interned at 4 and deduplicated on repeat.
+    require_true(|st|::sdt_slice_lookup(@bufs.dom_spans[..], init_dom.domain_count, @bufs.dom_bytes[..], init_dom.byte_len, "Wrapping") == |st|::DOMAIN_WRAPPING);
+    require_true(|st|::sdt_slice_lookup(@bufs.dom_spans[..], init_dom.domain_count, @bufs.dom_bytes[..], init_dom.byte_len, "Pos") == 0u32);
+    let pos_res: |st|::SdtSliceInternResult = |st|::sdt_slice_intern(
+        @mutable bufs.dom_spans[..],
+        init_dom.domain_count,
+        @mutable bufs.dom_bytes[..],
+        init_dom.byte_len,
+        "Pos"
+    );
+    require_true(pos_res.ok && pos_res.id == 4u32 && pos_res.next_domain_count == 4u64);
+    let pos_dup: |st|::SdtSliceInternResult = |st|::sdt_slice_intern(
+        @mutable bufs.dom_spans[..],
+        pos_res.next_domain_count,
+        @mutable bufs.dom_bytes[..],
+        pos_res.next_byte_len,
+        "Pos"
+    );
+    require_true(pos_dup.ok && pos_dup.id == 4u32 && pos_dup.next_domain_count == 4u64);
 
-    bufs.name_buf.len = 3u64;
-    bufs.name_buf.bytes[0u64] = 80u8;
-    bufs.name_buf.bytes[1u64] = 111u8;
-    bufs.name_buf.bytes[2u64] = 115u8;
-    require_true(|st|::sdt_lookup(@bufs.domains, @bufs.name_buf) == 0u32);
-    let pos_id: u32 = |st|::sdt_intern(@mutable bufs.domains, @bufs.name_buf);
-    require_true(pos_id == 4u32);
-    require_true(|st|::sdt_intern(@mutable bufs.domains, @bufs.name_buf) == 4u32);
-    require_true(bufs.domains.len == 4u64);
+    // Flat-CSR service reach rows: empty set -> EMPTY_ROW (1); unsorted/duplicate set normalizes and deduplicates.
+    let empty_svcs: [u32; 0] = [];
+    let r_empty: |st|::SrrSliceInternResult = |st|::srr_slice_intern_concrete(
+        @mutable bufs.srr_rows[..],
+        0u64,
+        @mutable bufs.srr_pool[..],
+        0u64,
+        @empty_svcs[..],
+        @mutable bufs.norm_scratch[..]
+    );
+    require_true(r_empty.ok && r_empty.id == |st|::SRR_EMPTY_ROW);
 
-    // ServiceReachRowTable: empty set -> EMPTY_ROW (1); unsorted/duplicate set normalizes and deduplicates.
-    |st|::srr_init(@mutable bufs.reaches);
-    bufs.raw_set.len = 0u64;
-    require_true(|st|::srr_intern_concrete(@mutable bufs.reaches, @bufs.raw_set) == |st|::SRR_EMPTY_ROW);
-
-    bufs.raw_set.len = 4u64;
-    bufs.raw_set.ids[0u64] = 5u32;
-    bufs.raw_set.ids[1u64] = 2u32;
-    bufs.raw_set.ids[2u64] = 5u32;
-    bufs.raw_set.ids[3u64] = 1u32;
-    let r_a: u32 = |st|::srr_intern_concrete(@mutable bufs.reaches, @bufs.raw_set);
-    require_true(r_a == 2u32);
+    let unsorted_svcs: [u32; 4] = [5u32, 2u32, 5u32, 1u32];
+    let r_a: |st|::SrrSliceInternResult = |st|::srr_slice_intern_concrete(
+        @mutable bufs.srr_rows[..],
+        r_empty.next_row_count,
+        @mutable bufs.srr_pool[..],
+        r_empty.next_service_len,
+        @unsorted_svcs[..],
+        @mutable bufs.norm_scratch[..]
+    );
+    require_true(r_a.ok && r_a.id == 2u32);
 
     // Already-sorted equivalent [1, 2, 5] returns the exact same ID.
-    bufs.raw_set.len = 3u64;
-    bufs.raw_set.ids[0u64] = 1u32;
-    bufs.raw_set.ids[1u64] = 2u32;
-    bufs.raw_set.ids[2u64] = 5u32;
-    require_true(|st|::srr_intern_concrete(@mutable bufs.reaches, @bufs.raw_set) == r_a);
+    let sorted_svcs: [u32; 3] = [1u32, 2u32, 5u32];
+    let r_a_dup: |st|::SrrSliceInternResult = |st|::srr_slice_intern_concrete(
+        @mutable bufs.srr_rows[..],
+        r_a.next_row_count,
+        @mutable bufs.srr_pool[..],
+        r_a.next_service_len,
+        @sorted_svcs[..],
+        @mutable bufs.norm_scratch[..]
+    );
+    require_true(r_a_dup.ok && r_a_dup.id == r_a.id);
 
     // Abstract-bounded row resolves transitively to [1, 2, 5].
-    let abs_1: u32 = |st|::srr_intern_abstract(@mutable bufs.reaches, r_a);
-    let abs_2: u32 = |st|::srr_intern_abstract(@mutable bufs.reaches, abs_1);
-    require_true(abs_1 == 3u32 && abs_2 == 4u32);
-    require_true(|st|::srr_intern_abstract(@mutable bufs.reaches, r_a) == abs_1);
-    require_true(|st|::srr_resolve_services(@bufs.reaches, abs_2, @mutable bufs.resolved_set));
-    require_true(bufs.resolved_set.len == 3u64);
-    require_true(bufs.resolved_set.ids[0u64] == 1u32);
-    require_true(bufs.resolved_set.ids[1u64] == 2u32);
-    require_true(bufs.resolved_set.ids[2u64] == 5u32);
+    let abs_1: |st|::SrrSliceInternResult = |st|::srr_slice_intern_abstract(@mutable bufs.srr_rows[..], r_a.next_row_count, r_a.next_service_len, r_a.id);
+    let abs_2: |st|::SrrSliceInternResult = |st|::srr_slice_intern_abstract(@mutable bufs.srr_rows[..], abs_1.next_row_count, abs_1.next_service_len, abs_1.id);
+    require_true(abs_1.ok && abs_2.ok && abs_1.id == 3u32 && abs_2.id == 4u32);
+    let abs_1_dup: |st|::SrrSliceInternResult = |st|::srr_slice_intern_abstract(
+        @mutable bufs.srr_rows[..],
+        abs_2.next_row_count,
+        abs_2.next_service_len,
+        r_a.id
+    );
+    require_true(abs_1_dup.ok && abs_1_dup.id == abs_1.id);
+
+    let resolved: |st|::SrrSliceResolveResult = |st|::srr_slice_resolve_services(
+        @bufs.srr_rows[..],
+        abs_2.next_row_count,
+        @bufs.srr_pool[..],
+        abs_2.next_service_len,
+        abs_2.id,
+        @mutable bufs.vis[..],
+        @mutable bufs.resolved_svcs[..]
+    );
+    require_true(resolved.ok && resolved.count == 3u64);
+    require_true(bufs.resolved_svcs[0u64] == 1u32);
+    require_true(bufs.resolved_svcs[1u64] == 2u32);
+    require_true(bufs.resolved_svcs[2u64] == 5u32);
     // Negative twin: row 0 fails closed.
-    require_true(!|st|::srr_resolve_services(@bufs.reaches, 0u32, @mutable bufs.resolved_set));
+    require_true(!|st|::srr_slice_resolve_services(
+        @bufs.srr_rows[..],
+        abs_2.next_row_count,
+        @bufs.srr_pool[..],
+        abs_2.next_service_len,
+        0u32,
+        @mutable bufs.vis[..],
+        @mutable bufs.resolved_svcs[..]
+    ).ok);
 }
 
 public machine test_service_reach_table_slots_and_cow_guards(
     bufs: @mutable SymbolTableBufs
 )
-    satisfies SymbolTableTests::run
+    satisfies SymbolTableSliceTests::run
     crashes? Trap {
     let zero_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(0u32);
     let base_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(5u32);
@@ -168,14 +260,11 @@ public machine test_service_reach_table_slots_and_cow_guards(
     require_true(derived_slot.valid && derived_slot.derived && derived_slot.slot == 3u64);
 
     // Strictly-sorted check skips sort+dedup when already ascending without duplicates.
-    bufs.raw_set.len = 3u64;
-    bufs.raw_set.ids[0u64] = 1u32;
-    bufs.raw_set.ids[1u64] = 4u32;
-    bufs.raw_set.ids[2u64] = 9u32;
-    require_true(|st|::service_set_is_strictly_sorted(@bufs.raw_set));
+    mutable ids: [u32; 3] = [1u32, 4u32, 9u32];
+    require_true(|st|::service_slice_is_strictly_sorted(@ids[..], 3u64));
 
-    bufs.raw_set.ids[1u64] = 1u32;
-    require_true(!|st|::service_set_is_strictly_sorted(@bufs.raw_set));
+    ids[1u64] = 1u32;
+    require_true(!|st|::service_slice_is_strictly_sorted(@ids[..], 3u64));
 
     // CoW write guard for set_canonical_id.
     require_true(!|st|::canonical_id_needs_write(5u32, false, 0u32, 5u32));
@@ -539,12 +628,21 @@ public machine test_reused_symbol_does_not_inherit_data_lifetimes(
 public machine test_wired_all_symbol_table_entrypoints(
     bufs: @mutable SymbolTableBufs
 )
-    satisfies SymbolTableTests::run
+    satisfies SymbolTableSliceTests::run
     crashes? Trap {
     // 1. indices.omg
-    mutable roster: |idx|::ModuleChildRoster = zero_value::<|idx|::ModuleChildRoster>();
-    |ste|::symt_mcr_init(@mutable roster);
-    require_true(roster.module_len == 0u64 && roster.child_len == 0u64);
+    mutable empty_pairs: [|idx|::ModuleMemberPair; 0] = [];
+    mutable empty_mods: [|idx|::ModuleRun; 0] = [];
+    mutable empty_children: [|osr|::OwnerKey; 0] = [];
+    mutable empty_scratch: [|idx|::ModuleMemberPair; 0] = [];
+    let mcr_empty: |idx|::ModuleChildRosterCounts = |ste|::symt_mcr_from_members_into(
+        @mutable empty_pairs[..],
+        0u64,
+        @mutable empty_mods[..],
+        @mutable empty_children[..],
+        @mutable empty_scratch[..]
+    );
+    require_true(mcr_empty.ok && mcr_empty.module_len == 0u64 && mcr_empty.child_len == 0u64);
 
     // 2. module_path_and_scope_index.omg
     let ha: |mpsi|::SymbolHandle = |mpsi|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
@@ -562,7 +660,8 @@ public machine test_wired_all_symbol_table_entrypoints(
     require_true(inc == inc);
 
     // 5. source_tables.omg
-    |ste|::symt_sdt_init_default(@mutable bufs.domains);
+    let dom_init: |st|::SdtSliceInitResult = |ste|::symt_sdt_slice_init_default(@mutable bufs.dom_spans[..], @mutable bufs.dom_bytes[..]);
+    require_true(dom_init.ok && dom_init.domain_count == 3u64);
 
     // 6. storage.omg
     let inv_h: |stor|::SymbolHandle = |ste|::symt_sym_handle_invalid();
@@ -686,7 +785,7 @@ machine dirty_bools(
 public machine test_unbounded_owner_rows_domains_and_service_reach_csr(
     bufs: @mutable SymbolTableBufs
 )
-    satisfies SymbolTableTests::run
+    satisfies SymbolTableSliceTests::run
     crashes? Trap {
     // 1. Unbounded owner_rows: 80 out-of-order entries (> 64 cap) stay sorted & preserve insertion order per owner.
     mutable osr_rows: [|osr|::OwnedEntry; 80];
@@ -904,7 +1003,7 @@ machine insert_600_symbol_rows(
 public machine test_unbounded_symbol_rows_storage_slices(
     bufs: @mutable SymbolTableBufs
 )
-    satisfies SymbolTableTests::run
+    satisfies SymbolTableSliceTests::run
     crashes? Trap {
     // 600 symbol rows exceed legacy SYM_MAX_ROWS (512) and span 38 pages (37 full + 8 pending).
     mutable rows: [|stor|::SymbolNode; 600];

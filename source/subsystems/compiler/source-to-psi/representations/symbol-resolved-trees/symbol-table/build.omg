@@ -12,6 +12,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declarations" }));
     _ = builder.tests.group::<|sttest|::SymbolTableTests::run, |sttest|::with_symbol_table_bufs>();
+    _ = builder.tests.group::<|sttest|::SymbolTableSliceTests::run, |sttest|::with_symbol_table_bufs>();
     _ = builder.tests.group::<|hstest|::HierarchySelectionTests::run, |hstest|::with_hierarchy_selection_bufs>();
     _ = builder.tests.group::<|imtest|::IndicesModulesTests::run, |imtest|::with_indices_modules_bufs>();
     _ = builder.tests.group::<|module_path_scope_test|::ModulePathScopeTests::run, |module_path_scope_test|::with_module_path_scope_workspace>();

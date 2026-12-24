@@ -9,7 +9,6 @@ public data IndicesModulesBufs {
     scratch: [|idx|::ModuleMemberPair; 80];
     modules_out: [|idx|::ModuleRun; 40];
     children_out: [|osr|::OwnerKey; 80];
-    roster: |idx|::ModuleChildRoster;
     files: [|idx|::ImportCandidateFile; 80];
 }
 
@@ -78,26 +77,31 @@ public machine test_module_child_roster_grouping_and_lookup(
         member_key: |osr|::OwnerKey { arena_index: 21u32, generation: 1u32 }
     };
 
-    |idx|::mcr_from_members(@mutable bufs.pairs[..], 5u64, @mutable bufs.roster);
-    require_true(bufs.roster.module_len == 3u64);
-    require_true(bufs.roster.child_len == 5u64);
+    let counts: |idx|::ModuleChildRosterCounts = |idx|::mcr_from_members_into(
+        @mutable bufs.pairs[..],
+        5u64,
+        @mutable bufs.modules_out[..],
+        @mutable bufs.children_out[..],
+        @mutable bufs.scratch[..]
+    );
+    require_true(counts.ok && counts.module_len == 3u64 && counts.child_len == 5u64);
 
     // m1 preserves exact roster order [20, 21].
-    let r1: |osr|::OwnerRange = |idx|::mcr_members_range(@bufs.roster, m1);
+    let r1: |osr|::OwnerRange = |idx|::mcr_members_range_slice(@bufs.modules_out[..], counts.module_len, m1);
     require_true(r1.start == 0u64 && r1.end == 2u64);
-    require_true(bufs.roster.children[0u64].arena_index == 20u32 && bufs.roster.children[1u64].arena_index == 21u32);
+    require_true(bufs.children_out[0u64].arena_index == 20u32 && bufs.children_out[1u64].arena_index == 21u32);
 
     // m2 preserves exact roster order [10, 11], distinct from m2_gen2 [30].
-    let r2: |osr|::OwnerRange = |idx|::mcr_members_range(@bufs.roster, m2);
+    let r2: |osr|::OwnerRange = |idx|::mcr_members_range_slice(@bufs.modules_out[..], counts.module_len, m2);
     require_true(r2.start == 2u64 && r2.end == 4u64);
-    require_true(bufs.roster.children[2u64].arena_index == 10u32 && bufs.roster.children[3u64].arena_index == 11u32);
+    require_true(bufs.children_out[2u64].arena_index == 10u32 && bufs.children_out[3u64].arena_index == 11u32);
 
-    let r2g: |osr|::OwnerRange = |idx|::mcr_members_range(@bufs.roster, m2_gen2);
+    let r2g: |osr|::OwnerRange = |idx|::mcr_members_range_slice(@bufs.modules_out[..], counts.module_len, m2_gen2);
     require_true(r2g.start == 4u64 && r2g.end == 5u64);
-    require_true(bufs.roster.children[4u64].arena_index == 30u32);
+    require_true(bufs.children_out[4u64].arena_index == 30u32);
 
     // Negative twin: absent module returns empty range.
-    let rm: |osr|::OwnerRange = |idx|::mcr_members_range(@bufs.roster, missing);
+    let rm: |osr|::OwnerRange = |idx|::mcr_members_range_slice(@bufs.modules_out[..], counts.module_len, missing);
     require_true(rm.start == rm.end);
 }
 

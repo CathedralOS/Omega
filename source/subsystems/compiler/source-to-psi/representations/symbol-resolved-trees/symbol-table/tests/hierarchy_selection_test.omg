@@ -5,11 +5,12 @@ use storage.omg as stg;
 use symbol_table.omg as ste;
 
 public data HierarchySelectionBufs {
-    rows: |stg|::SymbolRowsTable;
+    rows: [|stg|::SymbolNode; 32];
     out_node: |stg|::SymbolNode;
-    backing: |sel|::SourceMapTable;
-    candidate: |sel|::SourceMapTable;
-    toolchain_ids: |sel|::SelectedToolchainList;
+    backing_files: [|sel|::SourceFileRow; 8];
+    candidate_files: [|sel|::SourceFileRow; 8];
+    candidate_flags: [bool8; 8];
+    toolchain_ids: [|sel|::SelectedToolchainEntry; 8];
 }
 
 public trait HierarchySelectionTests {
@@ -46,15 +47,17 @@ machine require_true(
 }
 
 machine insert_n_nodes(
-    tbl: @mutable |stg|::SymbolRowsTable,
+    rows: @mutable [|stg|::SymbolNode],
+    meta: |stg|::SymRowsMeta,
     remaining: u32
-) -> bool8
+) -> |stg|::SymRowsInsertResult
     terminates by remaining {
     transition remaining == 0u32 {
-        true -> true,
+        true -> |stg|::SymRowsInsertResult { ok: true, handle: |stg|::sym_handle_invalid(), meta: meta },
         _ -> {
-            let h: |stg|::SymbolHandle = |stg|::sym_rows_insert(
-                tbl,
+            let res: |stg|::SymRowsInsertResult = |stg|::sym_rows_insert_slice(
+                rows,
+                meta,
                 |stg|::SymbolNode {
                     kind: 1u8,
                     parent: |stg|::sym_handle_invalid(),
@@ -62,9 +65,13 @@ machine insert_n_nodes(
                     name_id: remaining
                 }
             );
-            transition |stg|::sym_handle_is_valid_shape(h) {
-                true -> insert_n_nodes(tbl, remaining - 1u32),
-                _ -> false
+            transition res.ok && |stg|::sym_handle_is_valid_shape(res.handle) {
+                true -> insert_n_nodes(rows, res.meta, remaining - 1u32),
+                _ -> |stg|::SymRowsInsertResult {
+                        ok: false,
+                        handle: |stg|::sym_handle_invalid(),
+                        meta: res.meta
+                    }
             }
         }
     }
@@ -75,23 +82,29 @@ public machine test_symbol_rows_pages_and_contains_span(
 )
     satisfies HierarchySelectionTests::run
     crashes? Trap {
-    |stg|::sym_rows_init(@mutable bufs.rows);
     // Insert 20 nodes -> crosses the 16-row page boundary into page 2 (pending = 4).
-    require_true(insert_n_nodes(@mutable bufs.rows, 20u32));
-    require_true(bufs.rows.len == 20u64);
-    require_true(bufs.rows.page_count == 2u64);
-    require_true(bufs.rows.pending == 4u64);
+    let inserted: |stg|::SymRowsInsertResult = insert_n_nodes(@mutable bufs.rows[..], |stg|::sym_rows_meta_init(), 20u32);
+    require_true(inserted.ok);
+    require_true(inserted.meta.len == 20u64);
+    require_true(inserted.meta.page_count == 2u64);
+    require_true(inserted.meta.pending == 4u64);
 
     // O(1) endpoint-only validation accepts empty span and a span crossing the page boundary (14..=19).
-    require_true(|stg|::sym_rows_contains_span(@bufs.rows, |stg|::sym_span_empty()));
+    require_true(|stg|::sym_rows_contains_span_slice(@bufs.rows[..], inserted.meta.len, inserted.meta.generation, |stg|::sym_span_empty()));
     let cross_page: |stg|::HandleSpan = |stg|::HandleSpan {
         start: |stg|::SymbolHandle { arena_index: 14u32, generation: 1u32 },
         count: 6u32
     };
-    require_true(|stg|::sym_rows_contains_span(@bufs.rows, cross_page));
+    require_true(|stg|::sym_rows_contains_span_slice(@bufs.rows[..], inserted.meta.len, inserted.meta.generation, cross_page));
 
     // Valid read returns exact node.
-    require_true(|stg|::sym_rows_get(@bufs.rows, |stg|::SymbolHandle { arena_index: 1u32, generation: 1u32 }, @mutable bufs.out_node));
+    require_true(|stg|::sym_rows_get_slice(
+        @bufs.rows[..],
+        inserted.meta.len,
+        inserted.meta.generation,
+        |stg|::SymbolHandle { arena_index: 1u32, generation: 1u32 },
+        @mutable bufs.out_node
+    ));
     require_true(bufs.out_node.name_id == 20u32);
 
     // Negative twins: span running past len (18..=21), stale generation (gen=2), and invalid handle 0 are refused.
@@ -103,9 +116,9 @@ public machine test_symbol_rows_pages_and_contains_span(
         start: |stg|::SymbolHandle { arena_index: 1u32, generation: 2u32 },
         count: 2u32
     };
-    require_true(!|stg|::sym_rows_contains_span(@bufs.rows, past_end));
-    require_true(!|stg|::sym_rows_contains_span(@bufs.rows, wrong_gen));
-    require_true(!|stg|::sym_rows_is_valid(@bufs.rows, |stg|::sym_handle_invalid()));
+    require_true(!|stg|::sym_rows_contains_span_slice(@bufs.rows[..], inserted.meta.len, inserted.meta.generation, past_end));
+    require_true(!|stg|::sym_rows_contains_span_slice(@bufs.rows[..], inserted.meta.len, inserted.meta.generation, wrong_gen));
+    require_true(!|stg|::sym_rows_is_valid_slice(@bufs.rows[..], inserted.meta.len, inserted.meta.generation, |stg|::sym_handle_invalid()));
 }
 
 public machine test_source_selection_and_toolchain_identities(
@@ -113,27 +126,91 @@ public machine test_source_selection_and_toolchain_identities(
 )
     satisfies HierarchySelectionTests::run
     crashes? Trap {
-    |sel|::source_map_init(@mutable bufs.backing, |sel|::SEL_ALL);
-    require_true(|sel|::source_map_push_file(@mutable bufs.backing, |sel|::ORIGIN_TOOLCHAIN, 101u64, 1001u64, true));
-    require_true(|sel|::source_map_push_file(@mutable bufs.backing, |sel|::ORIGIN_USER, 0u64, 2002u64, true));
-    require_true(|sel|::source_map_push_file(@mutable bufs.backing, |sel|::ORIGIN_TOOLCHAIN, 303u64, 3003u64, true));
+    mutable back_meta: |sel|::SourceMapSliceMeta = |sel|::source_map_slice_meta_init(|sel|::SEL_ALL);
+    mutable empty_flags: [bool8; 0] = [];
+    require_true(|sel|::source_map_push_file_slices(
+        @mutable back_meta,
+        @mutable bufs.backing_files[..],
+        @mutable empty_flags[..],
+        |sel|::ORIGIN_TOOLCHAIN,
+        101u64,
+        1001u64,
+        true
+    ));
+    require_true(|sel|::source_map_push_file_slices(
+        @mutable back_meta,
+        @mutable bufs.backing_files[..],
+        @mutable empty_flags[..],
+        |sel|::ORIGIN_USER,
+        0u64,
+        2002u64,
+        true
+    ));
+    require_true(|sel|::source_map_push_file_slices(
+        @mutable back_meta,
+        @mutable bufs.backing_files[..],
+        @mutable empty_flags[..],
+        |sel|::ORIGIN_TOOLCHAIN,
+        303u64,
+        3003u64,
+        true
+    ));
 
     // Candidate starts with explicit selection matching backing's prefix, omitting file 0 and adding file 3.
-    |sel|::source_map_init(@mutable bufs.candidate, |sel|::SEL_EXPLICIT);
-    require_true(|sel|::source_map_push_file(@mutable bufs.candidate, |sel|::ORIGIN_TOOLCHAIN, 101u64, 1001u64, false));
-    require_true(|sel|::source_map_push_file(@mutable bufs.candidate, |sel|::ORIGIN_USER, 0u64, 2002u64, true));
-    require_true(|sel|::source_map_push_file(@mutable bufs.candidate, |sel|::ORIGIN_TOOLCHAIN, 303u64, 3003u64, true));
-    require_true(|sel|::source_map_push_file(@mutable bufs.candidate, |sel|::ORIGIN_TOOLCHAIN, 404u64, 4004u64, true));
+    mutable cand_meta: |sel|::SourceMapSliceMeta = |sel|::source_map_slice_meta_init(|sel|::SEL_EXPLICIT);
+    require_true(|sel|::source_map_push_file_slices(
+        @mutable cand_meta,
+        @mutable bufs.candidate_files[..],
+        @mutable bufs.candidate_flags[..],
+        |sel|::ORIGIN_TOOLCHAIN,
+        101u64,
+        1001u64,
+        false
+    ));
+    require_true(|sel|::source_map_push_file_slices(
+        @mutable cand_meta,
+        @mutable bufs.candidate_files[..],
+        @mutable bufs.candidate_flags[..],
+        |sel|::ORIGIN_USER,
+        0u64,
+        2002u64,
+        true
+    ));
+    require_true(|sel|::source_map_push_file_slices(
+        @mutable cand_meta,
+        @mutable bufs.candidate_files[..],
+        @mutable bufs.candidate_flags[..],
+        |sel|::ORIGIN_TOOLCHAIN,
+        303u64,
+        3003u64,
+        true
+    ));
+    require_true(|sel|::source_map_push_file_slices(
+        @mutable cand_meta,
+        @mutable bufs.candidate_files[..],
+        @mutable bufs.candidate_flags[..],
+        |sel|::ORIGIN_TOOLCHAIN,
+        404u64,
+        4004u64,
+        true
+    ));
 
-    require_true(|sel|::source_map_retains_prefix(@bufs.backing, @bufs.candidate));
-    |sel|::build_selected_toolchain_identities(@bufs.candidate, @mutable bufs.toolchain_ids);
-    require_true(bufs.toolchain_ids.len == 2u64);
-    require_true(bufs.toolchain_ids.entries[0u64].source_id == 2u32 && bufs.toolchain_ids.entries[0u64].digest_tag == 303u64);
-    require_true(bufs.toolchain_ids.entries[1u64].source_id == 3u32 && bufs.toolchain_ids.entries[1u64].digest_tag == 404u64);
+    require_true(|sel|::source_map_retains_prefix_slices(@bufs.backing_files[..], back_meta.file_len, @bufs.candidate_files[..], cand_meta.file_len));
+    let tc_res: |sel|::ToolchainBuildSliceResult = |sel|::build_selected_toolchain_identities_slices(
+        @bufs.candidate_files[..],
+        cand_meta.file_len,
+        cand_meta.selection_kind,
+        @bufs.candidate_flags[..],
+        cand_meta.flag_len,
+        @mutable bufs.toolchain_ids[..]
+    );
+    require_true(tc_res.ok && tc_res.len == 2u64);
+    require_true(bufs.toolchain_ids[0u64].source_id == 2u32 && bufs.toolchain_ids[0u64].digest_tag == 303u64);
+    require_true(bufs.toolchain_ids[1u64].source_id == 3u32 && bufs.toolchain_ids[1u64].digest_tag == 404u64);
 
     // Negative twin: mutating a backing prefix entry invalidates prefix retention.
-    bufs.candidate.files[1u64].content_hash = 9999u64;
-    require_true(!|sel|::source_map_retains_prefix(@bufs.backing, @bufs.candidate));
+    bufs.candidate_files[1u64].content_hash = 9999u64;
+    require_true(!|sel|::source_map_retains_prefix_slices(@bufs.backing_files[..], back_meta.file_len, @bufs.candidate_files[..], cand_meta.file_len));
 }
 
 public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
@@ -141,8 +218,6 @@ public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
 )
     satisfies HierarchySelectionTests::run
     crashes? Trap {
-    |sel|::source_map_init(@mutable bufs.backing, |sel|::SEL_ALL);
-
     // 80 backing files and 96 candidate files (> legacy SRC_MAX_FILES = 64 cap).
     mutable back_meta: |sel|::SourceMapSliceMeta = |ste|::symt_source_map_slice_meta_init(|sel|::SEL_ALL);
     mutable back_files: [|sel|::SourceFileRow; 80];

@@ -76,20 +76,22 @@ public machine select_call_target_for_carrier(
 // A machine's binders and fields precede its states. Only the first state
 // denotes its owner in an `access` policy callable selection.
 public machine lookup_cleanup_machine(
-    table: @|symbols|::SymbolRowsTable,
+    rows: @[|symbols|::SymbolNode],
+    len: u64,
+    generation: u32,
     selected: |symbols|::SymbolHandle
 ) -> |symbols|::SymbolHandle {
     mutable state: |symbols|::SymbolNode;
     mutable owner: |symbols|::SymbolNode;
     transition {
-        !|symbols|::sym_rows_get(table, selected, @mutable state) || state.kind != |kinds|::KIND_STATE -> selected,
-        !|symbols|::sym_rows_get(table, state.parent, @mutable owner) || owner.kind != |kinds|::KIND_MACHINE -> selected,
-        !|symbols|::sym_rows_contains_span(table, owner.children) -> selected,
-        _ -> first_state(table, owner.children.start.arena_index, owner.children.count, selected, state.parent)
+        !|symbols|::sym_rows_get_slice(rows, len, generation, selected, @mutable state) || state.kind != |kinds|::KIND_STATE -> selected,
+        !|symbols|::sym_rows_get_slice(rows, len, generation, state.parent, @mutable owner) || owner.kind != |kinds|::KIND_MACHINE -> selected,
+        !|symbols|::sym_rows_contains_span_slice(rows, len, generation, owner.children) -> selected,
+        _ -> first_state(rows, owner.children.start.arena_index, owner.children.count, selected, state.parent)
     }
 
     machine first_state(
-        table: @|symbols|::SymbolRowsTable,
+        rows: @[|symbols|::SymbolNode],
         index: u32,
         remaining: u32,
         selected: |symbols|::SymbolHandle,
@@ -97,13 +99,13 @@ public machine lookup_cleanup_machine(
     ) -> |symbols|::SymbolHandle
         terminates by remaining {
         transition {
-            remaining == 0 || index == 0 || (index as u64) > table.rows.length || index > selected.arena_index -> selected,
-            table.rows[(index - 1u32) as u64].kind == |kinds|::KIND_STATE ->
+            remaining == 0 || index == 0 || (index as u64) > rows.length || index > selected.arena_index -> selected,
+            rows[(index - 1u32) as u64].kind == |kinds|::KIND_STATE ->
                 match index == selected.arena_index {
                     true -> parent,
                     false -> selected
                 },
-            index < selected.arena_index -> first_state(table, index + 1u32, remaining - 1u32, selected, parent),
+            index < selected.arena_index -> first_state(rows, index + 1u32, remaining - 1u32, selected, parent),
             _ -> selected
         }
     }
