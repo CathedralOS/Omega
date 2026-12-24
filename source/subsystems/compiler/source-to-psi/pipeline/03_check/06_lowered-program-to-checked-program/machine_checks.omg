@@ -319,14 +319,7 @@ machine loop_rpo_blocks(
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, 0u32, 0u32, 0u32),
                         _ -> {
                             workspace.normal_path = block_local_slot == entry_local_slot || workspace.normal_entry[block_local_slot];
-                            workspace.dominators[block_local_slot] = |ssa|::compute_block_dominators(
-                                program,
-                                verdict,
-                                block_start,
-                                block_local_slot,
-                                entry_local_slot,
-                                workspace
-                            );
+                            |ssa|::compute_block_dominators_into(program, verdict, block_start, block_local_slot, entry_local_slot, block_count, workspace);
                             |ssa|::narrow_correlated_locals(program, local_start as u64, local_count as u64, block_local_slot, workspace, states);
                             match block_local_slot != entry_local_slot {
                                 true -> {
