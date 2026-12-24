@@ -1,5 +1,5 @@
-use proofs/bounds/branch_bounds.omg;
-use proofs/bounds/integer_bounds.omg;
+use proofs/bounds/arithmetic/branch_bounds.omg;
+use proofs/bounds/arithmetic/integer_bounds.omg;
 use borrows/field_restoration.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;

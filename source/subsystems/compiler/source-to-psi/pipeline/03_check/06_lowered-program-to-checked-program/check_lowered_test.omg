@@ -1,6 +1,6 @@
 use fixture_types.omg;
-use proofs/bounds/branch_bounds.omg as bounds;
-use proofs/bounds/projection_bounds.omg as projections;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/structural/projection_bounds.omg as projections;
 use dataflow/bitmask_set.omg as bitmasks;
 use engine/deadlock_graph.omg as deadlock;
 use invocations/call_progress.omg as progress;

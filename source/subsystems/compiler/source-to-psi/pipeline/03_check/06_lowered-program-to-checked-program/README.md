@@ -71,7 +71,7 @@ An opt-out supplies no ordinary progress evidence.
 
 [Instruction checking](engine/check_instruction.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict/verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/production/publication/values/scalar_operations.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
 
-The [checked value table](../../../representations/checked-program/checked_program_verdict.omg) records one closed interval for each known single-word integer range. The endpoints fit both i64 and u64. Widening, immutable reads and control-flow joins preserve the mathematical values. [Integer bounds](proofs/bounds/integer_bounds.omg) computes sums, differences and products with the [arithmetic prover](proofs/arithmetic/bounds_and_images.omg) before testing the result against the destination carrier. A strict order can prove a positive difference while leaving the upper bound too large for a signed result.
+The [checked value table](../../../representations/checked-program/checked_program_verdict.omg) records one closed interval for each known single-word integer range. The endpoints fit both i64 and u64. Widening, immutable reads and control-flow joins preserve the mathematical values. [Integer bounds](proofs/bounds/arithmetic/integer_bounds.omg) computes sums, differences and products with the [arithmetic prover](proofs/arithmetic/bounds_and_images.omg) before testing the result against the destination carrier. A strict order can prove a positive difference while leaving the upper bound too large for a signed result.
 
 ## Index bounds
 
@@ -83,7 +83,7 @@ For a window, `window_origin` records the collection and start after the checker
 
 ## Payload observations
 
-A dominating case test authorizes a scalar payload copy from the same mutable parameter while its [effect history](proofs/bounds/projection_bounds.omg) remains unchanged. The copy keeps the scalar value. A subsequent call or write invalidates the earlier test for a fresh projection.
+A dominating case test authorizes a scalar payload copy from the same mutable parameter while its [effect history](proofs/bounds/structural/projection_bounds.omg) remains unchanged. The copy keeps the scalar value. A subsequent call or write invalidates the earlier test for a fresh projection.
 
 ## Fixed array returns
 
@@ -93,7 +93,7 @@ A dominating case test authorizes a scalar payload copy from the same mutable pa
 
 [Arithmetic checking](engine/check_instruction.omg) requires a nonzero divisor even for wrapping and saturating operations. A dominating comparison can exclude zero inside a signed interval. Exact signed division and remainder also exclude the minimum value paired with −1. A trapping operation needs a covering trap route when either precondition is unproved.
 
-[Integer bounds](proofs/bounds/integer_bounds.omg) splits the dividend at zero and computes each image on magnitudes. The least dividend and greatest divisor give the smallest quotient. The opposite endpoints give the largest quotient. If those quotients agree, the same pairs bound the remainder. Otherwise the remainder magnitude can be zero and is bounded by both the dividend magnitude and the divisor magnitude minus one. The quotient takes the combined sign and the remainder follows the dividend.
+[Integer bounds](proofs/bounds/arithmetic/integer_bounds.omg) splits the dividend at zero and computes each image on magnitudes. The least dividend and greatest divisor give the smallest quotient. The opposite endpoints give the largest quotient. If those quotients agree, the same pairs bound the remainder. Otherwise the remainder magnitude can be zero and is bounded by both the dividend magnitude and the divisor magnitude minus one. The quotient takes the combined sign and the remainder follows the dividend.
 
 ## Projected call invalidation
 
@@ -122,7 +122,7 @@ supply equality evidence.
 
 ## Guarded subtraction
 
-The [dominance pass](dataflow/ssa.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](proofs/bounds/branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.
+The [dominance pass](dataflow/ssa.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](proofs/bounds/arithmetic/branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.
 
 ## Integer policy checks
 

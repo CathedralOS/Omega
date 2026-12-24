@@ -1,4 +1,4 @@
-use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use borrows/value_storage.omg;
 use borrows/field_restoration.omg;
 use {lowered_program_names}/lowered_types.omg;

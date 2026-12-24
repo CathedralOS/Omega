@@ -1,7 +1,7 @@
 // Repeated projections get fresh SSA IDs. A dominating comparison
 // constrains a read only when both reads follow the same path through
 // unchanged storage. Only predecessors can contribute intervening effects.
-use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;

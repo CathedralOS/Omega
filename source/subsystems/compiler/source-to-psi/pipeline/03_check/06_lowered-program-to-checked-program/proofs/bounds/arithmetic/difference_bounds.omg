@@ -1,9 +1,9 @@
 // Compose a dominating y <= u - x with exact unsigned arithmetic.
 // A read needs a strict bound on its own receiver. A sum needs only
 // the carrier ceiling, even if u is no longer available by name.
-use proofs/bounds/branch_bounds.omg as bounds;
-use proofs/bounds/projection_bounds.omg as projection;
-use proofs/bounds/record_limits.omg as limits;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/structural/projection_bounds.omg as projection;
+use proofs/bounds/structural/record_limits.omg as limits;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;

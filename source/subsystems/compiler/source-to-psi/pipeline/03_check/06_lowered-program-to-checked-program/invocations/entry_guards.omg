@@ -1,17 +1,17 @@
 use engine/layout_queries.omg;
 use engine/check_workspace.omg as flow;
 use dataflow/fact_dag.omg;
-use proofs/bounds/collection_bounds.omg;
-use proofs/bounds/difference_bounds.omg as difference;
-use proofs/bounds/result_field_limit.omg;
+use proofs/bounds/structural/collection_bounds.omg;
+use proofs/bounds/arithmetic/difference_bounds.omg as difference;
+use proofs/bounds/structural/result_field_limit.omg;
 use results/result_fields.omg;
 // Entry conditions are matched against checked SSA, including the version
 // of each projected place. No algebraic reassociation across word operations.
-use proofs/bounds/branch_bounds.omg as bounds;
-use proofs/bounds/parameter_order.omg as order_proof;
-use proofs/bounds/value_origins.omg;
-use proofs/bounds/record_limits.omg;
-use proofs/bounds/projection_bounds.omg as projections;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/ordering/parameter_order.omg as order_proof;
+use proofs/bounds/ordering/value_origins.omg;
+use proofs/bounds/structural/record_limits.omg;
+use proofs/bounds/structural/projection_bounds.omg as projections;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;

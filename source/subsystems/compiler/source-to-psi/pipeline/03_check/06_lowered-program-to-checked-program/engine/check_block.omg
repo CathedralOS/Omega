@@ -1,4 +1,4 @@
-use proofs/bounds/branch_bounds.omg;
+use proofs/bounds/arithmetic/branch_bounds.omg;
 use results/result_fields.omg;
 use borrows/field_restoration.omg;
 use invocations/crash_conditions.omg;

@@ -1,6 +1,6 @@
-use proofs/bounds/branch_bounds.omg;
-use proofs/bounds/projection_bounds.omg;
-use proofs/bounds/value_origins.omg;
+use proofs/bounds/arithmetic/branch_bounds.omg;
+use proofs/bounds/structural/projection_bounds.omg;
+use proofs/bounds/ordering/value_origins.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;

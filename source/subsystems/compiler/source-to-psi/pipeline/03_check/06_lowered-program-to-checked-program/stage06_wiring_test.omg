@@ -7,7 +7,7 @@ use engine/deadlock_graph.omg as s6_deadlock;
 use invocations/entry_guards.omg as s6_entry_guards;
 use borrows/field_restoration.omg as s6_field_rest;
 use fixture_types.omg;
-use proofs/bounds/projection_bounds.omg as projections;
+use proofs/bounds/structural/projection_bounds.omg as projections;
 use results/result_fields.omg as s6_result_fields;
 use borrows/waiting_guarantees.omg as s6_waiting;
 use {checked_program}/checked_program_verdict.omg as cverdict;

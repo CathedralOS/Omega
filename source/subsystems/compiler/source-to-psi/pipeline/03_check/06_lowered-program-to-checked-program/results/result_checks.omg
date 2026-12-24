@@ -1,11 +1,11 @@
 use invocations/call_preconditions.omg;
-use proofs/bounds/result_field_limit.omg;
-use proofs/bounds/record_limits.omg as records;
-use proofs/bounds/parameter_order.omg as order_proof;
-use proofs/bounds/branch_bounds.omg;
+use proofs/bounds/structural/result_field_limit.omg;
+use proofs/bounds/structural/record_limits.omg as records;
+use proofs/bounds/ordering/parameter_order.omg as order_proof;
+use proofs/bounds/arithmetic/branch_bounds.omg;
 use results/result_lifetimes.omg;
-use proofs/bounds/integer_bounds.omg;
-use proofs/bounds/value_origins.omg;
+use proofs/bounds/arithmetic/integer_bounds.omg;
+use proofs/bounds/ordering/value_origins.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;

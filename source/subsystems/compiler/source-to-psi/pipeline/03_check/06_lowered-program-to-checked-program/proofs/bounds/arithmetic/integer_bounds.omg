@@ -1,7 +1,7 @@
 // The checker stores mathematical endpoints for values through 64 bits.
 // Compute images with the arithmetic prover's full precision before checking
 // the destination carrier, including products that exceed signed i128.
-use proofs/bounds/branch_bounds.omg;
+use proofs/bounds/arithmetic/branch_bounds.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {stage06_proof_arithmetic}/bounds_and_images.omg as proof;

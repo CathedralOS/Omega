@@ -1,6 +1,6 @@
 // Entry guards can follow a record passed by value. Match each field on
 // the same immutable owner, never just its ordinal or its inferred range.
-use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
