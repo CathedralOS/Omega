@@ -11,13 +11,6 @@ public machine transport_root_bit(
     |at|::root_bit(place_id)
 }
 
-public machine transport_loc_table_lookup(
-    tbl: @|fio|::FlatTransportLocTable,
-    key: |fio|::TransportLocKey
-) -> |fio|::LocLookupResult {
-    |fio|::loc_table_lookup(tbl, key)
-}
-
 public machine transport_loc_table_lookup_slices(
     locs: @[|fio|::TransportLocKey],
     hashes: @[u64],

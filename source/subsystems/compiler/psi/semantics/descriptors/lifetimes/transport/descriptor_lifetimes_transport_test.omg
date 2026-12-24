@@ -155,7 +155,9 @@ public machine test_occurrence_key_and_backward_liveness()
 public machine test_flat_transport_loc_table_overflow_and_captures()
     satisfies DescriptorLifetimesTransportTests::run
     crashes? Trap {
-    mutable locs: |fio|::FlatTransportLocTable;
+    mutable locs: [|fio|::TransportLocKey; 16];
+    mutable hashes: [u64; 16];
+    mutable buckets: [u64; 32];
     let k0: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 1u64, field: 0u64 };
     let k1: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 1u64, field: 1u64 };
     let k2: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 2u64, field: 0u64 };
@@ -169,57 +171,138 @@ public machine test_flat_transport_loc_table_overflow_and_captures()
     let k_missing: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 99u64, field: 7u64 };
 
     // Linear mode (<= 8 entries) + dedup
-    let r0: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k0);
-    let r0_dup: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k0);
-    assert_true(r0.found && r0.id == 0u64 && r0_dup.found && r0_dup.id == 0u64);
-    assert_true(!locs.table_active);
-    _ = |fio|::loc_table_intern(@mutable locs, k1);
-    _ = |fio|::loc_table_intern(@mutable locs, k2);
-    _ = |fio|::loc_table_intern(@mutable locs, k3);
-    _ = |fio|::loc_table_intern(@mutable locs, k4);
-    _ = |fio|::loc_table_intern(@mutable locs, k5);
-    _ = |fio|::loc_table_intern(@mutable locs, k6);
-    _ = |fio|::loc_table_intern(@mutable locs, k7);
-    assert_true(locs.len == 8u64 && (!locs.table_active));
+    let r0: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(@mutable locs[..], @mutable hashes[..], 0u64, @mutable buckets[..], false, k0);
+    let r0_dup: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r0.next_len,
+        @mutable buckets[..],
+        r0.table_active,
+        k0
+    );
+    assert_true(r0.ok && r0.id == 0u64 && r0_dup.ok && r0_dup.id == 0u64);
+    assert_true(!r0_dup.table_active);
+    let r1: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r0_dup.next_len,
+        @mutable buckets[..],
+        r0_dup.table_active,
+        k1
+    );
+    let r2: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r1.next_len,
+        @mutable buckets[..],
+        r1.table_active,
+        k2
+    );
+    let r3: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r2.next_len,
+        @mutable buckets[..],
+        r2.table_active,
+        k3
+    );
+    let r4: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r3.next_len,
+        @mutable buckets[..],
+        r3.table_active,
+        k4
+    );
+    let r5: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r4.next_len,
+        @mutable buckets[..],
+        r4.table_active,
+        k5
+    );
+    let r6: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r5.next_len,
+        @mutable buckets[..],
+        r5.table_active,
+        k6
+    );
+    let r7: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r6.next_len,
+        @mutable buckets[..],
+        r6.table_active,
+        k7
+    );
+    assert_true(r7.ok && r7.next_len == 8u64 && (!r7.table_active));
 
     // 9th distinct entry activates open-addressing hash slab; 10th inserts via hash slab
-    let r8: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k8);
-    assert_true(r8.found && r8.id == 8u64 && locs.table_active);
-    let r9: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k9);
-    let r9_dup: |fio|::LocLookupResult = |fio|::loc_table_intern(@mutable locs, k9);
-    assert_true(r9.found && r9.id == 9u64 && r9_dup.found && r9_dup.id == 9u64);
-    assert_true(locs.len == 10u64);
+    let r8: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r7.next_len,
+        @mutable buckets[..],
+        r7.table_active,
+        k8
+    );
+    assert_true(r8.ok && r8.id == 8u64 && r8.table_active);
+    let r9: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r8.next_len,
+        @mutable buckets[..],
+        r8.table_active,
+        k9
+    );
+    let r9_dup: |fio|::LocInternSliceResult = |fio|::loc_table_intern_slices(
+        @mutable locs[..],
+        @mutable hashes[..],
+        r9.next_len,
+        @mutable buckets[..],
+        r9.table_active,
+        k9
+    );
+    assert_true(r9.ok && r9.id == 9u64 && r9_dup.ok && r9_dup.id == 9u64);
+    assert_true(r9_dup.next_len == 10u64);
 
-    let lk3: |fio|::LocLookupResult = |fio|::loc_table_lookup(@locs, k3);
-    let lk9: |fio|::LocLookupResult = |fio|::loc_table_lookup(@locs, k9);
-    let lk_miss: |fio|::LocLookupResult = |fio|::loc_table_lookup(@locs, k_missing);
+    let lk3: |fio|::LocLookupResult = |fio|::loc_table_lookup_slices(@locs[..], @hashes[..], r9_dup.next_len, @buckets[..], r9_dup.table_active, k3);
+    let lk9: |fio|::LocLookupResult = |fio|::loc_table_lookup_slices(@locs[..], @hashes[..], r9_dup.next_len, @buckets[..], r9_dup.table_active, k9);
+    let lk_miss: |fio|::LocLookupResult = |fio|::loc_table_lookup_slices(@locs[..], @hashes[..], r9_dup.next_len, @buckets[..], r9_dup.table_active, k_missing);
     assert_true(lk3.found && lk3.id == 3u64);
     assert_true(lk9.found && lk9.id == 9u64);
     assert_true(!lk_miss.found);
 
-    // FlatOverflowTable: out-of-order inserts, union mask on duplicate position, miss = 0
-    mutable ov: |fio|::FlatOverflowTable;
-    assert_true(|fio|::overflow_union_mask(@mutable ov, 3u64, 2u64, 4u64));
-    assert_true(|fio|::overflow_union_mask(@mutable ov, 1u64, 5u64, 1u64));
-    assert_true(|fio|::overflow_union_mask(@mutable ov, 1u64, 5u64, 2u64));
-    assert_true(ov.len == 2u64);
-    assert_true(ov.entries[0u64].block == 1u64 && ov.entries[0u64].ordinal == 5u64);
-    assert_true(|fio|::overflow_get_mask(ov, 1u64, 5u64) == 3u64);
-    assert_true(|fio|::overflow_get_mask(ov, 3u64, 2u64) == 4u64);
-    assert_true(|fio|::overflow_get_mask(ov, 2u64, 0u64) == 0u64);
+    // Overflow table slices: out-of-order inserts, union mask on duplicate position, miss = 0
+    mutable ov: [|fio|::OverflowEntry; 16];
+    let ov1: |fio|::OverflowUpdateSliceResult = |fio|::overflow_union_mask_slices(@mutable ov[..], 0u64, 3u64, 2u64, 4u64);
+    assert_true(ov1.ok);
+    let ov2: |fio|::OverflowUpdateSliceResult = |fio|::overflow_union_mask_slices(@mutable ov[..], ov1.next_len, 1u64, 5u64, 1u64);
+    assert_true(ov2.ok);
+    let ov3: |fio|::OverflowUpdateSliceResult = |fio|::overflow_union_mask_slices(@mutable ov[..], ov2.next_len, 1u64, 5u64, 2u64);
+    assert_true(ov3.ok && ov3.next_len == 2u64);
+    assert_true(ov[0u64].block == 1u64 && ov[0u64].ordinal == 5u64);
+    assert_true(|fio|::overflow_get_mask_slices(@ov[..], ov3.next_len, 1u64, 5u64) == 3u64);
+    assert_true(|fio|::overflow_get_mask_slices(@ov[..], ov3.next_len, 3u64, 2u64) == 4u64);
+    assert_true(|fio|::overflow_get_mask_slices(@ov[..], ov3.next_len, 2u64, 0u64) == 0u64);
 
-    // FlatResidenceCaptureTable: sorted insert, dedup, positive/negative contains
-    mutable caps: |fio|::FlatResidenceCaptureTable;
+    // Residence capture slices: sorted insert, dedup, positive/negative contains
+    mutable caps: [|fio|::ResidenceCaptureKey; 16];
     let c1: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 2u64, source_id: 5u64, dest_id: 9u64 };
     let c2: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 1u64, source_id: 3u64, dest_id: 4u64 };
     let c_miss: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 2u64, source_id: 5u64, dest_id: 10u64 };
-    assert_true(|fio|::residence_capture_insert(@mutable caps, c1));
-    assert_true(|fio|::residence_capture_insert(@mutable caps, c2));
-    assert_true(|fio|::residence_capture_insert(@mutable caps, c1));
-    assert_true(caps.len == 2u64);
-    assert_true(|fio|::residence_capture_contains(caps, c1));
-    assert_true(|fio|::residence_capture_contains(caps, c2));
-    assert_true(!|fio|::residence_capture_contains(caps, c_miss));
+    let cap1: |fio|::ResidenceCaptureInsertSliceResult = |fio|::residence_capture_insert_slices(@mutable caps[..], 0u64, c1);
+    assert_true(cap1.ok);
+    let cap2: |fio|::ResidenceCaptureInsertSliceResult = |fio|::residence_capture_insert_slices(@mutable caps[..], cap1.next_len, c2);
+    assert_true(cap2.ok);
+    let cap3: |fio|::ResidenceCaptureInsertSliceResult = |fio|::residence_capture_insert_slices(@mutable caps[..], cap2.next_len, c1);
+    assert_true(cap3.ok && cap3.next_len == 2u64);
+    assert_true(|fio|::residence_capture_contains_slices(@caps[..], cap3.next_len, c1));
+    assert_true(|fio|::residence_capture_contains_slices(@caps[..], cap3.next_len, c2));
+    assert_true(!|fio|::residence_capture_contains_slices(@caps[..], cap3.next_len, c_miss));
 }
 
 public machine test_fail_closed_tables_tags_and_acyclic_cutoff()
@@ -252,33 +335,35 @@ public machine test_fail_closed_tables_tags_and_acyclic_cutoff()
     };
     assert_true(!|lsa|::dead_tail_stops_after(cyclic_cutoff, 2u64, 2u64, 5u64));
 
-    // Unsorted FlatOverflowTable and FlatResidenceCaptureTable fail closed without mutating.
-    mutable bad_ov: |fio|::FlatOverflowTable;
-    bad_ov.entries[0u64] = |fio|::OverflowEntry { block: 5u64, ordinal: 0u64, mask: 1u64 };
-    bad_ov.entries[1u64] = |fio|::OverflowEntry { block: 1u64, ordinal: 0u64, mask: 2u64 };
-    bad_ov.len = 2u64;
-    assert_true(|fio|::overflow_get_mask(bad_ov, 5u64, 0u64) == 0u64);
-    assert_true(!|fio|::overflow_union_mask(@mutable bad_ov, 2u64, 0u64, 4u64));
-    assert_true(bad_ov.len == 2u64);
+    // Unsorted overflow and residence capture slices fail closed without mutating.
+    mutable bad_ov: [|fio|::OverflowEntry; 4];
+    bad_ov[0u64] = |fio|::OverflowEntry { block: 5u64, ordinal: 0u64, mask: 1u64 };
+    bad_ov[1u64] = |fio|::OverflowEntry { block: 1u64, ordinal: 0u64, mask: 2u64 };
+    assert_true(|fio|::overflow_get_mask_slices(@bad_ov[..], 2u64, 5u64, 0u64) == 0u64);
+    let bad_ov_res: |fio|::OverflowUpdateSliceResult = |fio|::overflow_union_mask_slices(@mutable bad_ov[..], 2u64, 2u64, 0u64, 4u64);
+    assert_true(!bad_ov_res.ok && bad_ov_res.next_len == 2u64);
 
-    mutable bad_caps: |fio|::FlatResidenceCaptureTable;
+    mutable bad_caps: [|fio|::ResidenceCaptureKey; 4];
     let c_hi: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 5u64, source_id: 1u64, dest_id: 1u64 };
     let c_lo: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 1u64, source_id: 1u64, dest_id: 1u64 };
-    bad_caps.entries[0u64] = c_hi;
-    bad_caps.entries[1u64] = c_lo;
-    bad_caps.len = 2u64;
-    assert_true(!|fio|::residence_capture_contains(bad_caps, c_hi));
-    assert_true(!|fio|::residence_capture_insert(@mutable bad_caps, |fio|::ResidenceCaptureKey { position: 3u64, source_id: 1u64, dest_id: 1u64 }));
-    assert_true(bad_caps.len == 2u64);
+    bad_caps[0u64] = c_hi;
+    bad_caps[1u64] = c_lo;
+    assert_true(!|fio|::residence_capture_contains_slices(@bad_caps[..], 2u64, c_hi));
+    let bad_cap_res: |fio|::ResidenceCaptureInsertSliceResult = |fio|::residence_capture_insert_slices(
+        @mutable bad_caps[..],
+        2u64,
+        |fio|::ResidenceCaptureKey { position: 3u64, source_id: 1u64, dest_id: 1u64 }
+    );
+    assert_true(!bad_cap_res.ok && bad_cap_res.next_len == 2u64);
 
-    // Corrupt bucket entry >= tbl.len fails closed in probe_lookup.
-    mutable corrupt_tbl: |fio|::FlatTransportLocTable;
+    // Corrupt bucket entry >= len fails closed in probe_lookup_slice.
+    mutable corrupt_locs: [|fio|::TransportLocKey; 4];
+    mutable corrupt_hashes: [u64; 4];
+    mutable corrupt_buckets: [u64; 8];
     let k0: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 7u64, field: 1u64 };
-    corrupt_tbl.locs[0u64] = k0;
-    corrupt_tbl.len = 1u64;
-    corrupt_tbl.table_active = true;
-    corrupt_tbl.buckets[0u64] = 5u64;
-    assert_true(!|fio|::loc_table_lookup(@corrupt_tbl, k0).found);
+    corrupt_locs[0u64] = k0;
+    corrupt_buckets[0u64] = 5u64;
+    assert_true(!|fio|::loc_table_lookup_slices(@corrupt_locs[..], @corrupt_hashes[..], 1u64, @corrupt_buckets[..], true, k0).found);
 }
 
 public machine test_wired_all_transport_entrypoints()
@@ -286,9 +371,11 @@ public machine test_wired_all_transport_entrypoints()
     crashes? Trap {
     assert_true(|entry|::transport_root_bit(3u64) == 8u64);
 
-    mutable tbl: |fio|::FlatTransportLocTable;
+    mutable locs: [|fio|::TransportLocKey; 4];
+    mutable hashes: [u64; 4];
+    mutable buckets: [u64; 8];
     let key: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 1u64, field: 2u64 };
-    assert_true(!|entry|::transport_loc_table_lookup(@tbl, key).found);
+    assert_true(!|entry|::transport_loc_table_lookup_slices(@locs[..], @hashes[..], 0u64, @buckets[..], false, key).found);
 
     let empty_s: |lsa|::LocSet128 = |entry|::transport_loc_set_empty();
     assert_true(|entry|::transport_loc_set_is_empty(empty_s));
