@@ -1,6 +1,5 @@
 use default_bindings.omg as db;
 use caller_matching.omg as cm;
-use default_bindings_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsDefaultBindingsTests {
     machine run()
@@ -274,28 +273,16 @@ public machine test_wired_all_default_bindings_entrypoints()
         digest: 99u64,
         path_id: 7u32
     };
-    expect(|entrypoints|::default_bindings_caller_nominal_matches(nom, nom, 0u64));
-    expect(|entrypoints|::default_bindings_classify_displayed_subject(0u64, |db|::SEG_OTHER) == |db|::SUBJ_WHOLE);
-    expect(|entrypoints|::default_bindings_classify_displayed_subject(1u64, |db|::SEG_REFERENT) == |db|::SUBJ_REFERENT);
+    expect(|cm|::caller_nominal_matches(nom, nom, 0u64));
+    expect(|db|::classify_displayed_subject(0u64, |db|::SEG_OTHER) == |db|::SUBJ_WHOLE);
+    expect(|db|::classify_displayed_subject(1u64, |db|::SEG_REFERENT) == |db|::SUBJ_REFERENT);
 
     let empty_types: [|db|::DbTypeRow; 0] = [];
     let empty_fields: [|db|::DbFieldRow; 0] = [];
     mutable empty_stack: [|db|::DfsFrame; 1];
     mutable empty_marks: [u8; 1];
-    expect(!|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(
-        @empty_types[..],
-        @empty_fields[..],
-        1u32,
-        @mutable empty_stack[..],
-        @mutable empty_marks[..]
-    ));
-    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(
-        @empty_types[..],
-        @empty_fields[..],
-        1u32,
-        @mutable empty_stack[..],
-        @mutable empty_marks[..]
-    ) == |db|::DEF_MISSING_ERR);
+    expect(!|db|::zero_defaults_supported_with_scratch(@empty_types[..], @empty_fields[..], 1u32, @mutable empty_stack[..], @mutable empty_marks[..]));
+    expect(|db|::type_has_defaults_with_scratch(@empty_types[..], @empty_fields[..], 1u32, @mutable empty_stack[..], @mutable empty_marks[..]) == |db|::DEF_MISSING_ERR);
 }
 
 machine fill_db_diamond_dag_80(
@@ -374,26 +361,26 @@ public machine test_unbounded_default_bindings_diamond_dag_past_64_types()
 
     mutable stack80: [|db|::DfsFrame; 80];
     mutable marks80: [u8; 80];
-    expect(|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]));
-    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |db|::DEF_FALSE);
+    expect(|db|::zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]));
+    expect(|db|::type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |db|::DEF_FALSE);
 
     // Setting has_requires at leaf type 80 (past index 64) flips type_has_defaults to DEF_TRUE.
     types80[79u64].has_requires = true;
-    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |db|::DEF_TRUE);
+    expect(|db|::type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |db|::DEF_TRUE);
     types80[79u64].has_requires = false;
 
     // Negative twin: undersized marks or stack fail closed in both DFS machines.
     mutable marks79: [u8; 79];
     mutable stack40: [|db|::DfsFrame; 40];
-    expect(!|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks79[..]));
-    expect(!|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack40[..], @mutable marks80[..]));
-    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks79[..]) == |db|::DEF_CYCLE_ERR);
-    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack40[..], @mutable marks80[..]) == |db|::DEF_CYCLE_ERR);
+    expect(!|db|::zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks79[..]));
+    expect(!|db|::zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack40[..], @mutable marks80[..]));
+    expect(|db|::type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks79[..]) == |db|::DEF_CYCLE_ERR);
+    expect(|db|::type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack40[..], @mutable marks80[..]) == |db|::DEF_CYCLE_ERR);
 
     // Negative twin: back-edge cycle at leaf 80 -> 70 (both past 64) detected in both machines.
     types80[79u64].shape = |db|::DB_SHAPE_FIXED_ARRAY_LITERAL;
     types80[79u64].literal_len = 2u64;
     types80[79u64].child_type = 70u32;
-    expect(!|entrypoints|::default_bindings_zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]));
-    expect(|entrypoints|::default_bindings_type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |db|::DEF_CYCLE_ERR);
+    expect(!|db|::zero_defaults_supported_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]));
+    expect(|db|::type_has_defaults_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |db|::DEF_CYCLE_ERR);
 }

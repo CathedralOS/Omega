@@ -1,7 +1,7 @@
 use structural_store.omg as ss;
 use structural_claims.omg as sc;
 use atomic_cell.omg as ac;
-use structural_store_entrypoints.omg as sse;
+use store.omg as sse;
 
 public trait PsiSemanticsStructuralStoreTests {
     machine run()

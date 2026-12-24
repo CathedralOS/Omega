@@ -1,6 +1,6 @@
 use element_extent.omg as ee;
 use access_policies.omg as ap;
-use element_effects_entrypoints.omg as entrypoints;
+use element_effects.omg as entrypoints;
 
 public trait PsiSemanticsElementEffectsTests {
     machine run()

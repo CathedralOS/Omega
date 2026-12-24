@@ -1,6 +1,5 @@
 use storage_dependencies.omg as sd;
 use structural_locals.omg as sl;
-use storage_dependencies_entrypoints.omg as ep;
 
 public trait PsiSemanticsStorageDependenciesTests {
     machine run()
@@ -569,15 +568,15 @@ public machine test_storage_dependencies_entrypoints_wiring()
             fields_len: 0u64
         }
     ];
-    expect(|ep|::storage_deps_observed_field_carrier(1u64, @types[..], 2u64) == 2u64);
-    expect(|ep|::storage_deps_observed_field_carrier(99u64, @types[..], 2u64) == 99u64);
-    let hit: |sd|::ElementCarrierLookup = |ep|::storage_deps_element_view_carrier(2u64, @types[..], 2u64);
+    expect(|sd|::observed_field_carrier(1u64, @types[..], 2u64) == 2u64);
+    expect(|sd|::observed_field_carrier(99u64, @types[..], 2u64) == 99u64);
+    let hit: |sd|::ElementCarrierLookup = |sd|::element_view_carrier(2u64, @types[..], 2u64);
     expect(hit.ok && hit.element_type == 9u64);
-    let miss: |sd|::ElementCarrierLookup = |ep|::storage_deps_element_view_carrier(1u64, @types[..], 2u64);
+    let miss: |sd|::ElementCarrierLookup = |sd|::element_view_carrier(1u64, @types[..], 2u64);
     expect(!miss.ok);
 
-    expect(|ep|::storage_deps_scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, false, false));
-    expect(!|ep|::storage_deps_scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, true, false));
+    expect(|sl|::scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, false, false));
+    expect(!|sl|::scalar_declaration_accepts_zero(|sd|::SHAPE_PRIMITIVE_SCALAR, true, false));
 }
 
 public machine test_target_sum_storage_dependencies_and_vacant_local()

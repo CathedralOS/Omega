@@ -1,6 +1,6 @@
 use branch_conditions_and_witnesses.omg as bcw;
 use storage_locations.omg as sl;
-use private_storage_locations_and_lock_checks_entrypoints.omg as entrypoints;
+use private_storage_locations_and_lock_checks.omg as entrypoints;
 
 public trait PrivateStorageLocationsAndLockChecksTests {
     machine run()

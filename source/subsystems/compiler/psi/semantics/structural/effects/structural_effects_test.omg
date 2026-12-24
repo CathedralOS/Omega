@@ -1,7 +1,7 @@
 use structural_effect.omg as se;
 use byte_predicate.omg as bp;
 use observation.omg as obs;
-use structural_effects_entrypoints.omg as see;
+use effects.omg as see;
 
 public trait PsiSemanticsStructuralEffectsTests {
     machine run()

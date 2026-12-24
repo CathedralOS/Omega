@@ -1,6 +1,5 @@
 use partial_affine.omg as pa;
 use sum_and_vacancy.omg as sum_vacancy;
-use partial_affine_entrypoints.omg as ep;
 
 public trait PartialAffineTests {
     machine run()
@@ -597,12 +596,12 @@ public machine test_partial_affine_entrypoints_wiring()
     let p_child: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 2u64 };
     let p_sib: |pa|::PathSlice = |pa|::PathSlice { start: 2u64, len: 1u64 };
     let p_empty: |pa|::PathSlice = |pa|::PathSlice { start: 0u64, len: 0u64 };
-    require_true(|ep|::partial_affine_is_path_syntax(@segs[..], p_child, false));
-    require_true(!|ep|::partial_affine_is_path_syntax(@segs[..], p_empty, false));
-    require_true(|ep|::partial_affine_path_starts_with(@segs[..], p_child, p_parent));
-    require_true(!|ep|::partial_affine_path_starts_with(@segs[..], p_sib, p_parent));
-    require_true(|ep|::partial_affine_static_paths_overlap(@segs[..], p_parent, p_child));
-    require_true(!|ep|::partial_affine_static_paths_overlap(@segs[..], p_parent, p_sib));
+    require_true(|pa|::is_partial_affine_path_syntax(@segs[..], p_child, false));
+    require_true(!|pa|::is_partial_affine_path_syntax(@segs[..], p_empty, false));
+    require_true(|pa|::path_starts_with(@segs[..], p_child, p_parent));
+    require_true(!|pa|::path_starts_with(@segs[..], p_sib, p_parent));
+    require_true(|sum_vacancy|::static_paths_overlap(@segs[..], p_parent, p_child));
+    require_true(!|sum_vacancy|::static_paths_overlap(@segs[..], p_parent, p_sib));
 }
 
 public machine test_unbounded_partial_affine_past_caps()
@@ -622,14 +621,14 @@ public machine test_unbounded_partial_affine_past_caps()
     let child_path: |pa|::PathSlice = |pa|::PathSlice { start: 263u64, len: 2u64 };
     let bad_path: |pa|::PathSlice = |pa|::PathSlice { start: 264u64, len: 2u64 };
 
-    require_true(|ep|::partial_affine_is_path_syntax(@segs[..], case_path, false));
-    require_true(!|ep|::partial_affine_is_path_syntax(@segs[..], bad_path, false));
-    require_true(|ep|::partial_affine_path_starts_with(@segs[..], child_path, parent_path));
-    require_true(|ep|::partial_affine_static_paths_overlap(@segs[..], parent_path, child_path));
-    require_true(!|ep|::partial_affine_static_paths_overlap(@segs[..], case_path, child_path));
-    require_true(|ep|::partial_affine_compare_path_slices(@segs[..], case_path, child_path) < 0i8);
-    require_true(|ep|::partial_affine_compare_path_slices(@segs[..], child_path, case_path) > 0i8);
-    require_true(|ep|::partial_affine_compare_path_slices(@segs[..], child_path, child_path) == 0i8);
+    require_true(|pa|::is_partial_affine_path_syntax(@segs[..], case_path, false));
+    require_true(!|pa|::is_partial_affine_path_syntax(@segs[..], bad_path, false));
+    require_true(|pa|::path_starts_with(@segs[..], child_path, parent_path));
+    require_true(|sum_vacancy|::static_paths_overlap(@segs[..], parent_path, child_path));
+    require_true(!|sum_vacancy|::static_paths_overlap(@segs[..], case_path, child_path));
+    require_true(|sum_vacancy|::compare_path_slices(@segs[..], case_path, child_path) < 0i8);
+    require_true(|sum_vacancy|::compare_path_slices(@segs[..], child_path, case_path) > 0i8);
+    require_true(|sum_vacancy|::compare_path_slices(@segs[..], child_path, child_path) == 0i8);
 
     let ordered_large: [|pa|::PathSlice; 2] = [case_path, child_path];
     let overlap_large: [|pa|::PathSlice; 2] = [parent_path, child_path];
@@ -678,7 +677,7 @@ public machine test_unbounded_partial_affine_past_caps()
         |pa|::bit_u64(1u64),
         |pa|::bit_u64(11u64) | |pa|::bit_u64(15u64)
     ];
-    let rec_res: |pa|::ResidualResult = |ep|::partial_affine_record_field_residuals_slices(
+    let rec_res: |pa|::ResidualResult = |pa|::record_field_residuals_slices(
         @rec_fields[..],
         80u64,
         @empty_words[..],
@@ -692,7 +691,7 @@ public machine test_unbounded_partial_affine_past_caps()
 
     // Moving field 75 (word 1, bit 11) leaves [179, 101].
     let rec_moved: [u64; 2] = [0u64, |pa|::bit_u64(11u64)];
-    let rec_after_move: |pa|::ResidualResult = |ep|::partial_affine_record_field_residuals_slices(
+    let rec_after_move: |pa|::ResidualResult = |pa|::record_field_residuals_slices(
         @rec_fields[..],
         80u64,
         @rec_moved[..],
@@ -703,17 +702,17 @@ public machine test_unbounded_partial_affine_past_caps()
     );
     require_true(rec_after_move.status == |pa|::PART_OK && rec_after_move.count == 2u64);
     require_true(rec_out[0].seg_id == 179u64 && rec_out[1].seg_id == 101u64);
-    require_true(|ep|::partial_affine_next_cleanup_field_slices(@rec_fields[..], 80u64, @rec_moved[..], true, @rec_scope[..]) == 80u64);
-    require_true(|ep|::partial_affine_next_cleanup_field_slices(@rec_fields[..], 79u64, @rec_moved[..], true, @rec_scope[..]) == 2u64);
-    require_true(|ep|::partial_affine_next_cleanup_field_slices(@rec_fields[..], 1u64, @rec_moved[..], true, @rec_scope[..]) == 0u64);
+    require_true(|pa|::next_cleanup_field_slices(@rec_fields[..], 80u64, @rec_moved[..], true, @rec_scope[..]) == 80u64);
+    require_true(|pa|::next_cleanup_field_slices(@rec_fields[..], 79u64, @rec_moved[..], true, @rec_scope[..]) == 2u64);
+    require_true(|pa|::next_cleanup_field_slices(@rec_fields[..], 1u64, @rec_moved[..], true, @rec_scope[..]) == 0u64);
     // Negative twin: erased field 40 (1-based pos 41) is never hidden by a move.
     let erased_only: [u64; 2] = [|pa|::bit_u64(40u64), 0u64];
-    require_true(|ep|::partial_affine_next_cleanup_field_slices(@rec_fields[..], 80u64, @erased_only[..], true, @erased_only[..]) == 41u64);
+    require_true(|pa|::next_cleanup_field_slices(@rec_fields[..], 80u64, @erased_only[..], true, @erased_only[..]) == 41u64);
 
     // Negative twin: erased field 40 in scope fails closed even when marked moved.
     let erased_scope: [u64; 2] = [|pa|::bit_u64(40u64), |pa|::bit_u64(15u64)];
     let erased_moved: [u64; 2] = [|pa|::bit_u64(40u64), 0u64];
-    let rec_erased_err: |pa|::ResidualResult = |ep|::partial_affine_record_field_residuals_slices(
+    let rec_erased_err: |pa|::ResidualResult = |pa|::record_field_residuals_slices(
         @rec_fields[..],
         80u64,
         @erased_moved[..],
@@ -725,7 +724,7 @@ public machine test_unbounded_partial_affine_past_caps()
     require_true(rec_erased_err.status == |pa|::PART_ERR_INVALID && rec_erased_err.count == 0u64);
 
     // Negative twin: tight residual cap fails closed with PART_ERR_LIMIT.
-    let rec_limit_err: |pa|::ResidualResult = |ep|::partial_affine_record_field_residuals_slices(
+    let rec_limit_err: |pa|::ResidualResult = |pa|::record_field_residuals_slices(
         @rec_fields[..],
         80u64,
         @empty_words[..],
@@ -743,20 +742,12 @@ public machine test_unbounded_partial_affine_past_caps()
         |pa|::bit_u64(11u64)
     ];
     let arr_moved: [u64; 2] = [0u64, |pa|::bit_u64(6u64)];
-    let arr_res: |pa|::ResidualResult = |ep|::partial_affine_fixed_array_residuals_slices(
-        140u64,
-        999u64,
-        @arr_moved[..],
-        true,
-        @arr_scope[..],
-        4u64,
-        @mutable rec_out[..]
-    );
+    let arr_res: |pa|::ResidualResult = |pa|::fixed_array_residuals_slices(140u64, 999u64, @arr_moved[..], true, @arr_scope[..], 4u64, @mutable rec_out[..]);
     require_true(arr_res.status == |pa|::PART_OK && arr_res.count == 3u64);
     require_true(rec_out[0].seg_id == 139u64 && rec_out[1].seg_id == 63u64 && rec_out[2].seg_id == 2u64);
 
     // Negative twins for fixed_array_residuals_slices.
-    let arr_limit_err: |pa|::ResidualResult = |ep|::partial_affine_fixed_array_residuals_slices(
+    let arr_limit_err: |pa|::ResidualResult = |pa|::fixed_array_residuals_slices(
         140u64,
         999u64,
         @arr_moved[..],
@@ -766,7 +757,7 @@ public machine test_unbounded_partial_affine_past_caps()
         @mutable rec_out[..]
     );
     require_true(arr_limit_err.status == |pa|::PART_ERR_LIMIT && arr_limit_err.count == 2u64);
-    let arr_empty_scope: |pa|::ResidualResult = |ep|::partial_affine_fixed_array_residuals_slices(
+    let arr_empty_scope: |pa|::ResidualResult = |pa|::fixed_array_residuals_slices(
         140u64,
         999u64,
         @empty_words[..],
@@ -776,7 +767,7 @@ public machine test_unbounded_partial_affine_past_caps()
         @mutable rec_out[..]
     );
     require_true(arr_empty_scope.status == |pa|::PART_OK && arr_empty_scope.count == 0u64);
-    let arr_zero_err: |pa|::ResidualResult = |ep|::partial_affine_fixed_array_residuals_slices(
+    let arr_zero_err: |pa|::ResidualResult = |pa|::fixed_array_residuals_slices(
         0u64,
         999u64,
         @empty_words[..],
@@ -816,7 +807,7 @@ public machine test_unbounded_partial_affine_past_caps()
 
     let no_moves: [|pa|::PathSlice; 0] = [];
     let unique_admitted: [u64; 2] = [0u64, |pa|::bit_u64(11u64)];
-    let sel_ok: |sum_vacancy|::CaseSelectionResult = |ep|::partial_affine_select_active_sum_case_slices(
+    let sel_ok: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case_slices(
         @segs[..],
         @no_moves[..],
         @cases[..],
@@ -827,7 +818,7 @@ public machine test_unbounded_partial_affine_past_caps()
 
     // Negative twin: admitted cases in two different bitset words fail closed as ambiguous.
     let ambig_admitted: [u64; 2] = [|pa|::bit_u64(0u64), |pa|::bit_u64(11u64)];
-    let sel_ambig: |sum_vacancy|::CaseSelectionResult = |ep|::partial_affine_select_active_sum_case_slices(
+    let sel_ambig: |sum_vacancy|::CaseSelectionResult = |sum_vacancy|::select_active_sum_case_slices(
         @segs[..],
         @no_moves[..],
         @cases[..],
@@ -839,7 +830,7 @@ public machine test_unbounded_partial_affine_past_caps()
     // Emit payload + common residuals past index 64 with payload field 2 moved.
     let payload_moved: [u64; 2] = [|pa|::bit_u64(2u64), 0u64];
     mutable sum_out: [|sum_vacancy|::SumResidualItem; 4];
-    let sum_res: |pa|::ResidualResult = |ep|::partial_affine_sum_and_mixed_residuals_slices(
+    let sum_res: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals_slices(
         @segs[..],
         @no_moves[..],
         @cases[..],
@@ -867,7 +858,7 @@ public machine test_unbounded_partial_affine_past_caps()
         has_structural_child: false,
         child_type: 0u64
     };
-    let sum_erased_err: |pa|::ResidualResult = |ep|::partial_affine_sum_and_mixed_residuals_slices(
+    let sum_erased_err: |pa|::ResidualResult = |sum_vacancy|::sum_and_mixed_residuals_slices(
         @segs[..],
         @no_moves[..],
         @cases[..],

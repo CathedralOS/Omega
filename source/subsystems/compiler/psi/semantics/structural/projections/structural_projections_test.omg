@@ -5,7 +5,7 @@ use static_path.omg as sp;
 use primitive_place.omg as place;
 use structural_window.omg as sw;
 use record_field_and_storage.omg as rfs;
-use structural_projections_entrypoints.omg as spe;
+use projections.omg as spe;
 
 public trait PsiSemanticsStructuralProjectionsTests {
     machine run()

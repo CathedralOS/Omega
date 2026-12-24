@@ -1,6 +1,6 @@
 use frontier_and_producers.omg as fp;
 use arrivals_and_retirement.omg as ar;
-use content_ancestry_entrypoints.omg as entrypoints;
+use ancestry.omg as entrypoints;
 
 public trait ContentAncestryTests {
     machine run()

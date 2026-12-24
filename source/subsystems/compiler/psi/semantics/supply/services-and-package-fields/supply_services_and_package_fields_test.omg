@@ -1,6 +1,6 @@
 use package_field_access_gates.omg as pfg;
 use package_storage_versions.omg as psv;
-use supply_services_and_package_fields_entrypoints.omg as entrypoints;
+use services_and_package_fields.omg as entrypoints;
 
 public trait SupplyServicesAndPackageFieldsTests {
     machine run()

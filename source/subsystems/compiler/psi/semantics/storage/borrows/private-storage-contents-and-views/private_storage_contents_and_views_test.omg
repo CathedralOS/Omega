@@ -1,6 +1,6 @@
 use sparse_indices_and_views.omg as siv;
 use stored_contents_and_defaults.omg as scd;
-use private_storage_contents_and_views_entrypoints.omg as entrypoints;
+use private_storage_contents_and_views.omg as entrypoints;
 
 public trait PrivateStorageContentsAndViewsTests {
     machine run()

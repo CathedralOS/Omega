@@ -1,7 +1,7 @@
 use partition_exchange_and_laws.omg as part;
 use partition_measurements_and_returns.omg as ret;
 use partition_casts_and_bounds.omg as pcb;
-use partition_returns_entrypoints.omg as pre;
+use partition_returns.omg as pre;
 
 public trait ContentPartitionReturnsTests {
     machine run()

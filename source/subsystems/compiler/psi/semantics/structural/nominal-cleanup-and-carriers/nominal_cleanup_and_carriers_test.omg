@@ -1,6 +1,6 @@
 use nominal_cleanup.omg as nc;
 use decoded_record_and_carriers.omg as drc;
-use nominal_cleanup_and_carriers_entrypoints.omg as entrypoints;
+use nominal_cleanup_and_carriers.omg as entrypoints;
 
 public trait NominalCleanupAndCarriersTests {
     machine run()

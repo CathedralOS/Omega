@@ -1,7 +1,7 @@
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use byte_predicate_set.omg as bps;
 use scalar_constants.omg as sc;
-use byte_sequence_predicates_entrypoints.omg as ep;
+use byte_sequence_predicates.omg as ep;
 
 public trait PsiSemanticsByteSequencePredicatesTests {
     machine run()

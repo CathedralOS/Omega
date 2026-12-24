@@ -1,6 +1,6 @@
 use activation_storage.omg as act;
 use flow.omg as fl;
-use activation_storage_entrypoints.omg as entrypoints;
+use storage.omg as entrypoints;
 
 public trait PsiSemanticsActivationStorageTests {
     machine run()

@@ -1,6 +1,6 @@
 use domain_issuance_and_conservation.omg as dic;
 use package_requirements_and_owned.omg as pro;
-use supply_packages_and_issuance_entrypoints.omg as entrypoints;
+use packages_and_issuance.omg as entrypoints;
 
 public trait SupplyPackagesAndIssuanceTests {
     machine run()

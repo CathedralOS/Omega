@@ -1,7 +1,7 @@
 use body_services.omg as bs;
 use domain_issuance.omg as di;
 use external_completions.omg as ec;
-use supply_contracts_entrypoints.omg as ep;
+use contracts.omg as ep;
 
 public trait PsiSemanticsSupplyContractsTests {
     machine run()

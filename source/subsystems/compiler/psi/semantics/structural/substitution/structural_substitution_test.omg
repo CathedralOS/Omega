@@ -2,7 +2,6 @@
 
 use structural_claims.omg as sclaims;
 use substitution.omg as subst;
-use structural_substitution_entrypoints.omg as entrypoints;
 
 public trait PsiSemanticsStructuralSubstitutionTests {
     machine run()
@@ -262,11 +261,11 @@ public machine test_wired_all_structural_substitution_entrypoints()
     crashes? Trap {
     let inc: [u32; 2] = [1u32, 2u32];
     let bad: [u32; 2] = [2u32, 2u32];
-    assert_true(|entrypoints|::structural_substitution_validate_strictly_increasing_ids(@inc[..]));
-    assert_true(!|entrypoints|::structural_substitution_validate_strictly_increasing_ids(@bad[..]));
+    assert_true(|sclaims|::validate_strictly_increasing_ids(@inc[..]));
+    assert_true(!|sclaims|::validate_strictly_increasing_ids(@bad[..]));
 
-    assert_true(|entrypoints|::structural_substitution_can_embed_math_replacement(7u32, true, 7u32));
-    assert_true(!|entrypoints|::structural_substitution_can_embed_math_replacement(7u32, false, 7u32));
+    assert_true(|subst|::can_embed_math_replacement(7u32, true, 7u32));
+    assert_true(!|subst|::can_embed_math_replacement(7u32, false, 7u32));
 }
 
 machine fill_large_claim_catalogue(
@@ -370,60 +369,22 @@ public machine structural_substitution_unbounded_scratch_test()
 
     mutable claim_marks: [u8; 100];
     fill_dirty_claim_marks(@mutable claim_marks[..], 0u64);
-    assert_true(|entrypoints|::structural_substitution_matches_claim_paths_with_scratch(
-        @paths[..],
-        @segments[..],
-        @returns[..2u64],
-        @bindings[..],
-        @mutable claim_marks[..]
-    ));
+    assert_true(|sclaims|::matches_claim_paths_with_scratch(@paths[..], @segments[..], @returns[..2u64], @bindings[..], @mutable claim_marks[..]));
     // Missing unconditional claim 99 fails.
-    assert_true(!|entrypoints|::structural_substitution_matches_claim_paths_with_scratch(
-        @paths[..],
-        @segments[..],
-        @returns[2u64..3u64],
-        @bindings[..],
-        @mutable claim_marks[..]
-    ));
+    assert_true(!|sclaims|::matches_claim_paths_with_scratch(@paths[..], @segments[..], @returns[2u64..3u64], @bindings[..], @mutable claim_marks[..]));
     // Duplicate unconditional claim 99 on one return fails.
-    assert_true(!|entrypoints|::structural_substitution_matches_claim_paths_with_scratch(
-        @paths[..],
-        @segments[..],
-        @returns[3u64..],
-        @bindings[..],
-        @mutable claim_marks[..]
-    ));
+    assert_true(!|sclaims|::matches_claim_paths_with_scratch(@paths[..], @segments[..], @returns[3u64..], @bindings[..], @mutable claim_marks[..]));
     // Undersized claim_marks fails closed.
     mutable small_marks: [u8; 64];
-    assert_true(!|entrypoints|::structural_substitution_matches_claim_paths_with_scratch(
-        @paths[..],
-        @segments[..],
-        @returns[..2u64],
-        @bindings[..],
-        @mutable small_marks[..]
-    ));
+    assert_true(!|sclaims|::matches_claim_paths_with_scratch(@paths[..], @segments[..], @returns[..2u64], @bindings[..], @mutable small_marks[..]));
 
     // 50-deep binary spine pushes 51 simultaneous frames (exceeds legacy 32-frame stack).
     mutable spine_nodes: [|subst|::TermNode; 51];
     build_binary_spine_nodes(@mutable spine_nodes[..], 0u64, 50u64);
     let empty_args: [|subst|::SortedArgBinding; 0] = [];
     mutable deep_stack: [|subst|::BoundFrame; 80];
-    assert_true(|entrypoints|::structural_substitution_check_bound_scalar_limits_with_scratch(
-        @spine_nodes[..],
-        0u64,
-        @empty_args[..],
-        64u64,
-        256u64,
-        @mutable deep_stack[..]
-    ));
+    assert_true(|subst|::check_bound_scalar_limits_with_scratch(@spine_nodes[..], 0u64, @empty_args[..], 64u64, 256u64, @mutable deep_stack[..]));
     // Undersized caller stack fails closed.
     mutable tiny_stack: [|subst|::BoundFrame; 20];
-    assert_true(!|entrypoints|::structural_substitution_check_bound_scalar_limits_with_scratch(
-        @spine_nodes[..],
-        0u64,
-        @empty_args[..],
-        64u64,
-        256u64,
-        @mutable tiny_stack[..]
-    ));
+    assert_true(!|subst|::check_bound_scalar_limits_with_scratch(@spine_nodes[..], 0u64, @empty_args[..], 64u64, 256u64, @mutable tiny_stack[..]));
 }

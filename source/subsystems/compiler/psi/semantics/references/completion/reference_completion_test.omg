@@ -1,6 +1,6 @@
 use reference_completion.omg as rc;
 use flat_completion_index.omg as fci;
-use completion_entrypoints.omg as entry;
+use completion.omg as entry;
 
 public trait ReferenceCompletionTests {
     machine run()

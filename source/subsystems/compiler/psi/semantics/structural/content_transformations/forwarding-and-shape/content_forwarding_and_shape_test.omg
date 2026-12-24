@@ -1,6 +1,6 @@
 use content_forwarding.omg as fwd;
 use content_shape_and_memberships.omg as shape;
-use content_forwarding_and_shape_entrypoints.omg as entrypoints;
+use forwarding_and_shape.omg as entrypoints;
 
 public trait ContentForwardingAndShapeTests {
     machine run()
