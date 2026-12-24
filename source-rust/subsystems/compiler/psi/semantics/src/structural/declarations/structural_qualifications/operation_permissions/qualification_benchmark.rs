@@ -14,6 +14,14 @@ pub(in super::super) static PREPARATIONS: AtomicUsize = AtomicUsize::new(0);
 pub(in super::super) static DECLARATION_NS: AtomicUsize = AtomicUsize::new(0);
 pub(super) static VISITS: AtomicUsize = AtomicUsize::new(0);
 
+pub(in super::super) fn record_preparation() {
+    PREPARATIONS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(super) fn record_visits(count: usize) {
+    VISITS.fetch_add(count, Ordering::Relaxed);
+}
+
 pub(super) fn scalar_policy() -> StructuralDomainAccessPlan {
     let atom = schema_reflection::BuiltinTypeAtom::Bool;
     let root_node = schema_reflection::SchemaNodeHandle::from_index(1);

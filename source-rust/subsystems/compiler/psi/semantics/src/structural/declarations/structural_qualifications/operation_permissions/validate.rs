@@ -504,10 +504,10 @@ pub(super) fn validate_collecting(
         private_helpers.dedup();
     }
     let mut ctx = PermissionsContext {
-        shared_callers: (0..256).map(|_| std::sync::Mutex::default()).collect(),
+        shared_callers: (0..256).map(|_| std::cell::RefCell::default()).collect(),
         unrestricted: UnrestrictedBranches::new(module.machines.len()),
         module,
-        checked_boundaries: std::sync::OnceLock::new(),
+        checked_boundaries: std::cell::OnceCell::new(),
         any_scalar_rules,
         governed_scalars,
         routed_providers,

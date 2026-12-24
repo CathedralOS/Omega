@@ -451,7 +451,7 @@ fn whole_bits(is_incoming: bool, may_write: bool) -> (u8, u8, u8) {
 #[derive(Default)]
 struct BareParameters {
     machines: Vec<BareInputs>,
-    whole_states: Box<[std::sync::atomic::AtomicU8]>,
+    whole_states: Box<[std::cell::Cell<u8>]>,
 }
 
 struct BareInputs {
@@ -494,12 +494,23 @@ impl BareParameters {
             })
             .collect();
         let whole_states = (0..next_slot as usize)
-            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .map(|_| std::cell::Cell::new(0))
             .collect();
         Self {
             machines,
             whole_states,
         }
+    }
+
+    #[inline]
+    fn whole_state(&self, slot: usize) -> u8 {
+        self.whole_states[slot].get()
+    }
+
+    #[inline]
+    fn mark_whole_state(&self, slot: usize, bits: u8) {
+        let cell = &self.whole_states[slot];
+        cell.set(cell.get() | bits);
     }
 
     fn whole_slot(
@@ -545,14 +556,14 @@ struct UnrestrictedBinding {
 }
 
 struct PermissionsContext<'a> {
-    shared_callers: Box<[std::sync::Mutex<CallerShard>]>,
+    shared_callers: Box<[std::cell::RefCell<CallerShard>]>,
     unrestricted: UnrestrictedBranches,
     module: &'a TerminalModule,
     any_scalar_rules: bool,
     governed_scalars: GovernedScalars<'a>,
     graph: DescriptorRowView<'a>,
     // All checked alternatives, including those without a policy route.
-    checked_boundaries: std::sync::OnceLock<Vec<semantic_vocabulary::BoundaryMachineId>>,
+    checked_boundaries: std::cell::OnceCell<Vec<semantic_vocabulary::BoundaryMachineId>>,
     // Each public requirement accounts for every selected target body.
     routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
     // Inventory roots never participate in executable boundary dispatch.
@@ -742,10 +753,7 @@ impl<'a> Permissions<'_, 'a> {
         let shards = &self.ctx.shared_callers;
         // FlatMap uses the low bits for its own probe sequence.
         let index = (arena::BuildIndexHasher.hash_one(subject) >> 32) as usize % shards.len();
-        let shard = || shards[index].lock().expect("caller shard poisoned");
-        // Never hold a lock while resolving descriptors or copying paths.
-        // Concurrent misses may compute the same complete answer.
-        let known = shard().edges.get(subject).cloned();
+        let known = shards[index].borrow().edges.get(subject).cloned();
         let result = if let Some(known) = known {
             #[cfg(feature = "publication-profile")]
             let _hit = crate::publication_profile::CALLER_HIT.start(known.subjects.len());
@@ -755,7 +763,7 @@ impl<'a> Permissions<'_, 'a> {
             let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
             let resolved = std::sync::Arc::new(self.resolve_callers(subject, checked_root)?);
             if !resolved.subjects.is_empty() {
-                shard().remember(subject, &resolved);
+                shards[index].borrow_mut().remember(subject, &resolved);
             }
             resolved
         };
@@ -773,14 +781,13 @@ impl<'a> Permissions<'_, 'a> {
         is_incoming: bool,
         may_write: bool,
     ) -> bool {
-        use std::sync::atomic::Ordering::Relaxed;
         let Some((entry, carrier, root_slot)) =
             self.ctx.unrestricted.parameters.whole_slot(machine, root)
         else {
             return false;
         };
         let (root_ok_bit, root_blocked_bit, _) = whole_bits(is_incoming, may_write);
-        let state = self.ctx.unrestricted.parameters.whole_states[root_slot].load(Relaxed);
+        let state = self.ctx.unrestricted.parameters.whole_state(root_slot);
         if state & root_ok_bit != 0 {
             return true;
         }
@@ -788,8 +795,10 @@ impl<'a> Permissions<'_, 'a> {
             return false;
         }
         if self.any_scalar_rules && self.governed_scalars.contains(carrier) {
-            self.ctx.unrestricted.parameters.whole_states[root_slot]
-                .fetch_or(root_blocked_bit, Relaxed);
+            self.ctx
+                .unrestricted
+                .parameters
+                .mark_whole_state(root_slot, root_blocked_bit);
             return false;
         }
         let start = Subject {
@@ -818,8 +827,10 @@ impl<'a> Permissions<'_, 'a> {
         let mut requirements = Vec::new();
         while let Some(current) = pending.pop() {
             if current.public_input.is_some() || !current.active_principal {
-                self.ctx.unrestricted.parameters.whole_states[root_slot]
-                    .fetch_or(root_blocked_bit, Relaxed);
+                self.ctx
+                    .unrestricted
+                    .parameters
+                    .mark_whole_state(root_slot, root_blocked_bit);
                 return false;
             }
             let whole_bare = match &current.source {
@@ -846,16 +857,17 @@ impl<'a> Permissions<'_, 'a> {
                     .whole_slot(current.machine, source)
             {
                 let (cur_ok, cur_blocked, _) = whole_bits(current_incoming, may_write);
-                let current_state =
-                    self.ctx.unrestricted.parameters.whole_states[current_slot].load(Relaxed);
+                let current_state = self.ctx.unrestricted.parameters.whole_state(current_slot);
                 if current_state & cur_ok != 0 {
                     continue;
                 }
                 if current_state & cur_blocked != 0
                     || (self.any_scalar_rules && self.governed_scalars.contains(current_carrier))
                 {
-                    self.ctx.unrestricted.parameters.whole_states[root_slot]
-                        .fetch_or(root_blocked_bit, Relaxed);
+                    self.ctx
+                        .unrestricted
+                        .parameters
+                        .mark_whole_state(root_slot, root_blocked_bit);
                     return false;
                 }
                 visited_bare_slots.push((current_slot, current_incoming));
@@ -872,21 +884,27 @@ impl<'a> Permissions<'_, 'a> {
                     place,
                 }) => {
                     if may_write {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Ok(desc) = self.descriptor(*literal_machine) else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if !matches!(
                         desc.place_definition(*place),
                         Some(DescriptorDefinition::Literal)
                     ) {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Some(contract) = self
@@ -894,8 +912,10 @@ impl<'a> Permissions<'_, 'a> {
                         .ok()
                         .and_then(|body| terminal_payload_contract(body, *place))
                     else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if self
@@ -910,25 +930,33 @@ impl<'a> Permissions<'_, 'a> {
                         .is_err()
                         || !requirements.is_empty()
                     {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                 }
                 DescriptorSourceOrigin::Provider(provider) => {
                     let Some(access) = self.borrowed_provider_access(provider.boundary) else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if access == terminal_psi::StructuralAccess::SharedBorrow && may_write {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Some(boundary) = self.module.boundary_machine(provider.boundary) else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if let terminal_psi::BoundaryMachineResult::Structural(result) =
@@ -947,22 +975,28 @@ impl<'a> Permissions<'_, 'a> {
                                 && self.governed_scalars.contains(result.structural_type))
                             || !requirements.is_empty())
                     {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                 }
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::NativeAddress { .. }) => {
                     if may_write || !self.local_native_slice(current.machine, &current.source) {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Ok(checked_root) =
                         self.backing_requirements(&current, true, &mut requirements)
                     else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     let Some(ty) = self
@@ -970,15 +1004,19 @@ impl<'a> Permissions<'_, 'a> {
                         .ok()
                         .and_then(|d| d.place_types.get(&checked_root).copied())
                     else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if !requirements.is_empty()
                         || (self.any_scalar_rules && self.governed_scalars.contains(ty))
                     {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                 }
@@ -987,8 +1025,10 @@ impl<'a> Permissions<'_, 'a> {
                     projection,
                 }) => {
                     if !Self::is_inline_only_projection(projection) {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let source = *source;
@@ -997,30 +1037,40 @@ impl<'a> Permissions<'_, 'a> {
                         .ok()
                         .and_then(|d| d.place_types.get(&source).copied())
                     else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if self.any_scalar_rules && self.governed_scalars.contains(ty) {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Ok(checked_root) =
                         self.backing_requirements(&current, true, &mut requirements)
                     else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if !requirements.is_empty() {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Ok(callers) = self.callers_with_root(&current, Some(checked_root)) else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     pending.extend(callers.subjects);
@@ -1029,8 +1079,10 @@ impl<'a> Permissions<'_, 'a> {
                     if !Self::is_whole_walk_contents_steps(&query.steps)
                         || !Self::is_inline_only_projection(projection)
                     {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let source = query.root;
@@ -1039,30 +1091,40 @@ impl<'a> Permissions<'_, 'a> {
                         .ok()
                         .and_then(|d| d.place_types.get(&source).copied())
                     else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if self.any_scalar_rules && self.governed_scalars.contains(ty) {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Ok(checked_root) =
                         self.backing_requirements(&current, true, &mut requirements)
                     else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     if !requirements.is_empty() {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     }
                     let Ok(callers) = self.callers_with_root(&current, Some(checked_root)) else {
-                        self.ctx.unrestricted.parameters.whole_states[root_slot]
-                            .fetch_or(root_blocked_bit, Relaxed);
+                        self.ctx
+                            .unrestricted
+                            .parameters
+                            .mark_whole_state(root_slot, root_blocked_bit);
                         return false;
                     };
                     pending.extend(callers.subjects);
@@ -1070,15 +1132,20 @@ impl<'a> Permissions<'_, 'a> {
                 DescriptorSourceOrigin::Backing(_)
                 | DescriptorSourceOrigin::IncomingSlot(_)
                 | DescriptorSourceOrigin::OwnerBacking(_) => {
-                    self.ctx.unrestricted.parameters.whole_states[root_slot]
-                        .fetch_or(root_blocked_bit, Relaxed);
+                    self.ctx
+                        .unrestricted
+                        .parameters
+                        .mark_whole_state(root_slot, root_blocked_bit);
                     return false;
                 }
             }
         }
         for (slot, current_incoming) in visited_bare_slots {
             let (_, _, grant_bits) = whole_bits(current_incoming, may_write);
-            self.ctx.unrestricted.parameters.whole_states[slot].fetch_or(grant_bits, Relaxed);
+            self.ctx
+                .unrestricted
+                .parameters
+                .mark_whole_state(slot, grant_bits);
         }
         true
     }
@@ -1109,7 +1176,7 @@ pub(super) use validate::{validate, validate_all};
 // query, and share only this Boolean answer, never a permission verdict.
 struct GovernedScalars<'module> {
     module: &'module TerminalModule,
-    reachable: std::sync::OnceLock<Vec<bool>>,
+    reachable: std::cell::OnceCell<Vec<bool>>,
 }
 
 impl<'module> GovernedScalars<'module> {
@@ -1136,8 +1203,7 @@ impl<'module> GovernedScalars<'module> {
                 .is_some_and(|ids| ids.iter().any(|id| scalar_has_operation_rules(module, *id)))
         };
         #[cfg(test)]
-        qualification_benchmark::VISITS
-            .fetch_add(types.len(), std::sync::atomic::Ordering::Relaxed);
+        qualification_benchmark::record_visits(types.len());
         let mut reachable = vec![false; types.len()];
         let mut pending = Vec::new();
         let mut first_parent = vec![None; types.len()];

@@ -48,10 +48,6 @@
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/locations.rs
 5 source-rust/subsystems/compiler/psi/semantics/src/publication_profile.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/storage/regions/borrowed_storage/write_frames.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/machine_validation.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/caller_benchmark.rs
-2 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/caller_walk.rs
-33 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/structural_qualifications/operation_permissions/operation_permissions.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/supply/module_analyses/module_analyses.rs
 2 source-rust/subsystems/compiler/source-to-psi/driver/compile_build/storage.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parse_source_batch.rs
