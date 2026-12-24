@@ -4,6 +4,7 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {stage06_control_flow_check}/control_flow.omg as s6_cf;
+use {stage06_calls_and_storage_check}/calls.omg as s6_calls;
 
 public trait Shard2BoundsAndLoansTests {
     machine run()
@@ -2135,4 +2136,151 @@ public machine test_sync_termination_lang08_twins()
         }
     ];
     require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @outside[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_EDGE_OUTSIDE_CYCLE);
+}
+
+// AUD3-07 retained structural boundary contract validation twins.
+public machine test_aud3_07_boundary_contract_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    let decl_struct_domains: [u32; 2] = [1u32, 2u32];
+    let decl_scalar_domains: [u32; 1] = [10u32];
+    let decl_struct_types: [u32; 2] = [100u32, 200u32];
+    let ok_norm: [u32; 1] = [1u32];
+    let bad_norm: [u32; 1] = [9u32];
+    let ok_scalar: [u32; 1] = [10u32];
+    let bad_scalar: [u32; 1] = [99u32];
+    let ok_out: [u64; 1] = [0u64];
+    let bad_out: [u64; 1] = [2u64];
+    let ok_regions: [|s6_calls|::ResultRefRegion; 2] = [
+        |s6_calls|::ResultRefRegion {
+            origin_kind: |s6_calls|::REGION_ORIGIN_PARAMETER,
+            argument_index: 1u64,
+            carrier_type: 0u32
+        },
+        |s6_calls|::ResultRefRegion {
+            origin_kind: |s6_calls|::REGION_ORIGIN_INVOCATION,
+            argument_index: 0u64,
+            carrier_type: 200u32
+        }
+    ];
+    let bad_region_param: [|s6_calls|::ResultRefRegion; 1] = [|s6_calls|::ResultRefRegion { origin_kind: |s6_calls|::REGION_ORIGIN_PARAMETER, argument_index: 3u64, carrier_type: 0u32 }];
+    let bad_region_type: [|s6_calls|::ResultRefRegion; 1] = [|s6_calls|::ResultRefRegion { origin_kind: |s6_calls|::REGION_ORIGIN_INVOCATION, argument_index: 0u64, carrier_type: 999u32 }];
+    let bad_region_kind: [|s6_calls|::ResultRefRegion; 1] = [|s6_calls|::ResultRefRegion { origin_kind: 77u8, argument_index: 0u64, carrier_type: 0u32 }];
+    let input_ok: |s6_calls|::StructuralBoundaryContractInput = |s6_calls|::StructuralBoundaryContractInput {
+        normal_qualification_count: 1u64,
+        scalar_domain_requirement_count: 1u64,
+        reference_output_count: 1u64,
+        result_region_count: 2u64,
+        structural_parameter_count: 2u64,
+        parameter_order_count: 2u64,
+        declared_structural_domain_count: 2u64,
+        declared_scalar_domain_count: 1u64,
+        declared_structural_type_count: 2u64
+    };
+    let input_one_region: |s6_calls|::StructuralBoundaryContractInput = |s6_calls|::StructuralBoundaryContractInput {
+        normal_qualification_count: 1u64,
+        scalar_domain_requirement_count: 1u64,
+        reference_output_count: 1u64,
+        result_region_count: 1u64,
+        structural_parameter_count: 2u64,
+        parameter_order_count: 2u64,
+        declared_structural_domain_count: 2u64,
+        declared_scalar_domain_count: 1u64,
+        declared_structural_type_count: 2u64
+    };
+    require_ok(|s6_calls|::calls_validate_structural_boundary_contract(
+        @input_ok,
+        @ok_norm[..],
+        @ok_scalar[..],
+        @ok_out[..],
+        @ok_regions[..],
+        @decl_struct_domains[..],
+        @decl_scalar_domains[..],
+        @decl_struct_types[..]
+    ) == |s6_calls|::BOUNDARY_CONTRACT_OK);
+    require_ok(|s6_calls|::calls_validate_structural_boundary_contract(
+        @input_ok,
+        @bad_norm[..],
+        @ok_scalar[..],
+        @ok_out[..],
+        @ok_regions[..],
+        @decl_struct_domains[..],
+        @decl_scalar_domains[..],
+        @decl_struct_types[..]
+    ) == |s6_calls|::BOUNDARY_CONTRACT_UNKNOWN_STRUCTURAL_DOMAIN);
+    require_ok(|s6_calls|::calls_validate_structural_boundary_contract(
+        @input_ok,
+        @ok_norm[..],
+        @bad_scalar[..],
+        @ok_out[..],
+        @ok_regions[..],
+        @decl_struct_domains[..],
+        @decl_scalar_domains[..],
+        @decl_struct_types[..]
+    ) == |s6_calls|::BOUNDARY_CONTRACT_UNKNOWN_SCALAR_DOMAIN);
+    require_ok(|s6_calls|::calls_validate_structural_boundary_contract(
+        @input_ok,
+        @ok_norm[..],
+        @ok_scalar[..],
+        @bad_out[..],
+        @ok_regions[..],
+        @decl_struct_domains[..],
+        @decl_scalar_domains[..],
+        @decl_struct_types[..]
+    ) == |s6_calls|::BOUNDARY_CONTRACT_REF_OUTPUT_OUT_OF_RANGE);
+    require_ok(|s6_calls|::calls_validate_structural_boundary_contract(
+        @input_one_region,
+        @ok_norm[..],
+        @ok_scalar[..],
+        @ok_out[..],
+        @bad_region_param[..],
+        @decl_struct_domains[..],
+        @decl_scalar_domains[..],
+        @decl_struct_types[..]
+    ) == |s6_calls|::BOUNDARY_CONTRACT_REGION_PARAM_OUT_OF_RANGE);
+    require_ok(|s6_calls|::calls_validate_structural_boundary_contract(
+        @input_one_region,
+        @ok_norm[..],
+        @ok_scalar[..],
+        @ok_out[..],
+        @bad_region_type[..],
+        @decl_struct_domains[..],
+        @decl_scalar_domains[..],
+        @decl_struct_types[..]
+    ) == |s6_calls|::BOUNDARY_CONTRACT_REGION_UNKNOWN_CARRIER);
+    require_ok(|s6_calls|::calls_validate_structural_boundary_contract(
+        @input_one_region,
+        @ok_norm[..],
+        @ok_scalar[..],
+        @ok_out[..],
+        @bad_region_kind[..],
+        @decl_struct_domains[..],
+        @decl_scalar_domains[..],
+        @decl_struct_types[..]
+    ) == |s6_calls|::BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND);
+}
+
+// AUD3-09 static callable termination premise validation twins.
+public machine test_aud3_09_static_termination_premises_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    let decl_domains: [u32; 2] = [1u32, 2u32];
+    let formals_structural: [bool8; 2] = [true, false];
+    let valid_premises: [|s6_calls|::StaticTerminationPremise; 2] = [
+        |s6_calls|::StaticTerminationPremise { parameter: 0u64, domain: 1u32, path_hash: 0u64 },
+        |s6_calls|::StaticTerminationPremise { parameter: 0u64, domain: 2u32, path_hash: 7u64 }
+    ];
+    let dup_premises: [|s6_calls|::StaticTerminationPremise; 2] = [
+        |s6_calls|::StaticTerminationPremise { parameter: 0u64, domain: 1u32, path_hash: 0u64 },
+        |s6_calls|::StaticTerminationPremise { parameter: 0u64, domain: 1u32, path_hash: 0u64 }
+    ];
+    let unknown_domain: [|s6_calls|::StaticTerminationPremise; 1] = [|s6_calls|::StaticTerminationPremise { parameter: 0u64, domain: 9u32, path_hash: 0u64 }];
+    let out_of_range: [|s6_calls|::StaticTerminationPremise; 1] = [|s6_calls|::StaticTerminationPremise { parameter: 2u64, domain: 1u32, path_hash: 0u64 }];
+    let non_structural: [|s6_calls|::StaticTerminationPremise; 1] = [|s6_calls|::StaticTerminationPremise { parameter: 1u64, domain: 1u32, path_hash: 0u64 }];
+
+    require_ok(|s6_calls|::calls_validate_static_termination_premises(@valid_premises[..], 2u64, @decl_domains[..], 2u64, @formals_structural[..], 2u64) == |s6_calls|::TERM_PREMISE_OK);
+    require_ok(|s6_calls|::calls_validate_static_termination_premises(@dup_premises[..], 2u64, @decl_domains[..], 2u64, @formals_structural[..], 2u64) == |s6_calls|::TERM_PREMISE_DUPLICATE);
+    require_ok(|s6_calls|::calls_validate_static_termination_premises(@unknown_domain[..], 1u64, @decl_domains[..], 2u64, @formals_structural[..], 2u64) == |s6_calls|::TERM_PREMISE_UNKNOWN_DOMAIN);
+    require_ok(|s6_calls|::calls_validate_static_termination_premises(@out_of_range[..], 1u64, @decl_domains[..], 2u64, @formals_structural[..], 2u64) == |s6_calls|::TERM_PREMISE_PARAMETER_OUT_OF_RANGE);
+    require_ok(|s6_calls|::calls_validate_static_termination_premises(@non_structural[..], 1u64, @decl_domains[..], 2u64, @formals_structural[..], 2u64) == |s6_calls|::TERM_PREMISE_NON_STRUCTURAL_PARAMETER);
 }
