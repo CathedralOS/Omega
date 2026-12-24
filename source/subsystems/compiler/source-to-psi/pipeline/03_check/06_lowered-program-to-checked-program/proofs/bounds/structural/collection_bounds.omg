@@ -2,6 +2,7 @@ use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 // A window is a view into the original elements. Its start and exclusive
 // stop are counts. Prove both inequalities before deriving a new extent.
 use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/ordering/parameter_order.omg as order_proof;
 use proofs/bounds/ordering/projection_order.omg;
 use proofs/bounds/structural/record_limits.omg as records;
 use proofs/bounds/structural/projection_bounds.omg as projection;
@@ -728,19 +729,17 @@ public machine window(
         machine_idx,
         stop_unwrapped as u32,
         length.local
-    ) || fits_window(program, machine_idx, stop, length.local, 0) || ordered(order(
+    ) || fits_window(program, machine_idx, stop, length.local, 0) || |order_proof|::at_most(
         program,
-        facts,
-        verdict,
         machine_idx,
         stop,
-        stop_length,
-        length,
+        length.local,
         true,
         branches,
         positive,
         negative
-    )) || (sum_upper.local != 0u32 && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(
+    ) || ordered(order(program, facts, verdict, machine_idx, stop, stop_length, length, true, branches, positive, negative)) || (sum_upper.local != 0u32
+        && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(
         program,
         machine_idx,
         sum_upper.local,
@@ -1738,7 +1737,13 @@ machine parameter_order(
 ) -> |bounds|::Order {
     transition machine_idx == 0u32 || left_local == |ir|::LOCAL_NONE || right_local == |ir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> |bounds|::Order { less: true, equal: true, greater: true },
-        false -> scan(program, (machine_idx - 1u32) as u64, left_local, left_length, right_local, right_length, program.comparison_count)
+        false -> {
+            let transitive: |bounds|::Order = |order_proof|::entry_order(program, machine_idx, left_local, left_length, right_local, right_length);
+            transition !transitive.greater {
+                true -> transitive,
+                false -> scan(program, (machine_idx - 1u32) as u64, left_local, left_length, right_local, right_length, program.comparison_count)
+            }
+        }
     }
 
     machine scan(

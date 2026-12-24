@@ -177,6 +177,62 @@ machine promised(
     }
 }
 
+// Transitive order between two `u64` scalar/length parameters of one machine
+// using its unconditional `requires` comparisons.
+machine entry_order(
+    program: @|ir|::LoweredProgram,
+    machine_id: u32,
+    left_local: u32,
+    left_length: bool8,
+    right_local: u32,
+    right_length: bool8
+) -> |branches|::Order {
+    let unknown: |branches|::Order = |branches|::Order { less: true, equal: true, greater: true };
+    let id: u64 = machine_id as u64;
+    transition id == 0u64 || id > program.machines.length || machine_id > program.machine_count || left_local == |ir|::LOCAL_NONE || right_local == |ir|::LOCAL_NONE {
+        true -> unknown,
+        false -> {
+            let row: |ir|::LoweredMachine = program.machines[id - 1u64];
+            let query: Query = Query {
+                owner: id - 1u64,
+                first: row.param_start as u64,
+                count: row.param_count as u64,
+                carrier: |types|::TYPE_U64,
+                equality_only: false,
+                lengths: true
+            };
+            let start: u64 = bit(program, query, left_local, left_length);
+            let end: u64 = bit(program, query, right_local, right_length);
+            transition start == 0u64 || end == 0u64 || start == end {
+                true -> unknown,
+                false -> {
+                    let bounds: Bounds = close(program, query, Bounds { at_most: start,.. });
+                    transition {
+                        (bounds.below & end) != 0u64 -> |branches|::Order { less: true, equal: false, greater: false },
+                        (bounds.at_most & end) != 0u64 -> {
+                            let eq_query: Query = Query {
+                                owner: query.owner,
+                                first: query.first,
+                                count: query.count,
+                                carrier: |types|::TYPE_U64,
+                                equality_only: true,
+                                lengths: true
+                            };
+                            let eq_bounds: Bounds = close(program, eq_query, Bounds { at_most: start,.. });
+                            |branches|::Order {
+                                less: (eq_bounds.at_most & end) == 0u64,
+                                equal: true,
+                                greater: false
+                            }
+                        },
+                        _ -> unknown
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Start from the comparisons that dominate this use. Only a parameter
 // of this machine can carry the proof along another entry edge.
 data Limit [copy] {
