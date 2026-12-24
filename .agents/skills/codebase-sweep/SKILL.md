@@ -51,7 +51,7 @@ buckets:
    backward-compatibility shim with no spec requirement.
 2. **Wire instead of delete**: An actual spec feature or validation check that
    was built and left unwired — connect it to its owner and add a test.
-3. **Preserve (active WIP / awaiting integration)**: Check `mbx xtask claims status`,
+3. **Preserve (active WIP / awaiting integration)**: Check `./target/release/xtask claims status`,
    recent `origin/main` commits, and open PRs (`gh pr list`) before deleting.
    Leave files under active migration (such as `side_table.rs`) and anything
    referenced by open PRs or `work/*` branches alone.
@@ -88,8 +88,8 @@ per layer:
    **Use Clippy's cascade**: removing dead `pub` entry points causes `rustc` to
    immediately flag newly dead private helpers, structs, fields, and imports.
    Delete those in the same batch until Clippy is zero-warning clean.
-4. Run focused tests on the touched crates, `mbx xtask fmt --check --base origin/main`,
-   and `mbx xtask check-rules --base origin/main --title "<lane>: <subject>" --body-file <path>`.
+4. Run focused tests on the touched crates, `./target/release/xtask fmt --check --base origin/main`,
+   and `./target/release/xtask check-rules --base origin/main --title "<lane>: <subject>" --body-file <path>`.
 5. Push to `work/<lane>-<topic>`, open the PR, watch required `admission`
    (`sleep 5 && gh pr checks <N> --required --watch`), and squash-merge.
 6. Sync the worktree to latest `origin/main` before starting the next batch,

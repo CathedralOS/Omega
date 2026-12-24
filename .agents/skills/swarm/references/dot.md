@@ -20,7 +20,7 @@ Execution and publication follow [AGENTS.md](../../../../AGENTS.md) and [landing
 - `send_message` does not restart an idle worker; use `followup_task` to resume a settled worker.
 - Use the capacity actually exposed by the runtime, including the coordinator;
   do not assume a fixed agent count or change user configuration to obtain more.
-- Each editing worker gets an isolated `worker-N` pool slot using `mbx xtask worktree acquire`.
+- Each editing worker gets an isolated `worker-N` pool slot using `./target/release/xtask worktree acquire`.
   Preserve its fixed path and warm target across successive repairs.
 - Workers share this host's CPU, memory and disk. The pinned mbx holds their
   builds and tests under the [host build budget](../../../../wiki/development/build_slot.md)

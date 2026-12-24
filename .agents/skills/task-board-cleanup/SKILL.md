@@ -144,7 +144,7 @@ Check the diff against the original items: every required acceptance remains,
 every kept compiler task rests on an end-to-end sample, over-split siblings are
 merged, every status is verified, and every assignment traces to an original
 item. Keep referenced task IDs where practical and update references to merged
-or removed items. Run `cargo xtask check-rules --base origin/main` when cited
+or removed items. Run `./target/release/xtask check-rules --base origin/main` when cited
 paths or task IDs move. Leave bootstrap and optimizer work on their own boards,
 and historical records alone.
 

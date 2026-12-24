@@ -73,7 +73,7 @@ claims below a directory.
 ```sh
 set -o pipefail
 path=source/application/project_build/build_sources.omg
-timeout 60 mbx xtask claims status </dev/null |
+timeout 60 ./target/release/xtask claims status </dev/null |
   jq -r --arg path "$path" '.claims[] | select(any(.paths[]?; . as $p |
     $p == $path or ($p | startswith($path + "/")) or ($path | startswith($p + "/")))) |
     [.item, .ticket, (.note // "")] | @tsv'

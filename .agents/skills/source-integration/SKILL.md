@@ -278,7 +278,7 @@ the target host. Run it on the designated VM with a fresh report path.
 For example, on Linux x86-64 run
 
 ```sh
-timeout 2h mbx xtask sample-gate --compare-hosted --target linux_x86_64 \
+timeout 2h ./target/release/xtask sample-gate --compare-hosted --target linux_x86_64 \
   --out build/sample-parity-linux_x86_64.json < /dev/null
 ```
 

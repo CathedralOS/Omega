@@ -18,9 +18,9 @@ use bridge.omg;
 use optimizer.omg;
 use producer_pin.omg;
 
-// Top-level CLI entry for `mbx xtask qualify` matching `tools/xtask/src/qualification.rs`:
-//   usage: mbx xtask qualify --samples samples/path,... --output <new-directory> [--target <host>]
-//          mbx xtask qualify arithmetic <omega-path> <new-directory> [decimal-seed]
+// Top-level CLI entry for `./target/release/xtask qualify` matching `tools/xtask/src/qualification.rs`:
+//   usage: ./target/release/xtask qualify --samples samples/path,... --output <new-directory> [--target <host>]
+//          ./target/release/xtask qualify arithmetic <omega-path> <new-directory> [decimal-seed]
 //          (also supports `bridge --output <new-directory> [--target <host>]`).
 
 const MAX_REQUESTED_SAMPLES: u64 = 200u64;
