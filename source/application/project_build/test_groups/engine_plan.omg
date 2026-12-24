@@ -50,12 +50,12 @@ public machine for_build(
             false -> |planner|::EXECUTION_MODE_AVAILABLE
         }
     );
-    // The planner also knows about Wasmtime. The hosted launcher can only
-    // execute a desktop image for its own operating system and architecture.
+    // The hosted launcher executes desktop images for its own operating system
+    // and architecture, and executes WebAssembly targets under Wasmtime.
     Plan {
         psi: schedule.psi_scheduled,
         psi_required: compare || choice.psi == |settings|::ENGINE_POLICY_REQUIRED,
-        native: schedule.native_scheduled && supported && target == host,
+        native: schedule.native_scheduled && ((supported && target == host) || |targets|::profile_is_wasm(target)),
         native_required: choice.native == |settings|::ENGINE_POLICY_REQUIRED,
         native_disabled: choice.native == |settings|::ENGINE_POLICY_DISABLED
     }

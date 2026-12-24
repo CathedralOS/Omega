@@ -46,6 +46,32 @@ public machine run(
     }
 }
 
+public machine run_command(
+    executable: @[u8],
+    arguments: @[@[u8]],
+    working_directory: @[u8],
+    environment: @[@[u8]],
+    stdout: @mutable [u8],
+    stderr: @mutable [u8]
+) -> Result
+    reaches |launch|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates? {
+    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+        stdin: |cp|::StreamMode::Null,
+        stdout: |cp|::StreamMode::Pipe,
+        stderr: |cp|::StreamMode::Pipe
+    };
+    let deadline: Deadline = Deadline {
+        start: |time_host|::TimeHost::monotonic_ticks(),
+        frequency: |time_host|::TimeHost::monotonic_ticks_per_second()
+    };
+    transition blocks? |cp|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+        |cp|::SpawnOutcome::Error { .. } -> Result::SpawnFailed,
+        |cp|::SpawnOutcome::Ok { child } -> blocks? collect(move child, deadline, stdout, stderr)
+    }
+}
+
 machine collect(
     child: |cp|::SpawnedChild,
     deadline: Deadline,

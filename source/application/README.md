@@ -125,8 +125,8 @@ translates Build policies to the scheduler and chooses engines for the target.
 entry without invoking Psi. The [native launcher](project_build/native/native_test.omg)
 emits, runs and removes one executable. [Result assessment](project_build/test_groups/engine_results.omg)
 requires every started engine to pass its own expectations. With
-`--compare-tests` both observations must also agree. Private filesystems,
-fixture adapters and Wasm launch remain unsupported here.
+`--compare-tests` both observations must also agree. Private filesystems and
+fixture adapters remain unsupported here.
 
 ## Follow a rewrite request
 

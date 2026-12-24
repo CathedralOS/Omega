@@ -146,7 +146,7 @@ public machine test_build_schedules_each_permitted_host_engine()
     check(psi_only.psi && !psi_only.native && psi_only.native_disabled && !psi_only.native_required);
     let wasm: u8 = |targets|::PROFILE_WASM32_WASI;
     let module: |engine_plan|::Plan = |engine_plan|::for_build(@group, wasm, host, false);
-    check(module.psi && !module.native && !module.native_disabled);
+    check(module.psi && module.native && !module.native_disabled);
 }
 
 public machine test_cross_target_keeps_psi_and_records_missing_required_native()

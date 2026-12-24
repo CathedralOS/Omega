@@ -447,16 +447,18 @@ public machine stage_test_executable(
                 true -> {
                     let host: u8 = |hosted|::HostTarget::profile();
                     let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
-                    let leaf: @[u8] = match target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 {
-                        true -> ".omega-compare-test.exe",
-                        false -> ".omega-compare-test"
+                    let is_wasm: bool8 = |profile|::profile_is_wasm(target);
+                    let leaf: @[u8] = match {
+                        is_wasm -> ".omega-compare-test.wasm",
+                        target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 -> ".omega-compare-test.exe",
+                        _ -> ".omega-compare-test"
                     };
                     let written: |names|::WriteNameResult = |output|::build_directory_path("", @row.storage[..directory_end], leaf, windows, destination);
                     transition written.ok && written.len > 0 && written.len <= destination.length {
                         false -> failed,
                         true -> {
                             let staged_path: @[u8] = @destination[..written.len];
-                            match blocks? stage_test_path(staged_path, !windows, image) {
+                            match blocks? stage_test_path(staged_path, !windows && !is_wasm, image) {
                                 true -> written,
                                 false -> failed
                             }

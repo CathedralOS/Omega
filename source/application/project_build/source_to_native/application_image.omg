@@ -35,6 +35,7 @@ public data Workspace {
     verification: |verify|::PsiVerifyWorkspace;
     artifact: [u8; MAX_ARTIFACT_BYTES];
     backend_workspace: |native|::Workspace;
+    wasm_workspace: |native|::WasmWorkspace;
 }
 
 // Off-stack verification workspace for `omega run <program.psi>` so saved
@@ -251,6 +252,7 @@ machine finish_application(
                 application.entry_machine_id,
                 application.fingerprint,
                 @mutable workspace.backend_workspace,
+                @mutable workspace.wasm_workspace,
                 @mutable workspace.verification.ids[..],
                 @mutable workspace.verification.state.inspection,
                 image
@@ -420,6 +422,7 @@ public machine emit_published_image(
                 entry,
                 fingerprint,
                 @mutable workspace.backend_workspace,
+                @mutable workspace.wasm_workspace,
                 @mutable workspace.verification.ids[..],
                 @mutable workspace.verification.state.inspection,
                 image
@@ -434,20 +437,15 @@ machine emit_image(
     entry: u64,
     fingerprint: [u8; 32],
     workspace: @mutable |native|::Workspace,
+    wasm_workspace: @mutable |native|::WasmWorkspace,
     ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     image: @mutable [u8]
 ) -> Outcome {
-    let emitted: |native|::Emission = |native|::compile_saved_psi_to_native(
-        artifact,
-        |closed|::default_load_limits(),
-        target,
-        imports,
-        workspace,
-        image,
-        ids,
-        scratch
-    );
+    let emitted: |native|::Emission = match |targets|::profile_is_wasm(target) {
+        true -> |native|::compile_saved_psi_to_wasm(artifact, |closed|::default_load_limits(), target, imports, workspace, wasm_workspace, image, ids, scratch),
+        false -> |native|::compile_saved_psi_to_native(artifact, |closed|::default_load_limits(), target, imports, workspace, image, ids, scratch)
+    };
     native_outcome(emitted, target, entry, fingerprint, image.length)
 }
 
