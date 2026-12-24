@@ -2,9 +2,6 @@
 // admission dependency reach checks.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/dependency_reach/call_paths.rs` 1:1.
 
-public const MAX_NODES: u64 = 64u64;
-public const MAX_EDGES: u64 = 256u64;
-
 public const VIA_UNVISITED: u8 = 0u8;
 public const VIA_IMPORT_ROOT: u8 = 1u8;
 public const VIA_IMPORT_REQUESTER: u8 = 2u8;
@@ -20,26 +17,10 @@ public data CallEdge [copy] {
     callee: CallableId;
 }
 
-public data FlatCallGraph [copy] {
-    edges: [CallEdge; 256];
-    edge_count: u64;
-}
-
 public data PathEntry [copy] {
     node: CallableId;
     via_kind: u8;
     predecessor: CallableId;
-}
-
-public data PathTable [copy] {
-    entries: [PathEntry; 64];
-    count: u64;
-}
-
-public data BfsQueue [copy] {
-    items: [CallableId; 64];
-    head: u64;
-    tail: u64;
 }
 
 public machine callable_eq(
@@ -78,22 +59,6 @@ public machine path_table_find_slice(
     }
 }
 
-public machine path_table_find(
-    table: @PathTable,
-    node: CallableId
-) -> u64 {
-    match table.count <= MAX_NODES {
-        true -> {
-            let idx: u64 = path_table_find_slice(@table.entries[..], table.count, node);
-            match idx < table.count {
-                true -> idx,
-                _ -> MAX_NODES
-            }
-        },
-        _ -> MAX_NODES
-    }
-}
-
 public machine path_table_insert_if_vacant_slice(
     entries: @mutable [PathEntry],
     count: @mutable u64,
@@ -122,15 +87,6 @@ public machine path_table_insert_if_vacant_slice(
     }
 }
 
-public machine path_table_insert_if_vacant(
-    table: @mutable PathTable,
-    node: CallableId,
-    via_kind: u8,
-    predecessor: CallableId
-) -> bool8 {
-    path_table_insert_if_vacant_slice(@mutable table.entries[..], @mutable table.count, node, via_kind, predecessor)
-}
-
 public machine queue_push_slice(
     items: @mutable [CallableId],
     tail: @mutable u64,
@@ -145,13 +101,6 @@ public machine queue_push_slice(
         },
         _ -> false
     }
-}
-
-public machine queue_push(
-    q: @mutable BfsQueue,
-    node: CallableId
-) -> bool8 {
-    queue_push_slice(@mutable q.items[..], @mutable q.tail, node)
 }
 
 public machine complete_paths_slice(
@@ -227,30 +176,6 @@ public machine complete_paths_slice(
             },
             _ -> reached_len
         }
-    }
-}
-
-public machine complete_paths(
-    graph: @FlatCallGraph,
-    paths: @mutable PathTable,
-    pending: @mutable BfsQueue,
-    reached: @mutable [CallableId]
-) -> u64
-    requires reached.length >= MAX_NODES
-    ensures result <= MAX_NODES {
-    match graph.edge_count <= MAX_EDGES {
-        true ->
-            complete_paths_slice(
-                @graph.edges[..],
-                graph.edge_count,
-                @mutable paths.entries[..],
-                @mutable paths.count,
-                @mutable pending.items[..],
-                @mutable pending.head,
-                @mutable pending.tail,
-                @mutable reached[0u64..MAX_NODES]
-            ),
-        _ -> 0u64
     }
 }
 
@@ -356,37 +281,9 @@ public machine call_path_slice(
     }
 }
 
-public machine call_path(
-    paths: @PathTable,
-    roots: @PathTable,
-    current: CallableId,
-    out: @mutable [CallableId]
-) -> u64
-    requires out.length >= MAX_NODES
-    ensures result <= MAX_NODES {
-    let p_count: u64 = match paths.count <= MAX_NODES {
-        true -> paths.count,
-        _ -> 0u64
-    };
-    let r_count: u64 = match roots.count <= MAX_NODES {
-        true -> roots.count,
-        _ -> 0u64
-    };
-    call_path_slice(@paths.entries[..], p_count, @roots.entries[..], r_count, current, @mutable out[0u64..MAX_NODES])
-}
-
 // ---------------------------------------------------------------------------
 // Dense O(1) direct-indexed predecessor table (`call_paths.rs::Predecessors`)
 // ---------------------------------------------------------------------------
-
-public const DENSE_HALF_CAP: u64 = 64u64;
-public const DENSE_TOTAL_CAP: u64 = 128u64;
-
-public data DensePathTable [copy] {
-    via_kind: [u8; 128];
-    predecessor: [CallableId; 128];
-    populated: u64;
-}
 
 public machine dense_callable_slot_with_half(
     node: CallableId,
@@ -403,12 +300,6 @@ public machine dense_callable_slot_with_half(
             },
         _ -> total_cap
     }
-}
-
-public machine dense_callable_slot(
-    node: CallableId
-) -> u64 {
-    dense_callable_slot_with_half(node, DENSE_HALF_CAP, DENSE_TOTAL_CAP)
 }
 
 public machine dense_path_init_slice(
@@ -432,12 +323,6 @@ public machine dense_path_init_slice(
             _ -> {}
         }
     }
-}
-
-public machine dense_path_init(
-    table: @mutable DensePathTable
-) {
-    dense_path_init_slice(@mutable table.via_kind[..], @mutable table.populated)
 }
 
 public machine dense_path_insert_if_vacant_slice(
@@ -473,23 +358,6 @@ public machine dense_path_insert_if_vacant_slice(
     }
 }
 
-public machine dense_path_insert_if_vacant(
-    table: @mutable DensePathTable,
-    node: CallableId,
-    via_kind: u8,
-    predecessor: CallableId
-) -> bool8 {
-    dense_path_insert_if_vacant_slice(
-        @mutable table.via_kind[..],
-        @mutable table.predecessor[..],
-        @mutable table.populated,
-        DENSE_HALF_CAP,
-        node,
-        via_kind,
-        predecessor
-    )
-}
-
 public machine dense_path_upsert_slice(
     via_kind: @mutable [u8],
     predecessor: @mutable [CallableId],
@@ -517,15 +385,6 @@ public machine dense_path_upsert_slice(
         },
         _ -> false
     }
-}
-
-public machine dense_path_upsert(
-    table: @mutable DensePathTable,
-    node: CallableId,
-    via_kind: u8,
-    predecessor: CallableId
-) -> bool8 {
-    dense_path_upsert_slice(@mutable table.via_kind[..], @mutable table.predecessor[..], @mutable table.populated, DENSE_HALF_CAP, node, via_kind, predecessor)
 }
 
 // O(1) predecessor lookup BFS over unbounded edge slice using caller-owned dense slices.
@@ -712,33 +571,6 @@ public machine dense_complete_paths_csr(
     }
 }
 
-// O(1) predecessor lookup BFS over `FlatCallGraph` using `DensePathTable`.
-public machine dense_complete_paths(
-    graph: @FlatCallGraph,
-    paths: @mutable DensePathTable,
-    pending: @mutable BfsQueue,
-    reached: @mutable [CallableId]
-) -> u64
-    requires reached.length >= MAX_NODES
-    ensures result <= MAX_NODES {
-    match graph.edge_count <= MAX_EDGES {
-        true ->
-            dense_complete_paths_slice(
-                @graph.edges[..],
-                graph.edge_count,
-                @mutable paths.via_kind[..],
-                @mutable paths.predecessor[..],
-                @mutable paths.populated,
-                DENSE_HALF_CAP,
-                @mutable pending.items[..],
-                @mutable pending.head,
-                @mutable pending.tail,
-                @mutable reached[0u64..MAX_NODES]
-            ),
-        _ -> 0u64
-    }
-}
-
 // Reconstructs the root-to-`current` call chain using O(1) dense slice lookups.
 public machine dense_call_path_slice(
     paths_via: @[u8],
@@ -816,25 +648,4 @@ public machine dense_call_path_slice(
             _ -> len
         }
     }
-}
-
-// Reconstructs the root-to-`current` call chain using O(1) dense lookups.
-public machine dense_call_path(
-    paths: @DensePathTable,
-    roots: @DensePathTable,
-    current: CallableId,
-    out: @mutable [CallableId]
-) -> u64
-    requires out.length >= MAX_NODES
-    ensures result <= MAX_NODES {
-    dense_call_path_slice(
-        @paths.via_kind[..],
-        @paths.predecessor[..],
-        @roots.via_kind[..],
-        @roots.predecessor[..],
-        roots.populated,
-        DENSE_HALF_CAP,
-        current,
-        @mutable out[0u64..MAX_NODES]
-    )
 }

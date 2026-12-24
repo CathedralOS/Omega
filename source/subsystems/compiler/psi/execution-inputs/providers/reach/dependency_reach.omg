@@ -188,20 +188,6 @@ public machine toolchain_boundary_invoked_by_requester_slice(
     }
 }
 
-public machine toolchain_boundary_invoked_by_requester(
-    graph: @|cp|::FlatCallGraph,
-    owners: @[CallablePackageOwner],
-    boundary: |cp|::CallableId,
-    has_edge_requester: bool8,
-    edge_requester_pkg: u64
-) -> bool8 {
-    let edge_count: u64 = match graph.edge_count <= |cp|::MAX_EDGES {
-        true -> graph.edge_count,
-        _ -> |cp|::MAX_EDGES
-    };
-    toolchain_boundary_invoked_by_requester_slice(@graph.edges[..], edge_count, owners, boundary, has_edge_requester, edge_requester_pkg)
-}
-
 // Mirrors `UnmetService::names_unsafe_operation`.
 public machine names_unsafe_operation(
     cand: UnmetServiceCandidate
@@ -472,47 +458,6 @@ public machine check_dependency_gate_slice(
             _ -> prior
         }
     }
-}
-
-public machine check_dependency_gate(
-    graph: @|cp|::FlatCallGraph,
-    owners: @[CallablePackageOwner],
-    entry: |cp|::CallableId,
-    has_edge: bool8,
-    has_edge_requester: bool8,
-    edge_requester_pkg: u64,
-    edge_target_pkg: u64,
-    edge_max_reach_mask: u64,
-    product_enabled_unsafe_mask: u64,
-    unsafe_services_mask: u64,
-    paths: @mutable |cp|::PathTable,
-    queue: @mutable |cp|::BfsQueue,
-    reached: @mutable [|cp|::CallableId]
-) -> EdgeCheckResult
-    requires reached.length >= |cp|::MAX_NODES {
-    let edge_count: u64 = match graph.edge_count <= |cp|::MAX_EDGES {
-        true -> graph.edge_count,
-        _ -> |cp|::MAX_EDGES
-    };
-    check_dependency_gate_slice(
-        @graph.edges[..],
-        edge_count,
-        owners,
-        entry,
-        has_edge,
-        has_edge_requester,
-        edge_requester_pkg,
-        edge_target_pkg,
-        edge_max_reach_mask,
-        product_enabled_unsafe_mask,
-        unsafe_services_mask,
-        @mutable paths.entries[..],
-        @mutable paths.count,
-        @mutable queue.items[..],
-        @mutable queue.head,
-        @mutable queue.tail,
-        @mutable reached[0u64..|cp|::MAX_NODES]
-    )
 }
 
 public data ImplementationBinding [copy] {
