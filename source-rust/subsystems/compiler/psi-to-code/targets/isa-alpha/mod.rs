@@ -24,6 +24,7 @@
 mod binding;
 mod encoding;
 mod helpers;
+#[path = "selection/selection.rs"]
 mod selection;
 
 #[cfg(test)]

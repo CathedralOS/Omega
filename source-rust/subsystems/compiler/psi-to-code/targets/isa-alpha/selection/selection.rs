@@ -22,18 +22,31 @@
 //
 // Provenance: selection unit tests live in `selection/tests.rs`.
 
+#[path = "storage/byte_sequences.rs"]
 mod byte_sequences;
+#[path = "dispatch/control_flow.rs"]
 mod control_flow;
+#[path = "storage/element_views.rs"]
 mod element_views;
+#[path = "scalars/float.rs"]
 mod float;
+#[path = "scalars/integer.rs"]
 mod integer;
+#[path = "storage/layout.rs"]
 mod layout;
+#[path = "storage/memory.rs"]
 mod memory;
+#[path = "dispatch/operands.rs"]
 mod operands;
+#[path = "dispatch/operations.rs"]
 mod operations;
+#[path = "scalars/packed.rs"]
 mod packed;
+#[path = "dispatch/references.rs"]
 mod references;
+#[path = "storage/structural.rs"]
 mod structural;
+#[path = "scalars/wide_integer.rs"]
 mod wide_integer;
 
 #[cfg(test)]
@@ -1518,5 +1531,5 @@ fn sort_by_key_if_needed<T, K: Ord>(items: &mut [T], mut key_of: impl FnMut(&T) 
 }
 
 #[cfg(test)]
-#[path = "selection/tests.rs"]
+#[path = "tests.rs"]
 mod tests;
