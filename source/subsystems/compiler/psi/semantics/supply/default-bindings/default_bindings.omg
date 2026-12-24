@@ -386,16 +386,6 @@ public machine zero_defaults_supported_with_scratch(
     }
 }
 
-public machine zero_defaults_supported(
-    types: @[DbTypeRow],
-    fields: @[DbFieldRow],
-    carrier: u32
-) -> bool8 {
-    mutable stack: [DfsFrame; 64];
-    mutable marks: [u8; 64];
-    zero_defaults_supported_with_scratch(types, fields, carrier, @mutable stack[..], @mutable marks[..])
-}
-
 // Tail-recursive 3-color explicit-stack DFS mirroring `type_has_defaults`.
 // Because `acc_found` is monotone (`false -> true`), skipping already-completed
 // BLACK nodes preserves both exact `has_requires` propagation and cycle/missing
@@ -597,16 +587,6 @@ public machine type_has_defaults_with_scratch(
             }
         }
     }
-}
-
-public machine type_has_defaults(
-    types: @[DbTypeRow],
-    fields: @[DbFieldRow],
-    type_id: u32
-) -> u8 {
-    mutable stack: [DfsFrame; 64];
-    mutable marks: [u8; 64];
-    type_has_defaults_with_scratch(types, fields, type_id, @mutable stack[..], @mutable marks[..])
 }
 
 // Mirrors `displayed(memberships)` classification of projected qualifications.

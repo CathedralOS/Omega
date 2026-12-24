@@ -170,126 +170,18 @@ public machine test_package_field_paths_records_arrays_and_cycles()
         }
     ];
 
-    let empty_work: |pfp|::WorkItem = |pfp|::WorkItem {
-        actual_id: 0u64,
-        public_id: 0u64,
-        ancestors_mask: 0u64,
-        a_start: 0u64,
-        a_len: 0u64,
-        b_start: 0u64,
-        b_len: 0u64
-    };
-    mutable work: [|pfp|::WorkItem; 16] = [
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work,
-        empty_work
-    ];
-    let empty_pair: |pfp|::PathPair = |pfp|::PathPair { a_start: 0u64, a_len: 0u64, b_start: 0u64, b_len: 0u64 };
-    mutable pairs: [|pfp|::PathPair; 16] = [
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair,
-        empty_pair
-    ];
-    let empty_seg: |pfp|::PathSeg = |pfp|::PathSeg { kind: 0u8, id: 0u64 };
-    mutable pool: [|pfp|::PathSeg; 64] = [
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg,
-        empty_seg
-    ];
+    mutable active_public: [bool8; 9];
+    mutable work: [|pfp|::WorkFrame; 16];
+    mutable pairs: [|pfp|::PathPair; 16];
+    mutable pool: [|pfp|::PathSeg; 64];
 
     // Case 1: Identical types -> 1 empty pair.
-    let eq_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths(
+    let eq_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         1u64,
         1u64,
+        @mutable active_public[..],
         @mutable work[..],
         @mutable pairs[..],
         @mutable pool[..]
@@ -297,11 +189,12 @@ public machine test_package_field_paths_records_arrays_and_cycles()
     require_true(eq_res.ok && eq_res.pair_count == 1u64 && pairs[0u64].a_len == 0u64 && pairs[0u64].b_len == 0u64);
 
     // Case 2: Renamed Record (1 -> 2): skips erased field, maps Field(11) -> Field(21).
-    let rec_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths(
+    let rec_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         1u64,
         2u64,
+        @mutable active_public[..],
         @mutable work[..],
         @mutable pairs[..],
         @mutable pool[..]
@@ -319,11 +212,12 @@ public machine test_package_field_paths_records_arrays_and_cycles()
     };
 
     // Case 3: FixedArray(elem=1, len=2) -> FixedArray(elem=2, len=2): expands to 2 pairs [FixedIndex(0), Field(11/21)] & [FixedIndex(1), Field(11/21)].
-    let arr_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths(
+    let arr_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         3u64,
         4u64,
+        @mutable active_public[..],
         @mutable work[..],
         @mutable pairs[..],
         @mutable pool[..]
@@ -332,11 +226,12 @@ public machine test_package_field_paths_records_arrays_and_cycles()
     require_true(pairs[0u64].a_len == 2u64 && pairs[1u64].a_len == 2u64);
 
     // Case 4: FixedArray with identical element types (3 -> 5) collapses without expansion!
-    let unif_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths(
+    let unif_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         3u64,
         5u64,
+        @mutable active_public[..],
         @mutable work[..],
         @mutable pairs[..],
         @mutable pool[..]
@@ -344,11 +239,12 @@ public machine test_package_field_paths_records_arrays_and_cycles()
     require_true(unif_res.ok && unif_res.pair_count == 1u64 && pairs[0u64].a_len == 0u64);
 
     // Case 5: Reference pair (6 -> 7) emits empty pair.
-    let ref_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths(
+    let ref_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         6u64,
         7u64,
+        @mutable active_public[..],
         @mutable work[..],
         @mutable pairs[..],
         @mutable pool[..]
@@ -356,11 +252,12 @@ public machine test_package_field_paths_records_arrays_and_cycles()
     require_true(ref_res.ok && ref_res.pair_count == 1u64);
 
     // Case 6: Cyclic public type (8 -> 9) is rejected!
-    let cyc_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths(
+    let cyc_res: |pfp|::WalkResult = |pfp|::compute_package_field_paths_with_scratch(
         @types[..],
         @fields[..],
         8u64,
         9u64,
+        @mutable active_public[..],
         @mutable work[..],
         @mutable pairs[..],
         @mutable pool[..]
@@ -371,6 +268,9 @@ public machine test_package_field_paths_records_arrays_and_cycles()
 public machine test_incoming_fixed_array_membership_selection()
     satisfies PackageFieldPathsTests::run
     crashes? Trap {
+    mutable common_domains: [bool8; 8];
+    mutable index_domains: [bool8; 8];
+
     // Uniform qualifications (no leading FixedIndex): succeeds even for length 10000 > 4096.
     let unif_quals: [|pfp|::ProjectedQual; 2] = [
         |pfp|::ProjectedQual {
@@ -384,10 +284,16 @@ public machine test_incoming_fixed_array_membership_selection()
             domain_bit: 3u64
         }
     ];
-    let big_unif: |pfp|::ArraySelectResult = |pfp|::select_fixed_array_memberships(10000u64, @unif_quals[..]);
-    require_true(big_unif.ok && big_unif.uniform && big_unif.common_mask == 10u64);
+    let big_unif: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+        10000u64,
+        @unif_quals[..],
+        8u64,
+        @mutable common_domains[..],
+        @mutable index_domains[..]
+    );
+    require_true(big_unif.ok && big_unif.uniform && big_unif.common_count == 2u64 && common_domains[1u64] && common_domains[3u64] && !common_domains[0u64]);
 
-    // Per-index qualifications: index 0 has {bit 0, bit 2}, index 1 has {bit 0, bit 3} -> intersection is {bit 0} = 1.
+    // Per-index qualifications: index 0 has {bit 0, bit 2}, index 1 has {bit 0, bit 3} -> intersection is {bit 0}.
     let per_idx_quals: [|pfp|::ProjectedQual; 3] = [
         |pfp|::ProjectedQual {
             starts_with_fixed_index: false,
@@ -405,11 +311,23 @@ public machine test_incoming_fixed_array_membership_selection()
             domain_bit: 3u64
         }
     ];
-    let small_mixed: |pfp|::ArraySelectResult = |pfp|::select_fixed_array_memberships(2u64, @per_idx_quals[..]);
-    require_true(small_mixed.ok && !small_mixed.uniform && small_mixed.common_mask == 1u64);
+    let small_mixed: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+        2u64,
+        @per_idx_quals[..],
+        8u64,
+        @mutable common_domains[..],
+        @mutable index_domains[..]
+    );
+    require_true(small_mixed.ok && !small_mixed.uniform && small_mixed.common_count == 1u64 && common_domains[0u64] && !common_domains[2u64] && !common_domains[3u64]);
 
     // Non-uniform array with length > 4096 is rejected.
-    let big_mixed: |pfp|::ArraySelectResult = |pfp|::select_fixed_array_memberships(5000u64, @per_idx_quals[..]);
+    let big_mixed: |pfp|::ArraySelectSliceResult = |pfp|::select_fixed_array_memberships_with_scratch(
+        5000u64,
+        @per_idx_quals[..],
+        8u64,
+        @mutable common_domains[..],
+        @mutable index_domains[..]
+    );
     require_true(!big_mixed.ok);
 }
 

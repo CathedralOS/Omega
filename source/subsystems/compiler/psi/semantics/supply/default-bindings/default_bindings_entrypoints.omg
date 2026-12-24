@@ -19,14 +19,6 @@ public machine default_bindings_classify_displayed_subject(
     |default_bindings|::classify_displayed_subject(path_len, first_seg_kind)
 }
 
-public machine default_bindings_zero_defaults_supported(
-    types: @[|default_bindings|::DbTypeRow],
-    fields: @[|default_bindings|::DbFieldRow],
-    carrier: u32
-) -> bool8 {
-    |default_bindings|::zero_defaults_supported(types, fields, carrier)
-}
-
 public machine default_bindings_zero_defaults_supported_with_scratch(
     types: @[|default_bindings|::DbTypeRow],
     fields: @[|default_bindings|::DbFieldRow],
@@ -35,14 +27,6 @@ public machine default_bindings_zero_defaults_supported_with_scratch(
     marks: @mutable [u8]
 ) -> bool8 {
     |default_bindings|::zero_defaults_supported_with_scratch(types, fields, carrier, stack, marks)
-}
-
-public machine default_bindings_type_has_defaults(
-    types: @[|default_bindings|::DbTypeRow],
-    fields: @[|default_bindings|::DbFieldRow],
-    type_id: u32
-) -> u8 {
-    |default_bindings|::type_has_defaults(types, fields, type_id)
 }
 
 public machine default_bindings_type_has_defaults_with_scratch(

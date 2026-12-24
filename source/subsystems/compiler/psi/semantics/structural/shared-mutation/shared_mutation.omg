@@ -635,29 +635,3 @@ public machine shared_mutation_for_field_with_scratch(
         }
     }
 }
-
-// Mirrors `shared_mutation` for a structural type ID (with zero-stack leaf fast-path).
-public machine shared_mutation_for_type(
-    types: @[SharedMutTypeRow],
-    types_len: u64,
-    fields: @[SharedMutFieldRow],
-    root_type_id: u32
-) -> u8
-    requires types_len <= types.length {
-    mutable frames: [MutFrame; 32];
-    mutable state_marks: [u8; 128];
-    shared_mutation_for_type_with_scratch(types, types_len, fields, root_type_id, @mutable frames[..], @mutable state_marks[..])
-}
-
-// Mirrors `field_mutation` for a direct field row.
-public machine shared_mutation_for_field(
-    types: @[SharedMutTypeRow],
-    types_len: u64,
-    fields: @[SharedMutFieldRow],
-    field: SharedMutFieldRow
-) -> u8
-    requires types_len <= types.length {
-    mutable frames: [MutFrame; 32];
-    mutable state_marks: [u8; 128];
-    shared_mutation_for_field_with_scratch(types, types_len, fields, field, @mutable frames[..], @mutable state_marks[..])
-}

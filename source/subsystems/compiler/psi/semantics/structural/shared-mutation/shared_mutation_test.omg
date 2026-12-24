@@ -136,16 +136,19 @@ public machine shared_mutation_lattice_promotion_and_cycle_test()
         structural_type_id: 0u32
     };
 
-    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 1u32) == |sm|::MUT_NONE);
-    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 2u32) == |sm|::MUT_INLINE);
-    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 3u32) == |sm|::MUT_INLINE);
-    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 4u32) == |sm|::MUT_UNBOUNDED);
-    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 5u32) == |sm|::MUT_NONE);
-    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 6u32) == |sm|::MUT_NONE);
-    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 7u32) == |sm|::MUT_NONE);
-    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 9u32) == |sm|::MUT_UNBOUNDED);
-    expect(|sm|::shared_mutation_for_type(@types[..], 9u64, @fields[..], 999u32) == |sm|::MUT_UNBOUNDED);
-    expect(|sm|::shared_mutation_for_field(@types[..], 9u64, @fields[..], fields[4u64]) == |sm|::MUT_INLINE);
+    mutable frames: [|sm|::MutFrame; 16];
+    mutable state_marks: [u8; 16];
+
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 9u64, @fields[..], 1u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 9u64, @fields[..], 2u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_INLINE);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 9u64, @fields[..], 3u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_INLINE);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 9u64, @fields[..], 4u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 9u64, @fields[..], 5u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 9u64, @fields[..], 6u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 9u64, @fields[..], 7u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 9u64, @fields[..], 9u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 9u64, @fields[..], 999u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_field_with_scratch(@types[..], 9u64, @fields[..], fields[4u64], @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_INLINE);
 
     // Unknown type shape and unknown field kind fail closed to MUT_UNBOUNDED.
     let bad_type_arr: [|sm|::SharedMutTypeRow; 2] = [
@@ -167,9 +170,9 @@ public machine shared_mutation_lattice_promotion_and_cycle_test()
         }
     ];
     let bad_field_arr: [|sm|::SharedMutFieldRow; 1] = [|sm|::SharedMutFieldRow { is_erased: false, kind: 99u8, structural_type_id: 1u32 }];
-    expect(|sm|::shared_mutation_for_type(@bad_type_arr[..], 2u64, @bad_field_arr[..], 20u32) == |sm|::MUT_UNBOUNDED);
-    expect(|sm|::shared_mutation_for_type(@bad_type_arr[..], 2u64, @bad_field_arr[..], 21u32) == |sm|::MUT_UNBOUNDED);
-    expect(|sm|::shared_mutation_for_field(@types[..], 9u64, @fields[..], bad_field_arr[0u64]) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@bad_type_arr[..], 2u64, @bad_field_arr[..], 20u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@bad_type_arr[..], 2u64, @bad_field_arr[..], 21u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_field_with_scratch(@types[..], 9u64, @fields[..], bad_field_arr[0u64], @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
 }
 
 public machine inline_carriers_declaration_and_validation_test()
@@ -434,9 +437,11 @@ public machine test_decoded_literals_inline_carriers_and_mutation()
         kind: |sm|::SM_FIELD_ATOMIC,
         structural_type_id: 2u32
     };
-    expect(|sm|::shared_mutation_for_type(@sm_types[..], 2u64, @sm_fields[..], 1u32) == |sm|::MUT_NONE);
-    expect(|sm|::shared_mutation_for_type(@sm_types[..], 2u64, @sm_fields[..], 2u32) == |sm|::MUT_INLINE);
-    expect(|sm|::shared_mutation_for_field(@sm_types[..], 2u64, @sm_fields[..], sm_fields[0u64]) == |sm|::MUT_INLINE);
+    mutable sm_frames: [|sm|::MutFrame; 4];
+    mutable sm_marks: [u8; 4];
+    expect(|sm|::shared_mutation_for_type_with_scratch(@sm_types[..], 2u64, @sm_fields[..], 1u32, @mutable sm_frames[..], @mutable sm_marks[..]) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@sm_types[..], 2u64, @sm_fields[..], 2u32, @mutable sm_frames[..], @mutable sm_marks[..]) == |sm|::MUT_INLINE);
+    expect(|sm|::shared_mutation_for_field_with_scratch(@sm_types[..], 2u64, @sm_fields[..], sm_fields[0u64], @mutable sm_frames[..], @mutable sm_marks[..]) == |sm|::MUT_INLINE);
 }
 
 machine fill_dirty_marks(
@@ -688,12 +693,14 @@ public machine test_writable_element_view_and_atomic_bounded_integer_fields()
         structural_type_id: 0u32
     };
 
-    expect(|sm|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 2u32) == |sm|::MUT_NONE);
-    expect(|sm|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 3u32) == |sm|::MUT_UNBOUNDED);
-    expect(|sm|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 4u32) == |sm|::MUT_UNBOUNDED);
-    expect(|sm|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 5u32) == |sm|::MUT_INLINE);
-    expect(|sm|::shared_mutation_for_type(@types[..], 6u64, @fields[..], 6u32) == |sm|::MUT_UNBOUNDED);
-    expect(|sm|::shared_mutation_for_field(@types[..], 6u64, @fields[..], fields[1u64]) == |sm|::MUT_INLINE);
+    mutable frames: [|sm|::MutFrame; 8];
+    mutable state_marks: [u8; 8];
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 6u64, @fields[..], 2u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_NONE);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 6u64, @fields[..], 3u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 6u64, @fields[..], 4u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 6u64, @fields[..], 5u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_INLINE);
+    expect(|sm|::shared_mutation_for_type_with_scratch(@types[..], 6u64, @fields[..], 6u32, @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_UNBOUNDED);
+    expect(|sm|::shared_mutation_for_field_with_scratch(@types[..], 6u64, @fields[..], fields[1u64], @mutable frames[..], @mutable state_marks[..]) == |sm|::MUT_INLINE);
 }
 
 public machine decoded_full_width_requirements_test()
