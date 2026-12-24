@@ -7885,10 +7885,7 @@ machine retain_shifted_param_field_bound(
 ) -> bool8
     requires machine_index < program.machines.length && variable < tables.expressions.nodes.length {
     let generation: u32 = tables.text.sources[0].generation;
-    let var_ty: u32 = match variable < typed.expr_types.length {
-        true -> |tside|::runtime_carrier(typed, typed.expr_types[variable]),
-        false -> |tside|::TYPE_NONE
-    };
+    let var_ty: u32 = |tside|::runtime_carrier(typed, typed.expr_types[variable]);
     let width: u32 = |tside|::type_data_b(@typed.pool, var_ty);
     let unsigned_int: bool8 = |tside|::type_kind(@typed.pool, var_ty) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, var_ty) == 0u32
         && width > 0u32 && width <= 64u32;

@@ -2098,12 +2098,7 @@ public machine test_refuses_unchecked_parameterized_domain_entry_cast()
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
     // Positive twin: unparameterized domain (indices.count == 0, arguments.count == 0) remains admitted.
-    match dom_sym > 0u32 && (dom_sym as u64) <= typed.domain_predicates.length {
-        false -> require_ok(false),
-        true -> {
-            typed.domain_predicates[(dom_sym - 1u32) as u64].indices = make_span(0u64, 0u64);
-        }
-    };
+    typed.domain_predicates[(dom_sym - 1u32) as u64].indices = make_span(0u64, 0u64);
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, "f");
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
@@ -2135,25 +2130,18 @@ public machine test_refuses_unchecked_parameterized_domain_entry_cast()
     // carries its declaration to the checker. A missing index cannot
     // silently turn it into an ordinary cast.
     typed.membership_domains[1] = dom_sym;
-    match dom_sym > 0 && (dom_sym as u64) <= typed.domain_predicates.length {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            let index: u64 = (dom_sym - 1) as u64;
-            typed.domain_predicates[index] = |tside|::DomainPredicate { subject: fn_sym, indices: make_span(0, 1), .. };
-            |lowerer|::init_lowered_program(@mutable program);
-            |fixtures|::prepare(@mutable tables.spellings, "f");
-            |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
-            require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 2);
-            require_ok(program.insts[1].op == |lpir|::OP_CAST && program.insts[1].arg_b == dom_sym);
-            typed.domain_predicates[index].indices = make_span(0, 2);
-            |lowerer|::init_lowered_program(@mutable program);
-            |fixtures|::prepare(@mutable tables.spellings, "f");
-            |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
-            require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
-        }
-    }
+    let index: u64 = (dom_sym - 1) as u64;
+    typed.domain_predicates[index] = |tside|::DomainPredicate { subject: fn_sym, indices: make_span(0, 1), .. };
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 2);
+    require_ok(program.insts[1].op == |lpir|::OP_CAST && program.insts[1].arg_b == dom_sym);
+    typed.domain_predicates[index].indices = make_span(0, 2);
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 }
 
 public machine test_const_generic_callback_instance_and_plain_type_refusal()
@@ -2481,14 +2469,7 @@ public machine test_numeric_policy_propagation_and_removal_cast()
 
     // A policy on the exact selected domain constrains the type. A scalar
     // refinement on the same carrier still needs a value proof.
-    match domain != 0 && slot < typed.domain_predicates.length {
-        true -> {
-            typed.domain_predicates[slot].facts = make_span(0, 1);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    typed.domain_predicates[slot].facts = make_span(0, 1);
     typed.membership_domains[2] = domain;
     typed.membership_domains[3] = domain;
     typed.expr_types[3] = |tside|::TYPE_U64;

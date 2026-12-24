@@ -291,29 +291,25 @@ machine tarjan_dfs_loop(
                                         true -> st.scc_count + 1u64,
                                         false -> st.scc_count
                                     };
-                                    match new_tlen <= tarjan_stack.length {
-                                        true ->
-                                            tarjan_dfs_loop(
-                                                budget - 1u64,
-                                                count,
-                                                edge_offsets,
-                                                edge_targets,
-                                                index_of,
-                                                lowlink,
-                                                on_stack,
-                                                scc_of,
-                                                tarjan_stack,
-                                                call_node,
-                                                call_pos,
-                                                TarjanState {
-                                                    next_index: st.next_index,
-                                                    tarjan_len: new_tlen,
-                                                    call_len: top,
-                                                    scc_count: next_sc
-                                                }
-                                            ),
-                                        false -> st
-                                    }
+                                    tarjan_dfs_loop(
+                                        budget - 1u64,
+                                        count,
+                                        edge_offsets,
+                                        edge_targets,
+                                        index_of,
+                                        lowlink,
+                                        on_stack,
+                                        scc_of,
+                                        tarjan_stack,
+                                        call_node,
+                                        call_pos,
+                                        TarjanState {
+                                            next_index: st.next_index,
+                                            tarjan_len: new_tlen,
+                                            call_len: top,
+                                            scc_count: next_sc
+                                        }
+                                    )
                                 },
                                 false ->
                                     tarjan_dfs_loop(

@@ -82,21 +82,14 @@ machine verify_three_node_graph(
     require_true(summary.ok && (summary.component_count as u64) <= 3u64);
 
     mutable witnessed: [|gr|::RankInput; 3];
-    match (summary.component_count as u64) <= 3u64 {
-        false -> {
-            crash Trap;
-        },
-        true -> {
-            require_true(|gr|::rank_components(
-                @call_offsets[..],
-                @call_callees[..],
-                @machine_components[..],
-                @members[..],
-                @witnessed[..],
-                @mutable components[0u64..summary.component_count as u64]
-            ));
-        }
-    };
+    require_true(|gr|::rank_components(
+        @call_offsets[..],
+        @call_callees[..],
+        @machine_components[..],
+        @members[..],
+        @witnessed[..],
+        @mutable components[0u64..summary.component_count as u64]
+    ));
 
     check_node(edges, @machine_components[..], @components[..], 0u64);
     check_node(edges, @machine_components[..], @components[..], 1u64);

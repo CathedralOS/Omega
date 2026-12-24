@@ -576,12 +576,7 @@ machine walk_closure(
                                     slots[current - 1u64].remaining = next.remaining;
                                     walk_closure(defs, parents, roots, roots_left, slots, child, completed, steps - 1u64)
                                 },
-                                false -> {
-                                    transition next.remaining <= roots.length {
-                                        true -> walk_closure(defs, parents, roots, next.remaining, slots, child, completed, steps - 1u64),
-                                        false -> ClosureOut { status: CLOSURE_ERR_UNKNOWN, count: 0u64 }
-                                    }
-                                }
+                                false -> walk_closure(defs, parents, roots, next.remaining, slots, child, completed, steps - 1u64)
                             }
                         },
                         false -> {

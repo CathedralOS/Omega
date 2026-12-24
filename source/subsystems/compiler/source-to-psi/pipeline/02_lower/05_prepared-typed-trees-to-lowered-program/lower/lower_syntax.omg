@@ -2733,21 +2733,14 @@ machine can_zero_declaration(
             let node: |references|::TypeReferenceNode = tables.type_references.nodes[index - 1];
             transition node {
                 |references|::TypeReferenceNode::Named { name } -> {
-                    transition index <= resolved.type_syms.length {
-                        false -> false,
-                        true -> {
-                            let symbol: u32 = resolved.type_syms[index - 1];
-                            transition {
-                                // Follow only plain named aliases, as for a record field.
-                                // A refinement cannot inherit its carrier's default.
-                                kind == |tside|::TY_KIND_DATA ->
-                                    |rside|::named_declaration(resolved, symbol) == owner && |lpir|::can_zero_record(program, owner),
-                                kind == |tside|::TY_KIND_GENERIC_INSTANCE -> symbol == owner && |lpir|::can_zero_application(program, owner, ty),
-                                kind == |tside|::TY_KIND_BOOL || |tside|::is_numeric_type(@typed.pool, ty) ->
-                                    can_zero_named_scalar(resolved, typed, name, symbol, ty),
-                                _ -> false
-                            }
-                        }
+                    let symbol: u32 = resolved.type_syms[index - 1];
+                    transition {
+                        // Follow only plain named aliases, as for a record field.
+                        // A refinement cannot inherit its carrier's default.
+                        kind == |tside|::TY_KIND_DATA -> |rside|::named_declaration(resolved, symbol) == owner && |lpir|::can_zero_record(program, owner),
+                        kind == |tside|::TY_KIND_GENERIC_INSTANCE -> symbol == owner && |lpir|::can_zero_application(program, owner, ty),
+                        kind == |tside|::TY_KIND_BOOL || |tside|::is_numeric_type(@typed.pool, ty) -> can_zero_named_scalar(resolved, typed, name, symbol, ty),
+                        _ -> false
                     }
                 },
                 |references|::TypeReferenceNode::Constrained { .. } -> kind == |tside|::TY_KIND_POLICY_INTEGER,
