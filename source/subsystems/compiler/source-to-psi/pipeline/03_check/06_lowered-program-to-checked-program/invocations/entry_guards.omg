@@ -4345,7 +4345,11 @@ machine call_result_field_matches_upper(
             let arg_local: u32 = |bounds|::stable_local(program, arg);
             let upper_local: u32 = |bounds|::stable_local(program, upper_val);
             arg == upper_val || (arg_init != 0u32 && arg_init == upper_init) || (arg_local != 0u32 && arg_local == upper_local) || (arg_col != 0u32
-                && arg_col == upper_col)
+                && arg_col == upper_col) || (arg_init != 0u32 && upper_init != 0u32 && |bounds|::fixed_field(
+                program,
+                instruction(program, arg_init),
+                instruction(program, upper_init)
+            ))
         }
     }
 }
