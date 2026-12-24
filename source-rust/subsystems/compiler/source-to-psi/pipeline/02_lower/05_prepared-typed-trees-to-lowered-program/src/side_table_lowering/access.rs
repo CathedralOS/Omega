@@ -454,16 +454,16 @@ fn resolve_issuer(
                             context.synthetic_conformance_specs.get(index)?.boundary_id
                     {
                         let entry = &context.boundaries.rows.get(boundary)?.declaration;
-                        if entry.callable != qualified {
+                        if entry.callable.as_ref() != qualified.as_str() {
                             if let Some(route) = applications
                                 .iter_mut()
-                                .find(|route| route.name.as_ref() == entry.callable.as_str())
+                                .find(|route| route.name == entry.callable)
                             {
                                 route.bodies.push(plan.machine_id);
                             } else {
                                 applications.push(Issuer {
-                                    name: std::sync::Arc::from(entry.callable.as_str()),
-                                    declaration: Some(std::sync::Arc::from(entry.state.as_str())),
+                                    name: std::sync::Arc::clone(&entry.callable),
+                                    declaration: Some(std::sync::Arc::clone(&entry.state)),
                                     exact_path: None,
                                     revision_source: toolchain_revision(declared_source),
                                     kind: RouteKind::Requirement { boundary: true },
@@ -534,7 +534,7 @@ fn resolve_issuer(
                     .rows
                     .values()
                     .filter(|row| row.declaration.origin == origin)
-                    .map(|row| std::sync::Arc::from(row.declaration.callable.as_str()))
+                    .map(|row| std::sync::Arc::clone(&row.declaration.callable))
                     .collect();
                 RouteKind::Boundary { applications }
             } else {

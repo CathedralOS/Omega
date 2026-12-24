@@ -68,7 +68,7 @@ pub(crate) struct Records<'a> {
     pub(crate) inhabitation: terminal_semantics::inhabitation::Inhabitation,
     /// Scalar storage types keep their exact type identity and qualification;
     /// array elements of the same width may have different storage types.
-    pub(super) primitives: Vec<(ValueType, String, StructuralTypeId)>,
+    pub(super) primitives: Vec<(ValueType, std::sync::Arc<str>, StructuralTypeId)>,
     /// Primitive storage type for each borrowed or control-flow-assigned scalar
     /// slot, in body slot order.
     pub(super) slot_homes: SlotHomeTable,
@@ -103,7 +103,7 @@ pub(super) fn foreign_identity(machine: MachineId, detail: impl Into<String>) ->
 /// intrinsic qualification (or cyclic/missing metadata requiring the full walk).
 fn intrinsic_qualifications(
     types: &IdTable<StructuralTypeId, RecordType>,
-    primitives: &[(ValueType, String, StructuralTypeId)],
+    primitives: &[(ValueType, std::sync::Arc<str>, StructuralTypeId)],
     field_identities: &FieldIdentityTable,
     payload_identities: &PayloadIdentityTable,
 ) -> IdTable<StructuralTypeId, bool> {
@@ -811,7 +811,7 @@ pub(crate) fn declare<'a, 'b>(
             {
                 homes.push(ScalarHomeDemand {
                     value_type,
-                    identity: borrowed.home.as_ref(),
+                    identity: borrowed.home.as_deref(),
                     slot: None,
                 });
             }
@@ -828,7 +828,7 @@ pub(crate) fn declare<'a, 'b>(
             });
         }
     }
-    let mut primitives: Vec<(ValueType, String, StructuralTypeId)> = types
+    let mut primitives: Vec<(ValueType, std::sync::Arc<str>, StructuralTypeId)> = types
         .iter()
         .filter_map(|(id, row)| match row.shape {
             crate::StorageShape::PrimitiveScalar {
@@ -836,7 +836,7 @@ pub(crate) fn declare<'a, 'b>(
                 qualification,
             } => Some((
                 ValueType::Scalar(scalar_type, qualification),
-                row.identity.clone(),
+                std::sync::Arc::from(row.identity.as_str()),
                 id,
             )),
             _ => None,
@@ -885,7 +885,7 @@ pub(crate) fn declare<'a, 'b>(
             .scalar()
             .ok_or_else(|| foreign_identity(entry, "a primitive home without a scalar type"))?;
         let has_qualified_record = types.iter().any(|(_, row)| {
-            row.identity == *home
+            row.identity == home
                 && matches!(
                     row.shape,
                     crate::StorageShape::PrimitiveScalar {
@@ -896,7 +896,7 @@ pub(crate) fn declare<'a, 'b>(
         });
         let home_value_type = if !has_qualified_record
             && (types.iter().any(|(_, row)| {
-                row.identity == *home
+                row.identity == home
                     && matches!(
                         row.shape,
                         crate::StorageShape::PrimitiveScalar {
@@ -904,7 +904,9 @@ pub(crate) fn declare<'a, 'b>(
                             qualification: crate::body::Qualification::NONE,
                         } if row_scalar == scalar_type
                     )
-            }) || primitives.iter().all(|(_, identity, _)| identity != home))
+            }) || primitives
+                .iter()
+                .all(|(_, identity, _)| identity.as_ref() != home))
         {
             ValueType::plain(scalar_type)
         } else {
@@ -912,7 +914,7 @@ pub(crate) fn declare<'a, 'b>(
         };
         let mut matching = primitives
             .iter()
-            .filter(|(_, identity, _)| identity == home);
+            .filter(|(_, identity, _)| identity.as_ref() == home);
         let home_type = if let Some((known, _, declared)) = matching.next() {
             if matching.next().is_some()
                 || (*known != home_value_type
@@ -930,7 +932,7 @@ pub(crate) fn declare<'a, 'b>(
             let declared =
                 declare_scalar_type(&mut structural_types, identities.intern(home), scalar_type)
                     .map_err(|reason| foreign_identity(entry, reason))?;
-            primitives.push((home_value_type, home.clone(), declared));
+            primitives.push((home_value_type, std::sync::Arc::from(home), declared));
             declared
         };
         if let Some((machine, slot)) = slot {
@@ -1099,7 +1101,7 @@ fn append_scalar_type(
 
 struct ScalarHomeDemand<'b> {
     value_type: ValueType,
-    identity: Option<&'b String>,
+    identity: Option<&'b str>,
     slot: Option<(MachineId, usize)>,
 }
 
@@ -1107,7 +1109,7 @@ struct ScalarHomeDemand<'b> {
 fn statement_homes<'b>(
     statement: &'b Statement,
     slots: &[ValueType],
-    homes: &mut impl FnMut(ValueType, Option<&'b String>, Option<usize>),
+    homes: &mut impl FnMut(ValueType, Option<&'b str>, Option<usize>),
 ) {
     match statement {
         Statement::Observe { value, home, .. } => {
@@ -1116,7 +1118,7 @@ fn statement_homes<'b>(
                     ExpressionKind::Slot(slot) => Some(slot),
                     _ => None,
                 };
-                homes(value_type, Some(home), slot);
+                homes(value_type, Some(home.as_str()), slot);
             }
             expression_homes(value, slots, homes);
         }
@@ -1175,7 +1177,7 @@ fn statement_homes<'b>(
         }
         Statement::Declare { slot, home, .. } => {
             if let Some(value_type @ ValueType::Scalar(..)) = slots.get(*slot).copied() {
-                homes(value_type, home.as_ref(), None);
+                homes(value_type, home.as_deref(), None);
             }
         }
         Statement::Witness { .. } | Statement::CaptureReference { .. } => {}
@@ -1208,7 +1210,7 @@ fn statement_homes<'b>(
 fn target_homes<'b>(
     target: &'b Target,
     slots: &[ValueType],
-    homes: &mut impl FnMut(ValueType, Option<&'b String>, Option<usize>),
+    homes: &mut impl FnMut(ValueType, Option<&'b str>, Option<usize>),
 ) {
     if let Target::Value(value) | Target::AssemblyReturn(_, value) = target {
         expression_homes(value, slots, homes);
@@ -1218,7 +1220,7 @@ fn target_homes<'b>(
 fn expression_homes<'b>(
     expression: &'b Expression,
     slots: &[ValueType],
-    homes: &mut impl FnMut(ValueType, Option<&'b String>, Option<usize>),
+    homes: &mut impl FnMut(ValueType, Option<&'b str>, Option<usize>),
 ) {
     match &expression.kind {
         ExpressionKind::TheoremApplication { .. } | ExpressionKind::Applied { .. } => {}
@@ -1632,7 +1634,7 @@ impl Records<'_> {
             .map(|(value_type, _, id)| (*value_type, *id))
     }
 
-    pub(crate) fn primitive_homes(&self) -> &[(ValueType, String, StructuralTypeId)] {
+    pub(crate) fn primitive_homes(&self) -> &[(ValueType, std::sync::Arc<str>, StructuralTypeId)] {
         &self.primitives
     }
 
@@ -1678,7 +1680,7 @@ impl Records<'_> {
         machine: MachineId,
     ) -> Checked<StructuralTypeId> {
         let mut matching = self.primitives.iter().filter(|(known, home, _)| {
-            Some(home.as_str()) == identity
+            Some(home.as_ref()) == identity
                 && (*known == value_type
                     || (known.scalar() == value_type.scalar() && known.qualification().is_none()))
         });
@@ -1708,7 +1710,7 @@ fn scalar_type_hash(scalar_key: ScalarType) -> u64 {
 #[derive(Default)]
 struct PrimitiveCarrierMap {
     entries: Vec<(ScalarType, StructuralTypeId)>, // (scalar, minimum StructuralTypeId) in insertion order.
-    slots: Option<Box<[u32]>>, // Open-addressed index into `entries`; allocated past PRIMITIVE_CARRIER_INLINE_LIMIT.
+    slots: Vec<u32>, // Open-addressed index into `entries`; allocated past PRIMITIVE_CARRIER_INLINE_LIMIT.
 }
 
 impl PrimitiveCarrierMap {
@@ -1717,16 +1719,16 @@ impl PrimitiveCarrierMap {
     }
 
     fn find_entry(&self, scalar_key: ScalarType) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
+        if self.slots.is_empty() {
             return self
                 .entries
                 .iter()
                 .position(|(existing_key, _)| *existing_key == scalar_key);
-        };
-        let slot_mask = slots.len() - 1;
+        }
+        let slot_mask = self.slots.len() - 1;
         let mut slot_position = (scalar_type_hash(scalar_key) as usize) & slot_mask;
         loop {
-            let entry_slot = slots[slot_position];
+            let entry_slot = self.slots[slot_position];
             if entry_slot == EMPTY_SLOT {
                 return None;
             }
@@ -1739,7 +1741,7 @@ impl PrimitiveCarrierMap {
     }
 
     fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
+        let mut slots = vec![EMPTY_SLOT; slot_count];
         let slot_mask = slot_count - 1;
         for (entry_index, (scalar_key, _)) in self.entries.iter().copied().enumerate() {
             let entry_slot =
@@ -1754,7 +1756,7 @@ impl PrimitiveCarrierMap {
             }
             slots[slot_position] = entry_slot;
         }
-        self.slots = Some(slots);
+        self.slots = slots;
     }
 
     fn record_min(&mut self, scalar_key: ScalarType, carrier_type_id: StructuralTypeId) {
@@ -1764,9 +1766,9 @@ impl PrimitiveCarrierMap {
         }
         let entry_index = self.entries.len();
         self.entries.push((scalar_key, carrier_type_id));
-        if let Some(slots) = self.slots.as_deref_mut() {
-            if self.entries.len() * 2 >= slots.len() {
-                let next_slot_count = (slots.len() * 2).max(32);
+        if !self.slots.is_empty() {
+            if self.entries.len() * 2 >= self.slots.len() {
+                let next_slot_count = (self.slots.len() * 2).max(32);
                 self.rebuild_slots(next_slot_count);
             } else {
                 let entry_slot =
@@ -1775,12 +1777,12 @@ impl PrimitiveCarrierMap {
                     entry_slot != EMPTY_SLOT,
                     "primitive carrier map exceeded u32 limit"
                 );
-                let slot_mask = slots.len() - 1;
+                let slot_mask = self.slots.len() - 1;
                 let mut slot_position = (scalar_type_hash(scalar_key) as usize) & slot_mask;
-                while slots[slot_position] != EMPTY_SLOT {
+                while self.slots[slot_position] != EMPTY_SLOT {
                     slot_position = (slot_position + 1) & slot_mask;
                 }
-                slots[slot_position] = entry_slot;
+                self.slots[slot_position] = entry_slot;
             }
         } else if self.entries.len() > PRIMITIVE_CARRIER_INLINE_LIMIT {
             self.rebuild_slots(64);
@@ -1815,7 +1817,7 @@ mod primitive_carrier_tests {
             carriers.record_min(scalar, StructuralTypeId::new(50 + step).unwrap());
             carriers.record_min(scalar, StructuralTypeId::new(200 + step).unwrap());
         }
-        assert!(carriers.slots.is_some());
+        assert!(!carriers.slots.is_empty());
         assert_eq!(carriers.get(scalar_bool), StructuralTypeId::new(5));
         for step in 1u64..=30 {
             let scalar = ScalarType::Callable(CallableContractId::new(step).unwrap());

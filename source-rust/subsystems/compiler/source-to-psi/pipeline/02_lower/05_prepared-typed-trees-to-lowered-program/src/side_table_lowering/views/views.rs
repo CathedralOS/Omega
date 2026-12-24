@@ -202,11 +202,9 @@ pub(super) fn placed(
         return Err(fail());
     }
     let policy_identity = format!("side_table::{name}#{symbol}@{}", layout.as_str(syntax));
-    if let Some(view) = context
-        .views
-        .iter()
-        .find(|view| view.domain == domain && view.policy_identity == policy_identity)
-    {
+    if let Some(view) = context.views.iter().find(|view| {
+        view.domain == domain && view.policy_identity.as_ref() == policy_identity.as_str()
+    }) {
         return Ok(Some(view.carrier));
     }
     let ty = context
@@ -341,11 +339,12 @@ pub(super) fn placed(
             .and_then(|offsets| offsets.get(layout_slot))
             .copied()
             .ok_or_else(fail)?;
+        let field_identity: std::sync::Arc<str> = std::sync::Arc::from(field.identity.as_str());
         fields.push(ReadAccessViewField {
             access_slot: slot as u32,
-            schema_field_identity: field.identity.clone(),
+            schema_field_identity: std::sync::Arc::clone(&field_identity),
             view_field_id: id,
-            view_field_identity: field.identity.clone(),
+            view_field_identity: field_identity,
             accessor,
             accessor_leaf,
             byte_offset,
@@ -358,10 +357,13 @@ pub(super) fn placed(
         carrier,
         schema,
         domain,
-        policy_identity,
-        policy_plan_machine_identity: format!("{}::plan", access.as_str(syntax)),
-        schema_identity,
-        view_identity,
+        policy_identity: std::sync::Arc::from(policy_identity),
+        policy_plan_machine_identity: std::sync::Arc::from(format!(
+            "{}::plan",
+            access.as_str(syntax)
+        )),
+        schema_identity: std::sync::Arc::from(schema_identity),
+        view_identity: std::sync::Arc::from(view_identity),
         placement,
         image_fields,
         fields,

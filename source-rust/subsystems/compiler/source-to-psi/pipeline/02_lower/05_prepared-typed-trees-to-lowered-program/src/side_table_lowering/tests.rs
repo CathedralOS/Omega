@@ -6756,7 +6756,7 @@ fn side_table_boundary_declaration_populates_non_empty_coordinates_and_empty_sta
         "Output::write_code",
         &signature,
     );
-    assert_eq!(source.callable, "Output::write_code");
+    assert_eq!(source.callable.as_ref(), "Output::write_code");
     let empty = crate::declare::BoundaryDeclarationSource::empty();
     assert!(empty.callable.is_empty());
 }

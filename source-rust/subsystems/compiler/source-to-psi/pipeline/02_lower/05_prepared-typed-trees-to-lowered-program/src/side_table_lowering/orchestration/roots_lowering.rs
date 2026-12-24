@@ -815,8 +815,10 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
     {
         pending_tail_plan = None;
     }
-    let mut captured_tail_identities: Option<(terminal_psi::TerminalIdentityTable, Vec<String>)> =
-        None;
+    let mut captured_tail_identities: Option<(
+        terminal_psi::TerminalIdentityTable,
+        Vec<std::sync::Arc<str>>,
+    )> = None;
     let mut elaboration = crate::elaboration::lower_side_table_program_with_tail(
         (program_entry.is_some() || matches!(scope, EntryScope::Initializer(_))).then_some(entry),
         &mut declarations,

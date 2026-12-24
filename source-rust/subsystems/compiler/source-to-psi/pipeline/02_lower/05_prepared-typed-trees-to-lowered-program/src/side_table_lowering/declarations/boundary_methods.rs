@@ -423,8 +423,7 @@ fn register_boundary_trait_method_with_owner_and_signatures(
             .rows
             .get_mut(boundary_id)?
             .declaration
-            .state
-            .clone_from(entry);
+            .state = std::sync::Arc::from(entry.as_str());
     } else if context.sources.is_some()
         && let Ok(nominal) = context.nominal_source(
             source,
@@ -433,7 +432,7 @@ fn register_boundary_trait_method_with_owner_and_signatures(
         )
         && let Some(row) = context.boundaries.rows.get_mut(boundary_id)
     {
-        row.declaration.state = nominal.identity(Some("entry"));
+        row.declaration.state = std::sync::Arc::from(nominal.identity(Some("entry")));
     }
     if !requires_text.1.is_empty() {
         let index = boundary_id.get() as usize;

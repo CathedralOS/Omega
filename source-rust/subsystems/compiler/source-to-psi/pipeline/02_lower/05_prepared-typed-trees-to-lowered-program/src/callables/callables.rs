@@ -57,8 +57,8 @@ pub(crate) struct CallableNamespace {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CallableContract {
-    pub identity: String,
-    pub requirement: Option<String>,
+    pub identity: std::sync::Arc<str>,
+    pub requirement: Option<std::sync::Arc<str>>,
     pub signature: Signature,
     pub requires_origins: Vec<Option<usize>>,
     pub envelope: crate::publication::reach::SourceEnvelope,
@@ -68,9 +68,9 @@ pub(crate) struct CallableContract {
 pub(crate) struct MachineSelection {
     pub contract: CallableContractId,
     pub machine: MachineId,
-    pub application: String,
-    pub conformance: Option<String>,
-    pub requirement: Option<String>,
+    pub application: std::sync::Arc<str>,
+    pub conformance: Option<std::sync::Arc<str>>,
+    pub requirement: Option<std::sync::Arc<str>>,
 }
 
 // Small modules rarely exceed a handful of callable selections, so linear scanning avoids
@@ -82,7 +82,7 @@ fn selection_hash(selection: &MachineSelection) -> usize {
     arena::BuildIndexHasher.hash_one((
         selection.contract,
         selection.machine,
-        selection.application.as_str(),
+        selection.application.as_ref(),
         selection.conformance.as_deref(),
         selection.requirement.as_deref(),
     )) as usize
@@ -587,9 +587,13 @@ mod tests {
             let descriptor = namespace.record_selection(MachineSelection {
                 contract,
                 machine,
-                application: format!("app_{ordinal}"),
-                conformance: ordinal.is_multiple_of(2).then(|| format!("conf_{ordinal}")),
-                requirement: ordinal.is_multiple_of(3).then(|| format!("req_{ordinal}")),
+                application: std::sync::Arc::from(format!("app_{ordinal}")),
+                conformance: ordinal
+                    .is_multiple_of(2)
+                    .then(|| std::sync::Arc::from(format!("conf_{ordinal}"))),
+                requirement: ordinal
+                    .is_multiple_of(3)
+                    .then(|| std::sync::Arc::from(format!("req_{ordinal}"))),
             });
             assigned.push(descriptor);
             assert!(namespace.has_descriptor_for_machine(machine));
@@ -602,9 +606,13 @@ mod tests {
             let repeated = namespace.record_selection(MachineSelection {
                 contract,
                 machine,
-                application: format!("app_{ordinal}"),
-                conformance: ordinal.is_multiple_of(2).then(|| format!("conf_{ordinal}")),
-                requirement: ordinal.is_multiple_of(3).then(|| format!("req_{ordinal}")),
+                application: std::sync::Arc::from(format!("app_{ordinal}")),
+                conformance: ordinal
+                    .is_multiple_of(2)
+                    .then(|| std::sync::Arc::from(format!("conf_{ordinal}"))),
+                requirement: ordinal
+                    .is_multiple_of(3)
+                    .then(|| std::sync::Arc::from(format!("req_{ordinal}"))),
             });
             assert_eq!(repeated, expected);
         }

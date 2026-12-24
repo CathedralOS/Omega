@@ -126,7 +126,7 @@ fn value(
         .and_then(|ty| context.integer_type(ty))
         .ok_or_else(|| unsupported(id, "non-integer family index or payload"))?;
     Ok(FamilyValue {
-        name: name.to_owned(),
+        name: std::sync::Arc::from(name),
         domain: FamilyDomain::Integer(integer),
         field,
     })
@@ -233,7 +233,7 @@ pub(super) fn declare(
                     } else {
                         let position = payload
                             .iter()
-                            .position(|field| field.name == arg_name)
+                            .position(|field| field.name.as_ref() == arg_name)
                             .ok_or_else(invalid)?;
                         if payload[position].integer() != indices[at.len()].integer() {
                             return Err(invalid());
@@ -264,17 +264,18 @@ pub(super) fn declare(
                 payload.push(scalar);
             }
         }
+        let case_name_arc: std::sync::Arc<str> = std::sync::Arc::from(case_name.as_str());
         metadata
             .case_names
-            .push(std::sync::Arc::from(case_name.as_str()));
+            .push(std::sync::Arc::clone(&case_name_arc));
         metadata.case_field_names.push_case(names);
         shape.push(CaseType {
             id: case,
-            identity: case_name.clone(),
+            identity: case_name,
             fields,
         });
         cases.push(FamilyCase {
-            name: case_name,
+            name: case_name_arc,
             case,
             payload,
             children,
@@ -301,7 +302,7 @@ pub(super) fn declare(
     context.record_metadata.pop();
     let record =
         StructuralTypeId::new(context.indexed.records.len() as u64 + 1).ok_or_else(invalid)?;
-    context.indexed.names.push(identity);
+    context.indexed.names.push(std::sync::Arc::from(identity));
     context.indexed.records.push(FamilyRecord {
         record,
         declaration: SymbolHandle::from_parts(symbol, 1),

@@ -171,7 +171,7 @@ impl FinishedPreludeStorageLedger {
         >,
         services: &[ServiceDeclaration],
         pre_identities: &TerminalIdentityTable,
-    ) -> Option<(Vec<String>, Vec<BoundaryMachineDeclaration>)> {
+    ) -> Option<(Vec<Arc<str>>, Vec<BoundaryMachineDeclaration>)> {
         let guard = self.published_boundaries.read().ok()?;
         let row_count = rows.len();
         for stored in guard.iter() {
@@ -217,7 +217,7 @@ impl FinishedPreludeStorageLedger {
         >,
         services: &[ServiceDeclaration],
         pre_identities: TerminalIdentityTable,
-        added_identities: Vec<String>,
+        added_identities: Vec<Arc<str>>,
         declarations: &[BoundaryMachineDeclaration],
     ) {
         let Ok(mut guard) = self.published_boundaries.write() else {
@@ -280,7 +280,7 @@ struct StoredPublishedBoundaries {
     services: Vec<ServiceDeclaration>,
     pre_identities_len: u32,
     pre_identities: TerminalIdentityTable,
-    added_identities: Vec<String>,
+    added_identities: Vec<Arc<str>>,
     declarations: Vec<BoundaryMachineDeclaration>,
 }
 
@@ -291,7 +291,7 @@ struct StoredPublishedBoundaries {
 fn identity_prefix_compatible(
     live: &TerminalIdentityTable,
     stored_len: u32,
-    added_identities: &[String],
+    added_identities: &[Arc<str>],
     stored: &TerminalIdentityTable,
 ) -> bool {
     if live.text(TerminalIdentityIndex(stored_len)).is_some()
@@ -378,7 +378,7 @@ pub(crate) struct FrozenTailElaboration {
     pub(crate) first_machine_id: MachineId,
     pub(crate) last_machine_id: MachineId,
     pub(crate) pre_identities: TerminalIdentityTable,
-    pub(crate) added_identities: Vec<String>,
+    pub(crate) added_identities: Vec<Arc<str>>,
     pub(crate) entries: Vec<FinishedPreludeEntry>,
 }
 
@@ -683,7 +683,7 @@ impl FinishedPreludeSession {
         first_machine_id: MachineId,
         last_machine_id: MachineId,
         pre_identities: TerminalIdentityTable,
-        added_identities: Vec<String>,
+        added_identities: Vec<Arc<str>>,
     ) -> Option<FrozenTailElaboration> {
         let source_map = sources?;
         if !storage_closure_is_eligible(elaboration) {
@@ -974,7 +974,7 @@ impl NormalizedPreludeModuleEnv {
             .map(|service| {
                 let mut cloned = service.clone();
                 let identity_text =
-                    identity_text_at(&module.identities, cloned.identity).map(str::to_owned);
+                    identity_text_at(&module.identities, cloned.identity).map(std::sync::Arc::from);
                 cloned.identity = TerminalIdentityIndex::ABSENT;
                 NormalizedService {
                     declaration: cloned,
@@ -985,8 +985,9 @@ impl NormalizedPreludeModuleEnv {
         let mut scalar_qual_catalog = module.types.scalar_qualifications.clone();
         let mut domain_identity_texts = Vec::with_capacity(scalar_qual_catalog.domains.len());
         for domain in &mut scalar_qual_catalog.domains {
-            domain_identity_texts
-                .push(identity_text_at(&module.identities, domain.identity).map(str::to_owned));
+            domain_identity_texts.push(
+                identity_text_at(&module.identities, domain.identity).map(std::sync::Arc::from),
+            );
             domain.identity = TerminalIdentityIndex::ABSENT;
         }
         let scalar_qualifications = NormalizedScalarQualifications {
@@ -1209,9 +1210,9 @@ struct NormalizedNominalCall {
     expected: StructuralTypeId,
     actual_constructor: StructuralTypeId,
     expected_constructor: StructuralTypeId,
-    declaration_text: Option<String>,
-    actual_application_text: Option<String>,
-    expected_application_text: Option<String>,
+    declaration_text: Option<std::sync::Arc<str>>,
+    actual_application_text: Option<std::sync::Arc<str>>,
+    expected_application_text: Option<std::sync::Arc<str>>,
     const_arguments: Vec<(u32, semantic_vocabulary::ScalarTerm)>,
     same_family_transport: bool,
 }
@@ -1242,11 +1243,11 @@ impl NormalizedNominalCall {
             expected: *expected,
             actual_constructor: *actual_constructor,
             expected_constructor: *expected_constructor,
-            declaration_text: identity_text_at(identities, *declaration).map(str::to_owned),
+            declaration_text: identity_text_at(identities, *declaration).map(std::sync::Arc::from),
             actual_application_text: identity_text_at(identities, *actual_application)
-                .map(str::to_owned),
+                .map(std::sync::Arc::from),
             expected_application_text: identity_text_at(identities, *expected_application)
-                .map(str::to_owned),
+                .map(std::sync::Arc::from),
             const_arguments: const_arguments
                 .iter()
                 .map(|arg| (arg.parameter, arg.actual.clone()))
@@ -1297,43 +1298,43 @@ impl NormalizedNominalCall {
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedStructuralType {
     declaration: StructuralTypeDeclaration,
-    identity_texts: Vec<Option<String>>,
+    identity_texts: Vec<Option<std::sync::Arc<str>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedReferent {
     referent: StructuralReferentIdentity,
-    identity_text: Option<String>,
+    identity_text: Option<std::sync::Arc<str>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedStructuralDomain {
     declaration: StructuralDomainDeclaration,
-    identity_texts: Vec<Option<String>>,
+    identity_texts: Vec<Option<std::sync::Arc<str>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedBoundaryMachine {
     declaration: BoundaryMachineDeclaration,
-    identity_texts: Vec<Option<String>>,
+    identity_texts: Vec<Option<std::sync::Arc<str>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedService {
     declaration: ServiceDeclaration,
-    identity_text: Option<String>,
+    identity_text: Option<std::sync::Arc<str>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedScalarQualifications {
     catalog: terminal_psi::ScalarQualificationCatalog,
-    domain_identity_texts: Vec<Option<String>>,
+    domain_identity_texts: Vec<Option<std::sync::Arc<str>>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct NormalizedOpaqueRepresentation {
     representation: TerminalOpaqueRepresentation,
-    identity_texts: Vec<Option<String>>,
+    identity_texts: Vec<Option<std::sync::Arc<str>>>,
 }
 
 /// Exhaustive structural snapshot of `MachineTables` for one machine.
@@ -1644,16 +1645,16 @@ fn identity_text_at(
 fn take_identity(
     identities: &TerminalIdentityTable,
     index: &mut TerminalIdentityIndex,
-    texts: &mut Vec<Option<String>>,
+    texts: &mut Vec<Option<std::sync::Arc<str>>>,
 ) {
-    texts.push(identity_text_at(identities, *index).map(str::to_owned));
+    texts.push(identity_text_at(identities, *index).map(std::sync::Arc::from));
     *index = TerminalIdentityIndex::ABSENT;
 }
 
 fn check_identity(
     identities: &TerminalIdentityTable,
     index: TerminalIdentityIndex,
-    texts: &[Option<String>],
+    texts: &[Option<std::sync::Arc<str>>],
     cursor: &mut usize,
 ) -> bool {
     let Some(expected) = texts.get(*cursor) else {
@@ -1666,7 +1667,7 @@ fn check_identity(
 fn normalize_nominal_identity(
     identities: &TerminalIdentityTable,
     nominal: &mut NominalDeclarationIdentity,
-    texts: &mut Vec<Option<String>>,
+    texts: &mut Vec<Option<std::sync::Arc<str>>>,
 ) {
     let mut index = nominal.identity();
     take_identity(identities, &mut index, texts);
@@ -1676,7 +1677,7 @@ fn normalize_nominal_identity(
 fn normalize_field_type(
     identities: &TerminalIdentityTable,
     field_type: &mut StructuralFieldType,
-    texts: &mut Vec<Option<String>>,
+    texts: &mut Vec<Option<std::sync::Arc<str>>>,
 ) {
     match field_type {
         StructuralFieldType::Erased { type_identity, .. } => {
@@ -1698,7 +1699,7 @@ fn field_type_matches(
     identities: &TerminalIdentityTable,
     stored: &StructuralFieldType,
     live: &StructuralFieldType,
-    texts: &[Option<String>],
+    texts: &[Option<std::sync::Arc<str>>],
     cursor: &mut usize,
 ) -> bool {
     match (stored, live) {
@@ -1723,7 +1724,7 @@ fn field_decl_matches(
     identities: &TerminalIdentityTable,
     stored: &StructuralFieldDeclaration,
     live: &StructuralFieldDeclaration,
-    texts: &[Option<String>],
+    texts: &[Option<std::sync::Arc<str>>],
     cursor: &mut usize,
 ) -> bool {
     let StructuralFieldDeclaration {
@@ -1756,7 +1757,7 @@ fn field_decl_matches(
 fn normalize_field_decl(
     identities: &TerminalIdentityTable,
     field: &mut StructuralFieldDeclaration,
-    texts: &mut Vec<Option<String>>,
+    texts: &mut Vec<Option<std::sync::Arc<str>>>,
 ) {
     take_identity(identities, &mut field.declaration_identity, texts);
     take_identity(identities, &mut field.identity, texts);
@@ -2513,7 +2514,7 @@ impl FinishedPreludeKey {
             .map(|referent| {
                 let mut cloned = referent.clone();
                 let identity_text =
-                    identity_text_at(&module.identities, cloned.identity).map(str::to_owned);
+                    identity_text_at(&module.identities, cloned.identity).map(std::sync::Arc::from);
                 cloned.identity = TerminalIdentityIndex::ABSENT;
                 NormalizedReferent {
                     referent: cloned,
@@ -3075,7 +3076,7 @@ mod tests {
         let user_slot = stored_builder.intern("pkg_a::build::entry");
         let shared_slot = stored_builder.intern("BuildBindingOperations::describe_service");
         let stored = stored_builder.build();
-        let added = vec![String::from("prelude::helper::entry")];
+        let added = vec![Arc::from("prelude::helper::entry")];
 
         // Positive: user M1 slot changed, length unchanged, referenced prelude slot unchanged.
         let mut live_ok = TerminalIdentityTableBuilder::default();

@@ -185,7 +185,10 @@ pub(crate) fn lower_side_table_program_with_tail(
     capture_tail: Option<(
         MachineId,
         MachineId,
-        &mut Option<(terminal_psi::TerminalIdentityTable, Vec<String>)>,
+        &mut Option<(
+            terminal_psi::TerminalIdentityTable,
+            Vec<std::sync::Arc<str>>,
+        )>,
     )>,
 ) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
@@ -306,7 +309,10 @@ pub(super) fn lower_program_with_parallel(
     mut capture_tail: Option<(
         MachineId,
         MachineId,
-        &mut Option<(terminal_psi::TerminalIdentityTable, Vec<String>)>,
+        &mut Option<(
+            terminal_psi::TerminalIdentityTable,
+            Vec<std::sync::Arc<str>>,
+        )>,
     )>,
 ) -> Checked<Elaboration> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
@@ -911,7 +917,7 @@ pub(super) fn lower_program_with_parallel(
             .identities
             .text(terminal_psi::TerminalIdentityIndex(idx))
         {
-            added_identities.push(text.to_owned());
+            added_identities.push(std::sync::Arc::from(text));
             idx += 1;
         }
         **out_slot = Some((pre_identities, added_identities));
@@ -1322,7 +1328,7 @@ pub(crate) fn finish_side_table_storage_with_frozen_tail(
         MachineId,
         MachineId,
         terminal_psi::TerminalIdentityTable,
-        Vec<String>,
+        Vec<std::sync::Arc<str>>,
     )>,
 ) -> Checked<Option<super::prelude_storage::FrozenTailElaboration>> {
     let (tail_finished_slots, tail_spliced_origins, tail_seeded_semantics) =

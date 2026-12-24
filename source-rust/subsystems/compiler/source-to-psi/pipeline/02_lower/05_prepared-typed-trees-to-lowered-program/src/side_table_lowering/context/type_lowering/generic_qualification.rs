@@ -1617,7 +1617,7 @@ impl<'a> SideTableContext<'a> {
                     .push(crate::qualifications::ScalarApplication {
                         borrowed_carriers: Vec::new(),
                         instance,
-                        name: name.to_owned(),
+                        name: std::sync::Arc::from(name),
                         arguments,
                         carrier: scalar,
                         clauses,

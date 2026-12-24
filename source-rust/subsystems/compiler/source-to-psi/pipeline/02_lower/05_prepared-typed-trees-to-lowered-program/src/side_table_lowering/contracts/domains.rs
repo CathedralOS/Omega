@@ -442,11 +442,9 @@ pub(in super::super) fn indexed_clauses(
     for (position, index) in indices.iter().enumerate() {
         let ty = ScalarType::Integer(index.integer().ok_or_else(invalid)?);
         let value = ValueId::new(position as u64 + 1).ok_or_else(invalid)?;
-        scope.const_bindings.push((
-            Arc::from(index.name.as_str()),
-            ScalarTerm::value(value, ty),
-            ty,
-        ));
+        scope
+            .const_bindings
+            .push((Arc::clone(&index.name), ScalarTerm::value(value, ty), ty));
     }
     if let Some(case) = case {
         for field in &case.payload {
@@ -456,7 +454,7 @@ pub(in super::super) fn indexed_clauses(
                 CanonicalStructuralPathSegment::Field(field.field.ok_or_else(invalid)?),
             ];
             scope.const_bindings.push((
-                Arc::from(field.name.as_str()),
+                Arc::clone(&field.name),
                 scalar_field_term(
                     ContentPlaceVersion::Current,
                     PlaceId::new(1).expect("self"),

@@ -191,7 +191,7 @@ where
             } else {
                 used.parameters
                     .iter()
-                    .map(|parameter| parameter.name.clone())
+                    .map(|parameter| parameter.name.as_ref().to_owned())
                     .collect()
             };
         for construction in &used.constructions {
@@ -251,7 +251,7 @@ where
                 let entry = self.push(
                     Declaration::assumption(0, statement),
                     SignatureEntryKind::Statement { law },
-                    used.name.clone(),
+                    used.name.as_ref().to_owned(),
                 );
                 self.signature.laws.push(Law {
                     machine: used.machine,
@@ -263,7 +263,7 @@ where
                     declared: None,
                     proof: LawProof::Integers,
                     formal_names: formal_names.clone(),
-                    machine_name: used.name.clone(),
+                    machine_name: used.name.as_ref().to_owned(),
                     text: text.clone(),
                     source: construction.source,
                 });
@@ -289,7 +289,7 @@ where
             let entry = self.push(
                 Declaration::assumption(0, statement),
                 SignatureEntryKind::Statement { law },
-                used.name.clone(),
+                used.name.as_ref().to_owned(),
             );
             self.signature.laws.push(Law {
                 machine: used.machine,
@@ -301,7 +301,7 @@ where
                 declared: None,
                 proof: LawProof::Integers,
                 formal_names: formal_names.clone(),
-                machine_name: used.name.clone(),
+                machine_name: used.name.as_ref().to_owned(),
                 text: "indices of indexed data must be equal".to_owned(),
                 source: equality.source,
             });
@@ -580,7 +580,7 @@ where
         let formal_names: Vec<String> = source
             .indices
             .iter()
-            .map(|index| index.name.clone())
+            .map(|index| index.name.as_ref().to_owned())
             .collect();
         let source_name = self.family_name(source.declaration);
         let case_names: Vec<String> = source

@@ -99,7 +99,7 @@ trait IndexedSource<'p> {
 #[derive(Default)]
 pub(crate) struct IndexedDeclarations {
     pub(crate) records: Vec<FamilyRecord>, // Parallel with `names`; same index gives the display name.
-    pub(crate) names: Vec<String>,
+    pub(crate) names: Vec<std::sync::Arc<str>>,
     pub(crate) theorems: Vec<(MachineId, SymbolHandle, crate::MachineNames, FamilyTheorem)>,
     pub(crate) uses: Vec<EvidenceUse>,
 }
@@ -113,7 +113,7 @@ impl<'p> IndexedSource<'p> for SignatureBuilder<'p, &'p IndexedDeclarations> {
             .records
             .iter()
             .position(|family| family.declaration == declaration)
-            .map(|position| self.program.names[position].clone())
+            .map(|position| self.program.names[position].as_ref().to_owned())
             .expect("declared family")
     }
     fn theorem_source(&self, id: MachineId) -> Checked<(SymbolHandle, &'p crate::MachineNames)> {

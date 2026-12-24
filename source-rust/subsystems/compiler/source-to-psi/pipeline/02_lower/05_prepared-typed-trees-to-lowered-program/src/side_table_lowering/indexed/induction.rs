@@ -84,7 +84,7 @@ pub(in super::super) fn prepare(
         };
         let rank = values
             .iter()
-            .position(|param| Some(param.name.as_str()) == name(syntax, *rank))
+            .position(|param| Some(param.name.as_ref()) == name(syntax, *rank))
             .ok_or_else(invalid)?;
         if values[rank]
             .integer()

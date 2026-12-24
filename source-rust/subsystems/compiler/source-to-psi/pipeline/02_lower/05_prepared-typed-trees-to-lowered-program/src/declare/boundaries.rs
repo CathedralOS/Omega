@@ -15,8 +15,8 @@ use crate::{Outcome, Signature};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GeneratedAccessorBoundary {
-    pub identity: String, // Interned callable identity for the generated accessor boundary.
-    pub owner_identity: String, // Interned nominal identity of the owning data type.
+    pub identity: std::sync::Arc<str>, // Interned callable identity for the generated accessor boundary.
+    pub owner_identity: std::sync::Arc<str>, // Interned nominal identity of the owning data type.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -532,7 +532,7 @@ impl BoundaryNamespace {
                 .identities
                 .text(terminal_psi::TerminalIdentityIndex(idx))
             {
-                added_identities.push(text.to_owned());
+                added_identities.push(std::sync::Arc::from(text));
                 idx += 1;
             }
             ledger.record_published_boundaries(

@@ -1892,7 +1892,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let instance = if let Some(existing) =
                             self.context.scalar_applications.iter().find(|app| {
                                 app.instance.declaration == declaration
-                                    && app.name == name
+                                    && app.name.as_ref() == name.as_str()
                                     && app.arguments == arguments
                                     && app.carrier == scalar
                             }) {
@@ -1908,7 +1908,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 crate::qualifications::ScalarApplication {
                                     borrowed_carriers: Vec::new(),
                                     instance,
-                                    name,
+                                    name: std::sync::Arc::from(name),
                                     arguments,
                                     carrier: scalar,
                                     clauses,

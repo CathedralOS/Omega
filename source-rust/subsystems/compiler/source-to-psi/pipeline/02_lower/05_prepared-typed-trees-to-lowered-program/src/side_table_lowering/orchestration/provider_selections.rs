@@ -51,7 +51,7 @@ pub(in crate::side_table_lowering) fn attach_prepared_providers_with_tail(
         Vec<crate::MachineNames>,
         Vec<SideTableCallSite>,
         terminal_psi::TerminalIdentityTable,
-        Vec<String>,
+        Vec<std::sync::Arc<str>>,
     )>,
 ) -> Checked<()> {
     let mut flat_params: Vec<&str> = Vec::new();

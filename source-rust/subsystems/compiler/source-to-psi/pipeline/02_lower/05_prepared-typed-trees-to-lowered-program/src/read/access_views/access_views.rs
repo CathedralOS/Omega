@@ -38,9 +38,9 @@ use crate::publication::identity as foreign;
 #[derive(Debug, Clone)]
 pub(crate) struct ReadAccessViewField {
     pub access_slot: u32,
-    pub schema_field_identity: String,
+    pub schema_field_identity: std::sync::Arc<str>,
     pub view_field_id: StructuralFieldId,
-    pub view_field_identity: String,
+    pub view_field_identity: std::sync::Arc<str>,
     pub accessor: StructuralTypeId, // Outer accessor type exposed on the AccessView field.
     pub accessor_leaf: StructuralTypeId, // Inner leaf carrier patched with StructuralRecordStorage::Accessor.
     pub byte_offset: u64,                // Direct byte offset from the AccessView base address.
@@ -53,10 +53,10 @@ pub(crate) struct ReadAccessView {
     pub carrier: StructuralTypeId,
     pub schema: StructuralTypeId,
     pub domain: DomainInstance,
-    pub policy_identity: String,
-    pub policy_plan_machine_identity: String,
-    pub schema_identity: String,
-    pub view_identity: String,
+    pub policy_identity: std::sync::Arc<str>,
+    pub policy_plan_machine_identity: std::sync::Arc<str>,
+    pub schema_identity: std::sync::Arc<str>,
+    pub view_identity: std::sync::Arc<str>,
     pub placement: ValidatedPlacement,
     pub image_fields: Vec<StructuralFieldId>,
     pub fields: Vec<ReadAccessViewField>,
@@ -160,8 +160,8 @@ pub(crate) fn register_accessor_boundary(
         service_reach_is_installation_bound: false,
         declaration: crate::declare::BoundaryDeclarationSource::empty(),
         accessor: Some(GeneratedAccessorBoundary {
-            identity,
-            owner_identity,
+            identity: std::sync::Arc::from(identity),
+            owner_identity: std::sync::Arc::from(owner_identity),
         }),
         result_lifetime_inputs: None,
         returns_stored_element: false,
