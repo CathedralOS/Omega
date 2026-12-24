@@ -737,14 +737,21 @@ public machine classify_binder_shape_preflight(
     supplied_static_count: u64
 ) -> u8
     requires required_count <= required_parameters.length {
-    match {
-        binder.has_conformance_bounds || binder.has_native_callback_params -> VERDICT_UNSERVED_FULL_INTERFACE,
-        !all_required_parameters_standard_loop(required_parameters, required_count, 0u64) -> VERDICT_UNSERVED_FULL_INTERFACE,
-        callback.has_conformance_bounds -> VERDICT_REJECT_STATIC_PARAMETERS,
-        supplied_static_count != required_count -> VERDICT_REJECT_STATIC_PARAMETERS,
-        !callback.has_entry -> VERDICT_UNSERVED_NO_ENTRY,
-        callback.runtime_parameter_count != binder.runtime_parameter_count -> VERDICT_REJECT_RUNTIME_ARITY,
-        _ -> VERDICT_OK
+    match binder.has_conformance_bounds || binder.has_native_callback_params || !all_required_parameters_standard_loop(required_parameters, required_count, 0u64) {
+        true -> VERDICT_UNSERVED_FULL_INTERFACE,
+        false ->
+            match callback.has_conformance_bounds || supplied_static_count != required_count {
+                true -> VERDICT_REJECT_STATIC_PARAMETERS,
+                false ->
+                    match !callback.has_entry {
+                        true -> VERDICT_UNSERVED_NO_ENTRY,
+                        false ->
+                            match callback.runtime_parameter_count != binder.runtime_parameter_count {
+                                true -> VERDICT_REJECT_RUNTIME_ARITY,
+                                false -> VERDICT_OK
+                            }
+                    }
+            }
     }
 }
 
@@ -795,12 +802,16 @@ public data PolymorphicCallableRedirect [copy] {
 public machine validate_const_callable_binder_arity(
     input: ConstCallableArityInput
 ) -> u8 {
-    match {
-        input.supplied_static_arg_count != input.expected_static_param_count -> VERDICT_REJECT_STATIC_PARAMETERS,
-        input.callback_static_param_count != input.expected_static_param_count -> VERDICT_REJECT_STATIC_PARAMETERS,
-        input.callback_runtime_param_count != input.expected_runtime_param_count -> VERDICT_REJECT_RUNTIME_ARITY,
-        _ -> VERDICT_OK
-    }
+    match (input.supplied_static_arg_count != input.expected_static_param_count) {
+    true -> VERDICT_REJECT_STATIC_PARAMETERS,
+    false -> match (input.callback_static_param_count != input.expected_static_param_count) {
+    true -> VERDICT_REJECT_STATIC_PARAMETERS,
+    false -> match (input.callback_runtime_param_count != input.expected_runtime_param_count) {
+    true -> VERDICT_REJECT_RUNTIME_ARITY,
+    false -> VERDICT_OK
+}
+}
+}
 }
 
 // Mirrors `#24021` Stage 04 polymorphic callable parameter redirection and
@@ -939,11 +950,13 @@ public machine validate_callback_contract_query_context(
     owner_is_const_generic_binder: bool8
 ) -> u8
     reaches none {
-    match {
-        !in_contract_clause -> QUERY_CONTEXT_OUTSIDE_CONTRACT,
-        is_requires_query && owner_is_const_generic_binder -> QUERY_CONTEXT_REQUIRES_ON_CONST_BINDER,
-        _ -> QUERY_CONTEXT_OK
-    }
+    match (!in_contract_clause) {
+    true -> QUERY_CONTEXT_OUTSIDE_CONTRACT,
+    false -> match (is_requires_query && owner_is_const_generic_binder) {
+    true -> QUERY_CONTEXT_REQUIRES_ON_CONST_BINDER,
+    false -> QUERY_CONTEXT_OK
+}
+}
 }
 
 // Mirrors `#24205` Stage 05 `declarations/signatures.rs`:
@@ -975,11 +988,13 @@ public machine check_binder_crash_and_effect_dependencies(
     callback_blocks: bool8
 ) -> u8
     reaches none {
-    match {
-        (callback_causes_trap && !binder_allows_trap) || (callback_causes_abort && !binder_allows_abort) -> VERDICT_REJECT_CRASHES_NONE,
-        (callback_suspends && !binder_suspends) || (callback_blocks && !binder_blocks) -> VERDICT_REJECT_EFFECTS,
-        _ -> VERDICT_OK
-    }
+    match ((callback_causes_trap && !binder_allows_trap) || (callback_causes_abort && !binder_allows_abort)) {
+    true -> VERDICT_REJECT_CRASHES_NONE,
+    false -> match ((callback_suspends && !binder_suspends) || (callback_blocks && !binder_blocks)) {
+    true -> VERDICT_REJECT_EFFECTS,
+    false -> VERDICT_OK
+}
+}
 }
 
 // Mirrors `#24205` Stage 05 opaque `F::ensures(...)` result relations and
@@ -991,12 +1006,16 @@ public machine validate_callback_result_relation_access(
     index_within_borrow_bounds: bool8
 ) -> u8
     reaches none {
-    match {
-        !in_contract_clause -> RESULT_REL_OUTSIDE_CONTRACT,
-        base_overwritten_on_entry -> RESULT_REL_EXPIRED_BY_OVERWRITE,
-        !index_within_borrow_bounds -> RESULT_REL_OUT_OF_BOUNDS_BORROW,
-        _ -> RESULT_REL_OK
-    }
+    match (!in_contract_clause) {
+    true -> RESULT_REL_OUTSIDE_CONTRACT,
+    false -> match (base_overwritten_on_entry) {
+    true -> RESULT_REL_EXPIRED_BY_OVERWRITE,
+    false -> match (!index_within_borrow_bounds) {
+    true -> RESULT_REL_OUT_OF_BOUNDS_BORROW,
+    false -> RESULT_REL_OK
+}
+}
+}
 }
 
 // --- #24236 Nested generic reflection queries and package witness callables ---

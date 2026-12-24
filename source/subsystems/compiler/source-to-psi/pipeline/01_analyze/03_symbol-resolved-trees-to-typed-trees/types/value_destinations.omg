@@ -603,9 +603,8 @@ machine indexed_type(
                             actual
                         ) != 0)
                 };
-                match {
-                    !valid ->
-                        |tside|::record_refusal(
+                match (!valid) {
+    true -> |tside|::record_refusal(
                             typed,
                             |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
                             |queries|::expr_span_start(tables, handle),
@@ -613,11 +612,13 @@ machine indexed_type(
                             |tside|::TYPE_U64,
                             actual
                         ),
-                    actual == |tside|::TYPE_UNTYPED_INT -> {
+    false -> match (actual == |tside|::TYPE_UNTYPED_INT) {
+    true -> {
                         typed.expr_types[slot] = |tside|::TYPE_U64;
                     },
-                    _ -> {}
-                };
+    false -> {}
+}
+};
             }
         }
     }

@@ -38,7 +38,7 @@ machine cr_fill_identity(
             plan.ordinals[i] = i as u32;
             cr_fill_identity(plan, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -62,7 +62,7 @@ machine cr_collect_discarded_roots(
                 _ -> cr_collect_discarded_roots(candidates, i + 1u64, selected, discarded_roots)
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 

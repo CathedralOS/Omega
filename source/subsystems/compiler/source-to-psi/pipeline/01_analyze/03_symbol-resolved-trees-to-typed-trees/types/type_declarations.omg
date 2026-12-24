@@ -258,39 +258,54 @@ public machine extend_typed_side_table(
             true -> {
                 let kind: u8 = resolved.symbol_kind[slot];
                 let sym_id: u32 = (slot + 1u64) as u32;
-                match {
-                    kind == |rside|::KIND_BUILTIN_TYPE -> {
+                match (kind == |rside|::KIND_BUILTIN_TYPE) {
+                    true -> {
                         let builtin_ty: u32 = builtin_type_id_for_name(@resolved.names, resolved.symbol_name[slot], typed);
                         typed.sym_types[slot] = builtin_ty;
                     },
-                    kind == |rside|::KIND_DATA || kind == |rside|::KIND_TRAIT -> {
-                        let data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, sym_id, 0u32, 0u32);
-                        match data_ty == |tside|::TYPE_NONE {
-                            true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-                            false -> {
-                                typed.sym_types[slot] = data_ty;
-                            }
-                        };
-                    },
-                    kind == |rside|::KIND_GENERIC_PARAM -> {
-                        let param_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, sym_id, 0u32, 0u32);
-                        match param_ty == |tside|::TYPE_NONE {
-                            true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-                            false -> {
-                                typed.sym_types[slot] = param_ty;
-                            }
-                        };
-                    },
-                    kind == |rside|::KIND_BUILTIN_FUNCTION -> {
-                        let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
-                        match fn_ty == |tside|::TYPE_NONE {
-                            true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
-                            false -> {
-                                typed.sym_types[slot] = fn_ty;
-                            }
-                        };
-                    },
-                    _ -> {}
+                    false ->
+                        match (kind == |rside|::KIND_DATA || kind == |rside|::KIND_TRAIT) {
+                            true -> {
+                                let data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, sym_id, 0u32, 0u32);
+                                match data_ty == |tside|::TYPE_NONE {
+                                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                                    false -> {
+                                        typed.sym_types[slot] = data_ty;
+                                    }
+                                };
+                            },
+                            false ->
+                                match (kind == |rside|::KIND_GENERIC_PARAM) {
+                                    true -> {
+                                        let param_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, sym_id, 0u32, 0u32);
+                                        match param_ty == |tside|::TYPE_NONE {
+                                            true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                                            false -> {
+                                                typed.sym_types[slot] = param_ty;
+                                            }
+                                        };
+                                    },
+                                    false ->
+                                        match (kind == |rside|::KIND_BUILTIN_FUNCTION) {
+                                            true -> {
+                                                let fn_ty: u32 = |tside|::intern_type(
+                                                    @mutable typed.pool,
+                                                    |tside|::TY_KIND_MACHINE,
+                                                    0u32,
+                                                    0u32,
+                                                    |tside|::TYPE_U64
+                                                );
+                                                match fn_ty == |tside|::TYPE_NONE {
+                                                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                                                    false -> {
+                                                        typed.sym_types[slot] = fn_ty;
+                                                    }
+                                                };
+                                            },
+                                            false -> {}
+                                        }
+                                }
+                        }
                 };
                 seed_symbols(resolved, typed, slot + 1u64, limit)
             },
@@ -517,10 +532,14 @@ machine append_type_argument(
     argument: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition {
-        argument == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0),
-        !|tside|::append_type_arg(@mutable typed.pool, argument) -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
-        _ -> {}
+    transition (argument == |tside|::TYPE_NONE) {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0),
+        false -> {
+            transition (!|tside|::append_type_arg(@mutable typed.pool, argument)) {
+                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                false -> {}
+            }
+        }
     }
 }
 
@@ -1223,7 +1242,9 @@ public machine check_array_extents(
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_ARRAY_EXTENT, 0, 0, 0, carrier)
                         };
                     },
-                    _ -> {}
+                    |tside|::FixedArrayLength::Missing -> {},
+                    |tside|::FixedArrayLength::Literal { .. } -> {},
+                    |tside|::FixedArrayLength::Expression { .. } -> {}
                 };
                 check_extent(typed, slot + 1, limit)
             },
@@ -1596,7 +1617,12 @@ machine lower_type_or_application_with_siblings(
                                                                 },
                                                             |types|::TypeReferenceNode::ConstructorCarrier { selection } ->
                                                                 push_type_work(stack, STATIC_EXPAND, selection, typed),
-                                                            _ -> {}
+                                                            |types|::TypeReferenceNode::Unit -> {},
+                                                            |types|::TypeReferenceNode::Callable -> {},
+                                                            |types|::TypeReferenceNode::Named -> {},
+                                                            |types|::TypeReferenceNode::StaticSelection -> {},
+                                                            |types|::TypeReferenceNode::SomeOpening -> {},
+                                                            |types|::TypeReferenceNode::ConstExpression -> {}
                                                         };
                                                     }
                                                 };
@@ -2014,7 +2040,17 @@ public machine type_type_alias(
                                         typed
                                     )
                                 },
-                                _ -> {}
+                                |types|::TypeReferenceNode::Unit -> {},
+                                |types|::TypeReferenceNode::Constrained -> {},
+                                |types|::TypeReferenceNode::Named -> {},
+                                |types|::TypeReferenceNode::StaticSelection -> {},
+                                |types|::TypeReferenceNode::ConstructorCarrier -> {},
+                                |types|::TypeReferenceNode::SomeOpening -> {},
+                                |types|::TypeReferenceNode::Generic -> {},
+                                |types|::TypeReferenceNode::Reference -> {},
+                                |types|::TypeReferenceNode::Slice -> {},
+                                |types|::TypeReferenceNode::ConstExpression -> {},
+                                |types|::TypeReferenceNode::FixedArray -> {}
                             };
                             let target_ty: u32 = lower_type_reference(tables, resolved, definition.expansion, typed);
                             let mult_status: u8 = |item_rules|::check_type_alias_multiplicity(0u8, 0u8);
@@ -2361,7 +2397,11 @@ machine bind_const_parameters(
                                 false -> {}
                             };
                         },
-                        _ -> {}
+                        |decl|::TypeParameterKind::Type -> {},
+                        |decl|::TypeParameterKind::SomeType -> {},
+                        |decl|::TypeParameterKind::Proposition -> {},
+                        |decl|::TypeParameterKind::Machine -> {},
+                        |decl|::TypeParameterKind::InferredMachine -> {}
                     };
                     bind_const_parameters(tables, resolved, owner, parameters, offset + 1, typed)
                 }
@@ -3016,23 +3056,33 @@ machine check_overload(
             }
         ];
         let collision: |call_select|::DuplicateOverloadResult = |call_select|::check_duplicate_result_overloads(@entries[..]);
-        transition {
-            prior == |tside|::TYPE_NONE || prior_id == |tside|::TYPE_NONE -> {
+        transition (prior == |tside|::TYPE_NONE || prior_id == |tside|::TYPE_NONE) {
+            true -> {
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
                 false
             },
-            collision.found && result_dispatch(typed, (i + 1) as u32) == result_dispatch(typed, (slot + 1) as u32) && same_modifiers(parameters, resolved.machine_overloads[i].parameters, item.parameters, count, 0) -> {
-                |tside|::record_refusal(
-                    typed,
-                    |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
-                    span.start,
-                    span.end,
-                    collision.callable_identity,
-                    collision.earliest_ordinal
-                );
-                false
-            },
-            _ -> true
+            false -> {
+                transition (collision.found && result_dispatch(typed, (i + 1) as u32) == result_dispatch(typed, (slot + 1) as u32) && same_modifiers(
+                        parameters,
+                        resolved.machine_overloads[i].parameters,
+                        item.parameters,
+                        count,
+                        0
+                    )) {
+                    true -> {
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                            span.start,
+                            span.end,
+                            collision.callable_identity,
+                            collision.earliest_ordinal
+                        );
+                        false
+                    },
+                    false -> true
+                }
+            }
         }
     }
 
@@ -3053,13 +3103,19 @@ machine check_overload(
             false -> {
                 let i: u64 = (symbol - 1u32) as u64;
                 let next_sym: u32 = |rside|::next_parent_name_symbol(resolved, symbol);
-                transition {
-                    i >= slot -> {},
-                    !|rside|::resolved_overload_member(resolved, i, item.group) ->
-                        scan_chain(resolved, parameters, slot, identity, typed, next_sym, remaining - 1),
-                    check_prior(resolved, parameters, slot, identity, typed, i) ->
-                        scan_chain(resolved, parameters, slot, identity, typed, next_sym, remaining - 1),
-                    _ -> {}
+                transition (i >= slot) {
+                    true -> {},
+                    false -> {
+                        transition (!|rside|::resolved_overload_member(resolved, i, item.group)) {
+                            true -> scan_chain(resolved, parameters, slot, identity, typed, next_sym, remaining - 1),
+                            false -> {
+                                transition (check_prior(resolved, parameters, slot, identity, typed, i)) {
+                                    true -> scan_chain(resolved, parameters, slot, identity, typed, next_sym, remaining - 1),
+                                    false -> {}
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3076,11 +3132,19 @@ machine check_overload(
         requires i <= slot && slot < |rside|::MAX_SYMBOLS
         terminates by slot - i {
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
-        transition {
-            i == slot -> {},
-            !|rside|::resolved_overload_member(resolved, i, item.group) -> scan_linear(resolved, parameters, slot, identity, typed, i + 1),
-            check_prior(resolved, parameters, slot, identity, typed, i) -> scan_linear(resolved, parameters, slot, identity, typed, i + 1),
-            _ -> {}
+        transition (i == slot) {
+            true -> {},
+            false -> {
+                transition (!|rside|::resolved_overload_member(resolved, i, item.group)) {
+                    true -> scan_linear(resolved, parameters, slot, identity, typed, i + 1),
+                    false -> {
+                        transition (check_prior(resolved, parameters, slot, identity, typed, i)) {
+                            true -> scan_linear(resolved, parameters, slot, identity, typed, i + 1),
+                            false -> {}
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -3456,13 +3520,29 @@ public machine bind_scalar_domain(
             let node: |types|::TypeReferenceNode = tables.type_references.nodes[index - 1];
             match node {
                 |types|::TypeReferenceNode::Constrained { .. } -> bind_constrained_scalar_ref(tables, resolved, reference, symbol, inner, typed),
-                |types|::TypeReferenceNode::Reference { referee,.. } if kind == |tside|::TY_KIND_REFERENCE ->
-                    bind_constrained_scalar_ref(tables, resolved, referee, symbol, inner, typed),
-                |types|::TypeReferenceNode::FixedArray { element_type,.. } if kind == |tside|::TY_KIND_ARRAY ->
-                    bind_constrained_scalar_ref(tables, resolved, element_type, symbol, |tside|::type_data_a(@typed.pool, carrier), typed),
-                |types|::TypeReferenceNode::Slice { element_type } if kind == |tside|::TY_KIND_SLICE ->
-                    bind_constrained_scalar_ref(tables, resolved, element_type, symbol, |tside|::type_data_a(@typed.pool, carrier), typed),
-                _ -> {}
+                |types|::TypeReferenceNode::Reference { referee,.. } ->
+                    match (kind == |tside|::TY_KIND_REFERENCE) {
+                        true -> bind_constrained_scalar_ref(tables, resolved, referee, symbol, inner, typed),
+                        false -> {}
+                    },
+                |types|::TypeReferenceNode::FixedArray { element_type,.. } ->
+                    match (kind == |tside|::TY_KIND_ARRAY) {
+                        true -> bind_constrained_scalar_ref(tables, resolved, element_type, symbol, |tside|::type_data_a(@typed.pool, carrier), typed),
+                        false -> {}
+                    },
+                |types|::TypeReferenceNode::Slice { element_type } ->
+                    match (kind == |tside|::TY_KIND_SLICE) {
+                        true -> bind_constrained_scalar_ref(tables, resolved, element_type, symbol, |tside|::type_data_a(@typed.pool, carrier), typed),
+                        false -> {}
+                    },
+                |types|::TypeReferenceNode::Unit -> {},
+                |types|::TypeReferenceNode::Callable -> {},
+                |types|::TypeReferenceNode::Named -> {},
+                |types|::TypeReferenceNode::StaticSelection -> {},
+                |types|::TypeReferenceNode::ConstructorCarrier -> {},
+                |types|::TypeReferenceNode::SomeOpening -> {},
+                |types|::TypeReferenceNode::Generic -> {},
+                |types|::TypeReferenceNode::ConstExpression -> {}
             };
         },
         false -> {}
@@ -4016,23 +4096,38 @@ machine bind_atomic_domain(
         true -> {
             let owner: u64 = resolved.type_syms[index - 1] as u64;
             match tables.type_references.nodes[index - 1] {
-                |types|::TypeReferenceNode::Generic { arguments,.. } if owner > 0 && owner <= resolved.symbol_name.length && resolved.symbol_kind[owner - 1] == |rside|::KIND_BUILTIN_TYPE && |rside|::name_equals(@resolved.names, resolved.symbol_name[owner - 1], "Atomic") -> {
-                    let inner: u64 = domain_argument(@tables.type_references, arguments, 0);
-                    match inner > 0 && inner <= tables.type_references.nodes.length && inner <= resolved.type_syms.length && (tables.type_references.nodes[inner - 1] in |types|::TypeReferenceNode::Constrained) {
+                |types|::TypeReferenceNode::Generic { arguments,.. } ->
+                    match (owner > 0 && owner <= resolved.symbol_name.length && resolved.symbol_kind[owner - 1] == |rside|::KIND_BUILTIN_TYPE
+                            && |rside|::name_equals(@resolved.names, resolved.symbol_name[owner - 1], "Atomic")) {
                         true -> {
-                            let domain: u32 = resolved.type_syms[inner - 1];
-                            match lookup_symbol_kind(resolved, domain) == |rside|::KIND_DOMAIN {
+                            let inner: u64 = domain_argument(@tables.type_references, arguments, 0);
+                            match inner > 0 && inner <= tables.type_references.nodes.length && inner <= resolved.type_syms.length && (tables.type_references.nodes[inner - 1] in |types|::TypeReferenceNode::Constrained) {
                                 true -> {
-                                    typed.atomic_domains[target -1] = domain;
-                                    |tside|::mark_symbol_dirty(typed, |tside|::COLD_ATOMIC_DOMAINS, target -1);
+                                    let domain: u32 = resolved.type_syms[inner - 1];
+                                    match lookup_symbol_kind(resolved, domain) == |rside|::KIND_DOMAIN {
+                                        true -> {
+                                            typed.atomic_domains[target -1] = domain;
+                                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_ATOMIC_DOMAINS, target -1);
+                                        },
+                                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, 0, domain)
+                                    };
                                 },
-                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, 0, domain)
+                                false -> {}
                             };
                         },
                         false -> {}
-                    };
-                },
-                _ -> {}
+                    },
+                |types|::TypeReferenceNode::Unit -> {},
+                |types|::TypeReferenceNode::Callable -> {},
+                |types|::TypeReferenceNode::Constrained -> {},
+                |types|::TypeReferenceNode::Named -> {},
+                |types|::TypeReferenceNode::StaticSelection -> {},
+                |types|::TypeReferenceNode::ConstructorCarrier -> {},
+                |types|::TypeReferenceNode::SomeOpening -> {},
+                |types|::TypeReferenceNode::Reference -> {},
+                |types|::TypeReferenceNode::Slice -> {},
+                |types|::TypeReferenceNode::ConstExpression -> {},
+                |types|::TypeReferenceNode::FixedArray -> {}
             };
         }
     }

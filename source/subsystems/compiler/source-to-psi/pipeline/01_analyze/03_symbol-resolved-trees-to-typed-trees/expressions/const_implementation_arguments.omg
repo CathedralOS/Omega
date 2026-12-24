@@ -111,8 +111,10 @@ public machine check(
                             false -> {}
                         };
                     },
-                    _ -> {}
-                };
+    |exprs|::StaticMachineArgument::TypeReference -> {},
+    |exprs|::StaticMachineArgument::EvidenceProjection -> {},
+    |exprs|::StaticMachineArgument::ConstLiteral -> {}
+};
                 visit(bytes, tables, resolved, owner, formals, arguments, start, end, remaining - 1, typed)
             }
         }

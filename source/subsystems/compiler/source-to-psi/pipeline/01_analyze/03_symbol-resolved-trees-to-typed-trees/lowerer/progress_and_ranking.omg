@@ -184,7 +184,7 @@ public machine rebind_inherited_premises(
                         }
                 }
             },
-            _ -> PREM_OK
+            false -> PREM_OK
         }
     }
 }

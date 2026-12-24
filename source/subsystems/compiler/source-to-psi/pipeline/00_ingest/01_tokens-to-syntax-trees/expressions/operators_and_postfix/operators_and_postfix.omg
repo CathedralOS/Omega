@@ -111,13 +111,21 @@ public machine scan_operator_spelling(
         code: u8,
         symbol: @[u8]
     ) -> bool8 {
-        match {
-            !|tokens|::compact_is_punctuation(code) -> false,
-            code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON -> false,
-            symbol.length == 0u64 -> true,
-            code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN -> false,
-            code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> is_policy_base(symbol),
-            _ -> true
+        match !|tokens|::compact_is_punctuation(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON {
+            true -> false,
+            false ->
+                match symbol.length == 0u64 {
+                    true -> true,
+                    false ->
+                        match code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN {
+                            true -> false,
+                            false ->
+                                match code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE {
+                                    true -> is_policy_base(symbol),
+                                    false -> true
+                                }
+                        }
+                }
         }
     }
 }

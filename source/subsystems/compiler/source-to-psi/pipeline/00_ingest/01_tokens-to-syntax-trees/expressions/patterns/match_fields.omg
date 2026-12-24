@@ -248,7 +248,7 @@ machine bind_field(
     action: |values|::MatchFieldAction
 ) -> bool8 {
     transition action {
-        |values|::MatchFieldAction::Bind { binding } -> {
+    |values|::MatchFieldAction::Bind { binding } -> {
             let span: |rel|::SyntaxSpan = binding.source_span.span;
             let field_end: u64 = bindings.bound;
             span.end <= 4294967295 && span.start <= span.end && bind_name(
@@ -261,8 +261,9 @@ machine bind_field(
                 |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 }
             )
         },
-        _ -> true
-    }
+    |values|::MatchFieldAction::Waive -> true,
+    |values|::MatchFieldAction::Equal -> true
+}
 }
 
 machine bind_row_fields(
@@ -318,8 +319,9 @@ public machine bind_row(
                         false -> false
                     }
                 },
-                _ -> true
-            };
+    |values|::MatchPattern::Wildcard -> true,
+    |values|::MatchPattern::Value -> true
+};
             transition bound {
                 false -> false,
                 true -> bind_row(source, table, pending, frame, offset + 1)

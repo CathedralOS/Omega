@@ -67,7 +67,7 @@ public machine seh_push_raw(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -87,7 +87,7 @@ machine seh_is_strictly_sorted(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -121,10 +121,10 @@ machine seh_sift_down(
                     set.keys[largest_child] = tmp;
                     seh_sift_down(set, heap_len, largest_child)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -142,7 +142,7 @@ machine seh_build_heap(
             seh_sift_down(set, len, node_index);
             seh_build_heap(set, len, node_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -162,7 +162,7 @@ machine seh_extract_heap(
             seh_sift_down(set, last_index, 0u64);
             seh_extract_heap(set, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -225,7 +225,7 @@ public machine seh_finalize(
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 

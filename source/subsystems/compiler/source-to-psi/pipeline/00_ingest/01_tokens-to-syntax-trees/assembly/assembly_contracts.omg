@@ -134,14 +134,29 @@ public machine validate_assembly_contract_state(
     registers_clause_count: u32,
     has_clobbers: bool8
 ) -> u32 {
-    transition {
-        is_root_block && ranking_count > 0u32 -> ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED,
-        ranking_count > 1u32 -> ASSEMBLY_CONTRACT_DUPLICATE_RANKING,
-        ranking_count == 1u32 && !ranking_view_valid -> ASSEMBLY_CONTRACT_INVALID_DESCENDING_VIEW,
-        !allow_registers && registers_clause_count > 0u32 -> ASSEMBLY_CONTRACT_REGISTERS_NOT_ALLOWED,
-        registers_clause_count > 1u32 -> ASSEMBLY_CONTRACT_DUPLICATE_REGISTERS,
-        has_clobbers -> ASSEMBLY_CONTRACT_RETIRED_CLOBBERS,
-        _ -> ASSEMBLY_CONTRACT_OK
+    match is_root_block && ranking_count > 0u32 {
+        true -> ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED,
+        false ->
+            match ranking_count > 1u32 {
+                true -> ASSEMBLY_CONTRACT_DUPLICATE_RANKING,
+                false ->
+                    match ranking_count == 1u32 && !ranking_view_valid {
+                        true -> ASSEMBLY_CONTRACT_INVALID_DESCENDING_VIEW,
+                        false ->
+                            match !allow_registers && registers_clause_count > 0u32 {
+                                true -> ASSEMBLY_CONTRACT_REGISTERS_NOT_ALLOWED,
+                                false ->
+                                    match registers_clause_count > 1u32 {
+                                        true -> ASSEMBLY_CONTRACT_DUPLICATE_REGISTERS,
+                                        false ->
+                                            match has_clobbers {
+                                                true -> ASSEMBLY_CONTRACT_RETIRED_CLOBBERS,
+                                                false -> ASSEMBLY_CONTRACT_OK
+                                            }
+                                    }
+                            }
+                    }
+            }
     }
 }
 

@@ -103,7 +103,7 @@ machine shift_right_from(
             rows[pos] = rows[prev];
             shift_right_from(rows, prev, target_slot)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -527,10 +527,10 @@ machine check_sites_sorted_loop(
                         _ -> false
                     }
                 },
-                _ -> true
+                false -> true
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -752,14 +752,21 @@ public data RecordPatternHeaderInput [copy] {
 public machine validate_record_pattern_header(
     input: RecordPatternHeaderInput
 ) -> u32 {
-    match {
-        !input.subject_is_record -> PATTERN_ERR_NON_RECORD_OR_SUM,
-        input.subject_is_sum && !input.has_explicit_case_head -> PATTERN_ERR_NON_RECORD_OR_SUM,
-        input.pattern_head_symbol != 0u64 && input.pattern_head_symbol != input.subject_owner_symbol -> PATTERN_ERR_HEAD_MISMATCH,
-        input.is_positional && input.pattern_field_count != input.declared_field_count -> PATTERN_ERR_POSITIONAL_ARITY,
-        input.subject_is_borrowed && input.supplied_lifetime_count != 0u64 && input.supplied_lifetime_count != input.declared_lifetime_count ->
-            PATTERN_ERR_BORROW_LIFETIME,
-        _ -> PATTERN_OK
+    match !input.subject_is_record || (input.subject_is_sum && !input.has_explicit_case_head) {
+        true -> PATTERN_ERR_NON_RECORD_OR_SUM,
+        false ->
+            match input.pattern_head_symbol != 0u64 && input.pattern_head_symbol != input.subject_owner_symbol {
+                true -> PATTERN_ERR_HEAD_MISMATCH,
+                false ->
+                    match input.is_positional && input.pattern_field_count != input.declared_field_count {
+                        true -> PATTERN_ERR_POSITIONAL_ARITY,
+                        false ->
+                            match input.subject_is_borrowed && input.supplied_lifetime_count != 0u64 && input.supplied_lifetime_count != input.declared_lifetime_count {
+                                true -> PATTERN_ERR_BORROW_LIFETIME,
+                                false -> PATTERN_OK
+                            }
+                    }
+            }
     }
 }
 

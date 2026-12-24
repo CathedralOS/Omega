@@ -4204,11 +4204,19 @@ machine accepts_membership(
         depth <= stack.base || depth > stack.frames.length -> false,
         _ -> {
             transition stack.frames[depth - 1] {
-                Frame::Prefix { .. } -> false,
-                Frame::SimplePrefix { .. } -> false,
-                Frame::Binary { infix,.. } -> !|operators|::is_arithmetic(infix),
-                _ -> true
-            }
+    Frame::Prefix { .. } -> false,
+    Frame::SimplePrefix { .. } -> false,
+    Frame::Binary { infix,.. } -> !|operators|::is_arithmetic(infix),
+    Frame::Match -> true,
+    Frame::FieldValue -> true,
+    Frame::Arguments -> true,
+    Frame::SimpleCall -> true,
+    Frame::StructLiteral -> true,
+    Frame::Group -> true,
+    Frame::ArrayLiteral -> true,
+    Frame::IndexStart -> true,
+    Frame::IndexEnd -> true
+}
         }
     }
 }
@@ -5802,13 +5810,19 @@ machine allows_constructor(
         false -> !before_body(stack.goal),
         true -> {
             transition stack.frames[depth - 1] {
-                Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
-                Frame::Prefix -> allows_constructor(stack, depth - 1),
-                Frame::SimplePrefix { .. } -> allows_constructor(stack, depth - 1),
-                Frame::FieldValue -> false,
-                Frame::Match -> stack.match_frames[depth - 1].phase in |arms|::Phase::Value,
-                _ -> true
-            }
+    Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
+    Frame::Prefix -> allows_constructor(stack, depth - 1),
+    Frame::SimplePrefix { .. } -> allows_constructor(stack, depth - 1),
+    Frame::FieldValue -> false,
+    Frame::Match -> stack.match_frames[depth - 1].phase in |arms|::Phase::Value,
+    Frame::Arguments -> true,
+    Frame::SimpleCall -> true,
+    Frame::StructLiteral -> true,
+    Frame::Group -> true,
+    Frame::ArrayLiteral -> true,
+    Frame::IndexStart -> true,
+    Frame::IndexEnd -> true
+}
         }
     }
 }

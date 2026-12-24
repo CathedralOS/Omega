@@ -118,7 +118,7 @@ public machine rewrite_name(
         false -> {},
         true -> {
             transition table.nodes[index - 1] {
-                |values|::ExpressionNode::Name { members, extra } -> {
+    |values|::ExpressionNode::Name { members, extra } -> {
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     let word: |tokens|::TokenSpan = token_span(|values|::name_identifier(table, members, extra).source_span.span);
                     let base: u64 = pending.bindings.length - count;
@@ -131,13 +131,14 @@ public machine rewrite_name(
                     );
                     let saved: u64 = read.subject_expression.arena_index as u64;
                     let field: u64 = read.member_id as u64;
-                    transition {
-                        read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length -> {
+                    transition (read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length) {
+    true -> {
                             let value: |values|::ExpressionNode = table.nodes[saved - 1];
                             |values|::note_mark_call_node(table, index - 1, value);
                             table.nodes[index - 1] = value;
                         },
-                        read.kind == |bindings|::REWRITE_MEMBER_PROJECTION && field > 0 && field <= table.match_fields.length -> {
+    false -> { transition (read.kind == |bindings|::REWRITE_MEMBER_PROJECTION && field > 0 && field <= table.match_fields.length) {
+    true -> {
                             let member: |values|::TableMatchField = table.match_fields[field - 1];
                             let projection: |values|::TableMemberExpression = |values|::TableMemberExpression {
                                 receiver: read.subject_expression,
@@ -153,11 +154,31 @@ public machine rewrite_name(
                                 false -> {}
                             };
                         },
-                        _ -> {}
-                    }
+    false -> {}
+} }
+}
                 },
-                _ -> {}
-            }
+    |values|::ExpressionNode::ZeroValue -> {},
+    |values|::ExpressionNode::TypeExpression -> {},
+    |values|::ExpressionNode::Match -> {},
+    |values|::ExpressionNode::SavedSubject -> {},
+    |values|::ExpressionNode::Block -> {},
+    |values|::ExpressionNode::Float -> {},
+    |values|::ExpressionNode::Integer -> {},
+    |values|::ExpressionNode::String -> {},
+    |values|::ExpressionNode::Call -> {},
+    |values|::ExpressionNode::StructLiteral -> {},
+    |values|::ExpressionNode::Member -> {},
+    |values|::ExpressionNode::Boolean -> {},
+    |values|::ExpressionNode::ArrayLiteral -> {},
+    |values|::ExpressionNode::Indexed -> {},
+    |values|::ExpressionNode::Range -> {},
+    |values|::ExpressionNode::Membership -> {},
+    |values|::ExpressionNode::Cast -> {},
+    |values|::ExpressionNode::Borrow -> {},
+    |values|::ExpressionNode::Unary -> {},
+    |values|::ExpressionNode::Binary -> {}
+}
         }
     }
 }

@@ -33,8 +33,9 @@ machine collect(
             let field: |values|::TableMatchField = table.match_fields[slot];
             let ok: bool8 = match field.action {
                 |values|::MatchFieldAction::Equal { value } -> append(table, saved, field, value, result),
-                _ -> true
-            };
+    |values|::MatchFieldAction::Waive -> true,
+    |values|::MatchFieldAction::Bind -> true
+};
             transition ok {
                 true -> collect(table, saved, slot + 1, remaining - 1, result),
                 false -> false

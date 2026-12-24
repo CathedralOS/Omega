@@ -73,23 +73,25 @@ machine names(
             let start: u64 = id.source_span.span.start;
             let end: u64 = id.source_span.span.end;
             let offset: u64 = id.owned_start;
-            match {
-                id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length -> {
+            match (id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length) {
+    true -> {
                     let lead: u8 = source[start];
                     match lead == 117u8 || lead == 105u8 || lead == 98u8 {
                         true -> record(@source[start..end], resolved),
                         false -> {}
                     };
                 },
-                id.kind == |ids|::IDENT_KIND_OWNED && offset < arena.owned_bytes.length && id.owned_len <= arena.owned_bytes.length - offset -> {
+    false -> match (id.kind == |ids|::IDENT_KIND_OWNED && offset < arena.owned_bytes.length && id.owned_len <= arena.owned_bytes.length - offset) {
+    true -> {
                     let lead: u8 = arena.owned_bytes[offset];
                     match lead == 117u8 || lead == 105u8 || lead == 98u8 {
                         true -> record(@arena.owned_bytes[offset..(offset + id.owned_len)], resolved),
                         false -> {}
                     };
                 },
-                _ -> {}
-            };
+    false -> {}
+}
+};
             names(source, arena, path, index + 1, resolved)
         },
         false -> {}
@@ -177,8 +179,10 @@ public machine install_types_and_static_args(
                         selection(source, table, path, true, resolved);
                         |side|::is_ok(resolved)
                     },
-                    _ -> true
-                };
+    |values|::StaticMachineArgument::TypeReference -> true,
+    |values|::StaticMachineArgument::EvidenceProjection -> true,
+    |values|::StaticMachineArgument::ConstLiteral -> true
+};
                 transition keep_going {
                     true -> arguments(source, table, index + 1, limit, resolved),
                     false -> {}
@@ -248,8 +252,26 @@ public machine install(
                             false -> true
                         }
                     },
-                    _ -> true
-                };
+    |values|::ExpressionNode::ZeroValue -> true,
+    |values|::ExpressionNode::TypeExpression -> true,
+    |values|::ExpressionNode::Match -> true,
+    |values|::ExpressionNode::SavedSubject -> true,
+    |values|::ExpressionNode::Block -> true,
+    |values|::ExpressionNode::Float -> true,
+    |values|::ExpressionNode::String -> true,
+    |values|::ExpressionNode::Call -> true,
+    |values|::ExpressionNode::StructLiteral -> true,
+    |values|::ExpressionNode::Member -> true,
+    |values|::ExpressionNode::Boolean -> true,
+    |values|::ExpressionNode::ArrayLiteral -> true,
+    |values|::ExpressionNode::Indexed -> true,
+    |values|::ExpressionNode::Range -> true,
+    |values|::ExpressionNode::Membership -> true,
+    |values|::ExpressionNode::Cast -> true,
+    |values|::ExpressionNode::Borrow -> true,
+    |values|::ExpressionNode::Unary -> true,
+    |values|::ExpressionNode::Binary -> true
+};
                 transition keep_going {
                     true -> expressions(source, table, index + 1, limit, resolved),
                     false -> {}
@@ -275,8 +297,10 @@ public machine install(
                         selection(source, table, path, true, resolved);
                         |side|::is_ok(resolved)
                     },
-                    _ -> true
-                };
+    |values|::StaticMachineArgument::TypeReference -> true,
+    |values|::StaticMachineArgument::EvidenceProjection -> true,
+    |values|::StaticMachineArgument::ConstLiteral -> true
+};
                 transition keep_going {
                     true -> arguments(source, table, index + 1, limit, resolved),
                     false -> {}

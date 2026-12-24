@@ -423,14 +423,19 @@ machine check_predicate_call(
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> bool8 {
     let callee_slot: u64 = slot_of(callee);
-    transition {
-        callee_slot >= resolved.type_parameters.length || callee_slot >= resolved.data_lifetime_count.length -> false,
-        call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
-            false,
-        resolved.data_lifetime_count[callee_slot] != 0 || call.machine_arguments.count != resolved.type_parameters[callee_slot].count -> false,
-        !check_call_args(tables, resolved, owner, callee, call.arguments, 0u32, typed) -> false,
-        _ -> true
-    }
+    transition (callee_slot >= resolved.type_parameters.length || callee_slot >= resolved.data_lifetime_count.length) {
+    true -> false,
+    false -> { transition (call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement)) {
+    true -> false,
+    false -> { transition (resolved.data_lifetime_count[callee_slot] != 0 || call.machine_arguments.count != resolved.type_parameters[callee_slot].count) {
+    true -> false,
+    false -> { transition (!check_call_args(tables, resolved, owner, callee, call.arguments, 0u32, typed)) {
+    true -> false,
+    false -> true
+} }
+} }
+} }
+}
 
     machine check_call_args(
         tables: @|trees|::SyntaxTreeTables,

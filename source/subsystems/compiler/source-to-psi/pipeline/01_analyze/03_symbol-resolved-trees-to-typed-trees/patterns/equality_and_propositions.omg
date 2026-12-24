@@ -49,10 +49,10 @@ public machine check_equality_operand(
                     let row: VariantPayloadRow = symbols[idx];
                     match row.symbol_kind == EQ_SYM_VARIANT && row.payload_count > 0u32 {
                         true -> EQ_ERR_PAYLOAD_CASE_AS_VALUE,
-                        _ -> EQ_OK
+                        false -> EQ_OK
                     }
                 },
-                _ -> EQ_OK
+                false -> EQ_OK
             }
         }
     }
@@ -139,7 +139,7 @@ public machine validate_match_value_arms(
                                 let sidx: u64 = arm.subject_operand_idx as u64;
                                 match sidx < operands.length {
                                     true -> check_equality_operand(operands[sidx], symbols),
-                                    _ -> EQ_OK
+                                    false -> EQ_OK
                                 }
                             }
                         };
@@ -161,7 +161,7 @@ public machine validate_match_value_arms(
                                 let pidx: u64 = arm.pattern_operand_idx as u64;
                                 let pat_status: u8 = match pidx < operands.length {
                                     true -> check_equality_operand(operands[pidx], symbols),
-                                    _ -> EQ_OK
+                                    false -> EQ_OK
                                 };
                                 let next_pat: u32 = match pat_checks < 4294967295u32 {
                                     true -> pat_checks + 1u32,
@@ -365,7 +365,7 @@ public machine validate_proposition_application(
             _ ->
                 match expected_value_arity != actual_value_arity {
                     true -> PROP_ERR_VALUE_ARITY,
-                    _ -> PROP_OK
+                    false -> PROP_OK
                 }
         }
     }

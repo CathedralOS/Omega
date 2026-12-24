@@ -242,11 +242,14 @@ public machine requires_const_initializer_evaluation_with_visited(
                             false -> {
                                 visited[word_idx] = visited[word_idx] | bit_mask;
                                 let node: InitializerExpressionRow = expressions[expression_slot];
-                                match node.expression_kind {
-                                    0u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
-                                    1u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
-                                    2u32 -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
-                                    3u32 -> {
+                                let kind: u32 = node.expression_kind;
+                                match kind == 3u32 {
+                                    false ->
+                                        match kind <= 2u32 {
+                                            true -> drain_initializer_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
+                                            false -> true
+                                        },
+                                    true -> {
                                         let push_res: StackPushResult = push_child_nodes(
                                             child_indices,
                                             node.child_start as u64,
@@ -267,8 +270,7 @@ public machine requires_const_initializer_evaluation_with_visited(
                                                 ),
                                             false -> true
                                         }
-                                    },
-                                    _ -> true
+                                    }
                                 }
                             }
                         }

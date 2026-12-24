@@ -129,8 +129,8 @@ machine type_predicate_facts(
                             );
                             typed.fact_targets[slot] = selected;
                         },
-                        _ -> {}
-                    };
+    |machines|::ProofFact::Expression -> {}
+};
                     type_predicate_facts(
                         source,
                         tables,

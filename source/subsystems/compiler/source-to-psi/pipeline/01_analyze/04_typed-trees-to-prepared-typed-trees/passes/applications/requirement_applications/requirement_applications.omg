@@ -69,12 +69,16 @@ public machine classify_callable_parameter_binding(
     parameter_kinds: @[u8],
     argument_count: u64
 ) -> u8 {
-    match {
-        parameter_kinds.length != argument_count -> BIND_CALLABLE_ARITY_MISMATCH,
-        parameter_kinds.length == 0u64 -> BIND_CALLABLE_SKIP_EMPTY,
-        !all_callable_binders_supported_loop(parameter_kinds, 0u64) -> BIND_CALLABLE_SKIP_UNSUPPORTED_BINDER,
-        _ -> BIND_CALLABLE_OK
-    }
+    match (parameter_kinds.length != argument_count) {
+    true -> BIND_CALLABLE_ARITY_MISMATCH,
+    false -> match (parameter_kinds.length == 0u64) {
+    true -> BIND_CALLABLE_SKIP_EMPTY,
+    false -> match (!all_callable_binders_supported_loop(parameter_kinds, 0u64)) {
+    true -> BIND_CALLABLE_SKIP_UNSUPPORTED_BINDER,
+    false -> BIND_CALLABLE_OK
+}
+}
+}
 }
 
 machine all_value_binders_loop(

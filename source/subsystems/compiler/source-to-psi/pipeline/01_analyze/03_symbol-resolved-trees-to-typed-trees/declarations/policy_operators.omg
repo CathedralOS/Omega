@@ -68,10 +68,12 @@ public machine retain(
                         true -> left,
                         false -> right
                     };
-                    match {
-                        left == INVALID || right == INVALID || result == INVALID || (left == 0 && right == 0) || result != left -> {},
-                        shift_owner != owner -> {},
-                        distinct_shift_binders(@typed.pool, signature) -> {
+                    match (left == INVALID || right == INVALID || result == INVALID || (left == 0 && right == 0) || result != left) {
+    true -> {},
+    false -> match (shift_owner != owner) {
+    true -> {},
+    false -> match (distinct_shift_binders(@typed.pool, signature)) {
+    true -> {
                             typed.policy_operators[index - 1] = |side|::PolicyOperator {
                                 owner: owner,
                                 right_owner: right,
@@ -81,8 +83,10 @@ public machine retain(
                             };
                             |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
                         },
-                        _ -> {}
-                    };
+    false -> {}
+}
+}
+};
                 },
                 _ -> {
                     let returns_bool: bool8 = comparison(spelling.op);
@@ -90,9 +94,10 @@ public machine retain(
                         true -> 0,
                         false -> owner
                     };
-                    match {
-                        result != expected || (left != owner && right != owner) || (left != 0 && left != owner) || (right != 0 && right != owner) -> {},
-                        same_binder(@typed.pool, signature, returns_bool) -> {
+                    match (result != expected || (left != owner && right != owner) || (left != 0 && left != owner) || (right != 0 && right != owner)) {
+    true -> {},
+    false -> match (same_binder(@typed.pool, signature, returns_bool)) {
+    true -> {
                             typed.policy_operators[index - 1] = |side|::PolicyOperator {
                                 owner: owner,
                                 right_owner: 0,
@@ -102,8 +107,9 @@ public machine retain(
                             };
                             |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
                         },
-                        _ -> {}
-                    };
+    false -> {}
+}
+};
                 }
             }
         }

@@ -39,10 +39,10 @@ machine check_pattern(
                 |exprs|::MatchPattern::Value { value } -> {
                     let actual: u32 = |destinations|::case_destination_type(tables, resolved, value, subject, typed);
                     let slot: u64 = |saved_subjects|::slot(value, 0);
-                    match {
-                        value.generation != original.generation || slot >= tables.expressions.count || slot >= typed.expr_types.length ->
-                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
-                        terminal && !|tside|::types_compatible(@typed.pool, subject, actual) -> {
+                    match (value.generation != original.generation || slot >= tables.expressions.count || slot >= typed.expr_types.length) {
+    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+    false -> match (terminal && !|tside|::types_compatible(@typed.pool, subject, actual)) {
+    true -> {
                             // A transition compares a saved value. Unlike a match
                             // destination this can compare distinct fixed widths.
                             let equality: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
@@ -66,8 +66,8 @@ machine check_pattern(
                                 typed
                             );
                         },
-                        !|tside|::types_compatible(@typed.pool, subject, actual) ->
-                            |tside|::record_refusal(
+    false -> match (!|tside|::types_compatible(@typed.pool, subject, actual)) {
+    true -> |tside|::record_refusal(
                                 typed,
                                 |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
                                 |queries|::expr_span_start(tables, value),
@@ -75,11 +75,15 @@ machine check_pattern(
                                 subject,
                                 actual
                             ),
-                        slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT) -> {
+    false -> match (slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT)) {
+    true -> {
                             typed.expr_types[slot] = subject;
                         },
-                        _ -> {}
-                    };
+    false -> {}
+}
+}
+}
+};
                 },
                 |exprs|::MatchPattern::Destructure { pattern } -> {
                     match pattern.subject_binding.arena_index == 0 {
@@ -87,8 +91,8 @@ machine check_pattern(
                         false -> {}
                     };
                 },
-                _ -> {}
-            };
+    |exprs|::MatchPattern::Wildcard -> {}
+};
         }
     }
 }

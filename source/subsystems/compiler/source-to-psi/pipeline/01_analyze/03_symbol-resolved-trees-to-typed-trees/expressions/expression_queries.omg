@@ -55,11 +55,13 @@ machine make_binary_operand_info(
 ) -> |dom_queries|::BinaryOperandInfo {
     let type_kind: u8 = |tside|::type_kind(pool, type_id);
     let is_anonymous: bool8 = type_kind == |tside|::TY_KIND_UNTYPED_INT || type_kind == |tside|::TY_KIND_UNTYPED_FLOAT;
-    let operand_kind: u8 = match {
-        type_kind == |tside|::TY_KIND_INT || type_kind == |tside|::TY_KIND_FLOAT -> 1u8,
-        type_kind == |tside|::TY_KIND_GENERIC_PARAM -> 2u8,
-        _ -> 0u8
-    };
+    let operand_kind: u8 = match (type_kind == |tside|::TY_KIND_INT || type_kind == |tside|::TY_KIND_FLOAT) {
+    true -> 1u8,
+    false -> match (type_kind == |tside|::TY_KIND_GENERIC_PARAM) {
+    true -> 2u8,
+    false -> 0u8
+}
+};
     |dom_queries|::BinaryOperandInfo {
         is_anonymous: is_anonymous,
         has_type: type_id != |tside|::TYPE_NONE,

@@ -228,14 +228,33 @@ machine member_receiver(
         _ -> {
             let node: |values|::ExpressionNode = table.nodes[index - 1];
             transition node {
-                |values|::ExpressionNode::Name { members, extra } -> {
+    |values|::ExpressionNode::Name { members, extra } -> {
                     let name: |ids|::Identifier = |values|::name_identifier(table, members, extra);
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     let path: |postfix|::CallPath = |postfix|::CallPath { target: call.target, receiver: members };
                     |values|::has_application(application) || name_receiver(source, table, name, path, call)
                 },
-                _ -> true
-            }
+    |values|::ExpressionNode::ZeroValue -> true,
+    |values|::ExpressionNode::TypeExpression -> true,
+    |values|::ExpressionNode::Match -> true,
+    |values|::ExpressionNode::SavedSubject -> true,
+    |values|::ExpressionNode::Block -> true,
+    |values|::ExpressionNode::Float -> true,
+    |values|::ExpressionNode::Integer -> true,
+    |values|::ExpressionNode::String -> true,
+    |values|::ExpressionNode::Call -> true,
+    |values|::ExpressionNode::StructLiteral -> true,
+    |values|::ExpressionNode::Member -> true,
+    |values|::ExpressionNode::Boolean -> true,
+    |values|::ExpressionNode::ArrayLiteral -> true,
+    |values|::ExpressionNode::Indexed -> true,
+    |values|::ExpressionNode::Range -> true,
+    |values|::ExpressionNode::Membership -> true,
+    |values|::ExpressionNode::Cast -> true,
+    |values|::ExpressionNode::Borrow -> true,
+    |values|::ExpressionNode::Unary -> true,
+    |values|::ExpressionNode::Binary -> true
+}
         }
     }
 }
@@ -260,14 +279,16 @@ machine name_receiver(
                 path,
                 call.machine_arguments.count as u64
             );
-            transition {
-                facet.receiver.count > 0 -> {
+            transition (facet.receiver.count > 0) {
+    true -> {
                     let owner: |ids|::Identifier = receiver_name(table, name, facet);
                     insert_receiver(table, owner, facet.receiver, facet.target, call)
                 },
-                call.target_is_static -> insert_receiver(table, name, path.receiver, |ids|::ident_missing(), call),
-                _ -> true
-            }
+    false -> { transition (call.target_is_static) {
+    true -> insert_receiver(table, name, path.receiver, |ids|::ident_missing(), call),
+    false -> true
+} }
+}
         }
     }
 }
