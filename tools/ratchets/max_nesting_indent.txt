@@ -493,8 +493,6 @@
 64 source/subsystems/compiler/psi-to-code/representations/machine-code/stack-demand/model/hosted_frames_and_intern.omg
 72 source/subsystems/compiler/psi-to-code/representations/machine-code/stack-demand/stack_demand.omg
 52 source/subsystems/compiler/psi-to-code/representations/machine-forms/aarch64_logical_immediate.omg
-52 source/subsystems/compiler/psi-to-code/representations/object-file/object_plan.omg
-120 source/subsystems/compiler/psi-to-code/representations/object-file/relocation_free_object.omg
 56 source/subsystems/compiler/psi-to-code/representations/operation-evidence/boundary-applications/opaque_applications.omg
 56 source/subsystems/compiler/psi-to-code/representations/operation-evidence/fact_transport.omg
 52 source/subsystems/compiler/psi-to-code/representations/operation-evidence/value_ranges.omg
