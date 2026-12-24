@@ -354,18 +354,7 @@ machine apply_alias_updates(
                     _ -> {
                         // Keep only the input choice during inspection. Equal
                         // paths take their stored representation from the update.
-                        let next: u64 = match {
-                            inspect || !step.keep -> written,
-                            step.input == AliasInput::Existing && prior < existing.length && written < output.length -> {
-                                output[written] = existing[prior];
-                                written + 1u64
-                            },
-                            update < updates.length && written < output.length -> {
-                                output[written] = updates[update].path;
-                                written + 1u64
-                            },
-                            _ -> written
-                        };
+                        let next: u64 = write_alias_slot(existing, updates, output, prior, update, written, step.input, step.keep, inspect);
                         transition {
                             step.input == AliasInput::Existing && prior < existing.length ->
                                 merge(operation, storage, existing, updates, output, prior + 1u64, update, step.outermost, next, inspect),
@@ -378,6 +367,33 @@ machine apply_alias_updates(
                     }
                 }
             }
+        }
+    }
+
+    machine write_alias_slot(
+        existing: @[|paths|::DestPath],
+        updates: @[AliasUpdate],
+        output: @mutable [|paths|::DestPath],
+        prior: u64,
+        update: u64,
+        written: u64,
+        input: AliasInput,
+        keep: bool8,
+        inspect: bool8
+    ) -> u64
+        requires written <= output.length
+        ensures result <= output.length {
+        match {
+            inspect || !keep -> written,
+            input == AliasInput::Existing && prior < existing.length && written < output.length -> {
+                output[written] = existing[prior];
+                written + 1u64
+            },
+            update < updates.length && written < output.length -> {
+                output[written] = updates[update].path;
+                written + 1u64
+            },
+            _ -> written
         }
     }
 }
