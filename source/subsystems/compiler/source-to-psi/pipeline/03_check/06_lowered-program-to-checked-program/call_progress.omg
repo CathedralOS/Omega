@@ -43,7 +43,17 @@ public data SparseTailCallerTable {
     overflowed: bool8;
     buckets: [u16; TAIL_CALLER_BUCKETS];
     keys: [u32; MAX_SPARSE_TAIL_CALLERS];
-    entry_buckets: [u32; MAX_SPARSE_TAIL_CALLERS];
+    entry_buckets: [u16; MAX_SPARSE_TAIL_CALLERS];
+    values: [u32; MAX_SPARSE_TAIL_CALLERS];
+    callees: [u32; MAX_SPARSE_TAIL_CALLERS];
+}
+
+public data SparseBlockCallHeadTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; TAIL_CALLER_BUCKETS];
+    keys: [u32; MAX_SPARSE_TAIL_CALLERS];
+    entry_buckets: [u16; MAX_SPARSE_TAIL_CALLERS];
     values: [u32; MAX_SPARSE_TAIL_CALLERS];
 }
 
@@ -55,6 +65,10 @@ public data CallGraph {
     // and the caller of a tail site for the operational return-path check.
     callees: SparseCalleeTable;
     tail_callers: SparseTailCallerTable;
+    block_call_heads: SparseBlockCallHeadTable;
+    block_call_count: u64;
+    block_call_callee: [u32; MAX_CALL_EDGES];
+    block_call_next: [u32; MAX_CALL_EDGES];
     component: [u64; |ir|::MAX_LOWERED_MACHINES];
     compared_limit: u64;
     has_preserving_edges: bool8;
@@ -1023,6 +1037,122 @@ public machine tail_caller_at(
     }
 }
 
+public machine tail_callee_at(
+    graph: @CallGraph,
+    slot: u64
+) -> u32 {
+    let raw: u64 = cg_sparse_find(@graph.tail_callers.buckets[..], @graph.tail_callers.keys[..], graph.tail_callers.count, slot, |ir|::MAX_LOWERED_BLOCKS);
+    match raw > 0u64 && raw - 1u64 < graph.tail_callers.callees.length {
+        true -> graph.tail_callers.callees[raw - 1u64],
+        false -> 0u32
+    }
+}
+
+public machine block_call_head_at(
+    graph: @CallGraph,
+    block_slot: u64
+) -> u32 {
+    let raw: u64 = cg_sparse_find(
+        @graph.block_call_heads.buckets[..],
+        @graph.block_call_heads.keys[..],
+        graph.block_call_heads.count,
+        block_slot,
+        |ir|::MAX_LOWERED_BLOCKS
+    );
+    match raw > 0u64 && raw - 1u64 < graph.block_call_heads.values.length {
+        true -> graph.block_call_heads.values[raw - 1u64],
+        false -> 0u32
+    }
+}
+
+machine cg_sparse_set_u16(
+    buckets: @mutable [u16],
+    keys: @mutable [u32],
+    entry_buckets: @mutable [u16],
+    values: @mutable [u32],
+    count: @mutable u64,
+    overflowed: @mutable bool8,
+    slot: u64,
+    max_slots: u64,
+    value: u32
+) -> u64 {
+    transition slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || entry_buckets.length != keys.length
+            || $count > keys.length {
+        true -> {
+            $overflowed = true;
+            0u64
+        },
+        false -> {
+            let key: u32 = (slot + 1u64) as u32;
+            insert_u16(buckets, keys, entry_buckets, values, count, overflowed, key, value, cg_hash_bucket(key, buckets.length), 0u64)
+        }
+    }
+
+    machine insert_u16(
+        buckets: @mutable [u16],
+        keys: @mutable [u32],
+        entry_buckets: @mutable [u16],
+        values: @mutable [u32],
+        count: @mutable u64,
+        overflowed: @mutable bool8,
+        key: u32,
+        value: u32,
+        bucket: u64,
+        steps: u64
+    ) -> u64
+        requires buckets.length > 0u64
+            && bucket < buckets.length
+            && steps <= buckets.length
+            && keys.length == values.length
+            && entry_buckets.length == keys.length
+            && $count <= keys.length
+        terminates by buckets.length - steps {
+        transition steps >= buckets.length {
+            true -> {
+                $overflowed = true;
+                0u64
+            },
+            false -> {
+                let raw: u64 = buckets[bucket] as u64;
+                transition raw == 0u64 {
+                    true -> {
+                        let cur: u64 = $count;
+                        transition value == 0u32 {
+                            true -> 0u64,
+                            false -> {
+                                transition cur >= keys.length || cur >= 65535u64 || bucket > 65535u64 {
+                                    true -> {
+                                        $overflowed = true;
+                                        0u64
+                                    },
+                                    false -> {
+                                        buckets[bucket] = (cur + 1u64) as u16;
+                                        keys[cur] = key;
+                                        entry_buckets[cur] = bucket as u16;
+                                        values[cur] = value;
+                                        $count = cur + 1u64;
+                                        cur + 1u64
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        transition raw > 0u64 && raw <= $count && raw - 1u64 < keys.length && keys[raw - 1u64] == key {
+                            true -> {
+                                values[raw - 1u64] = value;
+                                raw
+                            },
+                            false ->
+                                insert_u16(buckets, keys, entry_buckets, values, count, overflowed, key, value, (bucket +% 1u64) % buckets.length, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine record_site(
     graph: @mutable CallGraph,
     caller: u64,
@@ -1034,9 +1164,38 @@ machine record_site(
     requires caller < |ir|::MAX_LOWERED_MACHINES && callee < |ir|::MAX_LOWERED_MACHINES
     requires block < |ir|::MAX_LOWERED_BLOCKS && instruction < |ir|::MAX_LOWERED_INSTS {
     set_callee_at(graph, instruction, (callee + 1) as u32);
+    let node_index: u64 = graph.block_call_count;
+    match node_index >= MAX_CALL_EDGES || node_index >= 4294967295u64 {
+        true -> {
+            graph.overflowed = true;
+        },
+        false -> {
+            let prev_head: u32 = block_call_head_at(graph, block);
+            graph.block_call_callee[node_index] = (callee + 1u64) as u32;
+            graph.block_call_next[node_index] = prev_head;
+            graph.block_call_count = node_index + 1u64;
+            _ = cg_sparse_set_u16(
+                @mutable graph.block_call_heads.buckets[..],
+                @mutable graph.block_call_heads.keys[..],
+                @mutable graph.block_call_heads.entry_buckets[..],
+                @mutable graph.block_call_heads.values[..],
+                @mutable graph.block_call_heads.count,
+                @mutable graph.block_call_heads.overflowed,
+                block,
+                |ir|::MAX_LOWERED_BLOCKS,
+                (node_index + 1u64) as u32
+            );
+            match graph.block_call_heads.overflowed {
+                true -> {
+                    graph.overflowed = true;
+                },
+                false -> {}
+            }
+        }
+    };
     match tail {
         true -> {
-            cg_sparse_set(
+            let row: u64 = cg_sparse_set_u16(
                 @mutable graph.tail_callers.buckets[..],
                 @mutable graph.tail_callers.keys[..],
                 @mutable graph.tail_callers.entry_buckets[..],
@@ -1047,6 +1206,12 @@ machine record_site(
                 |ir|::MAX_LOWERED_BLOCKS,
                 (caller + 1) as u32
             );
+            match row > 0u64 && row - 1u64 < graph.tail_callers.callees.length {
+                true -> {
+                    graph.tail_callers.callees[row - 1u64] = (callee + 1u64) as u32;
+                },
+                false -> {}
+            };
             match graph.tail_callers.overflowed {
                 true -> {
                     graph.overflowed = true;
