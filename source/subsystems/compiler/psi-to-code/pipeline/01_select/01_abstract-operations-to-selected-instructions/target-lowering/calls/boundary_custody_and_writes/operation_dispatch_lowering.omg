@@ -16,12 +16,6 @@ public const ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY: u8 = 4u8;
 public const ODL_ERR_INVALID_INSTALLED_INTERRUPT: u8 = 5u8;
 public const ODL_ERR_INVALID_ACCESS_LIFECYCLE: u8 = 6u8;
 
-public const MAX_ROW_HOMES: u64 = 16u64;
-public const MAX_ROW_VIEWS: u64 = 16u64;
-public const MAX_ROW_SCALARS: u64 = 16u64;
-public const MAX_ROW_OPS: u64 = 32u64;
-public const MAX_ARRAY_ELEMS: u64 = 16u64;
-
 // Abstract / Target operation dispatch kinds
 public const OP_UNKNOWN: u8 = 0u8;
 public const OP_ESTABLISH_ACTIVATION_CLAIM: u8 = 1u8;
@@ -188,44 +182,6 @@ public data RowSiteCounts [copy] {
     committed_move_count: u64;
 }
 
-public data RowSiteState [copy] {
-    homes: [RowHomeEntry; 16];
-    home_count: u64;
-    views: [RowViewEntry; 16];
-    view_count: u64;
-    scalars: [RowScalarEntry; 16];
-    scalar_count: u64;
-    ops: [EmittedTargetOp; 32];
-    op_count: u64;
-    provenance_count: u64;
-    committed_move_count: u64;
-}
-
-machine read_row_site_counts(
-    site: @RowSiteState
-) -> RowSiteCounts {
-    RowSiteCounts {
-        home_count: site.home_count,
-        view_count: site.view_count,
-        scalar_count: site.scalar_count,
-        op_count: site.op_count,
-        provenance_count: site.provenance_count,
-        committed_move_count: site.committed_move_count
-    }
-}
-
-machine write_row_site_counts(
-    site: @mutable RowSiteState,
-    counts: @RowSiteCounts
-) {
-    site.home_count = counts.home_count;
-    site.view_count = counts.view_count;
-    site.scalar_count = counts.scalar_count;
-    site.op_count = counts.op_count;
-    site.provenance_count = counts.provenance_count;
-    site.committed_move_count = counts.committed_move_count;
-}
-
 machine find_row_home_slice_loop(
     homes: @[RowHomeEntry],
     limit: u64,
@@ -310,18 +266,6 @@ public machine row_site_establish_home_into(
             }
         }
     }
-}
-
-public machine row_site_establish_home(
-    site: @mutable RowSiteState,
-    op_id: u64,
-    place: u64,
-    structural_type: u64
-) -> bool8 {
-    mutable counts: RowSiteCounts = read_row_site_counts(site);
-    let ok: bool8 = row_site_establish_home_into(@mutable counts, @mutable site.homes[..], op_id, place, structural_type);
-    write_row_site_counts(site, @counts);
-    ok
 }
 
 machine row_site_insert_view_into(
@@ -457,18 +401,6 @@ public data EstablishScalarArrayHeader [copy] {
     expected_elem_scalar: u8;
 }
 
-public data EstablishScalarArraySpec [copy] {
-    op_id: u64;
-    result_place: u64;
-    result_type: u64;
-    storage_found: bool8;
-    storage_matches: bool8;
-    expected_elem_scalar: u8;
-    elem_count: u64;
-    elem_resolved: [bool8; 16];
-    elem_scalars: [u8; 16];
-}
-
 machine check_scalar_array_elems_slices_loop(
     elem_resolved: @[bool8],
     elem_scalars: @[u8],
@@ -507,41 +439,6 @@ public machine lower_establish_scalar_array_into(
                         false -> row_site_push_op_into(counts, ops, header.op_id, OP_ESTABLISH_SCALAR_ARRAY, header.result_place, BREAL_UNSUPPORTED)
                     }
             }
-    }
-}
-
-public machine lower_establish_scalar_array(
-    site: @mutable RowSiteState,
-    spec: @EstablishScalarArraySpec
-) -> u8 {
-    match !spec.storage_found {
-        true -> ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY,
-        false -> {
-            transition spec.elem_count <= MAX_ARRAY_ELEMS {
-                false -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                true -> {
-                    let header: EstablishScalarArrayHeader = EstablishScalarArrayHeader {
-                        op_id: spec.op_id,
-                        result_place: spec.result_place,
-                        result_type: spec.result_type,
-                        storage_found: spec.storage_found,
-                        storage_matches: spec.storage_matches,
-                        expected_elem_scalar: spec.expected_elem_scalar
-                    };
-                    mutable counts: RowSiteCounts = read_row_site_counts(site);
-                    let err: u8 = lower_establish_scalar_array_into(
-                        @mutable counts,
-                        @mutable site.homes[..],
-                        @mutable site.ops[..],
-                        @header,
-                        @spec.elem_resolved[0u64..spec.elem_count],
-                        @spec.elem_scalars[0u64..spec.elem_count]
-                    );
-                    write_row_site_counts(site, @counts);
-                    err
-                }
-            }
-        }
     }
 }
 
@@ -601,16 +498,6 @@ public machine lower_packed_simd_operation_into(
                 false -> row_site_push_op_into(counts, ops, spec.op_id, spec.op_kind, spec.result_place, BREAL_UNSUPPORTED)
             }
     }
-}
-
-public machine lower_packed_simd_operation(
-    site: @mutable RowSiteState,
-    spec: @PackedOpSpec
-) -> u8 {
-    mutable counts: RowSiteCounts = read_row_site_counts(site);
-    let err: u8 = lower_packed_simd_operation_into(@mutable counts, @mutable site.homes[..], @mutable site.ops[..], spec);
-    write_row_site_counts(site, @counts);
-    err
 }
 
 public data InstallHelperSpec [copy] {
@@ -699,7 +586,7 @@ public data OperationDispatchSpec [copy] {
     literal_type_lookup_matches: bool8;
     element_view_resolved_ok: bool8;
     // ScalarArray & Packed SIMD
-    scalar_array_spec: EstablishScalarArraySpec;
+    scalar_array_header: EstablishScalarArrayHeader;
     packed_spec: PackedOpSpec;
     // BoundaryCall
     boundary_settlement_found: bool8;
@@ -809,17 +696,8 @@ machine dispatch_core_operation_into(
                 false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.result_scalar_type, true)
             },
         is_packed_simd -> lower_packed_simd_operation_into(counts, homes, ops, @spec.packed_spec),
-        k == OP_ESTABLISH_SCALAR_ARRAY -> {
-            let arr_hdr: EstablishScalarArrayHeader = EstablishScalarArrayHeader {
-                op_id: spec.scalar_array_spec.op_id,
-                result_place: spec.scalar_array_spec.result_place,
-                result_type: spec.scalar_array_spec.result_type,
-                storage_found: spec.scalar_array_spec.storage_found,
-                storage_matches: spec.scalar_array_spec.storage_matches,
-                expected_elem_scalar: spec.scalar_array_spec.expected_elem_scalar
-            };
-            lower_establish_scalar_array_into(counts, homes, ops, @arr_hdr, array_elem_resolved, array_elem_scalars)
-        },
+        k == OP_ESTABLISH_SCALAR_ARRAY ->
+            lower_establish_scalar_array_into(counts, homes, ops, @spec.scalar_array_header, array_elem_resolved, array_elem_scalars),
         k == OP_MACHINE_ADDRESS ->
             match spec.result_scalar_type != STYPE_ADDR {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
@@ -945,42 +823,6 @@ public machine lower_abstract_operation_into(
                     }
             }
         }
-    }
-}
-
-public machine lower_abstract_operation(
-    site: @mutable RowSiteState,
-    spec: @OperationDispatchSpec
-) -> u8 {
-    match spec.has_selected_boundary && !spec.selected_resolve_ok {
-        true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-        false ->
-            match spec.op_kind == OP_ESTABLISH_SCALAR_ARRAY && spec.scalar_array_spec.elem_count > MAX_ARRAY_ELEMS {
-                true ->
-                    match !spec.scalar_array_spec.storage_found {
-                        true -> ODL_ERR_UNSUPPORTED_STRUCTURAL_ARRAY,
-                        false -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW
-                    },
-                false -> {
-                    let arr_len: u64 = match spec.scalar_array_spec.elem_count <= MAX_ARRAY_ELEMS {
-                        true -> spec.scalar_array_spec.elem_count,
-                        false -> 0u64
-                    };
-                    mutable counts: RowSiteCounts = read_row_site_counts(site);
-                    let err: u8 = lower_abstract_operation_into(
-                        @mutable counts,
-                        @mutable site.homes[..],
-                        @mutable site.views[..],
-                        @mutable site.scalars[..],
-                        @mutable site.ops[..],
-                        spec,
-                        @spec.scalar_array_spec.elem_resolved[0u64..arr_len],
-                        @spec.scalar_array_spec.elem_scalars[0u64..arr_len]
-                    );
-                    write_row_site_counts(site, @counts);
-                    err
-                }
-            }
     }
 }
 
