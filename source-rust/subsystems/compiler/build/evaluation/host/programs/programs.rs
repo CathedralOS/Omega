@@ -161,11 +161,7 @@ struct ResultShape {
 
 impl ResultShape {
     fn new(module: &terminal_psi::TerminalModule, id: StructuralTypeId) -> Result<Self, String> {
-        let decl = module
-            .types
-            .structural_types
-            .iter()
-            .find(|r| r.id == id)
+        let decl = terminal_psi::find_structural_type(&module.types.structural_types, id)
             .ok_or("lost program result type")?;
         let terminal_psi::StructuralTypeShape::Sum { cases } = &decl.shape else {
             return Err("launcher result must be a sum".into());

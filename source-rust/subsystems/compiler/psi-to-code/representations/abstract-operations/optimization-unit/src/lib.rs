@@ -172,15 +172,7 @@ impl PsiOptimizationUnit {
         &self,
         id: semantic_vocabulary::BoundaryMachineId,
     ) -> Option<&BoundaryMachineDeclaration> {
-        if let Some(index) = (id.get() as usize).checked_sub(1)
-            && let Some(declaration) = self.boundary_machines.get(index)
-            && declaration.id == id
-        {
-            return Some(declaration);
-        }
-        self.boundary_machines
-            .iter()
-            .find(|declaration| declaration.id == id)
+        terminal_psi::find_boundary_machine(&self.boundary_machines, id)
     }
 
     pub fn blocks(&self) -> impl Iterator<Item = &OptimizationBlock> + '_ {

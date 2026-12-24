@@ -44,13 +44,7 @@ fn find_structural_type(
     structural_types: &[StructuralTypeDeclaration],
     id: StructuralTypeId,
 ) -> Option<&StructuralTypeDeclaration> {
-    if let Some(index) = (id.get() as usize).checked_sub(1)
-        && let Some(decl) = structural_types.get(index)
-        && decl.id == id
-    {
-        return Some(decl);
-    }
-    structural_types.iter().find(|decl| decl.id == id)
+    terminal_psi::find_structural_type(structural_types, id)
 }
 
 pub fn classify_structural_type(

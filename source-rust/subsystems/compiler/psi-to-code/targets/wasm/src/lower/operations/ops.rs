@@ -845,10 +845,7 @@ pub(in crate::wasm::lower) fn lower_operation(
             out.push(Instruction::LocalSet(ctx.tmp_addr_a));
 
             let mut decl_shape = cur_ty.and_then(|tid| {
-                ctx.body_plan
-                    .structural_types
-                    .iter()
-                    .find(|t| t.id == tid)
+                terminal_psi::find_structural_type(&ctx.body_plan.structural_types, tid)
                     .map(|t| &t.shape)
             });
             if let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) = decl_shape
@@ -857,12 +854,11 @@ pub(in crate::wasm::lower) fn lower_operation(
                 out.push(Instruction::LocalGet(ctx.tmp_addr_a));
                 emit_addr_load(0, ctx.is_memory64, out);
                 out.push(Instruction::LocalSet(ctx.tmp_addr_a));
-                decl_shape = ctx
-                    .body_plan
-                    .structural_types
-                    .iter()
-                    .find(|t| t.id == referent_id)
-                    .map(|t| &t.shape);
+                decl_shape = terminal_psi::find_structural_type(
+                    &ctx.body_plan.structural_types,
+                    referent_id,
+                )
+                .map(|t| &t.shape);
             }
 
             let fixed_len = match decl_shape {

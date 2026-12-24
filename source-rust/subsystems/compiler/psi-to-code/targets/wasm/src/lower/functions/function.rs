@@ -508,7 +508,8 @@ impl<'a> FnLowerCtx<'a> {
         scalar_opt: Option<ScalarType>,
     ) -> Option<ScalarType> {
         if let Some(tid) = tid
-            && let Some(decl) = self.body_plan.structural_types.iter().find(|t| t.id == tid)
+            && let Some(decl) =
+                terminal_psi::find_structural_type(&self.body_plan.structural_types, tid)
             && let terminal_psi::StructuralTypeShape::AtomicCell(cell) = &decl.shape
         {
             return Some(cell.scalar_type());
@@ -608,8 +609,10 @@ impl<'a> FnLowerCtx<'a> {
                 }
                 StructuralPathSegment::Field(ident_idx) => {
                     if let Some(tid) = cur_ty
-                        && let Some(decl) =
-                            self.body_plan.structural_types.iter().find(|t| t.id == tid)
+                        && let Some(decl) = terminal_psi::find_structural_type(
+                            &self.body_plan.structural_types,
+                            tid,
+                        )
                         && let Some((_c, fdecl)) = decl.shape.fields_with_case().find(|(c, f)| {
                             f.identity == *ident_idx
                                 && (cur_case.is_none()
@@ -701,7 +704,8 @@ impl<'a> FnLowerCtx<'a> {
         let Some(tid) = cur_ty else {
             return (None, None);
         };
-        let Some(decl) = self.body_plan.structural_types.iter().find(|t| t.id == tid) else {
+        let Some(decl) = terminal_psi::find_structural_type(&self.body_plan.structural_types, tid)
+        else {
             return (None, None);
         };
         if let terminal_psi::StructuralTypeShape::Reference { referent, .. } = &decl.shape {
@@ -727,11 +731,7 @@ impl<'a> FnLowerCtx<'a> {
     ) -> Option<(u64, Option<StructuralTypeId>, Option<ScalarType>, bool, u64)> {
         // Returns `(stride, elem_ty, elem_scalar, is_indirect_view, inline_data_offset)`
         let tid = cur_ty?;
-        let decl = self
-            .body_plan
-            .structural_types
-            .iter()
-            .find(|t| t.id == tid)?;
+        let decl = terminal_psi::find_structural_type(&self.body_plan.structural_types, tid)?;
         match &decl.shape {
             terminal_psi::StructuralTypeShape::FixedArray { element, .. } => {
                 let (stride, elem_scalar) = self.layouts.get(*element).map_or((1, None), |l| {
