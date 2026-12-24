@@ -886,11 +886,10 @@ fn successor_cleanup_places_all_dead_after_target(
                 terminal_psi::StructuralStorageUse::Type(_) => None,
             }
         };
-    let for_each_successor_args = |terminator: &terminal_psi::Terminator,
-                                   visit: &mut dyn FnMut(
-        semantic_vocabulary::BlockId,
-        &[terminal_psi::StructuralArgument],
-    )| {
+    fn for_each_successor_args(
+        terminator: &terminal_psi::Terminator,
+        mut visit: impl FnMut(semantic_vocabulary::BlockId, &[terminal_psi::StructuralArgument]),
+    ) {
         match terminator {
             terminal_psi::Terminator::Jump {
                 target,
@@ -919,7 +918,7 @@ fn successor_cleanup_places_all_dead_after_target(
             | terminal_psi::Terminator::Crash { .. }
             | terminal_psi::Terminator::PrivilegeExit { .. } => {}
         }
-    };
+    }
 
     // Part 1: Forward monotone taint of places that MAY carry a non-literal
     // borrowed descriptor (anything derived from a borrowed parameter, local
@@ -1018,7 +1017,7 @@ fn successor_cleanup_places_all_dead_after_target(
                     }
                 }
             }
-            for_each_successor_args(&block.terminator, &mut |target, structural_arguments| {
+            for_each_successor_args(&block.terminator, |target, structural_arguments| {
                 let Some(target_slot) = block_slot(target) else {
                     missing_target = true;
                     return;
@@ -1124,7 +1123,7 @@ fn successor_cleanup_places_all_dead_after_target(
                 }
             }
             let mut mentioned = false;
-            for_each_successor_args(&block.terminator, &mut |_, structural_arguments| {
+            for_each_successor_args(&block.terminator, |_, structural_arguments| {
                 if structural_arguments
                     .iter()
                     .any(|arg| group_places.contains(arg.place))
