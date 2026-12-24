@@ -46,22 +46,8 @@ public machine tx_budget_single_source_diff(
     count: u64,
     byte_limit: u64
 ) -> TxBudgetSummary {
-    let empty_row: |tx_rev|::SourceDiffPatchRow = |tx_rev|::SourceDiffPatchRow { patch_ok: false, patch_bytes: 0u64, fallback_bytes: 0u64 };
-    let rows: [|tx_rev|::SourceDiffPatchRow; 8] = [
-        |tx_rev|::SourceDiffPatchRow {
-            patch_ok: patch_ok,
-            patch_bytes: patch_bytes,
-            fallback_bytes: fallback_bytes
-        },
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row,
-        empty_row
-    ];
-    let out: |tx_rev|::SourceDiffBudgetOutcome = |tx_rev|::budget_source_diff_document(header_bytes, @rows, count, byte_limit);
+    let rows: [|tx_rev|::SourceDiffPatchRow; 1] = [|tx_rev|::SourceDiffPatchRow { patch_ok: patch_ok, patch_bytes: patch_bytes, fallback_bytes: fallback_bytes }];
+    let out: |tx_rev|::SourceDiffBudgetOutcome = |tx_rev|::budget_source_diff_document_in_slice(header_bytes, @rows[..], count, byte_limit);
     TxBudgetSummary {
         status: out.status,
         document_bytes: out.document_bytes,

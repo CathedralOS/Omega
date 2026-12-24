@@ -46,8 +46,6 @@ public const PROJ_ERR_INVALID_ALIAS: u8 = 3u8;
 public const PROJ_ERR_DUPLICATE_ALIAS: u8 = 4u8;
 public const PROJ_ERR_SCOPE_CAPACITY: u8 = 5u8;
 
-public const MAX_SCOPE_DEPENDENCIES: u64 = 16u64;
-
 public data BoundedResourceLimits [copy] {
     max_entries: u64;
     max_bytes: u64;
@@ -84,14 +82,6 @@ public data ExecutedBuildRequestRecord [copy] {
     purpose: u8;
     alias_is_valid: bool8;
     dependency_use: DependencyUseRecord;
-}
-
-public data DependencyProjectionsSummary [copy] {
-    status: u8;
-    product_count: u64;
-    build_count: u64;
-    product_uses: [DependencyUseRecord; 16];
-    build_uses: [DependencyUseRecord; 16];
 }
 
 // --- `bounded_limits!` & `reserve!` semantics (`package_manager.rs`) ---
@@ -303,27 +293,11 @@ public machine project_executed_requests_into(
     }
 }
 
-public machine project_executed_requests(
-    executed_requests: @[ExecutedBuildRequestRecord]
-) -> DependencyProjectionsSummary
-    reaches none {
-    mutable summary: DependencyProjectionsSummary;
-    let res: DependencyProjectionsSliceResult = project_executed_requests_into(
-        executed_requests,
-        @mutable summary.product_uses[..],
-        @mutable summary.build_uses[..]
-    );
-    summary.status = res.status;
-    summary.product_count = res.product_count;
-    summary.build_count = res.build_count;
-    summary
-}
-
 public machine authored_request_count(
-    summary: @DependencyProjectionsSummary
+    summary: @DependencyProjectionsSliceResult
 ) -> u64
     reaches none {
-    match summary.status == PROJ_ERR_NONE && summary.product_count <= MAX_SCOPE_DEPENDENCIES && summary.build_count <= MAX_SCOPE_DEPENDENCIES {
+    match summary.status == PROJ_ERR_NONE && summary.product_count <= 1000000000u64 && summary.build_count <= 1000000000u64 {
         true -> summary.product_count + summary.build_count,
         false -> 0u64
     }

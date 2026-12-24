@@ -142,13 +142,19 @@ public machine test_facade_limits_reservations_and_dependency_projections()
             dependency_use: |pmf|::DependencyUseRecord { source_request: req_build_one, max_reach_service_count: 0u64 }
         }
     ];
-    let projected: |pmf|::DependencyProjectionsSummary = |pmf|::project_executed_requests(@executed[0u64..4u64]);
+    mutable product_uses: [|pmf|::DependencyUseRecord; 4];
+    mutable build_uses: [|pmf|::DependencyUseRecord; 4];
+    let projected: |pmf|::DependencyProjectionsSliceResult = |pmf|::project_executed_requests_into(
+        @executed[0u64..4u64],
+        @mutable product_uses[..],
+        @mutable build_uses[..]
+    );
     assert_true(projected.status == |pmf|::PROJ_ERR_NONE && projected.product_count == 2u64 && projected.build_count == 1u64 && |pmf|::authored_request_count(@projected) == 3u64);
 
     let product_names_ok: [u64; 2] = [10u64, 10u64];
-    assert_true(|pmf|::validate_scope_alias_uniqueness(@projected.product_uses[0u64..2u64], @product_names_ok[0u64..2u64]) == |pmf|::PROJ_ERR_NONE);
+    assert_true(|pmf|::validate_scope_alias_uniqueness(@product_uses[0u64..2u64], @product_names_ok[0u64..2u64]) == |pmf|::PROJ_ERR_NONE);
     let product_names_dup: [u64; 2] = [20u64, 10u64];
-    assert_true(|pmf|::validate_scope_alias_uniqueness(@projected.product_uses[0u64..2u64], @product_names_dup[0u64..2u64]) == |pmf|::PROJ_ERR_DUPLICATE_ALIAS);
+    assert_true(|pmf|::validate_scope_alias_uniqueness(@product_uses[0u64..2u64], @product_names_dup[0u64..2u64]) == |pmf|::PROJ_ERR_DUPLICATE_ALIAS);
 
     assert_true(|pmf|::map_dependency_row_error(|pmf|::ROW_ERROR_WRONG_RECEIVER) == |pmf|::PROJ_ERR_WRONG_DEPENDENCY_RECEIVER);
     assert_true(|pmf|::map_dependency_row_error(|pmf|::ROW_ERROR_WRONG_ARGUMENTS) == |pmf|::PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS);
@@ -423,7 +429,13 @@ public machine test_git_workspace_commitments_recorded_pin_and_directory_custody
             dependency_use: |pmf|::DependencyUseRecord { source_request: bad_src, max_reach_service_count: 0u64 }
         }
     ];
-    let bad_proj: |pmf|::DependencyProjectionsSummary = |pmf|::project_executed_requests(@mixed_reqs[..]);
+    mutable bad_product_uses: [|pmf|::DependencyUseRecord; 2];
+    mutable bad_build_uses: [|pmf|::DependencyUseRecord; 2];
+    let bad_proj: |pmf|::DependencyProjectionsSliceResult = |pmf|::project_executed_requests_into(
+        @mixed_reqs[..],
+        @mutable bad_product_uses[..],
+        @mutable bad_build_uses[..]
+    );
     assert_true(bad_proj.status == |pmf|::PROJ_ERR_WRONG_DEPENDENCY_ARGUMENTS && bad_proj.product_count == 0u64 && bad_proj.build_count == 0u64
         && |pmf|::authored_request_count(@bad_proj) == 0u64);
 }
