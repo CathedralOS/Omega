@@ -75,7 +75,7 @@ public machine valid_field(
         let end: u64 = path.prefix as u64;
         transition {
             end > limit || end > program.field_prefixes.length -> 0,
-            end == 0 -> member_type(program, facts, root, path.field),
+            end == 0 -> record_member_type(program, facts, root, path.field),
             _ -> {
                 let start: u64 = first(program, end);
                 transition start == 0 || start > end {
@@ -111,38 +111,38 @@ public machine valid_field(
         terminates by end - slot {
         transition {
             ty == 0 -> 0,
-            slot == end -> member_type(program, facts, ty, leaf),
-            _ -> descend(program, facts, member_type(program, facts, ty, program.field_prefixes[slot].field), slot + 1, end, leaf)
+            slot == end -> record_member_type(program, facts, ty, leaf),
+            _ -> descend(program, facts, record_member_type(program, facts, ty, program.field_prefixes[slot].field), slot + 1, end, leaf)
         }
     }
+}
 
-    machine member_type(
-        program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        ty: u32,
-        field: u32
-    ) -> u32 {
-        transition field == 0 || |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_DATA {
-            true -> 0,
-            false ->
-                match |ir|::record_for(program, |types|::type_data_a(@facts.pool, ty)) {
-                    |ir|::SourceRecord::Fields { first, count } -> {
-                        let slot: u64 = (first as u64) + ((field - 1) as u64);
-                        transition field <= count && slot < program.field_count && slot < program.fields.length {
-                            false -> 0,
-                            true -> {
-                                let row: |ir|::SourceField = program.fields[slot];
-                                let symbol: u64 = row.symbol as u64;
-                                match !row.erased && symbol > 0 && symbol <= facts.sym_types.length && facts.sym_types[symbol - 1] == row.type_id {
-                                    true -> row.type_id,
-                                    false -> 0
-                                }
+machine record_member_type(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    ty: u32,
+    field: u32
+) -> u32 {
+    transition field == 0 || |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_DATA {
+        true -> 0,
+        false ->
+            match |ir|::record_for(program, |types|::type_data_a(@facts.pool, ty)) {
+                |ir|::SourceRecord::Fields { first, count } -> {
+                    let slot: u64 = (first as u64) + ((field - 1) as u64);
+                    transition field <= count && slot < program.field_count && slot < program.fields.length {
+                        false -> 0,
+                        true -> {
+                            let row: |ir|::SourceField = program.fields[slot];
+                            let symbol: u64 = row.symbol as u64;
+                            match !row.erased && symbol > 0 && symbol <= facts.sym_types.length && facts.sym_types[symbol - 1] == row.type_id {
+                                true -> row.type_id,
+                                false -> 0
                             }
                         }
-                    },
-                    _ -> 0
-                }
-        }
+                    }
+                },
+                _ -> 0
+            }
     }
 }
 
@@ -198,16 +198,26 @@ machine reads_field(
     owner_local: u32,
     field: u32
 ) -> bool8 {
+    reads_field_of(program, value, owner_local, 0u32, field)
+}
+
+machine reads_field_of(
+    program: @|ir|::LoweredProgram,
+    value: u32,
+    owner_local: u32,
+    record_val: u32,
+    field: u32
+) -> bool8 {
     let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
     let target: u32 = match unwrapped != 0u32 {
         true -> unwrapped,
         false -> value
     };
     let row: |ir|::LoweredInst = instruction(program, target);
-    field != 0 && row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0 && row.type_id == |types|::TYPE_U64 && row.arg_b == field - 1 && |bounds|::stable_local(
-        program,
-        row.arg_a
-    ) == owner_local
+    field != 0 && row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0 && row.type_id == |types|::TYPE_U64 && row.arg_b == field - 1 && match owner_local != 0u32 {
+        true -> |bounds|::stable_local(program, row.arg_a) == owner_local,
+        false -> record_val != 0u32 && |bounds|::same_immutable_record(program, row.arg_a, record_val)
+    }
 }
 
 data Comparison [copy] {
@@ -413,6 +423,7 @@ public machine bounded_cursor(
 // record field. The offset, when present, is another field of that record.
 data Limit [copy] {
     record: u32;
+    record_val: u32;
     value: u32;
     upper: u32;
     length: bool8;
@@ -478,10 +489,11 @@ machine measured(
         false -> limit.upper != 0u32 && row.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, high) == limit.upper,
         true ->
             (same_len_local || bounded_by_min) && (limit.offset == 0 || (id > 0 && id <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1]
-                && row.op == |ir|::OP_SUB && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0 || row.imm_u64 == 3) && reads_field(
+                && row.op == |ir|::OP_SUB && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0 || row.imm_u64 == 3) && reads_field_of(
                 program,
                 row.arg_b,
                 limit.record,
+                limit.record_val,
                 limit.offset
             )))
     }
@@ -1031,6 +1043,7 @@ public machine proves(
     };
     let limit: Limit = Limit {
         record: owner,
+        record_val: record_arg,
         value: field,
         upper: upper,
         length: length,
@@ -1038,9 +1051,25 @@ public machine proves(
         has_min_upper: has_min_upper,
         min_upper: upper_len_iv.minimum
     };
+    let rec_ty: u32 = instruction(program, record_arg).type_id as u32;
+    let immutable_proj: bool8 = owner == 0u32 && record_arg != 0u32 && |bounds|::same_immutable_record(program, record_arg, record_arg) && record_member_type(
+        program,
+        facts,
+        rec_ty,
+        field
+    ) == |types|::TYPE_U64 && (offset == 0u32 || record_member_type(program, facts, rec_ty, offset) == |types|::TYPE_U64);
     transition {
         caller == 0 || caller > program.machine_count || (upper == 0 && !has_min_upper) || field == 0 || field == offset || !valid -> false,
-        owner == 0 -> upper != 0 && offset == 0 && returned(program, facts, record_arg, limit, branches, positive, negative),
+        owner == 0 ->
+            (immutable_proj && scan(program, verdict, limit, branches, positive, negative, 0)) || (upper != 0 && offset == 0 && returned(
+                program,
+                facts,
+                record_arg,
+                limit,
+                branches,
+                positive,
+                negative
+            )),
         !u64_field(program, facts, owner, field) || (offset != 0 && !u64_field(program, facts, owner, offset)) -> false,
         _ ->
             scan(program, verdict, limit, branches, positive, negative, 0) || (upper != 0 && inherited(program, caller, limit, program.guard_count))
@@ -1058,7 +1087,7 @@ public machine proves(
         no: bool8
     ) -> bool8 {
         let edge: Comparison = comparison(|bounds|::Branch { op: op, left_value: left_val, right_value: right_val,.. }, yes, no);
-        reads_field(program, edge.low, limit.record, limit.value) && measured(program, verdict, limit, edge.high)
+        reads_field_of(program, edge.low, limit.record, limit.record_val, limit.value) && measured(program, verdict, limit, edge.high)
     }
 
     machine matches_worklist(
