@@ -564,7 +564,16 @@ machine same_file(
                     details.dev == observed.dev && details.ino == observed.ino && details.mode == observed.mode,
                 _ -> false
             },
-        _ -> true
+        _ ->
+            match expected.windows_identity {
+                |fs|::WindowsIdentityResult::Ok { details } ->
+                    match actual.windows_identity {
+                        |fs|::WindowsIdentityResult::Ok { details as observed } ->
+                            details.volume_serial_number == observed.volume_serial_number && details.file_id_low == observed.file_id_low && details.file_id_high == observed.file_id_high,
+                        _ -> false
+                    },
+                _ -> false
+            }
     };
     same_identity && |fs|::metadata_is_file(actual) && expected.length == actual.length && expected.modified_secs == actual.modified_secs && expected.changed_secs == actual.changed_secs
 }
