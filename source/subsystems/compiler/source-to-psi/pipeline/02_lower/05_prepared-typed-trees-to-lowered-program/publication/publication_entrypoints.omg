@@ -50,15 +50,6 @@ public machine publication_selection_target_kind(
     classified.kind
 }
 
-public machine publication_propagate_claim_bearing_types_bfs(
-    type_count: u64,
-    edges: @[|clm|::ClaimTypeEdge],
-    needs_claim_walk: @mutable [bool8]
-)
-    requires type_count <= 64u64 && type_count <= needs_claim_walk.length {
-    |clm|::propagate_claim_bearing_types_bfs(type_count, edges, needs_claim_walk);
-}
-
 public machine publication_propagate_claim_bearing_types_bfs_csr(
     type_count: u64,
     edges: @[|clm|::ClaimTypeEdge],

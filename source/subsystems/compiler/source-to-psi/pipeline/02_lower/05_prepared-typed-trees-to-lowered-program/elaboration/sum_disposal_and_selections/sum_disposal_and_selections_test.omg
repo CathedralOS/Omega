@@ -96,11 +96,20 @@ public machine test_case_cleanup_transitive_propagation()
     };
 
     mutable flags: [bool8; 4];
-    let result: |sum_disposal_reachability|::CleanupReachabilityResult = |sum_disposal_reachability|::propagate_case_cleanup_types(
+    mutable offsets: [u64; 5];
+    mutable cursors: [u64; 4];
+    mutable parent_targets: [u64; 4];
+    mutable worklist: [u64; 4];
+    let result: |sum_disposal_reachability|::CleanupReachabilityCsrResult = |sum_disposal_reachability|::propagate_case_cleanup_types_csr(
         @types[..],
         @fields[..],
-        @mutable flags[..]
+        @mutable flags[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable parent_targets[..],
+        @mutable worklist[..]
     );
+    assert_equal_bool(result.ok, true);
     assert_equal_bool(result.is_densely_indexed, true);
     assert_equal_bool(result.any_type_needs_case_cleanup, true);
     assert_equal_bool(flags[0u64], true);
@@ -298,11 +307,20 @@ public machine test_case_cleanup_reverse_chain_and_missing_child_bfs()
         }
     ];
     mutable flags: [bool8; 5];
-    let result: |sum_disposal_reachability|::CleanupReachabilityResult = |sum_disposal_reachability|::propagate_case_cleanup_types(
+    mutable offsets: [u64; 6];
+    mutable cursors: [u64; 5];
+    mutable parent_targets: [u64; 5];
+    mutable worklist: [u64; 5];
+    let result: |sum_disposal_reachability|::CleanupReachabilityCsrResult = |sum_disposal_reachability|::propagate_case_cleanup_types_csr(
         @types[..],
         @fields[..],
-        @mutable flags[..]
+        @mutable flags[..],
+        @mutable offsets[..],
+        @mutable cursors[..],
+        @mutable parent_targets[..],
+        @mutable worklist[..]
     );
+    assert_equal_bool(result.ok, true);
     assert_equal_bool(result.is_densely_indexed, true);
     assert_equal_bool(result.any_type_needs_case_cleanup, true);
     assert_equal_bool(flags[0u64], true);
