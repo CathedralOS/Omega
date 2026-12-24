@@ -2,7 +2,6 @@
 # interpreter crates. Counts may only fall: use closed enums or onion-peeled
 # monomorphic `api_raw` calls.
 # Written by `./target/release/xtask check-rules --update-hot-dyn-dispatch`.
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/scalar-applications/src/scalar_applications.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/src/dynamic_relocation.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
 4 source-rust/subsystems/interpreter/embedding/boundary_effects/original_storage.rs

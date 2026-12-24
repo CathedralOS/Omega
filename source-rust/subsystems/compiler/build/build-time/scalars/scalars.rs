@@ -34,16 +34,46 @@ use terminal_interpreter::{
 };
 use terminal_semantics::entry_values::TerminalScalarValue;
 
+/// Uninhabited [`TargetImportRealizations`] / [`AdmittedImportRealizations`]
+/// marker used when a scope leaves bodyless imports unrealized (`None`).
+pub enum NoImportRealizations {}
+
+impl AdmittedImportRealizations for NoImportRealizations {
+    fn realizes(&self, _boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
+        match *self {}
+    }
+
+    fn bind(
+        &self,
+        _instance: &mut terminal_interpreter::TerminalInstance<'_, '_>,
+    ) -> Result<(), String> {
+        match *self {}
+    }
+}
+
+impl TargetImportRealizations for NoImportRealizations {
+    type Admitted = Self;
+
+    fn admit(
+        &self,
+        _imports: &[semantic_vocabulary::BoundaryMachineId],
+    ) -> Result<Self::Admitted, String> {
+        match *self {}
+    }
+}
+
 /// Supplies target-specific execution for bodyless imports (such as canonical
 /// float boundaries) during Terminal Psi constant evaluation. Any import left
 /// unimplemented stays unavailable to constant evaluation.
 pub trait TargetImportRealizations: Send + Sync {
+    type Admitted: AdmittedImportRealizations;
+
     /// Returns implementations for the imports an entry needs, omitting
     /// unsupported imports so the evaluator can report them by name.
     fn admit(
         &self,
         imports: &[semantic_vocabulary::BoundaryMachineId],
-    ) -> Result<Box<dyn AdmittedImportRealizations>, String>;
+    ) -> Result<Self::Admitted, String>;
 }
 
 /// Implementations approved for one entry's imports.
@@ -69,20 +99,20 @@ pub fn evaluate_scalar_applications<'artifact, 'scope>(
         value_scope.into(),
         requested,
         address_model,
-        None,
+        None::<&NoImportRealizations>,
         |program, job, admission| execute_entry(program, job, admission, meter),
     )
 }
 
-fn evaluate_scope<'artifact>(
+fn evaluate_scope<'artifact, R: TargetImportRealizations>(
     observations: &mut ScalarApplicationObservations<'artifact>,
     value_scope: Option<&str>,
     requested: &[ScalarApplicationId],
     address_model: Option<&semantic_vocabulary::ScalarAddressModel>,
-    import_realizations: Option<&dyn TargetImportRealizations>,
+    import_realizations: Option<&R>,
     mut execute: impl FnMut(
         &TerminalProgram<'artifact>,
-        &demand::Job<'artifact>,
+        &demand::Job<'artifact, R::Admitted>,
         &psi_scalar_applications::AdmittedScalarEntry<'_, 'artifact>,
     ) -> Result<EntryObservation, String>,
 ) -> Result<ScalarConditionSelection<'artifact>, String> {
@@ -153,9 +183,9 @@ struct EntryObservation {
     captured: Vec<(semantic_vocabulary::ValueId, TerminalScalarValue)>, // Entry-local values requested by scalar range conditions.
 }
 
-fn execute_entry(
+fn execute_entry<A: AdmittedImportRealizations>(
     program: &TerminalProgram<'_>,
-    job: &demand::Job,
+    job: &demand::Job<'_, A>,
     admission: &psi_scalar_applications::AdmittedScalarEntry<'_, '_>,
     meter: &mut EvaluationWorkMeter,
 ) -> Result<EntryObservation, String> {
@@ -216,12 +246,12 @@ pub(crate) struct ScalarExecutionReceipt {
     pub usage: terminal_work::WorkUsage, // Metered work charged to the entry's isolated per-entry meter.
 }
 
-pub(crate) fn evaluate_accounted_scope<'artifact>(
+pub(crate) fn evaluate_accounted_scope<'artifact, R: TargetImportRealizations>(
     observations: &mut ScalarApplicationObservations<'artifact>,
     value_scope: Option<&str>,
     requested: &[ScalarApplicationId],
     address_model: Option<&semantic_vocabulary::ScalarAddressModel>,
-    import_realizations: Option<&dyn TargetImportRealizations>,
+    import_realizations: Option<&R>,
     sponsor: Option<&build_model::accounting::EvaluationInvocationAccount>,
     ceiling: u64,
 ) -> (

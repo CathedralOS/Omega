@@ -6,32 +6,32 @@ use terminal_interpreter::{
 };
 use terminal_psi::{ScalarApplication, ScalarRangeObservation};
 
-pub(super) struct Job<'artifact> {
+pub(super) struct Job<'artifact, A> {
     pub application: ScalarApplicationId,
-    pub execution: Execution<'artifact>,
+    pub execution: Execution<'artifact, A>,
     dependencies: Vec<ScalarApplicationId>, // Direct layout, scalar, and prerequisite applications that must finish first.
     pub results: Vec<(ValueId, ScalarType)>, // Entry-local results requested by scalar range conditions.
     pub additional_results: bool, // True when a later phase asks for new local results on an already-evaluated application.
 }
 
-pub(super) enum Execution<'artifact> {
+pub(super) enum Execution<'artifact, A> {
     Layout,
     Entry {
         machine: MachineId,
         installation: TerminalRuntimeSupplies,
         // Imports the selected target executes for this entry; `None`
         // when the entry demands no import.
-        realized_imports: Option<Box<dyn super::AdmittedImportRealizations>>,
+        realized_imports: Option<A>,
         prerequisites: psi_scalar_applications::ScalarEntryPrerequisites<'artifact>,
     },
 }
 
-pub(super) struct DiscoveredJobs<'artifact> {
-    pub jobs: Vec<Job<'artifact>>,
+pub(super) struct DiscoveredJobs<'artifact, A> {
+    pub jobs: Vec<Job<'artifact, A>>,
     job_handles: JobHandles,
 }
 
-impl DiscoveredJobs<'_> {
+impl<A> DiscoveredJobs<'_, A> {
     pub(super) fn job_position(&self, application: ScalarApplicationId) -> Option<usize> {
         self.job_handles.position(application)
     }
@@ -83,13 +83,14 @@ impl JobHandles {
     }
 }
 
-pub(super) fn discover<'artifact>(
+pub(super) fn discover<'artifact, R: super::TargetImportRealizations>(
     program: &TerminalProgram<'_>,
     observations: &ScalarApplicationObservations<'artifact>,
     requested: &[ScalarApplicationId],
     conditions: &mut ScalarConditionSelection<'_>,
-    import_realizations: Option<&dyn super::TargetImportRealizations>,
-) -> Result<DiscoveredJobs<'artifact>, String> {
+    import_realizations: Option<&R>,
+) -> Result<DiscoveredJobs<'artifact, R::Admitted>, String> {
+    use super::AdmittedImportRealizations as _;
     let declaration_count = observations
         .artifact()
         .module()
@@ -251,7 +252,7 @@ fn boundary_names(
 // Iterative three-color DFS over the discovered dependency graph. We distinguish
 // prerequisite cycles from ordinary value cycles so precondition self-dependencies
 // report their specific prerequisite reason.
-pub(super) fn execution_order(discovered: &DiscoveredJobs) -> Result<Vec<usize>, String> {
+pub(super) fn execution_order<A>(discovered: &DiscoveredJobs<'_, A>) -> Result<Vec<usize>, String> {
     let jobs = &discovered.jobs;
     if jobs.is_empty() {
         return Ok(Vec::new());
@@ -312,10 +313,10 @@ pub(super) fn execution_order(discovered: &DiscoveredJobs) -> Result<Vec<usize>,
     Ok(order)
 }
 
-pub(super) fn retain_entry_results(
+pub(super) fn retain_entry_results<A>(
     observations: &ScalarApplicationObservations<'_>,
     conditions: &ScalarConditionSelection<'_>,
-    discovered: &mut DiscoveredJobs,
+    discovered: &mut DiscoveredJobs<'_, A>,
 ) -> Result<(), String> {
     for observation in conditions.observations()? {
         let ScalarRangeObservation::EntryResult {
@@ -381,7 +382,7 @@ mod tests {
             .enumerate()
             .map(|(position, &application)| Job {
                 application,
-                execution: Execution::Layout,
+                execution: Execution::<crate::scalars::NoImportRealizations>::Layout,
                 dependencies: if position < 8 {
                     demanded[8..].to_vec()
                 } else {

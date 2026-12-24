@@ -1,11 +1,11 @@
 // Prepares and extends invocation-local scalar evaluation completions across target scopes.
-use crate::scalars::TargetImportRealizations;
 use crate::scalars::receipts::CanonicalScalarEvaluationReceipt;
+use crate::scalars::{NoImportRealizations, TargetImportRealizations};
 use psi_scalar_applications::{ScalarApplicationClosure, ScalarApplicationObservations};
 use semantic_vocabulary::ScalarApplicationId;
 use terminal_interpreter::TerminalExecutionResult;
 
-pub struct ScalarScopeEvaluation {
+pub struct ScalarScopeEvaluation<R = NoImportRealizations> {
     pub application_roots: Option<Vec<terminal_psi::ProofDeclarationId>>,
     /// No deployment means ordinary Psi evaluation, not host selection.
     /// Layout facts must be absent as well; target-only operations then refuse
@@ -16,22 +16,22 @@ pub struct ScalarScopeEvaluation {
     pub carrier_layout: Option<semantic_vocabulary::TargetCarrierLayout>,
     pub layout_target: Option<psi_target_layouts::LayoutTargetFacts>,
     /// `None` leaves every bodyless import unavailable to evaluation.
-    pub import_realizations: Option<Box<dyn TargetImportRealizations>>,
+    pub import_realizations: Option<R>,
 }
 
 /// A completed Product scope and the actual target execution inputs that
 /// produced it. This owner is invocation-local; saved artifacts carry no cache.
 /// Native completion may add roots and demands, but cannot swap its providers,
 /// import adapters, physical layout, address model or sponsored work account.
-pub struct ScalarApplicationCompletion {
+pub struct ScalarApplicationCompletion<R = NoImportRealizations> {
     artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     primary: Option<String>, // Primary deployment target; only this scope receives `requested` demands.
     completed: psi_scalar_applications::AdmittedScalarApplications,
-    scopes: Vec<ScalarScopeEvaluation>, // Retained per-scope inputs reused verbatim by `extend`.
+    scopes: Vec<ScalarScopeEvaluation<R>>, // Retained per-scope inputs reused verbatim by `extend`.
     sponsor: Option<build_model::accounting::EvaluationInvocationAccount>,
 }
 
-impl ScalarApplicationCompletion {
+impl<R: TargetImportRealizations> ScalarApplicationCompletion<R> {
     pub fn artifact(&self) -> &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact> {
         &self.artifact
     }
@@ -97,15 +97,15 @@ impl ScalarApplicationCompletion {
     }
 }
 
-pub fn prepare_scalar_applications<'scope>(
+pub fn prepare_scalar_applications<'scope, R: TargetImportRealizations>(
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     primary: impl Into<Option<&'scope str>>,
     deployment_scopes: Option<&[String]>,
     requested: &[ScalarApplicationId],
     sponsor: Option<&build_model::accounting::EvaluationInvocationAccount>,
     accounting: &mut impl Extend<CanonicalScalarEvaluationReceipt>,
-    mut select: impl FnMut(Option<&str>) -> Result<ScalarScopeEvaluation, String>,
-) -> Result<ScalarApplicationCompletion, String> {
+    mut select: impl FnMut(Option<&str>) -> Result<ScalarScopeEvaluation<R>, String>,
+) -> Result<ScalarApplicationCompletion<R>, String> {
     let primary = primary.into();
     let mut scopes = Vec::new();
     let completed = complete_scopes(
@@ -128,16 +128,17 @@ pub fn prepare_scalar_applications<'scope>(
     })
 }
 
-fn complete_scopes(
+#[allow(clippy::too_many_arguments)]
+fn complete_scopes<R: TargetImportRealizations>(
     artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     primary: Option<&str>,
     deployment_scopes: Option<&[String]>,
     requested: &[ScalarApplicationId],
     sponsor: Option<&build_model::accounting::EvaluationInvocationAccount>,
     accounting: &mut impl Extend<CanonicalScalarEvaluationReceipt>,
-    mut completed_scopes: Option<&mut Vec<ScalarScopeEvaluation>>,
+    mut completed_scopes: Option<&mut Vec<ScalarScopeEvaluation<R>>>,
     previous: Option<&psi_scalar_applications::AdmittedScalarApplications>,
-    select: &mut impl FnMut(Option<&str>) -> Result<ScalarScopeEvaluation, String>,
+    select: &mut impl FnMut(Option<&str>) -> Result<ScalarScopeEvaluation<R>, String>,
 ) -> Result<psi_scalar_applications::AdmittedScalarApplications, String> {
     let mut closure = ScalarApplicationClosure::new(artifact.view(), primary);
     if let Some(scopes) = deployment_scopes {
@@ -180,7 +181,7 @@ fn complete_scopes(
                 .as_ref()
                 .ok()
                 .and_then(Option::as_ref),
-            selected.import_realizations.as_deref(),
+            selected.import_realizations.as_ref(),
             sponsor,
             crate::scalars::receipts::PURE_PSI_WORK_BUDGET,
         );
