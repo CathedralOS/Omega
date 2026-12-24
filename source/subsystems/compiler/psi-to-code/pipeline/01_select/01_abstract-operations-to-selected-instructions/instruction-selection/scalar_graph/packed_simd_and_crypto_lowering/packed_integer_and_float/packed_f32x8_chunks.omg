@@ -1,0 +1,1541 @@
+// Packed f32x8/f32x16 AVX2, AVX-512 ZMM, and 128-bit fallback chunk lowering.
+use packed_integer_and_float.omg as pif_core;
+
+public machine f32x8_operation_spec(
+    operation: |pif_core|::PackedF32x8Operation
+) -> |pif_core|::PackedOpLoweringSpec {
+    match operation {
+        |pif_core|::PackedF32x8Operation::SplatF32x8 ->
+            |pif_core|::make_packed_spec(
+                1u8,
+                4u32,
+                0u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                501u32
+            ),
+        |pif_core|::PackedF32x8Operation::HsumF32x8 ->
+            |pif_core|::make_packed_spec(
+                1u8,
+                32u32,
+                0u32,
+                0u32,
+                4u32,
+                true,
+                true,
+                false,
+                true,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                502u32
+            ),
+        |pif_core|::PackedF32x8Operation::ConvertF32x8ToI32x8Saturating ->
+            |pif_core|::make_packed_spec(
+                1u8,
+                32u32,
+                0u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                503u32
+            ),
+        |pif_core|::PackedF32x8Operation::ConvertI32x8ToF32x8 ->
+            |pif_core|::make_packed_spec(
+                1u8,
+                32u32,
+                0u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                504u32
+            ),
+        |pif_core|::PackedF32x8Operation::ConvertF16x8ToF32x8 ->
+            |pif_core|::make_packed_spec(
+                1u8,
+                16u32,
+                0u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                514u32
+            ),
+        |pif_core|::PackedF32x8Operation::AddF32x8 ->
+            |pif_core|::make_packed_spec(
+                2u8,
+                32u32,
+                32u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                505u32
+            ),
+        |pif_core|::PackedF32x8Operation::SubF32x8 ->
+            |pif_core|::make_packed_spec(
+                2u8,
+                32u32,
+                32u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                506u32
+            ),
+        |pif_core|::PackedF32x8Operation::MulF32x8 ->
+            |pif_core|::make_packed_spec(
+                2u8,
+                32u32,
+                32u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                507u32
+            ),
+        |pif_core|::PackedF32x8Operation::MinF32x8 ->
+            |pif_core|::make_packed_spec(
+                2u8,
+                32u32,
+                32u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                508u32
+            ),
+        |pif_core|::PackedF32x8Operation::MaxF32x8 ->
+            |pif_core|::make_packed_spec(
+                2u8,
+                32u32,
+                32u32,
+                0u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Vector256,
+                false,
+                509u32
+            ),
+        |pif_core|::PackedF32x8Operation::FmaF32x8 ->
+            |pif_core|::make_packed_spec(
+                3u8,
+                32u32,
+                32u32,
+                32u32,
+                32u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx2Fma3Vector256,
+                false,
+                510u32
+            ),
+        |pif_core|::PackedF32x8Operation::AddF32x16 ->
+            |pif_core|::make_packed_spec(
+                2u8,
+                64u32,
+                64u32,
+                0u32,
+                64u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx512fVector512,
+                false,
+                511u32
+            ),
+        |pif_core|::PackedF32x8Operation::MulF32x16 ->
+            |pif_core|::make_packed_spec(
+                2u8,
+                64u32,
+                64u32,
+                0u32,
+                64u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx512fVector512,
+                false,
+                512u32
+            ),
+        |pif_core|::PackedF32x8Operation::FmaF32x16 ->
+            |pif_core|::make_packed_spec(
+                3u8,
+                64u32,
+                64u32,
+                64u32,
+                64u32,
+                true,
+                true,
+                false,
+                false,
+                true,
+                false,
+                0u8,
+                |pif_core|::PackedFeatureRequirement::X86Avx512fVector512,
+                false,
+                513u32
+            )
+    }
+}
+
+machine emit_zmm_f32x16_lowering(
+    request: |pif_core|::PackedF32x8LoweringRequest,
+    pointer_0: u32,
+    pointer_1: u32,
+    pointer_2: u32,
+    destination: u32,
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState
+) -> |pif_core|::LoweringDiagnostic {
+    let is_fma: bool8 = match request.operation {
+        |pif_core|::PackedF32x8Operation::FmaF32x16 -> true,
+        _ -> false
+    };
+    let zmm_0: u32 = |pif_core|::allocate_register(state);
+    _ = |pif_core|::emit_memory_access(
+        memory_accesses,
+        state,
+        |pif_core|::EmittedMemoryAccess {
+            role: |pif_core|::MemoryFootprintRole::ReadPlace,
+            place_id: request.input_0.place_id,
+            slot_id: 0u32,
+            byte_offset: request.input_0.byte_offset,
+            byte_size: 64u32,
+            is_scalar_write: false
+        }
+    );
+    _ = |pif_core|::emit_instruction(
+        instructions,
+        state,
+        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad512, 0u32, pointer_0, zmm_0, 0u64)
+    );
+
+    let zmm_1: u32 = |pif_core|::allocate_register(state);
+    _ = |pif_core|::emit_memory_access(
+        memory_accesses,
+        state,
+        |pif_core|::EmittedMemoryAccess {
+            role: |pif_core|::MemoryFootprintRole::ReadPlace,
+            place_id: request.input_1.place_id,
+            slot_id: 0u32,
+            byte_offset: request.input_1.byte_offset,
+            byte_size: 64u32,
+            is_scalar_write: false
+        }
+    );
+    _ = |pif_core|::emit_instruction(
+        instructions,
+        state,
+        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad512, 0u32, pointer_1, zmm_1, 0u64)
+    );
+
+    let zmm_output: u32 = |pif_core|::allocate_register(state);
+    match is_fma {
+        true -> {
+            let zmm_2: u32 = |pif_core|::allocate_register(state);
+            _ = |pif_core|::emit_memory_access(
+                memory_accesses,
+                state,
+                |pif_core|::EmittedMemoryAccess {
+                    role: |pif_core|::MemoryFootprintRole::ReadPlace,
+                    place_id: request.input_2.place_id,
+                    slot_id: 0u32,
+                    byte_offset: request.input_2.byte_offset,
+                    byte_size: 64u32,
+                    is_scalar_write: false
+                }
+            );
+            _ = |pif_core|::emit_instruction(
+                instructions,
+                state,
+                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad512, 0u32, pointer_2, zmm_2, 0u64)
+            );
+            // Mirrors `packed_f32x8.rs:1022-1041`: rotate `[acc, a, b]` left to `[a, b, acc]`
+            // and copy the destructive accumulator into a single-use ZMM scratch register.
+            let accumulator_copy: u32 = |pif_core|::allocate_register(state);
+            _ = |pif_core|::emit_instruction(
+                instructions,
+                state,
+                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedCopy512Reg, 0u32, zmm_0, accumulator_copy, 0u64)
+            );
+            _ = |pif_core|::emit_instruction(
+                instructions,
+                state,
+                |pif_core|::make_instruction_4(|pif_core|::SelectedOpTag::PackedFmaF32x16Zmm, 0u32, zmm_1, zmm_2, accumulator_copy, zmm_output, 0u64)
+            );
+        },
+        false -> {
+            let zmm_tag: |pif_core|::SelectedOpTag = match request.operation {
+                |pif_core|::PackedF32x8Operation::MulF32x16 -> |pif_core|::SelectedOpTag::PackedMulF32x16Zmm,
+                _ -> |pif_core|::SelectedOpTag::PackedAddF32x16Zmm
+            };
+            _ = |pif_core|::emit_instruction(instructions, state, |pif_core|::make_instruction_3(zmm_tag, 0u32, zmm_0, zmm_1, zmm_output, 0u64));
+        }
+    };
+    _ = |pif_core|::emit_memory_access(
+        memory_accesses,
+        state,
+        |pif_core|::EmittedMemoryAccess {
+            role: |pif_core|::MemoryFootprintRole::WritePlace,
+            place_id: request.result_place_id,
+            slot_id: request.result_slot_id,
+            byte_offset: 0u32,
+            byte_size: 64u32,
+            is_scalar_write: false
+        }
+    );
+    _ = |pif_core|::emit_instruction(
+        instructions,
+        state,
+        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore512, 0u32, destination, zmm_output, 0u64)
+    );
+    state.result_register = destination;
+    state.diagnostic
+}
+
+machine checked_add_offset_u32(
+    state: @mutable |pif_core|::EmissionState,
+    base_offset: u32,
+    delta_offset: u32
+) -> u32 {
+    match base_offset <= |pif_core|::MAX_U32 - delta_offset {
+        true -> base_offset + delta_offset,
+        false -> {
+            state.diagnostic = |pif_core|::LoweringDiagnostic::OffsetOverflow;
+            0u32
+        }
+    }
+}
+
+machine emit_load_256_chunk(
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState,
+    pointer_register: u32,
+    place_id: u32,
+    base_byte_offset: u32,
+    chunk_offset: u32
+) -> u32 {
+    let vector_register: u32 = |pif_core|::allocate_register(state);
+    let access_offset: u32 = checked_add_offset_u32(state, base_byte_offset, chunk_offset);
+    _ = |pif_core|::emit_memory_access(
+        memory_accesses,
+        state,
+        |pif_core|::EmittedMemoryAccess {
+            role: |pif_core|::MemoryFootprintRole::ReadPlace,
+            place_id: place_id,
+            slot_id: 0u32,
+            byte_offset: access_offset,
+            byte_size: 32u32,
+            is_scalar_write: false
+        }
+    );
+    _ = |pif_core|::emit_instruction(
+        instructions,
+        state,
+        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad256, 0u32, pointer_register, vector_register, chunk_offset as u64)
+    );
+    vector_register
+}
+
+machine emit_avx2_256_chunk_loop(
+    request: |pif_core|::PackedF32x8LoweringRequest,
+    pointer_0: u32,
+    pointer_1: u32,
+    pointer_2: u32,
+    destination: u32,
+    vector_bytes: u32,
+    chunk_offset: u32,
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState
+) -> |pif_core|::LoweringDiagnostic
+    requires vector_bytes >= 32u32
+    requires vector_bytes <= 64u32
+    requires chunk_offset <= vector_bytes
+    terminates by vector_bytes - chunk_offset {
+    transition (chunk_offset < vector_bytes) {
+        false -> {
+            state.result_register = destination;
+            state.diagnostic
+        },
+        true -> {
+            match request.operation {
+                |pif_core|::PackedF32x8Operation::SplatF32x8 -> {
+                    let scalar_xmm: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::ReadPlace,
+                            place_id: request.input_0.place_id,
+                            slot_id: 0u32,
+                            byte_offset: request.input_0.byte_offset,
+                            byte_size: 4u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad32ZeroExtend, 0u32, pointer_0, scalar_xmm, 0u64)
+                    );
+                    let splat_ymm: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedSplatF32x8Reg, 0u32, scalar_xmm, splat_ymm, 0u64)
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: chunk_offset,
+                            byte_size: 32u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore256, 0u32, destination, splat_ymm, chunk_offset as u64)
+                    );
+                },
+                |pif_core|::PackedF32x8Operation::HsumF32x8 -> {
+                    let input_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        chunk_offset
+                    );
+                    let reduced_xmm: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedHsumF32x8ToF32Reg, 0u32, input_ymm, reduced_xmm, 0u64)
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: 0u32,
+                            byte_size: 4u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore32, 0u32, destination, reduced_xmm, 0u64)
+                    );
+                },
+                |pif_core|::PackedF32x8Operation::ConvertF32x8ToI32x8Saturating -> {
+                    let input_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        chunk_offset
+                    );
+                    let output_ymm: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertF32x8ToI32x8SatReg, 0u32, input_ymm, output_ymm, 0u64)
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: chunk_offset,
+                            byte_size: 32u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore256, 0u32, destination, output_ymm, chunk_offset as u64)
+                    );
+                },
+                |pif_core|::PackedF32x8Operation::ConvertI32x8ToF32x8 -> {
+                    let input_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        chunk_offset
+                    );
+                    let output_ymm: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertI32x8ToF32x8Reg, 0u32, input_ymm, output_ymm, 0u64)
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: chunk_offset,
+                            byte_size: 32u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore256, 0u32, destination, output_ymm, chunk_offset as u64)
+                    );
+                },
+                |pif_core|::PackedF32x8Operation::ConvertF16x8ToF32x8 -> {
+                    let input_vec: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        0u32
+                    );
+                    let output_ymm: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertF16x8ToF32x8Reg, 0u32, input_vec, output_ymm, 0u64)
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: chunk_offset,
+                            byte_size: 32u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore256, 0u32, destination, output_ymm, chunk_offset as u64)
+                    );
+                },
+                |pif_core|::PackedF32x8Operation::FmaF32x8 -> {
+                    let accumulator_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        chunk_offset
+                    );
+                    let factor_a_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_1,
+                        request.input_1.place_id,
+                        request.input_1.byte_offset,
+                        chunk_offset
+                    );
+                    let factor_b_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_2,
+                        request.input_2.place_id,
+                        request.input_2.byte_offset,
+                        chunk_offset
+                    );
+                    let output_ymm: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_4(
+                            |pif_core|::SelectedOpTag::PackedFmaF32x8Reg,
+                            0u32,
+                            accumulator_ymm,
+                            factor_a_ymm,
+                            factor_b_ymm,
+                            output_ymm,
+                            0u64
+                        )
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: chunk_offset,
+                            byte_size: 32u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore256, 0u32, destination, output_ymm, chunk_offset as u64)
+                    );
+                },
+                |pif_core|::PackedF32x8Operation::FmaF32x16 -> {
+                    let accumulator_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        chunk_offset
+                    );
+                    let factor_a_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_1,
+                        request.input_1.place_id,
+                        request.input_1.byte_offset,
+                        chunk_offset
+                    );
+                    let factor_b_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_2,
+                        request.input_2.place_id,
+                        request.input_2.byte_offset,
+                        chunk_offset
+                    );
+                    let output_ymm: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_4(
+                            |pif_core|::SelectedOpTag::PackedFmaF32x8Reg,
+                            0u32,
+                            accumulator_ymm,
+                            factor_a_ymm,
+                            factor_b_ymm,
+                            output_ymm,
+                            0u64
+                        )
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: chunk_offset,
+                            byte_size: 32u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore256, 0u32, destination, output_ymm, chunk_offset as u64)
+                    );
+                },
+                _ -> {
+                    let left_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        chunk_offset
+                    );
+                    let right_ymm: u32 = emit_load_256_chunk(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_1,
+                        request.input_1.place_id,
+                        request.input_1.byte_offset,
+                        chunk_offset
+                    );
+                    let output_ymm: u32 = |pif_core|::allocate_register(state);
+                    let binary_tag: |pif_core|::SelectedOpTag = match request.operation {
+                        |pif_core|::PackedF32x8Operation::SubF32x8 -> |pif_core|::SelectedOpTag::PackedSubF32x8Reg,
+                        |pif_core|::PackedF32x8Operation::MulF32x8 -> |pif_core|::SelectedOpTag::PackedMulF32x8Reg,
+                        |pif_core|::PackedF32x8Operation::MulF32x16 -> |pif_core|::SelectedOpTag::PackedMulF32x8Reg,
+                        |pif_core|::PackedF32x8Operation::MinF32x8 -> |pif_core|::SelectedOpTag::PackedMinF32x8Reg,
+                        |pif_core|::PackedF32x8Operation::MaxF32x8 -> |pif_core|::SelectedOpTag::PackedMaxF32x8Reg,
+                        _ -> |pif_core|::SelectedOpTag::PackedAddF32x8Reg
+                    };
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_3(binary_tag, 0u32, left_ymm, right_ymm, output_ymm, 0u64)
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: chunk_offset,
+                            byte_size: 32u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore256, 0u32, destination, output_ymm, chunk_offset as u64)
+                    );
+                }
+            };
+            let current_status: |pif_core|::LoweringDiagnostic = state.diagnostic;
+            transition |pif_core|::diagnostic_is_ok(current_status) {
+                false -> current_status,
+                true -> {
+                    transition (chunk_offset <= vector_bytes - 32u32) {
+                        false -> {
+                            state.result_register = destination;
+                            state.diagnostic
+                        },
+                        true ->
+                            emit_avx2_256_chunk_loop(
+                                request,
+                                pointer_0,
+                                pointer_1,
+                                pointer_2,
+                                destination,
+                                vector_bytes,
+                                chunk_offset + 32u32,
+                                instructions,
+                                memory_accesses,
+                                state
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_splat_f32x8_scalar_stores(
+    result_place_id: u32,
+    result_slot_id: u32,
+    destination: u32,
+    scalar_register: u32,
+    lane_index: u32,
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState
+) -> |pif_core|::LoweringDiagnostic
+    requires lane_index <= 8u32
+    terminates by 8u32 - lane_index {
+    transition (lane_index < 8u32) {
+        false -> {
+            state.result_register = destination;
+            state.diagnostic
+        },
+        true -> {
+            let lane_offset: u32 = lane_index * 4u32;
+            _ = |pif_core|::emit_memory_access(
+                memory_accesses,
+                state,
+                |pif_core|::EmittedMemoryAccess {
+                    role: |pif_core|::MemoryFootprintRole::WritePlace,
+                    place_id: result_place_id,
+                    slot_id: result_slot_id,
+                    byte_offset: lane_offset,
+                    byte_size: 4u32,
+                    is_scalar_write: false
+                }
+            );
+            _ = |pif_core|::emit_instruction(
+                instructions,
+                state,
+                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::StoreBytes, 4u32, destination, scalar_register, lane_offset as u64)
+            );
+            let current_status: |pif_core|::LoweringDiagnostic = state.diagnostic;
+            transition |pif_core|::diagnostic_is_ok(current_status) {
+                false -> current_status,
+                true ->
+                    emit_splat_f32x8_scalar_stores(
+                        result_place_id,
+                        result_slot_id,
+                        destination,
+                        scalar_register,
+                        lane_index + 1u32,
+                        instructions,
+                        memory_accesses,
+                        state
+                    )
+            }
+        }
+    }
+}
+
+machine emit_hsum_f32x8_load_lanes(
+    pointer_0: u32,
+    input_place_id: u32,
+    input_base_offset: u32,
+    lane_index: u32,
+    lane_registers: @mutable [u32],
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState
+) -> |pif_core|::LoweringDiagnostic
+    requires lane_index <= 8u32
+    requires lane_registers.length >= 8u64
+    terminates by 8u32 - lane_index {
+    transition (lane_index < 8u32) {
+        false -> state.diagnostic,
+        true -> {
+            let lane_offset: u32 = lane_index * 4u32;
+            let lane_register: u32 = |pif_core|::allocate_register(state);
+            let read_offset: u32 = checked_add_offset_u32(state, input_base_offset, lane_offset);
+            _ = |pif_core|::emit_memory_access(
+                memory_accesses,
+                state,
+                |pif_core|::EmittedMemoryAccess {
+                    role: |pif_core|::MemoryFootprintRole::ReadPlace,
+                    place_id: input_place_id,
+                    slot_id: 0u32,
+                    byte_offset: read_offset,
+                    byte_size: 4u32,
+                    is_scalar_write: false
+                }
+            );
+            _ = |pif_core|::emit_instruction(
+                instructions,
+                state,
+                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::Load32, 0u32, pointer_0, lane_register, lane_offset as u64)
+            );
+            let lane_slot: u64 = lane_index as u64;
+            lane_registers[lane_slot] = lane_register;
+            let current_status: |pif_core|::LoweringDiagnostic = state.diagnostic;
+            transition |pif_core|::diagnostic_is_ok(current_status) {
+                false -> current_status,
+                true ->
+                    emit_hsum_f32x8_load_lanes(
+                        pointer_0,
+                        input_place_id,
+                        input_base_offset,
+                        lane_index + 1u32,
+                        lane_registers,
+                        instructions,
+                        memory_accesses,
+                        state
+                    )
+            }
+        }
+    }
+}
+
+machine emit_scalar_f32_add(
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    state: @mutable |pif_core|::EmissionState,
+    left_register: u32,
+    right_register: u32
+) -> u32 {
+    let sum_register: u32 = |pif_core|::allocate_register(state);
+    _ = |pif_core|::emit_instruction(
+        instructions,
+        state,
+        |pif_core|::make_instruction_3(|pif_core|::SelectedOpTag::NearestIeeeFloat32Add, 0u32, left_register, right_register, sum_register, 0u64)
+    );
+    sum_register
+}
+
+machine emit_load_128_half(
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState,
+    pointer_register: u32,
+    place_id: u32,
+    base_byte_offset: u32,
+    half_offset: u32
+) -> u32 {
+    let vector_register: u32 = |pif_core|::allocate_register(state);
+    let access_offset: u32 = checked_add_offset_u32(state, base_byte_offset, half_offset);
+    _ = |pif_core|::emit_memory_access(
+        memory_accesses,
+        state,
+        |pif_core|::EmittedMemoryAccess {
+            role: |pif_core|::MemoryFootprintRole::ReadPlace,
+            place_id: place_id,
+            slot_id: 0u32,
+            byte_offset: access_offset,
+            byte_size: 16u32,
+            is_scalar_write: false
+        }
+    );
+    _ = |pif_core|::emit_instruction(
+        instructions,
+        state,
+        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad128, 0u32, pointer_register, vector_register, half_offset as u64)
+    );
+    vector_register
+}
+
+machine emit_f32_chunks_128_loop(
+    request: |pif_core|::PackedF32x8LoweringRequest,
+    pointer_0: u32,
+    pointer_1: u32,
+    pointer_2: u32,
+    destination: u32,
+    vector_bytes: u32,
+    half_offset: u32,
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState
+) -> |pif_core|::LoweringDiagnostic
+    requires vector_bytes >= 16u32
+    requires vector_bytes <= 64u32
+    requires half_offset <= vector_bytes
+    terminates by vector_bytes - half_offset {
+    transition (half_offset < vector_bytes) {
+        false -> {
+            state.result_register = destination;
+            state.diagnostic
+        },
+        true -> {
+            match request.operation {
+                |pif_core|::PackedF32x8Operation::ConvertF32x8ToI32x8Saturating -> {
+                    let source_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        half_offset
+                    );
+                    let output_vector: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertF32x4ToI32x4SatReg, 0u32, source_vector, output_vector, 0u64)
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: half_offset,
+                            byte_size: 16u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, output_vector, half_offset as u64)
+                    );
+                },
+                |pif_core|::PackedF32x8Operation::ConvertI32x8ToF32x8 -> {
+                    let source_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        half_offset
+                    );
+                    let output_vector: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertI32x4ToF32x4Reg, 0u32, source_vector, output_vector, 0u64)
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: half_offset,
+                            byte_size: 16u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, output_vector, half_offset as u64)
+                    );
+                },
+                |pif_core|::PackedF32x8Operation::FmaF32x8 -> {
+                    let accumulator_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        half_offset
+                    );
+                    let factor_a_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_1,
+                        request.input_1.place_id,
+                        request.input_1.byte_offset,
+                        half_offset
+                    );
+                    let factor_b_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_2,
+                        request.input_2.place_id,
+                        request.input_2.byte_offset,
+                        half_offset
+                    );
+                    let output_vector: u32 = |pif_core|::allocate_register(state);
+                    // Mirrors `packed_f32x8.rs:947`: 128-bit FMA operand order is `[a, b, acc, out]`.
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_4(
+                            |pif_core|::SelectedOpTag::PackedFmaF32x4Reg,
+                            0u32,
+                            factor_a_vector,
+                            factor_b_vector,
+                            accumulator_vector,
+                            output_vector,
+                            0u64
+                        )
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: half_offset,
+                            byte_size: 16u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, output_vector, half_offset as u64)
+                    );
+                },
+                |pif_core|::PackedF32x8Operation::FmaF32x16 -> {
+                    let accumulator_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        half_offset
+                    );
+                    let factor_a_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_1,
+                        request.input_1.place_id,
+                        request.input_1.byte_offset,
+                        half_offset
+                    );
+                    let factor_b_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_2,
+                        request.input_2.place_id,
+                        request.input_2.byte_offset,
+                        half_offset
+                    );
+                    let output_vector: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_4(
+                            |pif_core|::SelectedOpTag::PackedFmaF32x4Reg,
+                            0u32,
+                            factor_a_vector,
+                            factor_b_vector,
+                            accumulator_vector,
+                            output_vector,
+                            0u64
+                        )
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: half_offset,
+                            byte_size: 16u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, output_vector, half_offset as u64)
+                    );
+                },
+                _ -> {
+                    let left_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_0,
+                        request.input_0.place_id,
+                        request.input_0.byte_offset,
+                        half_offset
+                    );
+                    let right_vector: u32 = emit_load_128_half(
+                        instructions,
+                        memory_accesses,
+                        state,
+                        pointer_1,
+                        request.input_1.place_id,
+                        request.input_1.byte_offset,
+                        half_offset
+                    );
+                    let output_vector: u32 = |pif_core|::allocate_register(state);
+                    let binary_tag: |pif_core|::SelectedOpTag = match request.operation {
+                        |pif_core|::PackedF32x8Operation::SubF32x8 -> |pif_core|::SelectedOpTag::PackedSubF32x4Reg,
+                        |pif_core|::PackedF32x8Operation::MulF32x8 -> |pif_core|::SelectedOpTag::PackedMulF32x4Reg,
+                        |pif_core|::PackedF32x8Operation::MulF32x16 -> |pif_core|::SelectedOpTag::PackedMulF32x4Reg,
+                        |pif_core|::PackedF32x8Operation::MinF32x8 -> |pif_core|::SelectedOpTag::PackedMinF32x4Reg,
+                        |pif_core|::PackedF32x8Operation::MaxF32x8 -> |pif_core|::SelectedOpTag::PackedMaxF32x4Reg,
+                        _ -> |pif_core|::SelectedOpTag::PackedAddF32x4Reg
+                    };
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_3(binary_tag, 0u32, left_vector, right_vector, output_vector, 0u64)
+                    );
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                            place_id: request.result_place_id,
+                            slot_id: request.result_slot_id,
+                            byte_offset: half_offset,
+                            byte_size: 16u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, output_vector, half_offset as u64)
+                    );
+                }
+            };
+            let current_status: |pif_core|::LoweringDiagnostic = state.diagnostic;
+            transition |pif_core|::diagnostic_is_ok(current_status) {
+                false -> current_status,
+                true -> {
+                    transition (half_offset <= vector_bytes - 16u32) {
+                        false -> {
+                            state.result_register = destination;
+                            state.diagnostic
+                        },
+                        true ->
+                            emit_f32_chunks_128_loop(
+                                request,
+                                pointer_0,
+                                pointer_1,
+                                pointer_2,
+                                destination,
+                                vector_bytes,
+                                half_offset + 16u32,
+                                instructions,
+                                memory_accesses,
+                                state
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_f32_chunks_128_fallback(
+    capabilities: |pif_core|::TargetSimdCapabilities,
+    request: |pif_core|::PackedF32x8LoweringRequest,
+    pointer_0: u32,
+    pointer_1: u32,
+    pointer_2: u32,
+    destination: u32,
+    vector_bytes: u32,
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState
+) -> |pif_core|::LoweringDiagnostic
+    requires vector_bytes >= 16u32
+    requires vector_bytes <= 64u32 {
+    match capabilities.has_vector128_load_store_keys {
+        false -> {
+            state.diagnostic = |pif_core|::LoweringDiagnostic::MissingConstraintKey;
+            |pif_core|::LoweringDiagnostic::MissingConstraintKey
+        },
+        true ->
+            match request.operation {
+                |pif_core|::PackedF32x8Operation::SplatF32x8 -> {
+                    let scalar_register: u32 = |pif_core|::allocate_register(state);
+                    _ = |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: |pif_core|::MemoryFootprintRole::ReadPlace,
+                            place_id: request.input_0.place_id,
+                            slot_id: 0u32,
+                            byte_offset: request.input_0.byte_offset,
+                            byte_size: 4u32,
+                            is_scalar_write: false
+                        }
+                    );
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::Load32, 0u32, pointer_0, scalar_register, 0u64)
+                    );
+                    emit_splat_f32x8_scalar_stores(
+                        request.result_place_id,
+                        request.result_slot_id,
+                        destination,
+                        scalar_register,
+                        0u32,
+                        instructions,
+                        memory_accesses,
+                        state
+                    )
+                },
+                |pif_core|::PackedF32x8Operation::HsumF32x8 ->
+                    match capabilities.has_scalar_f32_add_key {
+                        false -> {
+                            state.diagnostic = |pif_core|::LoweringDiagnostic::MissingConstraintKey;
+                            |pif_core|::LoweringDiagnostic::MissingConstraintKey
+                        },
+                        true -> {
+                            mutable lane_registers: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+                            let load_status: |pif_core|::LoweringDiagnostic = emit_hsum_f32x8_load_lanes(
+                                pointer_0,
+                                request.input_0.place_id,
+                                request.input_0.byte_offset,
+                                0u32,
+                                @mutable lane_registers[..],
+                                instructions,
+                                memory_accesses,
+                                state
+                            );
+                            match |pif_core|::diagnostic_is_ok(load_status) {
+                                false -> load_status,
+                                true -> {
+                                    // Mirrors `packed_f32x8.rs:715-721` exact binary reduction tree.
+                                    let sum_0: u32 = emit_scalar_f32_add(instructions, state, lane_registers[0u64], lane_registers[4u64]);
+                                    let sum_1: u32 = emit_scalar_f32_add(instructions, state, lane_registers[1u64], lane_registers[5u64]);
+                                    let sum_2: u32 = emit_scalar_f32_add(instructions, state, lane_registers[2u64], lane_registers[6u64]);
+                                    let sum_3: u32 = emit_scalar_f32_add(instructions, state, lane_registers[3u64], lane_registers[7u64]);
+                                    let pair_0: u32 = emit_scalar_f32_add(instructions, state, sum_0, sum_1);
+                                    let pair_1: u32 = emit_scalar_f32_add(instructions, state, sum_2, sum_3);
+                                    let total_register: u32 = emit_scalar_f32_add(instructions, state, pair_0, pair_1);
+                                    _ = |pif_core|::emit_memory_access(
+                                        memory_accesses,
+                                        state,
+                                        |pif_core|::EmittedMemoryAccess {
+                                            role: |pif_core|::MemoryFootprintRole::WritePlace,
+                                            place_id: request.result_place_id,
+                                            slot_id: request.result_slot_id,
+                                            byte_offset: 0u32,
+                                            byte_size: 4u32,
+                                            is_scalar_write: false
+                                        }
+                                    );
+                                    _ = |pif_core|::emit_instruction(
+                                        instructions,
+                                        state,
+                                        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::StoreBytes, 4u32, destination, total_register, 0u64)
+                                    );
+                                    state.result_register = destination;
+                                    state.diagnostic
+                                }
+                            }
+                        }
+                    },
+                |pif_core|::PackedF32x8Operation::ConvertF16x8ToF32x8 ->
+                    match capabilities.has_packed_convert_f16x8_to_f32x8_key {
+                        // Mirrors `packed_int256.rs` (`0a4d601ec27`): single 128-bit load,
+                        // paired independent 128-bit outputs (`[input, low, high]`), and
+                        // two 128-bit stores in increasing lane order (0, 16).
+                        true -> {
+                            let input_vec: u32 = emit_load_128_half(
+                                instructions,
+                                memory_accesses,
+                                state,
+                                pointer_0,
+                                request.input_0.place_id,
+                                request.input_0.byte_offset,
+                                0u32
+                            );
+                            let low_vec: u32 = |pif_core|::allocate_register(state);
+                            let high_vec: u32 = |pif_core|::allocate_register(state);
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_3(
+                                    |pif_core|::SelectedOpTag::PackedConvertF16x8ToF32x8Reg,
+                                    0u32,
+                                    input_vec,
+                                    low_vec,
+                                    high_vec,
+                                    0u64
+                                )
+                            );
+                            _ = |pif_core|::emit_memory_access(
+                                memory_accesses,
+                                state,
+                                |pif_core|::EmittedMemoryAccess {
+                                    role: |pif_core|::MemoryFootprintRole::WritePlace,
+                                    place_id: request.result_place_id,
+                                    slot_id: request.result_slot_id,
+                                    byte_offset: 0u32,
+                                    byte_size: 16u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, low_vec, 0u64)
+                            );
+                            _ = |pif_core|::emit_memory_access(
+                                memory_accesses,
+                                state,
+                                |pif_core|::EmittedMemoryAccess {
+                                    role: |pif_core|::MemoryFootprintRole::WritePlace,
+                                    place_id: request.result_place_id,
+                                    slot_id: request.result_slot_id,
+                                    byte_offset: 16u32,
+                                    byte_size: 16u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, high_vec, 16u64)
+                            );
+                            state.result_register = destination;
+                            state.diagnostic
+                        },
+                        // Fallback when paired 8-lane key is unavailable: two 64-bit zero-extending
+                        // loads (`0`, `8`) + two 4-lane `PackedConvertF16x4ToF32x4Reg` + two 128-bit stores.
+                        false -> {
+                            let lo_in: u32 = |pif_core|::allocate_register(state);
+                            _ = |pif_core|::emit_memory_access(
+                                memory_accesses,
+                                state,
+                                |pif_core|::EmittedMemoryAccess {
+                                    role: |pif_core|::MemoryFootprintRole::ReadPlace,
+                                    place_id: request.input_0.place_id,
+                                    slot_id: 0u32,
+                                    byte_offset: request.input_0.byte_offset,
+                                    byte_size: 8u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad64ZeroExtend, 0u32, pointer_0, lo_in, 0u64)
+                            );
+                            let lo_out: u32 = |pif_core|::allocate_register(state);
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertF16x4ToF32x4Reg, 0u32, lo_in, lo_out, 0u64)
+                            );
+                            _ = |pif_core|::emit_memory_access(
+                                memory_accesses,
+                                state,
+                                |pif_core|::EmittedMemoryAccess {
+                                    role: |pif_core|::MemoryFootprintRole::WritePlace,
+                                    place_id: request.result_place_id,
+                                    slot_id: request.result_slot_id,
+                                    byte_offset: 0u32,
+                                    byte_size: 16u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, lo_out, 0u64)
+                            );
+
+                            let hi_in: u32 = |pif_core|::allocate_register(state);
+                            let hi_offset: u32 = checked_add_offset_u32(state, request.input_0.byte_offset, 8u32);
+                            _ = |pif_core|::emit_memory_access(
+                                memory_accesses,
+                                state,
+                                |pif_core|::EmittedMemoryAccess {
+                                    role: |pif_core|::MemoryFootprintRole::ReadPlace,
+                                    place_id: request.input_0.place_id,
+                                    slot_id: 0u32,
+                                    byte_offset: hi_offset,
+                                    byte_size: 8u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedLoad64ZeroExtend, 0u32, pointer_0, hi_in, 8u64)
+                            );
+                            let hi_out: u32 = |pif_core|::allocate_register(state);
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedConvertF16x4ToF32x4Reg, 0u32, hi_in, hi_out, 0u64)
+                            );
+                            _ = |pif_core|::emit_memory_access(
+                                memory_accesses,
+                                state,
+                                |pif_core|::EmittedMemoryAccess {
+                                    role: |pif_core|::MemoryFootprintRole::WritePlace,
+                                    place_id: request.result_place_id,
+                                    slot_id: request.result_slot_id,
+                                    byte_offset: 16u32,
+                                    byte_size: 16u32,
+                                    is_scalar_write: false
+                                }
+                            );
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::PackedStore128, 0u32, destination, hi_out, 16u64)
+                            );
+                            state.result_register = destination;
+                            state.diagnostic
+                        }
+                    },
+                _ -> emit_f32_chunks_128_loop(request, pointer_0, pointer_1, pointer_2, destination, vector_bytes, 0u32, instructions, memory_accesses, state)
+            }
+    }
+}

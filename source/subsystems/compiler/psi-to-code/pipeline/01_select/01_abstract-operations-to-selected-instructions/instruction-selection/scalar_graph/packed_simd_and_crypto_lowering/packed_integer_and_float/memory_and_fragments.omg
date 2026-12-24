@@ -1,0 +1,533 @@
+// Packed 128-bit memory-route emission and fragmented container load/store lowering.
+use packed_integer_and_float.omg as pif_core;
+
+machine emit_packed_128_memory_route(
+    request: |pif_core|::Packed128LoweringRequest,
+    spec: |pif_core|::PackedOpLoweringSpec,
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState
+) -> |pif_core|::LoweringDiagnostic {
+    let pointer_0: u32 = |pif_core|::adjust_input_pointer(instructions, state, request.input_0);
+    let effective_input_1: |pif_core|::PackedInputOperand = match spec.duplicates_unary_input {
+        true -> request.input_0,
+        false -> request.input_1
+    };
+    let pointer_1: u32 = match spec.input_count >= 2u8 {
+        true -> |pif_core|::adjust_input_pointer(instructions, state, effective_input_1),
+        false -> 0u32
+    };
+    let pointer_2: u32 = match spec.input_count == 3u8 {
+        true -> |pif_core|::adjust_input_pointer(instructions, state, request.input_2),
+        false -> 0u32
+    };
+    let destination: u32 = |pif_core|::allocate_register(state);
+    _ = |pif_core|::emit_instruction(
+        instructions,
+        state,
+        |pif_core|::make_instruction_2(
+            |pif_core|::SelectedOpTag::LocalStorageAddress,
+            request.result_slot_id,
+            request.result_place_id,
+            destination,
+            request.result_byte_size as u64
+        )
+    );
+    let scratch_register: u32 = match spec.memory_scratch_count > 0u8 {
+        true -> |pif_core|::allocate_register(state),
+        false -> 0u32
+    };
+    _ = |pif_core|::emit_memory_access(
+        memory_accesses,
+        state,
+        |pif_core|::EmittedMemoryAccess {
+            role: |pif_core|::MemoryFootprintRole::ReadPlace,
+            place_id: request.input_0.place_id,
+            slot_id: 0u32,
+            byte_offset: request.input_0.byte_offset,
+            byte_size: spec.input_0_bytes,
+            is_scalar_write: false
+        }
+    );
+    match spec.input_count >= 2u8 {
+        true -> {
+            _ = |pif_core|::emit_memory_access(
+                memory_accesses,
+                state,
+                |pif_core|::EmittedMemoryAccess {
+                    role: |pif_core|::MemoryFootprintRole::ReadPlace,
+                    place_id: effective_input_1.place_id,
+                    slot_id: 0u32,
+                    byte_offset: effective_input_1.byte_offset,
+                    byte_size: spec.input_1_bytes,
+                    is_scalar_write: false
+                }
+            );
+        },
+        false -> {}
+    };
+    match spec.input_count == 3u8 {
+        true -> {
+            _ = |pif_core|::emit_memory_access(
+                memory_accesses,
+                state,
+                |pif_core|::EmittedMemoryAccess {
+                    role: |pif_core|::MemoryFootprintRole::ReadPlace,
+                    place_id: request.input_2.place_id,
+                    slot_id: 0u32,
+                    byte_offset: request.input_2.byte_offset,
+                    byte_size: spec.input_2_bytes,
+                    is_scalar_write: false
+                }
+            );
+        },
+        false -> {}
+    };
+    _ = |pif_core|::emit_memory_access(
+        memory_accesses,
+        state,
+        |pif_core|::EmittedMemoryAccess {
+            role: |pif_core|::MemoryFootprintRole::WritePlace,
+            place_id: request.result_place_id,
+            slot_id: request.result_slot_id,
+            byte_offset: 0u32,
+            byte_size: request.result_byte_size,
+            is_scalar_write: false
+        }
+    );
+    let memory_tag: |pif_core|::SelectedOpTag = |pif_core|::select_packed_memory_tag(spec, request.operation, request.shuffle_is_fast);
+    let has_scratch: bool8 = spec.memory_scratch_count > 0u8;
+    let final_instruction: |pif_core|::EmittedInstruction = match spec.input_count == 1u8 {
+        true ->
+            match has_scratch {
+                true -> |pif_core|::make_instruction_3(memory_tag, spec.sub_opcode, pointer_0, destination, scratch_register, request.immediate_control),
+                false -> |pif_core|::make_instruction_2(memory_tag, spec.sub_opcode, pointer_0, destination, request.immediate_control)
+            },
+        false ->
+            match spec.input_count == 2u8 {
+                true ->
+                    match has_scratch {
+                        true ->
+                            |pif_core|::make_instruction_4(
+                                memory_tag,
+                                spec.sub_opcode,
+                                pointer_0,
+                                pointer_1,
+                                destination,
+                                scratch_register,
+                                request.immediate_control
+                            ),
+                        false -> |pif_core|::make_instruction_3(memory_tag, spec.sub_opcode, pointer_0, pointer_1, destination, request.immediate_control)
+                    },
+                false -> |pif_core|::make_instruction_4(memory_tag, spec.sub_opcode, pointer_0, pointer_1, pointer_2, destination, request.immediate_control)
+            }
+    };
+    _ = |pif_core|::emit_instruction(instructions, state, final_instruction);
+    state.result_register = destination;
+    state.diagnostic
+}
+
+public machine fragmented_low_bit_mask(
+    width: u64
+) -> u64 {
+    match width == 64u64 {
+        true -> |pif_core|::MAX_U64,
+        false ->
+            match width >= 1u64 && width < 64u64 {
+                true -> {
+                    let power_of_two: u64 = 1u64 << width;
+                    match power_of_two >= 1u64 {
+                        true -> power_of_two - 1u64,
+                        false -> 0u64
+                    }
+                },
+                false -> 0u64
+            }
+    }
+}
+
+machine wrapping_shift_left_u64(
+    value: u64,
+    shift_amount: u64
+) -> u64
+    requires shift_amount < 64u64
+    terminates by shift_amount {
+    transition (shift_amount == 0u64) {
+        true -> value,
+        false -> {
+            let low_63_bits: u64 = value & |pif_core|::MAX_LOW_63_MASK;
+            let doubled: u64 = low_63_bits * 2u64;
+            wrapping_shift_left_u64(doubled, shift_amount - 1u64)
+        }
+    }
+}
+
+// Mirrors `fragmented_scalar.rs::container_width`.
+public machine validate_fragment_container(
+    fragment: |pif_core|::BitFragmentRecord
+) -> |pif_core|::ContainerWidthCheck {
+    let container_width_ok: bool8 = fragment.container_width_bits >= 8u64 && fragment.container_width_bits <= 64u64 && (fragment.container_width_bits % 8u64) == 0u64;
+    let width_ok: bool8 = fragment.width >= 1u64 && fragment.width <= 64u64;
+    let destination_ok: bool8 = fragment.destination_lsb <= fragment.container_width_bits && fragment.width <= fragment.container_width_bits - fragment.destination_lsb;
+    let source_ok: bool8 = fragment.source_lsb <= 64u64 && fragment.width <= 64u64 - fragment.source_lsb;
+    match container_width_ok && width_ok && destination_ok && source_ok {
+        false -> |pif_core|::ContainerWidthCheck {
+                valid: false,
+                width_bytes: 0u32,
+                diagnostic: |pif_core|::LoweringDiagnostic::InvalidBitFragment
+            },
+        true -> {
+            let bytes_u64: u64 = fragment.container_width_bits / 8u64;
+            |pif_core|::ContainerWidthCheck {
+                valid: true,
+                width_bytes: bytes_u64 as u32,
+                diagnostic: |pif_core|::LoweringDiagnostic::Ok
+            }
+        }
+    }
+}
+
+machine emit_storage_footprint(
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState,
+    target: |pif_core|::StorageAccessTarget,
+    offset: u32,
+    width: u32,
+    is_write: bool8,
+    is_scalar_write: bool8
+) -> bool8 {
+    match target.kind {
+        |pif_core|::StorageAccessKind::Place ->
+            match target.base_byte_offset <= |pif_core|::MAX_U32 - offset {
+                false -> {
+                    state.diagnostic = |pif_core|::LoweringDiagnostic::OffsetOverflow;
+                    false
+                },
+                true -> {
+                    let place_role: |pif_core|::MemoryFootprintRole = match is_write {
+                        true -> |pif_core|::MemoryFootprintRole::WritePlace,
+                        false -> |pif_core|::MemoryFootprintRole::ReadPlace
+                    };
+                    |pif_core|::emit_memory_access(
+                        memory_accesses,
+                        state,
+                        |pif_core|::EmittedMemoryAccess {
+                            role: place_role,
+                            place_id: target.place_id,
+                            slot_id: 0u32,
+                            byte_offset: target.base_byte_offset + offset,
+                            byte_size: width,
+                            is_scalar_write: is_scalar_write
+                        }
+                    )
+                }
+            },
+        |pif_core|::StorageAccessKind::Local -> {
+            let local_role: |pif_core|::MemoryFootprintRole = match is_write {
+                true -> |pif_core|::MemoryFootprintRole::WriteLocal,
+                false -> |pif_core|::MemoryFootprintRole::ReadLocal
+            };
+            |pif_core|::emit_memory_access(
+                memory_accesses,
+                state,
+                |pif_core|::EmittedMemoryAccess {
+                    role: local_role,
+                    place_id: target.place_id,
+                    slot_id: target.slot_id,
+                    byte_offset: offset,
+                    byte_size: width,
+                    is_scalar_write: is_scalar_write
+                }
+            )
+        },
+        |pif_core|::StorageAccessKind::Backing -> {
+            let backing_role: |pif_core|::MemoryFootprintRole = match is_write {
+                true -> |pif_core|::MemoryFootprintRole::WriteBacking,
+                false -> |pif_core|::MemoryFootprintRole::ReadBacking
+            };
+            |pif_core|::emit_memory_access(
+                memory_accesses,
+                state,
+                |pif_core|::EmittedMemoryAccess {
+                    role: backing_role,
+                    place_id: target.place_id,
+                    slot_id: 0u32,
+                    byte_offset: offset,
+                    byte_size: width,
+                    is_scalar_write: is_scalar_write
+                }
+            )
+        }
+    }
+}
+
+machine emit_fragment_constant(
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    state: @mutable |pif_core|::EmissionState,
+    constant_value: u64
+) -> u32 {
+    let output_register: u32 = |pif_core|::allocate_register(state);
+    _ = |pif_core|::emit_instruction(
+        instructions,
+        state,
+        |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::MaterializeI64, 0u32, output_register, 0u32, constant_value)
+    );
+    output_register
+}
+
+machine emit_fragment_binary(
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    state: @mutable |pif_core|::EmissionState,
+    kind: |pif_core|::SelectedOpTag,
+    left_register: u32,
+    right_register: u32
+) -> u32 {
+    let output_register: u32 = |pif_core|::allocate_register(state);
+    _ = |pif_core|::emit_instruction(instructions, state, |pif_core|::make_instruction_3(kind, 0u32, left_register, right_register, output_register, 0u64));
+    output_register
+}
+
+machine emit_fragment_shift(
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    state: @mutable |pif_core|::EmissionState,
+    input_register: u32,
+    shift_amount: u64,
+    shift_left: bool8
+) -> u32 {
+    match shift_amount == 0u64 {
+        true -> input_register,
+        false ->
+            match shift_amount < 64u64 {
+                false -> {
+                    state.diagnostic = |pif_core|::LoweringDiagnostic::InvalidBitFragment;
+                    input_register
+                },
+                true -> {
+                    let output_register: u32 = |pif_core|::allocate_register(state);
+                    let shift_tag: |pif_core|::SelectedOpTag = match shift_left {
+                        true -> |pif_core|::SelectedOpTag::ShiftLeftI64Immediate,
+                        false -> |pif_core|::SelectedOpTag::ShiftRightU64Immediate
+                    };
+                    _ = |pif_core|::emit_instruction(
+                        instructions,
+                        state,
+                        |pif_core|::make_instruction_2(shift_tag, 0u32, input_register, output_register, shift_amount)
+                    );
+                    output_register
+                }
+            }
+    }
+}
+
+machine emit_fragment_mask_low_bits(
+    architecture: |pif_core|::TargetArchitecture,
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    state: @mutable |pif_core|::EmissionState,
+    input_register: u32,
+    width: u64
+) -> u32 {
+    let plan: |pif_core|::MaskLoweringPlan = |pif_core|::plan_mask_low_bits(architecture, width);
+    match |pif_core|::diagnostic_is_ok(plan.diagnostic) {
+        false -> {
+            state.diagnostic = plan.diagnostic;
+            input_register
+        },
+        true ->
+            match plan.is_identity {
+                true -> input_register,
+                false ->
+                    match plan.needs_materialize_and {
+                        true -> {
+                            let mask_register: u32 = emit_fragment_constant(instructions, state, plan.mask_bits);
+                            emit_fragment_binary(instructions, state, |pif_core|::SelectedOpTag::BitwiseAndI64, input_register, mask_register)
+                        },
+                        false -> {
+                            let output_register: u32 = |pif_core|::allocate_register(state);
+                            _ = |pif_core|::emit_instruction(
+                                instructions,
+                                state,
+                                |pif_core|::make_instruction_2(plan.strategy, 0u32, input_register, output_register, width)
+                            );
+                            output_register
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `fragmented_scalar.rs::load_container`.
+public machine lower_fragmented_load_container(
+    target: |pif_core|::StorageAccessTarget,
+    offset: u32,
+    width: u32,
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState
+) -> |pif_core|::LoweringDiagnostic {
+    match width > 8u32 {
+        true -> {
+            state.diagnostic = |pif_core|::LoweringDiagnostic::ContainerExceedsRegisterCarrier;
+            |pif_core|::LoweringDiagnostic::ContainerExceedsRegisterCarrier
+        },
+        false ->
+            match width == 0u32 {
+                true -> {
+                    let zero_register: u32 = emit_fragment_constant(instructions, state, 0u64);
+                    state.result_register = zero_register;
+                    state.diagnostic
+                },
+                false -> load_byte_loop(target, offset, width, 0u32, false, 0u32, instructions, memory_accesses, state)
+            }
+    }
+
+    machine load_byte_loop(
+        loop_target: |pif_core|::StorageAccessTarget,
+        base_offset: u32,
+        container_bytes: u32,
+        byte_position: u32,
+        has_container: bool8,
+        container_register: u32,
+        loop_instructions: @mutable [|pif_core|::EmittedInstruction],
+        loop_memory: @mutable [|pif_core|::EmittedMemoryAccess],
+        loop_state: @mutable |pif_core|::EmissionState
+    ) -> |pif_core|::LoweringDiagnostic
+        requires container_bytes <= 8u32
+        requires byte_position <= container_bytes
+        terminates by container_bytes - byte_position {
+        transition (byte_position < container_bytes) {
+            false -> {
+                loop_state.result_register = container_register;
+                loop_state.diagnostic
+            },
+            true -> {
+                transition (base_offset <= |pif_core|::MAX_U32 - byte_position) {
+                    false -> {
+                        loop_state.diagnostic = |pif_core|::LoweringDiagnostic::OffsetOverflow;
+                        |pif_core|::LoweringDiagnostic::OffsetOverflow
+                    },
+                    true -> {
+                        let byte_offset: u32 = base_offset + byte_position;
+                        let byte_register: u32 = |pif_core|::allocate_register(loop_state);
+                        _ = emit_storage_footprint(loop_memory, loop_state, loop_target, byte_offset, 1u32, false, false);
+                        _ = |pif_core|::emit_instruction(
+                            loop_instructions,
+                            loop_state,
+                            |pif_core|::make_instruction_2(
+                                |pif_core|::SelectedOpTag::Load8,
+                                0u32,
+                                loop_target.pointer_register,
+                                byte_register,
+                                byte_offset as u64
+                            )
+                        );
+                        let position_u64: u64 = byte_position as u64;
+                        let shift_bits: u64 = position_u64 * 8u64;
+                        let shifted_byte: u32 = emit_fragment_shift(loop_instructions, loop_state, byte_register, shift_bits, true);
+                        let next_container: u32 = match has_container {
+                            false -> shifted_byte,
+                            true ->
+                                emit_fragment_binary(loop_instructions, loop_state, |pif_core|::SelectedOpTag::BitwiseOrI64, container_register, shifted_byte)
+                        };
+                        let current_status: |pif_core|::LoweringDiagnostic = loop_state.diagnostic;
+                        transition |pif_core|::diagnostic_is_ok(current_status) {
+                            false -> current_status,
+                            true ->
+                                load_byte_loop(
+                                    loop_target,
+                                    base_offset,
+                                    container_bytes,
+                                    byte_position + 1u32,
+                                    true,
+                                    next_container,
+                                    loop_instructions,
+                                    loop_memory,
+                                    loop_state
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fragmented_scalar.rs::store_container`.
+public machine lower_fragmented_store_container(
+    target: |pif_core|::StorageAccessTarget,
+    offset: u32,
+    width: u32,
+    bits_register: u32,
+    is_scalar_write: bool8,
+    instructions: @mutable [|pif_core|::EmittedInstruction],
+    memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
+    state: @mutable |pif_core|::EmissionState
+) -> |pif_core|::LoweringDiagnostic {
+    match width > 8u32 {
+        true -> {
+            state.diagnostic = |pif_core|::LoweringDiagnostic::ContainerExceedsRegisterCarrier;
+            |pif_core|::LoweringDiagnostic::ContainerExceedsRegisterCarrier
+        },
+        false -> store_byte_loop(target, offset, width, bits_register, is_scalar_write, 0u32, instructions, memory_accesses, state)
+    }
+
+    machine store_byte_loop(
+        loop_target: |pif_core|::StorageAccessTarget,
+        base_offset: u32,
+        container_bytes: u32,
+        source_bits_register: u32,
+        scalar_write_flag: bool8,
+        byte_position: u32,
+        loop_instructions: @mutable [|pif_core|::EmittedInstruction],
+        loop_memory: @mutable [|pif_core|::EmittedMemoryAccess],
+        loop_state: @mutable |pif_core|::EmissionState
+    ) -> |pif_core|::LoweringDiagnostic
+        requires container_bytes <= 8u32
+        requires byte_position <= container_bytes
+        terminates by container_bytes - byte_position {
+        transition (byte_position < container_bytes) {
+            false -> loop_state.diagnostic,
+            true -> {
+                transition (base_offset <= |pif_core|::MAX_U32 - byte_position) {
+                    false -> {
+                        loop_state.diagnostic = |pif_core|::LoweringDiagnostic::OffsetOverflow;
+                        |pif_core|::LoweringDiagnostic::OffsetOverflow
+                    },
+                    true -> {
+                        let byte_offset: u32 = base_offset + byte_position;
+                        let position_u64: u64 = byte_position as u64;
+                        let shift_bits: u64 = position_u64 * 8u64;
+                        let payload_byte: u32 = emit_fragment_shift(loop_instructions, loop_state, source_bits_register, shift_bits, false);
+                        _ = emit_storage_footprint(loop_memory, loop_state, loop_target, byte_offset, 1u32, true, scalar_write_flag);
+                        _ = |pif_core|::emit_instruction(
+                            loop_instructions,
+                            loop_state,
+                            |pif_core|::make_instruction_2(
+                                |pif_core|::SelectedOpTag::StoreBytes,
+                                1u32,
+                                loop_target.pointer_register,
+                                payload_byte,
+                                byte_offset as u64
+                            )
+                        );
+                        let current_status: |pif_core|::LoweringDiagnostic = loop_state.diagnostic;
+                        transition |pif_core|::diagnostic_is_ok(current_status) {
+                            false -> current_status,
+                            true ->
+                                store_byte_loop(
+                                    loop_target,
+                                    base_offset,
+                                    container_bytes,
+                                    source_bits_register,
+                                    scalar_write_flag,
+                                    byte_position + 1u32,
+                                    loop_instructions,
+                                    loop_memory,
+                                    loop_state
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

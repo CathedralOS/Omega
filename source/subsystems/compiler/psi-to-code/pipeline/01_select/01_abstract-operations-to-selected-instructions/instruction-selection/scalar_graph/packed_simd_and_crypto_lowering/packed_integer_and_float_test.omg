@@ -1,4 +1,5 @@
 use packed_integer_and_float.omg as pif;
+use packed_integer_and_float/memory_and_fragments.omg as pif_mem_frag;
 use packed_simd_and_crypto_lowering.omg as base_lowering;
 
 public trait PackedIntegerAndFloatLoweringTests {
@@ -1046,7 +1047,7 @@ public machine test_fragmented_scalar_lowering_and_masks()
     };
 
     // 2. Container width validation.
-    let bad_container: |pif|::ContainerWidthCheck = |pif|::validate_fragment_container(|pif|::BitFragmentRecord {
+    let bad_container: |pif|::ContainerWidthCheck = |pif_mem_frag|::validate_fragment_container(|pif|::BitFragmentRecord {
         container_byte_offset: 0u64,
         container_width_bits: 12u64,
         destination_lsb: 0u64,
@@ -1149,7 +1150,14 @@ public machine test_fragmented_scalar_lowering_and_masks()
         base_byte_offset: 0u32
     };
     mutable state_wide: |pif|::EmissionState = |pif|::initial_emission_state(1400u32);
-    match |pif|::lower_fragmented_load_container(local_target, 0u32, 9u32, @mutable instructions[..], @mutable memory_accesses[..], @mutable state_wide) {
+    match |pif_mem_frag|::lower_fragmented_load_container(
+            local_target,
+            0u32,
+            9u32,
+            @mutable instructions[..],
+            @mutable memory_accesses[..],
+            @mutable state_wide
+        ) {
         |pif|::LoweringDiagnostic::ContainerExceedsRegisterCarrier -> {},
         _ -> {
             crash Trap;

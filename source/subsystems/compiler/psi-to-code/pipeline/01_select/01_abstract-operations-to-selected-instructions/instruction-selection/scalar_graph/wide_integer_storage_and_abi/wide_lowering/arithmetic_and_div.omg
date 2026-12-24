@@ -1,0 +1,780 @@
+// Wide-integer constants, bitwise ops, negation, and division/remainder/Barrett folding.
+// Mirrors Rust `scalar_graph/wide_integer/arithmetic.rs`.
+use wide_integer_lowering.omg as wl_core;
+use wide_lowering/storage_and_abi.omg as wl_abi;
+use wide_integer_storage_and_abi.omg as wide_abi;
+
+public machine emit_wide_constant(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    wide_defs: @mutable [|wl_core|::WideDef],
+    pairs: @mutable [|wl_core|::WidePairEntry],
+    low_word: u64,
+    high_word: u64,
+    is_negative_signed: bool8,
+    result_spec: |wl_core|::WideResultSpec
+) -> bool8 {
+    let slot: u64 = |wl_core|::ensure_wide_scalar_slot(state, slots, result_spec.value_id, result_spec.bit_width);
+    let dst_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, slot);
+    let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
+    let sign_fill_word: u64 = match is_negative_signed {
+        true -> |wl_core|::U64_MAX,
+        false -> 0u64
+    };
+    let lo_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, low_word);
+    |wl_core|::emit_store_u64(state, insts, dst_ptr, 0u64, lo_reg);
+    let hi_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, high_word);
+    |wl_core|::emit_store_u64(state, insts, dst_ptr, 8u64, hi_reg);
+    match result_spec.bit_width == 128u64 {
+        true -> {
+            let extension: |wl_core|::WidePairExtension = match high_word == 0u64 {
+                true -> |wl_core|::WidePairExtension::Unsigned,
+                false ->
+                    match high_word == |wl_core|::U64_MAX && low_word >= |wl_core|::I64_MIN_U64 {
+                        true -> |wl_core|::WidePairExtension::Signed,
+                        false -> |wl_core|::WidePairExtension::None
+                    }
+            };
+            |wl_core|::remember_pair(state, pairs, result_spec.value_id, lo_reg, hi_reg, extension);
+        },
+        false -> {}
+    };
+    match limb_count > 2u64 {
+        true -> {
+            let sign_fill_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, sign_fill_word);
+            |wl_abi|::emit_fill_limbs(state, insts, slots, regs, dst_ptr, 2u64, limb_count, sign_fill_reg);
+        },
+        false -> {}
+    };
+    |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+    |wl_core|::push_wide_def(state, wide_defs, result_spec.value_id, slot, result_spec.bit_width, result_spec.signed);
+    state.ok
+}
+
+public machine emit_wide_bitwise_binary(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    wide_defs: @mutable [|wl_core|::WideDef],
+    pairs: @mutable [|wl_core|::WidePairEntry],
+    op_kind: |wl_core|::WideInstKind,
+    left: u64,
+    right: u64,
+    result_spec: |wl_core|::WideResultSpec
+) -> bool8 {
+    let left_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, left);
+    let right_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, right);
+    match !left_def.found || !right_def.found {
+        true -> {
+            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+            false
+        },
+        false -> {
+            let dst_slot: u64 = |wl_core|::ensure_wide_scalar_slot(state, slots, result_spec.value_id, result_spec.bit_width);
+            let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
+            let left_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, left_def.slot_id);
+            let right_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, right_def.slot_id);
+            let dst_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, dst_slot);
+            match result_spec.bit_width == 128u64 {
+                true -> {
+                    let left_pair: |wl_core|::RegPair = |wl_core|::emit_pair_input(state, insts, regs, pairs, left, left_ptr);
+                    let right_pair: |wl_core|::RegPair = |wl_core|::emit_pair_input(state, insts, regs, pairs, right, right_ptr);
+                    let low_result: u64 = |wl_core|::emit_binary_i64(state, insts, regs, op_kind, left_pair.low_reg, right_pair.low_reg);
+                    let high_result: u64 = |wl_core|::emit_binary_i64(state, insts, regs, op_kind, left_pair.high_reg, right_pair.high_reg);
+                    |wl_core|::emit_pair_output(state, insts, pairs, result_spec.value_id, dst_ptr, low_result, high_result);
+                    |wl_core|::push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
+                    state.ok
+                },
+                false -> {
+                    let index_slot_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, 8u64);
+                    let zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+                    |wl_core|::emit_store_u64(state, insts, index_slot_ptr, 0u64, zero_reg);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let loop_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, index_slot_ptr, 0u64);
+                    let limb_limit_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, limb_count);
+                    let loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, loop_index_cond, limb_limit_reg);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let limb_index: u64 = |wl_core|::emit_load_u64(state, insts, regs, index_slot_ptr, 0u64);
+                    let left_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, left_ptr, limb_index);
+                    let right_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, right_ptr, limb_index);
+                    let result_limb: u64 = |wl_core|::emit_binary_i64(state, insts, regs, op_kind, left_limb, right_limb);
+                    |wl_core|::emit_store_limb(state, insts, regs, dst_ptr, limb_index, result_limb);
+                    let one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+                    let next_index: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, limb_index, one_reg);
+                    |wl_core|::emit_store_u64(state, insts, index_slot_ptr, 0u64, next_index);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+                    |wl_core|::push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
+                    state.ok
+                }
+            }
+        }
+    }
+}
+
+public machine emit_wide_bitwise_not(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    wide_defs: @mutable [|wl_core|::WideDef],
+    operand: u64,
+    result_spec: |wl_core|::WideResultSpec
+) -> bool8 {
+    let operand_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, operand);
+    match !operand_def.found {
+        true -> {
+            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+            false
+        },
+        false -> {
+            let dst_slot: u64 = |wl_core|::ensure_wide_scalar_slot(state, slots, result_spec.value_id, result_spec.bit_width);
+            let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
+            let operand_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, operand_def.slot_id);
+            let dst_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, dst_slot);
+            let index_slot_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, 8u64);
+            let zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+            |wl_core|::emit_store_u64(state, insts, index_slot_ptr, 0u64, zero_reg);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let loop_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, index_slot_ptr, 0u64);
+            let limb_limit_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, limb_count);
+            let loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, loop_index_cond, limb_limit_reg);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let limb_index: u64 = |wl_core|::emit_load_u64(state, insts, regs, index_slot_ptr, 0u64);
+            let operand_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, operand_ptr, limb_index);
+            let inverted_limb: u64 = |wl_core|::emit_bitwise_not_i64(state, insts, regs, operand_limb);
+            |wl_core|::emit_store_limb(state, insts, regs, dst_ptr, limb_index, inverted_limb);
+            let one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+            let next_index: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, limb_index, one_reg);
+            |wl_core|::emit_store_u64(state, insts, index_slot_ptr, 0u64, next_index);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, result_spec.bit_width, result_spec.signed);
+            |wl_core|::push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
+            state.ok
+        }
+    }
+}
+
+machine emit_negate_in_place(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    value_ptr: u64,
+    limb_count: u64
+) {
+    let loop_state_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, 16u64);
+    let zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+    |wl_core|::emit_store_u64(state, insts, loop_state_ptr, 0u64, zero_reg);
+    |wl_core|::emit_store_u64(state, insts, loop_state_ptr, 8u64, zero_reg);
+    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let loop_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, loop_state_ptr, 0u64);
+    let limb_limit_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, limb_count);
+    let loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, loop_index_cond, limb_limit_reg);
+    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let limb_index: u64 = |wl_core|::emit_load_u64(state, insts, regs, loop_state_ptr, 0u64);
+    let borrow_in: u64 = |wl_core|::emit_load_u64(state, insts, regs, loop_state_ptr, 8u64);
+    let current_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, value_ptr, limb_index);
+    let sub_zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+    let negated_limb: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingSubtractI64, sub_zero_reg, current_limb);
+    let borrow_from_zero: u64 = |wl_core|::emit_not_equal_i64(state, insts, regs, current_limb, sub_zero_reg);
+    let final_limb: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingSubtractI64, negated_limb, borrow_in);
+    let borrow_from_prev: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, negated_limb, borrow_in);
+    let borrow_out: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseOrI64, borrow_from_zero, borrow_from_prev);
+    |wl_core|::emit_store_limb(state, insts, regs, value_ptr, limb_index, final_limb);
+    |wl_core|::emit_store_u64(state, insts, loop_state_ptr, 8u64, borrow_out);
+    let one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+    let next_index: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, limb_index, one_reg);
+    |wl_core|::emit_store_u64(state, insts, loop_state_ptr, 0u64, next_index);
+    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+}
+
+machine emit_multiply_u64_wide(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    left_word: u64,
+    right_word: u64
+) -> |wl_core|::RegPair {
+    let low32_mask_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, |wl_core|::MASK32);
+    let shift_32_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 32u64);
+    let left_low32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, left_word, low32_mask_reg);
+    let left_high32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, left_word, shift_32_reg);
+    let right_low32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, right_word, low32_mask_reg);
+    let right_high32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, right_word, shift_32_reg);
+
+    let prod_lo_lo: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingMultiplyI64, left_low32, right_low32);
+    let prod_lo_hi: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingMultiplyI64, left_low32, right_high32);
+    let prod_hi_lo: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingMultiplyI64, left_high32, right_low32);
+    let prod_hi_hi: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingMultiplyI64, left_high32, right_high32);
+
+    let prod_lo_lo_high32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, prod_lo_lo, shift_32_reg);
+    let prod_lo_hi_low32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, prod_lo_hi, low32_mask_reg);
+    let prod_hi_lo_low32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, prod_hi_lo, low32_mask_reg);
+    let mid_partial: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, prod_lo_lo_high32, prod_lo_hi_low32);
+    let mid_sum: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, mid_partial, prod_hi_lo_low32);
+
+    let prod_lo_lo_low32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, prod_lo_lo, low32_mask_reg);
+    let mid_low_shifted: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftLeftI64, mid_sum, shift_32_reg);
+    let low_product: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseOrI64, prod_lo_lo_low32, mid_low_shifted);
+
+    let prod_lo_hi_high32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, prod_lo_hi, shift_32_reg);
+    let prod_hi_lo_high32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, prod_hi_lo, shift_32_reg);
+    let mid_carry_high32: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, mid_sum, shift_32_reg);
+    let high_acc_1: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, prod_hi_hi, prod_lo_hi_high32);
+    let high_acc_2: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, high_acc_1, prod_hi_lo_high32);
+    let high_product: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, high_acc_2, mid_carry_high32);
+    |wl_core|::RegPair { low_reg: low_product, high_reg: high_product }
+}
+
+machine is_pair_extension_signed(
+    extension: |wl_core|::WidePairExtension
+) -> bool8 {
+    match extension {
+        |wl_core|::WidePairExtension::Signed -> true,
+        |wl_core|::WidePairExtension::Unsigned -> false,
+        |wl_core|::WidePairExtension::None -> false
+    }
+}
+
+machine is_pair_extension_unsigned(
+    extension: |wl_core|::WidePairExtension
+) -> bool8 {
+    match extension {
+        |wl_core|::WidePairExtension::Unsigned -> true,
+        |wl_core|::WidePairExtension::Signed -> false,
+        |wl_core|::WidePairExtension::None -> false
+    }
+}
+
+public machine emit_wide_div_rem(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    slots: @mutable [|wl_core|::WideFrameSlot],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    wide_defs: @mutable [|wl_core|::WideDef],
+    left: u64,
+    right: u64,
+    is_rem: bool8,
+    policy: |wl_core|::WidePolicy,
+    result_spec: |wl_core|::WideResultSpec
+) -> bool8 {
+    let dividend_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, left);
+    let divisor_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, right);
+    let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
+    match !dividend_def.found || !divisor_def.found || limb_count == 0u64 || result_spec.bit_width == 0u64 {
+        true -> {
+            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+            false
+        },
+        false -> {
+            let dst_slot: u64 = |wl_core|::ensure_wide_scalar_slot(state, slots, result_spec.value_id, result_spec.bit_width);
+            let slot_bytes: u64 = |wide_abi|::wide_slot_bytes(result_spec.bit_width);
+            let bit_width: u64 = result_spec.bit_width;
+            let dividend_orig_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, dividend_def.slot_id);
+            let divisor_orig_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, divisor_def.slot_id);
+            let dst_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, regs, dst_slot);
+
+            // Check b == 0 for Trapping.
+            match |wl_core|::is_policy_trapping(policy) {
+                true -> {
+                    let zero_check_state_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, 16u64);
+                    let zero_check_init: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+                    |wl_core|::emit_store_u64(state, insts, zero_check_state_ptr, 0u64, zero_check_init);
+                    |wl_core|::emit_store_u64(state, insts, zero_check_state_ptr, 8u64, zero_check_init);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let zero_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, zero_check_state_ptr, 0u64);
+                    let zero_limit_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, limb_count);
+                    let zero_loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, zero_index_cond, zero_limit_reg);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, zero_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let zero_limb_index: u64 = |wl_core|::emit_load_u64(state, insts, regs, zero_check_state_ptr, 0u64);
+                    let divisor_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, divisor_orig_ptr, zero_limb_index);
+                    let divisor_or_acc: u64 = |wl_core|::emit_load_u64(state, insts, regs, zero_check_state_ptr, 8u64);
+                    let divisor_or_next: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::BitwiseOrI64,
+                        divisor_or_acc,
+                        divisor_limb
+                    );
+                    |wl_core|::emit_store_u64(state, insts, zero_check_state_ptr, 8u64, divisor_or_next);
+                    let zero_one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+                    let next_zero_index: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::WrappingAddI64,
+                        zero_limb_index,
+                        zero_one_reg
+                    );
+                    |wl_core|::emit_store_u64(state, insts, zero_check_state_ptr, 0u64, next_zero_index);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let divisor_or_all: u64 = |wl_core|::emit_load_u64(state, insts, regs, zero_check_state_ptr, 8u64);
+                    let zero_cmp_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+                    let divisor_is_zero: u64 = |wl_core|::emit_equal_i64(state, insts, regs, divisor_or_all, zero_cmp_reg);
+                    |wl_abi|::emit_trap_if_nonzero(state, insts, regs, divisor_is_zero);
+                },
+                false -> {}
+            };
+
+            // Check signed MIN / -1 (or MIN % -1) for Trapping / Saturating / Wrapping.
+            mutable has_min_div_neg1: bool8 = false;
+            mutable min_div_neg1: u64 = 0u64;
+            match result_spec.signed && !|wl_core|::is_policy_exact(policy) {
+                true -> {
+                    let min_check_state_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, 16u64);
+                    let min_zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+                    let min_one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+                    |wl_core|::emit_store_u64(state, insts, min_check_state_ptr, 0u64, min_zero_reg);
+                    |wl_core|::emit_store_u64(state, insts, min_check_state_ptr, 8u64, min_one_reg);
+                    let signed_min_top: u64 = |wl_core|::signed_min_top_word(bit_width % 64u64);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let min_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, min_check_state_ptr, 0u64);
+                    let min_limit_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, limb_count);
+                    let min_loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, min_index_cond, min_limit_reg);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, min_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let min_limb_index: u64 = |wl_core|::emit_load_u64(state, insts, regs, min_check_state_ptr, 0u64);
+                    let dividend_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, dividend_orig_ptr, min_limb_index);
+                    let divisor_check_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, divisor_orig_ptr, min_limb_index);
+                    let all_ones_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, |wl_core|::U64_MAX);
+                    let divisor_is_all_ones: u64 = |wl_core|::emit_equal_i64(state, insts, regs, divisor_check_limb, all_ones_reg);
+                    let top_limb_index_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, limb_count - 1u64);
+                    let is_top_limb: u64 = |wl_core|::emit_equal_i64(state, insts, regs, min_limb_index, top_limb_index_reg);
+                    let mask_zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+                    let signed_min_top_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, signed_min_top);
+                    let top_limb_mask: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::WrappingSubtractI64,
+                        mask_zero_reg,
+                        is_top_limb
+                    );
+                    let expected_min_limb: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::BitwiseAndI64,
+                        signed_min_top_reg,
+                        top_limb_mask
+                    );
+                    let dividend_matches_min: u64 = |wl_core|::emit_equal_i64(state, insts, regs, dividend_limb, expected_min_limb);
+                    let limb_matches_min_neg1: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::BitwiseAndI64,
+                        dividend_matches_min,
+                        divisor_is_all_ones
+                    );
+                    let min_match_acc: u64 = |wl_core|::emit_load_u64(state, insts, regs, min_check_state_ptr, 8u64);
+                    let min_match_next: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::BitwiseAndI64,
+                        min_match_acc,
+                        limb_matches_min_neg1
+                    );
+                    |wl_core|::emit_store_u64(state, insts, min_check_state_ptr, 8u64, min_match_next);
+                    let min_step_one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+                    let next_min_index: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::WrappingAddI64,
+                        min_limb_index,
+                        min_step_one_reg
+                    );
+                    |wl_core|::emit_store_u64(state, insts, min_check_state_ptr, 0u64, next_min_index);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let is_min_div_neg1: u64 = |wl_core|::emit_load_u64(state, insts, regs, min_check_state_ptr, 8u64);
+                    match |wl_core|::is_policy_trapping(policy) {
+                        true -> {
+                            |wl_abi|::emit_trap_if_nonzero(state, insts, regs, is_min_div_neg1);
+                        },
+                        false -> {}
+                    };
+                    has_min_div_neg1 = true;
+                    min_div_neg1 = is_min_div_neg1;
+                },
+                false -> {}
+            };
+
+            let unsigned_dividend_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, slot_bytes);
+            let unsigned_divisor_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, slot_bytes);
+            |wl_abi|::emit_copy_limbs(state, insts, slots, regs, dividend_orig_ptr, unsigned_dividend_ptr, limb_count);
+            |wl_abi|::emit_copy_limbs(state, insts, slots, regs, divisor_orig_ptr, unsigned_divisor_ptr, limb_count);
+
+            mutable dividend_sign_bit: u64 = 0u64;
+            mutable divisor_sign_bit: u64 = 0u64;
+            match result_spec.signed {
+                true -> {
+                    dividend_sign_bit = |wl_abi|::emit_sign_bit(state, insts, regs, dividend_orig_ptr, bit_width, true);
+                    divisor_sign_bit = |wl_abi|::emit_sign_bit(state, insts, regs, divisor_orig_ptr, bit_width, true);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenBegin, dividend_sign_bit, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    emit_negate_in_place(state, insts, slots, regs, unsigned_dividend_ptr, limb_count);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenBegin, divisor_sign_bit, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    emit_negate_in_place(state, insts, slots, regs, unsigned_divisor_ptr, limb_count);
+                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    let top_bit_count: u64 = bit_width % 64u64;
+                    match top_bit_count != 0u64 {
+                        true -> {
+                            let top_mask_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, |wl_core|::mask_low_bits(top_bit_count));
+                            let dividend_top_raw: u64 = |wl_core|::emit_load_u64(state, insts, regs, unsigned_dividend_ptr, (limb_count - 1u64) * 8u64);
+                            let dividend_top_masked: u64 = |wl_core|::emit_binary_i64(
+                                state,
+                                insts,
+                                regs,
+                                |wl_core|::WideInstKind::BitwiseAndI64,
+                                dividend_top_raw,
+                                top_mask_reg
+                            );
+                            |wl_core|::emit_store_u64(state, insts, unsigned_dividend_ptr, (limb_count - 1u64) * 8u64, dividend_top_masked);
+                            let divisor_top_raw: u64 = |wl_core|::emit_load_u64(state, insts, regs, unsigned_divisor_ptr, (limb_count - 1u64) * 8u64);
+                            let divisor_top_masked: u64 = |wl_core|::emit_binary_i64(
+                                state,
+                                insts,
+                                regs,
+                                |wl_core|::WideInstKind::BitwiseAndI64,
+                                divisor_top_raw,
+                                top_mask_reg
+                            );
+                            |wl_core|::emit_store_u64(state, insts, unsigned_divisor_ptr, (limb_count - 1u64) * 8u64, divisor_top_masked);
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            };
+
+            let quotient_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, slot_bytes);
+            let remainder_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, slot_bytes);
+            let zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+            |wl_abi|::emit_fill_limbs(state, insts, slots, regs, quotient_ptr, 0u64, limb_count, zero_reg);
+            |wl_abi|::emit_fill_limbs(state, insts, slots, regs, remainder_ptr, 0u64, limb_count, zero_reg);
+
+            // dstate: [0]=k, [8]=j, [16]=carry/borrow, [24]=cmp_state (0=eq, 1=lt, 2=gt)
+            let div_state_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, regs, 32u64);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 0u64, zero_reg);
+
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let bit_step_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 0u64);
+            let bit_width_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, bit_width);
+            let outer_loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, bit_step_cond, bit_width_reg);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, outer_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+
+            // Extract dividend bit (W - 1) - k.
+            let bit_step: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 0u64);
+            let top_bit_index_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, bit_width - 1u64);
+            let source_bit_index: u64 = |wl_core|::emit_binary_i64(
+                state,
+                insts,
+                regs,
+                |wl_core|::WideInstKind::WrappingSubtractI64,
+                top_bit_index_reg,
+                bit_step
+            );
+            let shift_6_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 6u64);
+            let mask_63_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 63u64);
+            let source_limb_index: u64 = |wl_core|::emit_binary_i64(
+                state,
+                insts,
+                regs,
+                |wl_core|::WideInstKind::WrappingShiftRightU64,
+                source_bit_index,
+                shift_6_reg
+            );
+            let source_bit_offset: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, source_bit_index, mask_63_reg);
+            let source_limb_word: u64 = |wl_core|::emit_load_limb(state, insts, regs, unsigned_dividend_ptr, source_limb_index);
+            let shifted_limb_word: u64 = |wl_core|::emit_binary_i64(
+                state,
+                insts,
+                regs,
+                |wl_core|::WideInstKind::WrappingShiftRightU64,
+                source_limb_word,
+                source_bit_offset
+            );
+            let bit_one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+            let incoming_bit: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, shifted_limb_word, bit_one_reg);
+            let shift_init_zero: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 8u64, shift_init_zero);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 16u64, incoming_bit);
+
+            // 1) Shift rem left by 1 bit.
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let shift_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 8u64);
+            let shift_limit_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, limb_count);
+            let shift_loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, shift_index_cond, shift_limit_reg);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, shift_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let shift_limb_index: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 8u64);
+            let shift_carry_in: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 16u64);
+            let rem_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, remainder_ptr, shift_limb_index);
+            let shift_63_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 63u64);
+            let shift_one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+            let shift_carry_out: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, rem_limb, shift_63_reg);
+            let rem_limb_shifted: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftLeftI64, rem_limb, shift_one_reg);
+            let rem_limb_next: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseOrI64, rem_limb_shifted, shift_carry_in);
+            |wl_core|::emit_store_limb(state, insts, regs, remainder_ptr, shift_limb_index, rem_limb_next);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 16u64, shift_carry_out);
+            let next_shift_index: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, shift_limb_index, shift_one_reg);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 8u64, next_shift_index);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+
+            // 2) Compare (rem_carry, rem) >= ub from MSB down to LSB.
+            let rem_carry: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 16u64);
+            let cmp_two_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 2u64);
+            let initial_cmp_state: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingMultiplyI64, rem_carry, cmp_two_reg);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 24u64, initial_cmp_state);
+            let cmp_start_index: u64 = |wl_core|::emit_const_u64(state, insts, regs, limb_count);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 8u64, cmp_start_index);
+
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let cmp_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 8u64);
+            let cmp_state_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 24u64);
+            let cmp_zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+            let cmp_has_limbs: u64 = |wl_core|::emit_not_equal_i64(state, insts, regs, cmp_index_cond, cmp_zero_reg);
+            let cmp_still_equal: u64 = |wl_core|::emit_equal_i64(state, insts, regs, cmp_state_cond, cmp_zero_reg);
+            let cmp_loop_cond: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, cmp_has_limbs, cmp_still_equal);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, cmp_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let cmp_cursor: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 8u64);
+            let cmp_one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+            let cmp_limb_index: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingSubtractI64, cmp_cursor, cmp_one_reg);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 8u64, cmp_limb_index);
+            let cmp_rem_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, remainder_ptr, cmp_limb_index);
+            let cmp_divisor_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, unsigned_divisor_ptr, cmp_limb_index);
+            let cmp_is_less: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, cmp_rem_limb, cmp_divisor_limb);
+            let cmp_is_greater: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, cmp_divisor_limb, cmp_rem_limb);
+            let cmp_scale_two: u64 = |wl_core|::emit_const_u64(state, insts, regs, 2u64);
+            let cmp_greater_code: u64 = |wl_core|::emit_binary_i64(
+                state,
+                insts,
+                regs,
+                |wl_core|::WideInstKind::WrappingMultiplyI64,
+                cmp_is_greater,
+                cmp_scale_two
+            );
+            let next_cmp_state: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseOrI64, cmp_is_less, cmp_greater_code);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 24u64, next_cmp_state);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+
+            // 3) If cmp_state != 1: rem -= ub, quot[limb_idx] |= 1 << bit_pos.
+            let final_cmp_state: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 24u64);
+            let less_code_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+            let rem_ge_divisor: u64 = |wl_core|::emit_not_equal_i64(state, insts, regs, final_cmp_state, less_code_reg);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenBegin, rem_ge_divisor, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let sub_init_zero: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 8u64, sub_init_zero);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 16u64, sub_init_zero);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBegin, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let sub_index_cond: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 8u64);
+            let sub_limit_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, limb_count);
+            let sub_loop_cond: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, sub_index_cond, sub_limit_reg);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileBody, sub_loop_cond, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let sub_limb_index: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 8u64);
+            let sub_borrow_in: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 16u64);
+            let sub_rem_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, remainder_ptr, sub_limb_index);
+            let sub_divisor_limb: u64 = |wl_core|::emit_load_limb(state, insts, regs, unsigned_divisor_ptr, sub_limb_index);
+            let sub_partial_diff: u64 = |wl_core|::emit_binary_i64(
+                state,
+                insts,
+                regs,
+                |wl_core|::WideInstKind::WrappingSubtractI64,
+                sub_rem_limb,
+                sub_divisor_limb
+            );
+            let sub_borrow_1: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, sub_rem_limb, sub_divisor_limb);
+            let sub_final_diff: u64 = |wl_core|::emit_binary_i64(
+                state,
+                insts,
+                regs,
+                |wl_core|::WideInstKind::WrappingSubtractI64,
+                sub_partial_diff,
+                sub_borrow_in
+            );
+            let sub_borrow_2: u64 = |wl_core|::emit_unsigned_less_than(state, insts, regs, sub_partial_diff, sub_borrow_in);
+            let sub_borrow_out: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseOrI64, sub_borrow_1, sub_borrow_2);
+            |wl_core|::emit_store_limb(state, insts, regs, remainder_ptr, sub_limb_index, sub_final_diff);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 16u64, sub_borrow_out);
+            let sub_one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+            let next_sub_index: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, sub_limb_index, sub_one_reg);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 8u64, next_sub_index);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+            let quot_one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+            let quot_bit_mask: u64 = |wl_core|::emit_binary_i64(
+                state,
+                insts,
+                regs,
+                |wl_core|::WideInstKind::WrappingShiftLeftI64,
+                quot_one_reg,
+                source_bit_offset
+            );
+            let quot_limb_before: u64 = |wl_core|::emit_load_limb(state, insts, regs, quotient_ptr, source_limb_index);
+            let quot_limb_after: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseOrI64, quot_limb_before, quot_bit_mask);
+            |wl_core|::emit_store_limb(state, insts, regs, quotient_ptr, source_limb_index, quot_limb_after);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+
+            let bit_step_inc: u64 = |wl_core|::emit_load_u64(state, insts, regs, div_state_ptr, 0u64);
+            let step_one_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 1u64);
+            let next_bit_step: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, bit_step_inc, step_one_reg);
+            |wl_core|::emit_store_u64(state, insts, div_state_ptr, 0u64, next_bit_step);
+            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+
+            match !is_rem {
+                true -> {
+                    |wl_abi|::emit_copy_limbs(state, insts, slots, regs, quotient_ptr, dst_ptr, limb_count);
+                    match result_spec.signed {
+                        true -> {
+                            let quotient_is_negative: u64 = |wl_core|::emit_binary_i64(
+                                state,
+                                insts,
+                                regs,
+                                |wl_core|::WideInstKind::BitwiseXorI64,
+                                dividend_sign_bit,
+                                divisor_sign_bit
+                            );
+                            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenBegin, quotient_is_negative, 0u64, 0u64, 0u64, 0u64, 0u64);
+                            emit_negate_in_place(state, insts, slots, regs, dst_ptr, limb_count);
+                            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    |wl_abi|::emit_copy_limbs(state, insts, slots, regs, remainder_ptr, dst_ptr, limb_count);
+                    match result_spec.signed {
+                        true -> {
+                            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenBegin, dividend_sign_bit, 0u64, 0u64, 0u64, 0u64, 0u64);
+                            emit_negate_in_place(state, insts, slots, regs, dst_ptr, limb_count);
+                            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                        },
+                        false -> {}
+                    }
+                }
+            };
+
+            match has_min_div_neg1 {
+                true ->
+                    match |wl_core|::is_policy_saturating(policy) && !is_rem {
+                        true -> {
+                            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenBegin, min_div_neg1, 0u64, 0u64, 0u64, 0u64, 0u64);
+                            |wl_abi|::emit_write_max(state, insts, slots, regs, dst_ptr, bit_width, true);
+                            |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                        },
+                        false ->
+                            match is_rem {
+                                true -> {
+                                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenBegin, min_div_neg1, 0u64, 0u64, 0u64, 0u64, 0u64);
+                                    let fill_zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+                                    |wl_abi|::emit_fill_limbs(state, insts, slots, regs, dst_ptr, 0u64, limb_count, fill_zero_reg);
+                                    |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhenEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+                                },
+                                false -> {}
+                            }
+                    },
+                false -> {}
+            };
+
+            |wl_abi|::emit_canonicalize_top_limb(state, insts, regs, dst_ptr, bit_width, result_spec.signed);
+            |wl_core|::push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, bit_width, result_spec.signed);
+            state.ok
+        }
+    }
+}
+
+// =========================================================================
+// Shifts, Barrett mod reduction, mixed-width compare, conversions (shifts_compare_convert.rs)
+// =========================================================================
+
+machine emit_barrett_fold(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    value_reg: u64,
+    radix: u64,
+    shift_bits: u64,
+    divisor: u64
+) -> u64
+    requires radix > 0u64
+    requires divisor > 0u64 {
+    let low_mask: u64 = |wl_core|::emit_const_u64(state, insts, regs, radix - 1u64);
+    let low_part: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, value_reg, low_mask);
+    let shift_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, shift_bits);
+    let high_part: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingShiftRightU64, value_reg, shift_reg);
+    let weight: u64 = |wl_core|::emit_const_u64(state, insts, regs, radix % divisor);
+    let weighted: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingMultiplyI64, high_part, weight);
+    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingAddI64, weighted, low_part)
+}
+
+public machine emit_u64_mod_width(
+    state: @mutable |wl_core|::WideState,
+    insts: @mutable [|wl_core|::WideInst],
+    regs: @mutable [|wl_core|::WideRegRecord],
+    input: u64,
+    divisor: u64
+) -> u64 {
+    match divisor < 65u64 || divisor > 4096u64 {
+        true -> {
+            |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
+            0u64
+        },
+        false ->
+            match |wl_core|::is_power_of_two(divisor) {
+                true -> {
+                    let mask: u64 = |wl_core|::emit_const_u64(state, insts, regs, divisor - 1u64);
+                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, input, mask)
+                },
+                false -> {
+                    // 3-fold reduction (32 -> 24 -> 16) + 35-bit Barrett reciprocal.
+                    let folded_32: u64 = emit_barrett_fold(state, insts, regs, input, 4294967296u64, 32u64, divisor);
+                    let folded_24: u64 = emit_barrett_fold(state, insts, regs, folded_32, 16777216u64, 24u64, divisor);
+                    let folded_16: u64 = emit_barrett_fold(state, insts, regs, folded_24, 65536u64, 16u64, divisor);
+                    let barrett_reciprocal: u64 = |wl_core|::emit_const_u64(state, insts, regs, |wl_core|::BARRETT_NUMERATOR / divisor);
+                    let barrett_product: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::WrappingMultiplyI64,
+                        folded_16,
+                        barrett_reciprocal
+                    );
+                    let shift_35_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 35u64);
+                    let approx_quotient: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::WrappingShiftRightU64,
+                        barrett_product,
+                        shift_35_reg
+                    );
+                    let divisor_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, divisor);
+                    let quotient_times_divisor: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::WrappingMultiplyI64,
+                        approx_quotient,
+                        divisor_reg
+                    );
+                    let approx_remainder: u64 = |wl_core|::emit_binary_i64(
+                        state,
+                        insts,
+                        regs,
+                        |wl_core|::WideInstKind::WrappingSubtractI64,
+                        folded_16,
+                        quotient_times_divisor
+                    );
+                    let needs_correction: u64 = |wl_core|::emit_unsigned_less_or_equal(state, insts, regs, divisor_reg, approx_remainder);
+                    let zero_reg: u64 = |wl_core|::emit_const_u64(state, insts, regs, 0u64);
+                    let mask: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingSubtractI64, zero_reg, needs_correction);
+                    let correction_subtrahend: u64 = |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::BitwiseAndI64, divisor_reg, mask);
+                    |wl_core|::emit_binary_i64(state, insts, regs, |wl_core|::WideInstKind::WrappingSubtractI64, approx_remainder, correction_subtrahend)
+                }
+            }
+    }
+}
