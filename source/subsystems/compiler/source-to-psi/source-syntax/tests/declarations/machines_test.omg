@@ -244,7 +244,8 @@ public machine test_crash_statement_ranges_and_terminal_targets()
         }
     };
     match text.roots.tables.statements.statements[0] {
-        |flow|::StatementNode::Transition { value } -> {
+        |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < text.roots.tables.statements.transitions.length -> {
+            let value: @|flow|::TableTransition = @text.roots.tables.statements.transitions[stmt_slot as u64];
             check(value.guard in |flow|::TransitionGuardNode::Always);
             check(value.ends_dispatch && value.subject_count == 0 && value.continuation.arena_index == 0);
             check(value.target.arena_index == 1 && value.target.generation == 1);
@@ -264,7 +265,8 @@ public machine test_crash_statement_ranges_and_terminal_targets()
     };
     check(text.roots.tables.statements.targets[0] in |flow|::TransitionTargetNode::Terminal);
     match text.roots.tables.statements.statements[1] {
-        |flow|::StatementNode::Transition { value } -> {
+        |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < text.roots.tables.statements.transitions.length -> {
+            let value: @|flow|::TableTransition = @text.roots.tables.statements.transitions[stmt_slot as u64];
             check(value.target.arena_index == 2);
             match value.exit {
                 |flow|::TransitionExit::Crash { cause } -> {
@@ -323,7 +325,8 @@ public machine test_expression_statement_and_value_target()
         }
     };
     match text.roots.tables.statements.statements[2] {
-        |flow|::StatementNode::Transition { value } -> {
+        |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < text.roots.tables.statements.transitions.length -> {
+            let value: @|flow|::TableTransition = @text.roots.tables.statements.transitions[stmt_slot as u64];
             check(value.exit in |flow|::TransitionExit::Ordinary);
             check(value.target.arena_index == 1 && value.source_span.span.start == 35 && value.source_span.span.end == 36);
         },
@@ -659,7 +662,8 @@ public machine test_member_assignment_and_target_spans()
         }
     };
     match text.roots.tables.statements.statements[0] {
-        |flow|::StatementNode::Assignment { value } -> {
+        |flow|::StatementNode::Assignment { slot as stmt_slot } if (stmt_slot as u64) < text.roots.tables.statements.assignments.length -> {
+            let value: @|flow|::TableAssignment = @text.roots.tables.statements.assignments[stmt_slot as u64];
             check(value.target.arena_index == 3 && value.value.arena_index == 5);
             check(value.target.generation == 1 && value.value.generation == 1);
         },

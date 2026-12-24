@@ -27,7 +27,8 @@ public machine test_assignment_owns_a_distinct_read()
     check(|syntax|::parse_text("machine f() { a.b[i.x] += 2 * 3; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 14 && file.roots.tables.statements.count == 1);
     match file.roots.tables.statements.statements[0] {
-        |flow|::StatementNode::Assignment { value } -> {
+        |flow|::StatementNode::Assignment { slot as stmt_slot } if (stmt_slot as u64) < file.roots.tables.statements.assignments.length -> {
+            let value: @|flow|::TableAssignment = @file.roots.tables.statements.assignments[stmt_slot as u64];
             check(value.target.arena_index == 5 && value.value.arena_index == 14);
         },
         _ -> {

@@ -774,14 +774,14 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
     tables.expressions.count = 2u64;
 
     // Stmt 0: let sum: u64 = lhs; Stmt 1: sum
-    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData {
-            name: make_ident(12u64, 15u64),
-            type_reference: make_handle(0u64),
-            initial_value: make_handle(0u64),
-            ..
-        }
+    tables.statements.local_data[0] = |flow|::TableLocalData {
+        name: make_ident(12u64, 15u64),
+        type_reference: make_handle(0u64),
+        initial_value: make_handle(0u64),
+        ..
     };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
     tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
     tables.statements.count = 2u32;
     tables.statements.handles[0] = make_handle(0u64);

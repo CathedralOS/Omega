@@ -119,11 +119,13 @@ machine plain_binding_at_depth(
                             plain_type_at_depth(tables, resolved, parameters[slot].type_reference, index_depth, 16u64),
                         kind == |rside|::KIND_LOCAL && slot < (tables.statements.count as u64) && slot < tables.statements.statements.length ->
                             match tables.statements.statements[slot] {
-                                |flow|::StatementNode::LocalData { value } ->
+                                |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < tables.statements.local_data.length -> {
+                                    let value: @|flow|::TableLocalData = @tables.statements.local_data[stmt_slot as u64];
                                     match address_operation && index_depth == 0 && value.type_reference.arena_index == 0 {
                                         true -> plain_field_at_depth(tables, resolved, value.initial_value, typed, 0u64),
                                         false -> plain_type_at_depth(tables, resolved, value.type_reference, index_depth, 16u64)
-                                    },
+                                    }
+                                },
                                 _ -> false
                             },
                         _ -> false

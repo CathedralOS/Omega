@@ -496,7 +496,8 @@ machine single_call(
                     match item {
                         // A bare result becomes a transition to a value. A
                         // semicolon-terminated call cannot supply the result.
-                        |flow|::StatementNode::Transition { value } -> {
+                        |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < statements.transitions.length -> {
+                            let value: @|flow|::TableTransition = @statements.transitions[trans_slot as u64];
                             let id: u64 = value.target.arena_index as u64;
                             transition value.target.generation == declaration.statements.start.generation && id > 0 && id <= statements.target_count as u64
                                     && id <= statements.targets.length {

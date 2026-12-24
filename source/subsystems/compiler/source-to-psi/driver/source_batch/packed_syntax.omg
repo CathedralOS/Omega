@@ -97,6 +97,10 @@ public data DirectoryEntry [copy] {
     flow_dispatches_patterns: Range;
     flow_dispatches_outcome_proof_selectors: Range;
     flow_statements: Range;
+    flow_local_data: Range;
+    flow_transitions: Range;
+    flow_proof_output_bindings: Range;
+    flow_assignments: Range;
     flow_targets: Range;
     flow_selectors: Range;
     flow_generated_names_owned_bytes: Range;
@@ -240,6 +244,10 @@ machine describe(
             parsed.roots.tables.statements.dispatches.used.outcome_proof_selectors as u64
         ),
         flow_statements: append_range(prior.flow_statements, parsed.roots.tables.statements.count as u64),
+        flow_local_data: append_range(prior.flow_local_data, parsed.roots.tables.statements.local_data_count as u64),
+        flow_transitions: append_range(prior.flow_transitions, parsed.roots.tables.statements.transition_count as u64),
+        flow_proof_output_bindings: append_range(prior.flow_proof_output_bindings, parsed.roots.tables.statements.proof_output_binding_count as u64),
+        flow_assignments: append_range(prior.flow_assignments, parsed.roots.tables.statements.assignment_count as u64),
         flow_targets: append_range(prior.flow_targets, parsed.roots.tables.statements.target_count as u64),
         flow_selectors: append_range(prior.flow_selectors, parsed.roots.tables.statements.selector_count as u64),
         flow_generated_names_owned_bytes: append_range(prior.flow_generated_names_owned_bytes, parsed.roots.tables.statements.generated_names.owned_len as u64),
@@ -931,6 +939,10 @@ machine store_flow_dispatches_items_through_flow_statements(
         page.roots.tables.statements.dispatches.outcome_proof_selectors.length
     );
     let flow_statements: Split = split(entry.flow_statements, page.roots.tables.statements.statements.length);
+    let flow_local_data: Split = split(entry.flow_local_data, page.roots.tables.statements.local_data.length);
+    let flow_transitions: Split = split(entry.flow_transitions, page.roots.tables.statements.transitions.length);
+    let flow_proof_output_bindings: Split = split(entry.flow_proof_output_bindings, page.roots.tables.statements.proof_output_bindings.length);
+    let flow_assignments: Split = split(entry.flow_assignments, page.roots.tables.statements.assignments.length);
     transition {
         !flow_dispatches_items.valid || flow_dispatches_items.block >= blocks.length -> false,
         !|slice|::copy_range::<|flow|::TableDispatch>(@page.roots.tables.statements.dispatches.items[..], @mutable blocks[flow_dispatches_items.block].parsed.roots.tables.statements.dispatches.items[..], 0, flow_dispatches_items.slot, flow_dispatches_items.first) ->
@@ -960,15 +972,35 @@ machine store_flow_dispatches_items_through_flow_statements(
         !flow_statements.valid || flow_statements.block >= blocks.length -> false,
         !|slice|::copy_range::<|flow|::StatementNode>(@page.roots.tables.statements.statements[..], @mutable blocks[flow_statements.block].parsed.roots.tables.statements.statements[..], 0, flow_statements.slot, flow_statements.first) ->
             false,
-        flow_statements.second == 0 -> true,
-        flow_statements.block + 1 >= blocks.length -> false,
+        flow_statements.second > 0 && (flow_statements.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::StatementNode>(@page.roots.tables.statements.statements[..], @mutable blocks[flow_statements.block + 1].parsed.roots.tables.statements.statements[..], flow_statements.first, 0, flow_statements.second)) ->
+            false,
+        !flow_local_data.valid || flow_local_data.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableLocalData>(@page.roots.tables.statements.local_data[..], @mutable blocks[flow_local_data.block].parsed.roots.tables.statements.local_data[..], 0, flow_local_data.slot, flow_local_data.first) ->
+            false,
+        flow_local_data.second > 0 && (flow_local_data.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableLocalData>(@page.roots.tables.statements.local_data[..], @mutable blocks[flow_local_data.block + 1].parsed.roots.tables.statements.local_data[..], flow_local_data.first, 0, flow_local_data.second)) ->
+            false,
+        !flow_transitions.valid || flow_transitions.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableTransition>(@page.roots.tables.statements.transitions[..], @mutable blocks[flow_transitions.block].parsed.roots.tables.statements.transitions[..], 0, flow_transitions.slot, flow_transitions.first) ->
+            false,
+        flow_transitions.second > 0 && (flow_transitions.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableTransition>(@page.roots.tables.statements.transitions[..], @mutable blocks[flow_transitions.block + 1].parsed.roots.tables.statements.transitions[..], flow_transitions.first, 0, flow_transitions.second)) ->
+            false,
+        !flow_proof_output_bindings.valid || flow_proof_output_bindings.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableProofOutputBindingStatement>(@page.roots.tables.statements.proof_output_bindings[..], @mutable blocks[flow_proof_output_bindings.block].parsed.roots.tables.statements.proof_output_bindings[..], 0, flow_proof_output_bindings.slot, flow_proof_output_bindings.first) ->
+            false,
+        flow_proof_output_bindings.second > 0 && (flow_proof_output_bindings.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableProofOutputBindingStatement>(@page.roots.tables.statements.proof_output_bindings[..], @mutable blocks[flow_proof_output_bindings.block + 1].parsed.roots.tables.statements.proof_output_bindings[..], flow_proof_output_bindings.first, 0, flow_proof_output_bindings.second)) ->
+            false,
+        !flow_assignments.valid || flow_assignments.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableAssignment>(@page.roots.tables.statements.assignments[..], @mutable blocks[flow_assignments.block].parsed.roots.tables.statements.assignments[..], 0, flow_assignments.slot, flow_assignments.first) ->
+            false,
+        flow_assignments.second == 0 -> true,
+        flow_assignments.block + 1 >= blocks.length -> false,
         _ ->
-            |slice|::copy_range::<|flow|::StatementNode>(
-                @page.roots.tables.statements.statements[..],
-                @mutable blocks[flow_statements.block + 1].parsed.roots.tables.statements.statements[..],
-                flow_statements.first,
+            |slice|::copy_range::<|flow|::TableAssignment>(
+                @page.roots.tables.statements.assignments[..],
+                @mutable blocks[flow_assignments.block + 1].parsed.roots.tables.statements.assignments[..],
+                flow_assignments.first,
                 0,
-                flow_statements.second
+                flow_assignments.second
             )
     }
 }
@@ -1508,6 +1540,10 @@ machine load_flow_dispatches_items_through_flow_statements(
         page.roots.tables.statements.dispatches.outcome_proof_selectors.length
     );
     let flow_statements: Split = split(entry.flow_statements, page.roots.tables.statements.statements.length);
+    let flow_local_data: Split = split(entry.flow_local_data, page.roots.tables.statements.local_data.length);
+    let flow_transitions: Split = split(entry.flow_transitions, page.roots.tables.statements.transitions.length);
+    let flow_proof_output_bindings: Split = split(entry.flow_proof_output_bindings, page.roots.tables.statements.proof_output_bindings.length);
+    let flow_assignments: Split = split(entry.flow_assignments, page.roots.tables.statements.assignments.length);
     transition {
         !flow_dispatches_items.valid || flow_dispatches_items.block >= blocks.length -> false,
         !|slice|::copy_range::<|flow|::TableDispatch>(@blocks[flow_dispatches_items.block].parsed.roots.tables.statements.dispatches.items[..], @mutable page.roots.tables.statements.dispatches.items[..], flow_dispatches_items.slot, 0, flow_dispatches_items.first) ->
@@ -1537,15 +1573,35 @@ machine load_flow_dispatches_items_through_flow_statements(
         !flow_statements.valid || flow_statements.block >= blocks.length -> false,
         !|slice|::copy_range::<|flow|::StatementNode>(@blocks[flow_statements.block].parsed.roots.tables.statements.statements[..], @mutable page.roots.tables.statements.statements[..], flow_statements.slot, 0, flow_statements.first) ->
             false,
-        flow_statements.second == 0 -> true,
-        flow_statements.block + 1 >= blocks.length -> false,
+        flow_statements.second > 0 && (flow_statements.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::StatementNode>(@blocks[flow_statements.block + 1].parsed.roots.tables.statements.statements[..], @mutable page.roots.tables.statements.statements[..], 0, flow_statements.first, flow_statements.second)) ->
+            false,
+        !flow_local_data.valid || flow_local_data.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableLocalData>(@blocks[flow_local_data.block].parsed.roots.tables.statements.local_data[..], @mutable page.roots.tables.statements.local_data[..], flow_local_data.slot, 0, flow_local_data.first) ->
+            false,
+        flow_local_data.second > 0 && (flow_local_data.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableLocalData>(@blocks[flow_local_data.block + 1].parsed.roots.tables.statements.local_data[..], @mutable page.roots.tables.statements.local_data[..], 0, flow_local_data.first, flow_local_data.second)) ->
+            false,
+        !flow_transitions.valid || flow_transitions.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableTransition>(@blocks[flow_transitions.block].parsed.roots.tables.statements.transitions[..], @mutable page.roots.tables.statements.transitions[..], flow_transitions.slot, 0, flow_transitions.first) ->
+            false,
+        flow_transitions.second > 0 && (flow_transitions.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableTransition>(@blocks[flow_transitions.block + 1].parsed.roots.tables.statements.transitions[..], @mutable page.roots.tables.statements.transitions[..], 0, flow_transitions.first, flow_transitions.second)) ->
+            false,
+        !flow_proof_output_bindings.valid || flow_proof_output_bindings.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableProofOutputBindingStatement>(@blocks[flow_proof_output_bindings.block].parsed.roots.tables.statements.proof_output_bindings[..], @mutable page.roots.tables.statements.proof_output_bindings[..], flow_proof_output_bindings.slot, 0, flow_proof_output_bindings.first) ->
+            false,
+        flow_proof_output_bindings.second > 0 && (flow_proof_output_bindings.block + 1 >= blocks.length || !|slice|::copy_range::<|flow|::TableProofOutputBindingStatement>(@blocks[flow_proof_output_bindings.block + 1].parsed.roots.tables.statements.proof_output_bindings[..], @mutable page.roots.tables.statements.proof_output_bindings[..], 0, flow_proof_output_bindings.first, flow_proof_output_bindings.second)) ->
+            false,
+        !flow_assignments.valid || flow_assignments.block >= blocks.length -> false,
+        !|slice|::copy_range::<|flow|::TableAssignment>(@blocks[flow_assignments.block].parsed.roots.tables.statements.assignments[..], @mutable page.roots.tables.statements.assignments[..], flow_assignments.slot, 0, flow_assignments.first) ->
+            false,
+        flow_assignments.second == 0 -> true,
+        flow_assignments.block + 1 >= blocks.length -> false,
         _ ->
-            |slice|::copy_range::<|flow|::StatementNode>(
-                @blocks[flow_statements.block + 1].parsed.roots.tables.statements.statements[..],
-                @mutable page.roots.tables.statements.statements[..],
+            |slice|::copy_range::<|flow|::TableAssignment>(
+                @blocks[flow_assignments.block + 1].parsed.roots.tables.statements.assignments[..],
+                @mutable page.roots.tables.statements.assignments[..],
                 0,
-                flow_statements.first,
-                flow_statements.second
+                flow_assignments.first,
+                flow_assignments.second
             )
     }
 }
@@ -1771,6 +1827,10 @@ machine restore(
         entry.flow_dispatches_patterns.len > 4294967295u64 -> false,
         entry.flow_dispatches_outcome_proof_selectors.len > 4294967295u64 -> false,
         entry.flow_statements.len > 4294967295u64 -> false,
+        entry.flow_local_data.len > 4294967295u64 -> false,
+        entry.flow_transitions.len > 4294967295u64 -> false,
+        entry.flow_proof_output_bindings.len > 4294967295u64 -> false,
+        entry.flow_assignments.len > 4294967295u64 -> false,
         entry.flow_targets.len > 4294967295u64 -> false,
         entry.flow_selectors.len > 4294967295u64 -> false,
         !load_tokens_decoded_bytes_through_roots_conformances_items(blocks, page, entry) -> false,
@@ -1854,6 +1914,10 @@ machine restore(
             page.roots.tables.statements.dispatches.used.patterns = entry.flow_dispatches_patterns.len as u32;
             page.roots.tables.statements.dispatches.used.outcome_proof_selectors = entry.flow_dispatches_outcome_proof_selectors.len as u32;
             page.roots.tables.statements.count = entry.flow_statements.len as u32;
+            page.roots.tables.statements.local_data_count = entry.flow_local_data.len as u32;
+            page.roots.tables.statements.transition_count = entry.flow_transitions.len as u32;
+            page.roots.tables.statements.proof_output_binding_count = entry.flow_proof_output_bindings.len as u32;
+            page.roots.tables.statements.assignment_count = entry.flow_assignments.len as u32;
             page.roots.tables.statements.target_count = entry.flow_targets.len as u32;
             page.roots.tables.statements.selector_count = entry.flow_selectors.len as u32;
             page.roots.tables.statements.generated_names.owned_len = entry.flow_generated_names_owned_bytes.len;

@@ -264,14 +264,14 @@ public machine test_lower_add_machine_to_ssa()
     // Parsed tail expressions arrive as unconditional value transitions.
     tables.statements.targets[0] = |flow|::TransitionTargetNode::Value { expression: make_handle(last) };
     tables.statements.target_count = 1;
-    tables.statements.statements[0] = |flow|::StatementNode::Transition {
-        value: |flow|::TableTransition {
-            target: make_handle(0),
-            guard: |flow|::TransitionGuardNode::Always,
-            exit: |flow|::TransitionExit::Ordinary,
-            ..
-        }
+    tables.statements.transitions[0] = |flow|::TableTransition {
+        target: make_handle(0),
+        guard: |flow|::TransitionGuardNode::Always,
+        exit: |flow|::TransitionExit::Ordinary,
+        ..
     };
+    tables.statements.transition_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::Transition { slot: 0u32 };
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
@@ -751,9 +751,9 @@ public machine test_lower_diamond_match_policy_and_field_writes()
     typed.expr_types[10] = |tside|::TYPE_U64;
 
     // Stmt 0: pt.y = 2u64, Stmt 1: ~(match flag { true -> 10, false -> 20 } <<w 2)
-    tables.statements.statements[0] = |flow|::StatementNode::Assignment {
-        value: |flow|::TableAssignment { target: make_handle(7u64), value: make_handle(8u64) }
-    };
+    tables.statements.assignments[0] = |flow|::TableAssignment { target: make_handle(7u64), value: make_handle(8u64) };
+    tables.statements.assignment_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::Assignment { slot: 0u32 };
     tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(10u64) };
     tables.statements.handles[0] = make_handle(0u64);
     tables.statements.handles[1] = make_handle(1u64);
@@ -939,9 +939,9 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
     };
     prepared.expr_const[2] = |pside|::const_uint(7u64);
     tables_shared.expressions.count = 3u64;
-    tables_shared.statements.statements[0] = |flow|::StatementNode::Assignment {
-        value: |flow|::TableAssignment { target: make_handle(1u64), value: make_handle(2u64) }
-    };
+    tables_shared.statements.assignments[0] = |flow|::TableAssignment { target: make_handle(1u64), value: make_handle(2u64) };
+    tables_shared.statements.assignment_count = 1u32;
+    tables_shared.statements.statements[0] = |flow|::StatementNode::Assignment { slot: 0u32 };
     tables_shared.statements.handles[0] = make_handle(0u64);
     tables_shared.statements.count = 1u32;
     tables_shared.statements.handle_count = 1u32;
@@ -1044,14 +1044,14 @@ public machine test_lower_terminal_boolean_dispatch()
     tables.statements.targets[1] = |flow|::TransitionTargetNode::Value { expression: make_handle(2) };
     tables.statements.targets[2] = |flow|::TransitionTargetNode::Terminal;
     tables.statements.target_count = 3;
-    tables.statements.statements[0] = |flow|::StatementNode::Transition {
-        value: |flow|::TableTransition {
-            target: make_handle(0),
-            guard: |flow|::TransitionGuardNode::Always,
-            exit: |flow|::TransitionExit::Crash { cause: 2 },
-            ..
-        }
+    tables.statements.transitions[0] = |flow|::TableTransition {
+        target: make_handle(0),
+        guard: |flow|::TransitionGuardNode::Always,
+        exit: |flow|::TransitionExit::Crash { cause: 2 },
+        ..
     };
+    tables.statements.transition_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::Transition { slot: 0u32 };
     tables.statements.block_statements[0] = make_handle(0);
     tables.statements.block_count = 1;
     tables.statements.statements[1] = |flow|::StatementNode::Dispatch { handle: make_handle(0) };
@@ -1099,15 +1099,15 @@ public machine test_lower_terminal_boolean_dispatch()
     // A machine completion after '_' is shadowed. Its crash block must
     // not replace the wildcard's return or emit another instruction.
     let followed: |machines|::Machine = |machines|::Machine { statements: make_span(0, 2), .. };
-    tables.statements.statements[2] = |flow|::StatementNode::Transition {
-        value: |flow|::TableTransition {
-            target: make_handle(1),
-            guard: |flow|::TransitionGuardNode::Always,
-            exit: |flow|::TransitionExit::Ordinary,
-            ends_dispatch: true,
-            ..
-        }
+    tables.statements.transitions[2] = |flow|::TableTransition {
+        target: make_handle(1),
+        guard: |flow|::TransitionGuardNode::Always,
+        exit: |flow|::TransitionExit::Ordinary,
+        ends_dispatch: true,
+        ..
     };
+    tables.statements.transition_count = 3u32;
+    tables.statements.statements[2] = |flow|::StatementNode::Transition { slot: 2u32 };
     tables.statements.count = 3;
     tables.statements.handles[1] = make_handle(2);
     tables.statements.handle_count = 2;
@@ -1436,9 +1436,9 @@ public machine test_prepared_integer_lands_only_at_its_destination()
     set_sym_type(@mutable typed, local, |tside|::TYPE_I8);
     let unit: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
     set_sym_type(@mutable typed, symbol, unit);
-    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData { initial_value: make_handle(0), .. }
-    };
+    tables.statements.local_data[0] = |flow|::TableLocalData { initial_value: make_handle(0), .. };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
         slot: |exprs|::store_integer(@mutable tables.expressions, |numbers|::int_lit_from_value(127), |rel|::SyntaxSpan { .. }, 0)
     };
@@ -1555,9 +1555,9 @@ public machine test_nested_array_default_preserves_the_element_declaration()
         length: |references|::FixedArrayLength::Literal { value: 3 }
     };
     tables.type_references.count = 3;
-    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData { type_reference: make_handle(2), .. }
-    };
+    tables.statements.local_data[0] = |flow|::TableLocalData { type_reference: make_handle(2), .. };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
     tables.statements.handles[0] = make_handle(0);
     tables.statements.count = 1;
     tables.statements.handle_count = 1;
@@ -1757,9 +1757,9 @@ public machine test_declared_scalar_zero_is_a_local_store()
         mutable clauses: |machines|::ClausePage;
         tables.type_references.nodes[0] = |references|::TypeReferenceNode::Named { name: |references|::StaticName { .. } };
         tables.type_references.count = 1;
-        tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-            value: |flow|::TableLocalData { type_reference: make_handle(0), is_mutable: writable, .. }
-        };
+        tables.statements.local_data[0] = |flow|::TableLocalData { type_reference: make_handle(0), is_mutable: writable, .. };
+        tables.statements.local_data_count = 1u32;
+        tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
         tables.statements.handles[0] = make_handle(0);
         tables.statements.count = 1;
         tables.statements.handle_count = 1;
@@ -1792,9 +1792,9 @@ public machine test_declared_scalar_zero_is_a_local_store()
                 typed.type_ref_types[1] = tagged;
                 tables.type_references.nodes[1] = |references|::TypeReferenceNode::Constrained { base_type: make_handle(0), constraints: make_span(0, 1) };
                 tables.type_references.count = 2;
-                tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-                    value: |flow|::TableLocalData { type_reference: make_handle(1), is_mutable: writable, .. }
-                };
+                tables.statements.local_data[0] = |flow|::TableLocalData { type_reference: make_handle(1), is_mutable: writable, .. };
+                tables.statements.local_data_count = 1u32;
+                tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
                 resolved.type_syms[0] = type_symbol;
                 |lowerer|::init_lowered_program(@mutable program);
                 |fixtures|::prepare(@mutable tables.spellings, "");
@@ -1970,12 +1970,12 @@ public machine test_deref_assignment_and_proof_output_binding()
     prepared.expr_const[2] = |pside|::const_uint(42u64);
     prepared.calls[4].target = |pside|::CallTarget::Machine { spec: helper_spec };
 
-    tables.statements.statements[0] = |flow|::StatementNode::Assignment {
-        value: |flow|::TableAssignment { target: make_handle(1u64), value: make_handle(2u64) }
-    };
-    tables.statements.statements[1] = |flow|::StatementNode::ProofOutputBindingStatement {
-        value: |flow|::TableProofOutputBindingStatement { call: make_handle(4u64), .. }
-    };
+    tables.statements.assignments[0] = |flow|::TableAssignment { target: make_handle(1u64), value: make_handle(2u64) };
+    tables.statements.assignment_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::Assignment { slot: 0u32 };
+    tables.statements.proof_output_bindings[1] = |flow|::TableProofOutputBindingStatement { call: make_handle(4u64), .. };
+    tables.statements.proof_output_binding_count = 2u32;
+    tables.statements.statements[1] = |flow|::StatementNode::ProofOutputBindingStatement { slot: 1u32 };
     tables.statements.handles[0] = make_handle(0u64);
     tables.statements.handles[1] = make_handle(1u64);
     tables.statements.count = 2u32;
@@ -2006,9 +2006,9 @@ public machine test_deref_assignment_and_proof_output_binding()
     // Negative twin 2: bare `slot = 42` (without `$`) on `@mutable u64` still fails closed.
     set_sym_type(@mutable typed, slot_sym, mut_ref_u64);
     typed.expr_types[0] = mut_ref_u64;
-    tables.statements.statements[0] = |flow|::StatementNode::Assignment {
-        value: |flow|::TableAssignment { target: make_handle(0u64), value: make_handle(2u64) }
-    };
+    tables.statements.assignments[0] = |flow|::TableAssignment { target: make_handle(0u64), value: make_handle(2u64) };
+    tables.statements.assignment_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::Assignment { slot: 0u32 };
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
@@ -4775,12 +4775,12 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
     //  1: builder.target = windows_x86_64
     //  2: Build::artifact_only(builder, true)
     //  3: Source::Git { revision: "abc", repository: "https://x", selection: windows_x86_64 }
-    tables.statements.statements[0] = |flow|::StatementNode::Assignment {
-        value: |flow|::TableAssignment { target: make_handle(3u64), value: make_handle(1u64) }
-    };
-    tables.statements.statements[1] = |flow|::StatementNode::Assignment {
-        value: |flow|::TableAssignment { target: make_handle(5u64), value: make_handle(4u64) }
-    };
+    tables.statements.assignments[0] = |flow|::TableAssignment { target: make_handle(3u64), value: make_handle(1u64) };
+    tables.statements.assignment_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::Assignment { slot: 0u32 };
+    tables.statements.assignments[1] = |flow|::TableAssignment { target: make_handle(5u64), value: make_handle(4u64) };
+    tables.statements.assignment_count = 2u32;
+    tables.statements.statements[1] = |flow|::StatementNode::Assignment { slot: 1u32 };
     tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(7u64) };
     tables.statements.statements[3] = |flow|::StatementNode::Expression { expression: make_handle(11u64) };
     tables.statements.handles[0] = make_handle(0u64);
@@ -5052,17 +5052,17 @@ public machine test_builtin_atomic_ordering_and_record_pattern_marker()
     tables.expressions.count = 2u64;
 
     // Stmt 0: ROLE_RECORD_PATTERN marker (must bind no local and emit no OP_STORE_LOCAL).
-    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData {
-            role: |semantics|::ROLE_RECORD_PATTERN,
-            initial_value: make_handle(0),
-            ..
-        }
+    tables.statements.local_data[0] = |flow|::TableLocalData {
+        role: |semantics|::ROLE_RECORD_PATTERN,
+        initial_value: make_handle(0),
+        ..
     };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
     // Stmt 1: ordinary LocalData bound to GlobalOrder (must emit OP_CONST_UINT 4u8 + OP_STORE_LOCAL).
-    tables.statements.statements[1] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData { initial_value: make_handle(0), .. }
-    };
+    tables.statements.local_data[1] = |flow|::TableLocalData { initial_value: make_handle(0), .. };
+    tables.statements.local_data_count = 2u32;
+    tables.statements.statements[1] = |flow|::StatementNode::LocalData { slot: 1u32 };
     tables.statements.handles[0] = make_handle(0);
     tables.statements.handles[1] = make_handle(1);
     tables.statements.count = 2u32;
@@ -5083,9 +5083,9 @@ public machine test_builtin_atomic_ordering_and_record_pattern_marker()
     require_ok(program.insts[1].op == |lpir|::OP_STORE_LOCAL && program.insts[1].arg_a == 1u32 && program.insts[1].arg_b == 1u32);
 
     // Negative twin: UnknownOrder does NOT fabricate an OP_CONST_UINT ordering literal.
-    tables.statements.statements[1] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData { initial_value: make_handle(1), .. }
-    };
+    tables.statements.local_data[1] = |flow|::TableLocalData { initial_value: make_handle(1), .. };
+    tables.statements.local_data_count = 2u32;
+    tables.statements.statements[1] = |flow|::StatementNode::LocalData { slot: 1u32 };
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, source);
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, fn_decl, fn_sym, @mutable program);
@@ -7360,9 +7360,9 @@ public machine test_generic_field_write_substitutes_rhs_type()
     typed.member_fields[1] = field_sym;
     typed.expr_types[2] = t_ty;
 
-    tables.statements.statements[0] = |flow|::StatementNode::Assignment {
-        value: |flow|::TableAssignment { target: make_handle(1u64), value: make_handle(2u64) }
-    };
+    tables.statements.assignments[0] = |flow|::TableAssignment { target: make_handle(1u64), value: make_handle(2u64) };
+    tables.statements.assignment_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::Assignment { slot: 0u32 };
     tables.statements.handles[0] = make_handle(0u64);
     tables.statements.count = 1u32;
     tables.statements.handle_count = 1u32;

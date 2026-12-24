@@ -188,7 +188,9 @@ public machine test_only_an_unconditional_final_crash_has_no_result(
     };
     table.block_count = 2;
     table.block_statements[1] = first;
-    table.statements[0] = |control_flow|::StatementNode::Transition { value: exit };
+    table.transitions[0] = exit;
+    table.transition_count = 1u32;
+    table.statements[0] = |control_flow|::StatementNode::Transition { slot: 0u32 };
     table.count = 1;
     require_true(|control_flow|::ends_in_crash(@table, block));
     block.tail = first;
@@ -198,7 +200,9 @@ public machine test_only_an_unconditional_final_crash_has_no_result(
     require_true(!|control_flow|::ends_in_crash(@table, block));
     table.count = 1;
     exit.guard = |control_flow|::TransitionGuardNode::When { condition: first };
-    table.statements[0] = |control_flow|::StatementNode::Transition { value: exit };
+    table.transitions[0] = exit;
+    table.transition_count = 1u32;
+    table.statements[0] = |control_flow|::StatementNode::Transition { slot: 0u32 };
     require_true(!|control_flow|::ends_in_crash(@table, block));
 }
 

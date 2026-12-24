@@ -4301,7 +4301,8 @@ machine pending_completion(
         _ -> {
             let statement: |flow|::StatementNode = tables.statements.statements[index - 1];
             transition statement {
-                |flow|::StatementNode::Transition { value } -> {
+                |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
+                    let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
                     let target: u64 = value.target.arena_index as u64;
                     transition {
                         !value.ends_dispatch || !(value.guard in |flow|::TransitionGuardNode::Always) || !(value.exit in |flow|::TransitionExit::Ordinary) ->
@@ -5579,9 +5580,21 @@ machine drain_lower_worklist(
                                         true -> {
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
-                                                |flow|::StatementNode::LocalData { value } ->
-                                                    expand_local(source, tables, resolved, typed, block_id, work.handle, value, stack, val_map, program),
-                                                |flow|::StatementNode::Assignment { value } -> {
+                                                |flow|::StatementNode::LocalData { slot as local_slot } if (local_slot as u64) < tables.statements.local_data.length ->
+                                                    expand_local(
+                                                        source,
+                                                        tables,
+                                                        resolved,
+                                                        typed,
+                                                        block_id,
+                                                        work.handle,
+                                                        tables.statements.local_data[local_slot as u64],
+                                                        stack,
+                                                        val_map,
+                                                        program
+                                                    ),
+                                                |flow|::StatementNode::Assignment { slot as assign_slot } if (assign_slot as u64) < tables.statements.assignments.length -> {
+                                                    let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
                                                     push_work(stack, WORK_STORE_ASSIGN, work.handle, 0u32, program);
                                                     push_work(stack, WORK_EXPR_EXPAND, value.value, 0u32, program);
                                                     expand_assign_target(tables, value.target, stack, program);
@@ -5593,8 +5606,14 @@ machine drain_lower_worklist(
                                                     };
                                                     push_work(stack, WORK_SUSPENSION_ROOT, value.expression, 0, program);
                                                 },
-                                                |flow|::StatementNode::ProofOutputBindingStatement { value } ->
-                                                    push_work(stack, WORK_SUSPENSION_ROOT, value.call, 0u32, program),
+                                                |flow|::StatementNode::ProofOutputBindingStatement { slot as pob_slot } if (pob_slot as u64) < tables.statements.proof_output_bindings.length ->
+                                                    push_work(
+                                                        stack,
+                                                        WORK_SUSPENSION_ROOT,
+                                                        tables.statements.proof_output_bindings[pob_slot as u64].call,
+                                                        0u32,
+                                                        program
+                                                    ),
                                                 |flow|::StatementNode::Expression { expression } ->
                                                     push_work(stack, WORK_SUSPENSION_ROOT, expression, 0u32, program),
                                                 |flow|::StatementNode::Dispatch { handle } -> {
@@ -5620,7 +5639,8 @@ machine drain_lower_worklist(
                                                         }
                                                     };
                                                 },
-                                                |flow|::StatementNode::Transition { value } -> {
+                                                |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
+                                                    let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
                                                     let pattern_count: u64 = value.patterns.count as u64;
                                                     let header_status: u64 = |s5_trans|::validate_transition_header(
                                                         value.continuation.arena_index != 0u32,
@@ -5658,7 +5678,8 @@ machine drain_lower_worklist(
                                                         },
                                                         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
                                                     };
-                                                }
+                                                },
+                                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
                                             };
                                         }
                                     };
@@ -5688,7 +5709,8 @@ machine drain_lower_worklist(
                                         true -> {
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
-                                                |flow|::StatementNode::Assignment { value } -> {
+                                                |flow|::StatementNode::Assignment { slot as assign_slot } if (assign_slot as u64) < tables.statements.assignments.length -> {
+                                                    let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
                                                     let rhs_val: u32 = get_expr_val(val_map, value.value);
                                                     let destination: u32 = |tside|::runtime_carrier(
                                                         typed,
@@ -5832,7 +5854,8 @@ machine drain_lower_worklist(
                                         true -> {
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
-                                                |flow|::StatementNode::Transition { value } -> {
+                                                |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
+                                                    let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
                                                     match value.guard {
                                                         |flow|::TransitionGuardNode::When { condition } -> {
                                                             let cond_val: u32 = get_expr_val(val_map, condition);
@@ -5886,7 +5909,8 @@ machine drain_lower_worklist(
                                         true -> {
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
-                                                |flow|::StatementNode::Transition { value } -> {
+                                                |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
+                                                    let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
                                                     let target_index: u32 = value.target.arena_index;
                                                     match value.exit {
                                                         |flow|::TransitionExit::Crash { cause } -> {

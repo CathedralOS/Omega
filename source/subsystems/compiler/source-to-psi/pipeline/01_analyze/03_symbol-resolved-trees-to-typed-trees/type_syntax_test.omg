@@ -1809,15 +1809,15 @@ public machine test_local_borrow_types_and_typing_queries_twins()
     tables.expressions.count = 2u64;
     resolved.expr_syms[0] = local_sym;
 
-    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData {
-            is_mutable: false,
-            name: make_ident(5u64, 8u64),
-            type_reference: make_handle(0u64),
-            initial_value: |rel|::PageHandle { arena_index: 0u32, generation: 0u32 },
-            ..
-        }
+    tables.statements.local_data[0] = |flow|::TableLocalData {
+        is_mutable: false,
+        name: make_ident(5u64, 8u64),
+        type_reference: make_handle(0u64),
+        initial_value: |rel|::PageHandle { arena_index: 0u32, generation: 0u32 },
+        ..
     };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
     tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
     tables.statements.count = 2u32;
     tables.statements.handles[0] = make_handle(0u64);
@@ -3456,34 +3456,34 @@ public machine test_scalar_domains_and_unbounded_integers_twins()
     //    stmt 1: let issued: u64 in AtLeast100 = issue();
     //    stmt 2: let items: [i32 in Selected; 2] = [1i32, 1i32];
     //    stmt 3: let observed: i32 in Selected = items[0];
-    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData {
-            type_reference: make_handle(5),
-            initial_value: make_handle(6),
-            ..
-        }
+    tables.statements.local_data[0] = |flow|::TableLocalData {
+        type_reference: make_handle(5),
+        initial_value: make_handle(6),
+        ..
     };
-    tables.statements.statements[1] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData {
-            type_reference: make_handle(6),
-            initial_value: make_handle(8),
-            ..
-        }
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
+    tables.statements.local_data[1] = |flow|::TableLocalData {
+        type_reference: make_handle(6),
+        initial_value: make_handle(8),
+        ..
     };
-    tables.statements.statements[2] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData {
-            type_reference: make_handle(8),
-            initial_value: make_handle(12),
-            ..
-        }
+    tables.statements.local_data_count = 2u32;
+    tables.statements.statements[1] = |flow|::StatementNode::LocalData { slot: 1u32 };
+    tables.statements.local_data[2] = |flow|::TableLocalData {
+        type_reference: make_handle(8),
+        initial_value: make_handle(12),
+        ..
     };
-    tables.statements.statements[3] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData {
-            type_reference: make_handle(7),
-            initial_value: make_handle(15),
-            ..
-        }
+    tables.statements.local_data_count = 3u32;
+    tables.statements.statements[2] = |flow|::StatementNode::LocalData { slot: 2u32 };
+    tables.statements.local_data[3] = |flow|::TableLocalData {
+        type_reference: make_handle(7),
+        initial_value: make_handle(15),
+        ..
     };
+    tables.statements.local_data_count = 4u32;
+    tables.statements.statements[3] = |flow|::StatementNode::LocalData { slot: 3u32 };
     tables.statements.handles[0] = make_handle(0);
     tables.statements.handles[1] = make_handle(1);
     tables.statements.handles[2] = make_handle(2);
@@ -3505,13 +3505,13 @@ public machine test_scalar_domains_and_unbounded_integers_twins()
     require_ok(|tside|::is_ok(@typed));
 
     // Negative twin 1: `let scoped: u64 in BelowIndex<4> = 3u64;` (missing +BelowIndex) refuses DOMAIN_CONSTRAINT.
-    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData {
-            type_reference: make_handle(5),
-            initial_value: make_handle(5),
-            ..
-        }
+    tables.statements.local_data[0] = |flow|::TableLocalData {
+        type_reference: make_handle(5),
+        initial_value: make_handle(5),
+        ..
     };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
     typed.refusal = |tside|::TypeRefusal { .. };
     |fixtures|::prepare(@mutable tables.spellings, source);
     |typer|::type_machine_body(@tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(0, 1),.. }, main_sym, @mutable typed);
@@ -4028,15 +4028,15 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
     resolved.local_syms[0] = storage_local_sym;
 
     // Stmt 0: mutable storage: LayoutStorage<Envelope, MyLayout> = env_val;
-    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData {
-            is_mutable: true,
-            name: env_ident,
-            type_reference: make_handle(0),
-            initial_value: make_handle(0),
-            ..
-        }
+    tables.statements.local_data[0] = |flow|::TableLocalData {
+        is_mutable: true,
+        name: env_ident,
+        type_reference: make_handle(0),
+        initial_value: make_handle(0),
+        ..
     };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
     tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(2) };
     tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(6) };
     tables.statements.statements[3] = |flow|::StatementNode::Expression { expression: make_handle(7) };
@@ -6614,15 +6614,15 @@ public machine test_peel_references_resident_local_binding_domain_twins()
     resolved.type_syms[4] = res_sym;
 
     tables.statements.count = 3;
-    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData { type_reference: make_handle(5), .. }
-    };
-    tables.statements.statements[1] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData { type_reference: make_handle(5), .. }
-    };
-    tables.statements.statements[2] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData { type_reference: make_handle(6), .. }
-    };
+    tables.statements.local_data[0] = |flow|::TableLocalData { type_reference: make_handle(5), .. };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
+    tables.statements.local_data[1] = |flow|::TableLocalData { type_reference: make_handle(5), .. };
+    tables.statements.local_data_count = 2u32;
+    tables.statements.statements[1] = |flow|::StatementNode::LocalData { slot: 1u32 };
+    tables.statements.local_data[2] = |flow|::TableLocalData { type_reference: make_handle(6), .. };
+    tables.statements.local_data_count = 3u32;
+    tables.statements.statements[2] = |flow|::StatementNode::LocalData { slot: 2u32 };
 
     tables.expressions.count = 1;
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
@@ -6656,9 +6656,9 @@ public machine test_peel_references_resident_local_binding_domain_twins()
     // A domain mismatch is still visible after more than sixteen wrappers.
     typed.refusal = |tside|::TypeRefusal { .. };
     wrap(@mutable tables.type_references, 7, 24);
-    tables.statements.statements[2] = |flow|::StatementNode::LocalData {
-        value: |flow|::TableLocalData { type_reference: make_handle(23), .. }
-    };
+    tables.statements.local_data[2] = |flow|::TableLocalData { type_reference: make_handle(23), .. };
+    tables.statements.local_data_count = 3u32;
+    tables.statements.statements[2] = |flow|::StatementNode::LocalData { slot: 2u32 };
     |domains|::check_binding_domain(@tables.spellings, @tables, @resolved, bad_local, make_handle(0), |tside|::TypeEvidence::Local, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
 
