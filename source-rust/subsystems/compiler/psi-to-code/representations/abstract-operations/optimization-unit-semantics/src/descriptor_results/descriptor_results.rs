@@ -213,6 +213,658 @@ pub fn optimized_reference_catalog_graph_with_boundary_preservation_tracked<
     })
 }
 
+pub fn optimized_reference_catalog_graph_for_callables_reusing<'function, 'boundary>(
+    functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
+    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
+    types: &[StructuralTypeDeclaration],
+    callables: &terminal_psi::TerminalCallableCatalog,
+    operation: impl for<'node> Fn(
+        &PsiOptimizationFunction,
+        &'node OptimizationNode,
+    ) -> Option<Cow<'node, O>>
+    + Sync,
+    reusable: Option<ReusableReferenceGraph>,
+    invalidated_machines: &[MachineId],
+) -> Option<(Vec<DescriptorMachine>, Vec<bool>)> {
+    let functions = functions.into_iter().collect::<Vec<_>>();
+    let boundaries = boundaries.into_iter().collect::<Vec<_>>();
+    let boundaries_strictly_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
+    let sorted_boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> =
+        if boundaries_strictly_sorted {
+            Vec::new()
+        } else {
+            let mut entries: Vec<_> = boundaries
+                .iter()
+                .enumerate()
+                .map(|(boundary_index, declaration)| (declaration.id, boundary_index))
+                .collect();
+            entries.sort_unstable_by_key(|&(id, _)| id);
+            entries
+        };
+    let functions_sorted = functions
+        .windows(2)
+        .all(|pair| pair[0].machine < pair[1].machine);
+    let sorted_functions: Vec<(MachineId, usize)> = if functions_sorted {
+        Vec::new()
+    } else {
+        let mut entries: Vec<(MachineId, usize)> = functions
+            .iter()
+            .enumerate()
+            .map(|(function_index, function)| (function.machine, function_index))
+            .collect();
+        entries.sort_unstable_by_key(|&(machine, _)| machine);
+        if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return None;
+        }
+        entries
+    };
+    let track_native_address_effects = functions.iter().any(|function| {
+        function
+            .block_nodes()
+            .any(|node| matches!(node.operation, O::BorrowAt { .. }))
+    });
+    let mut reused_slots: Vec<Option<DescriptorMachine>> =
+        (0..functions.len()).map(|_| None).collect();
+    let mut minimal_flags: Vec<bool> = vec![false; functions.len()];
+    let mut pending_indices: Vec<usize> = Vec::new();
+    match reusable {
+        Some(reusable)
+            if reusable.has_native_address_effects == track_native_address_effects
+                && reusable.machines.len() == reusable.boundary_adjusted.len()
+                && invalidated_machines
+                    .windows(2)
+                    .all(|pair| pair[0] < pair[1]) =>
+        {
+            let mut reusable_machines: Vec<Option<DescriptorMachine>> =
+                reusable.machines.into_vec().into_iter().map(Some).collect();
+            let reusable_ids: Vec<MachineId> = reusable_machines
+                .iter()
+                .map(|item| item.as_ref().expect("just wrapped in Some").id)
+                .collect();
+            let reusable_sorted = reusable_ids.windows(2).all(|pair| pair[0] < pair[1]);
+            let reusable_index: Vec<(MachineId, usize)> = if reusable_sorted {
+                Vec::new()
+            } else {
+                let mut entries: Vec<(MachineId, usize)> = reusable_ids
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(pos, id)| (id, pos))
+                    .collect();
+                entries.sort_unstable_by_key(|&(id, _)| id);
+                entries
+            };
+            let lookup_reusable = |id: MachineId| -> Option<usize> {
+                if reusable_sorted {
+                    reusable_ids.binary_search(&id).ok()
+                } else {
+                    reusable_index
+                        .binary_search_by_key(&id, |&(machine, _)| machine)
+                        .ok()
+                        .map(|pos| reusable_index[pos].1)
+                }
+            };
+            for (index, function) in functions.iter().enumerate() {
+                if invalidated_machines
+                    .binary_search(&function.machine)
+                    .is_err()
+                    && let Some(pos) = lookup_reusable(function.machine)
+                    && !reusable.boundary_adjusted[pos]
+                    && let Some(machine) = reusable_machines[pos].take()
+                {
+                    reused_slots[index] = Some(machine);
+                } else {
+                    pending_indices.push(index);
+                }
+            }
+            let leftovers: Vec<DescriptorMachine> =
+                reusable_machines.into_iter().flatten().collect();
+            release_reference_graph(leftovers);
+        }
+        Some(reusable) => {
+            release_reference_graph(reusable.machines.into_vec());
+            pending_indices.extend(0..functions.len());
+        }
+        None => {
+            pending_indices.extend(0..functions.len());
+        }
+    }
+    if pending_indices.is_empty() {
+        let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
+        return Some((machines, minimal_flags));
+    }
+    let type_index = StructuralTypeIndex::new(types);
+    let callable_bearing = compute_callable_bearing_types(types);
+    for index in pending_indices {
+        let function = functions[index];
+        if is_callable_free_function(function, types, &callable_bearing) {
+            let machine = adapt_minimal_callable_flow(function)?;
+            reused_slots[index] = Some(machine);
+            minimal_flags[index] = true;
+            continue;
+        }
+        let (machine, _) = adapt(
+            types,
+            &type_index,
+            &boundaries,
+            boundaries_strictly_sorted,
+            &sorted_boundaries,
+            callables,
+            &functions,
+            &sorted_functions,
+            function,
+            &operation,
+            kernel::DescriptorSlotKind::References,
+            &|_, _| false,
+            track_native_address_effects,
+        )?;
+        reused_slots[index] = Some(machine);
+    }
+    let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
+    Some((machines, minimal_flags))
+}
+
+struct CallableBearingTypes {
+    dense: bool,
+    sorted_slots: Vec<(StructuralTypeId, usize)>,
+    marked: Vec<bool>,
+}
+
+impl CallableBearingTypes {
+    fn slot_of(&self, id: StructuralTypeId) -> Option<usize> {
+        if self.dense {
+            let idx = (id.get() as usize).checked_sub(1)?;
+            return (idx < self.marked.len()).then_some(idx);
+        }
+        self.sorted_slots
+            .binary_search_by_key(&id, |&(candidate, _)| candidate)
+            .ok()
+            .map(|pos| self.sorted_slots[pos].1)
+    }
+
+    #[inline]
+    fn contains(&self, id: StructuralTypeId) -> bool {
+        self.slot_of(id).is_none_or(|slot| self.marked[slot])
+    }
+}
+
+fn field_type_is_callable_bearing(
+    field_type: &terminal_psi::StructuralFieldType,
+    marked: &[bool],
+    slot_of: &impl Fn(StructuralTypeId) -> Option<usize>,
+) -> bool {
+    use semantic_vocabulary::ScalarType;
+    use terminal_psi::StructuralFieldType;
+    match field_type {
+        StructuralFieldType::Scalar(ScalarType::Callable(_))
+        | StructuralFieldType::Atomic(ScalarType::Callable(_)) => true,
+        StructuralFieldType::Erased {
+            scalar: Some(ScalarType::Callable(_)),
+            ..
+        } => true,
+        StructuralFieldType::Structural(id) => slot_of(*id).is_none_or(|slot| marked[slot]),
+        StructuralFieldType::Scalar(_)
+        | StructuralFieldType::Atomic(_)
+        | StructuralFieldType::AtomicBoundedInteger(_)
+        | StructuralFieldType::BoundedInteger(_)
+        | StructuralFieldType::RefinedScalar(_)
+        | StructuralFieldType::IeeeFloat(_)
+        | StructuralFieldType::ByteSequence(_)
+        | StructuralFieldType::PredicateByteSequence { .. }
+        | StructuralFieldType::Erased { .. } => false,
+    }
+}
+
+fn compute_callable_bearing_types(types: &[StructuralTypeDeclaration]) -> CallableBearingTypes {
+    let dense = types
+        .iter()
+        .enumerate()
+        .all(|(idx, decl)| decl.id.get() == (idx as u64) + 1);
+    let sorted_slots: Vec<(StructuralTypeId, usize)> = if dense {
+        Vec::new()
+    } else {
+        let mut entries: Vec<_> = types
+            .iter()
+            .enumerate()
+            .map(|(idx, decl)| (decl.id, idx))
+            .collect();
+        entries.sort_unstable_by_key(|&(id, _)| id);
+        entries
+    };
+    let mut marked = vec![false; types.len()];
+    let slot_of = |id: StructuralTypeId| -> Option<usize> {
+        if dense {
+            let idx = (id.get() as usize).checked_sub(1)?;
+            return (idx < types.len()).then_some(idx);
+        }
+        sorted_slots
+            .binary_search_by_key(&id, |&(candidate, _)| candidate)
+            .ok()
+            .map(|pos| sorted_slots[pos].1)
+    };
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (slot, decl) in types.iter().enumerate() {
+            if marked[slot] {
+                continue;
+            }
+            let bearing = match &decl.shape {
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::TypeParameter => true,
+                StructuralTypeShape::PrimitiveScalar(scalar) => {
+                    matches!(scalar, semantic_vocabulary::ScalarType::Callable(_))
+                }
+                StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::AtomicCell(_) => false,
+                StructuralTypeShape::Reference { referent, .. } => {
+                    slot_of(*referent).is_none_or(|s| marked[s])
+                }
+                StructuralTypeShape::ElementView { element, .. }
+                | StructuralTypeShape::FixedArray { element, .. } => {
+                    slot_of(*element).is_none_or(|s| marked[s])
+                }
+                StructuralTypeShape::Record { fields, .. } => fields.iter().any(|field| {
+                    field_type_is_callable_bearing(&field.field_type, &marked, &slot_of)
+                }),
+                StructuralTypeShape::Sum { cases } => cases.iter().any(|case| {
+                    case.fields.iter().any(|field| {
+                        field_type_is_callable_bearing(&field.field_type, &marked, &slot_of)
+                    })
+                }),
+                StructuralTypeShape::Mixed { fields, cases }
+                | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+                    fields.iter().any(|field| {
+                        field_type_is_callable_bearing(&field.field_type, &marked, &slot_of)
+                    }) || cases.iter().any(|case| {
+                        case.fields.iter().any(|field| {
+                            field_type_is_callable_bearing(&field.field_type, &marked, &slot_of)
+                        })
+                    })
+                }
+            };
+            if bearing {
+                marked[slot] = true;
+                changed = true;
+            }
+        }
+    }
+    CallableBearingTypes {
+        dense,
+        sorted_slots,
+        marked,
+    }
+}
+
+fn is_callable_free_function(
+    function: &PsiOptimizationFunction,
+    _types: &[StructuralTypeDeclaration],
+    callable_bearing: &CallableBearingTypes,
+) -> bool {
+    use semantic_vocabulary::ScalarType;
+    if function
+        .parameters
+        .iter()
+        .any(|param| matches!(param.scalar_type, ScalarType::Callable(_)))
+    {
+        return false;
+    }
+    if function
+        .result
+        .scalar()
+        .is_some_and(|res| matches!(res.scalar_type, ScalarType::Callable(_)))
+    {
+        return false;
+    }
+    if function
+        .structural_parameters
+        .iter()
+        .any(|param| callable_bearing.contains(param.structural_type))
+    {
+        return false;
+    }
+    if function
+        .result
+        .structural()
+        .is_some_and(|res| callable_bearing.contains(res.structural_type))
+    {
+        return false;
+    }
+    for place in &function.structural_places {
+        match place.kind {
+            StructuralPlaceKind::OperationResult {
+                structural_type, ..
+            }
+            | StructuralPlaceKind::ByteSequenceLiteral {
+                structural_type, ..
+            }
+            | StructuralPlaceKind::TrivialAffineLocal {
+                structural_type, ..
+            } if callable_bearing.contains(structural_type) => return false,
+            StructuralPlaceKind::Parameter { .. }
+            | StructuralPlaceKind::BlockParameter { .. }
+            | StructuralPlaceKind::Result
+            | StructuralPlaceKind::OperationResult { .. }
+            | StructuralPlaceKind::ByteSequenceLiteral { .. }
+            | StructuralPlaceKind::TrivialAffineLocal { .. }
+            | StructuralPlaceKind::ProviderAttachment { .. } => {}
+        }
+    }
+    let mut has_conditional = false;
+    let mut has_bool_const = false;
+    for block in &function.blocks {
+        if block
+            .parameters
+            .iter()
+            .any(|param| matches!(param.scalar_type, ScalarType::Callable(_)))
+        {
+            return false;
+        }
+        if block
+            .structural_parameters
+            .iter()
+            .any(|param| callable_bearing.contains(param.structural_type))
+        {
+            return false;
+        }
+        for node in &block.nodes {
+            if node
+                .definitions
+                .iter()
+                .any(|def| matches!(def.scalar_type, ScalarType::Callable(_)))
+            {
+                return false;
+            }
+            match &node.operation {
+                O::Conditional { .. } => has_conditional = true,
+                O::BooleanConstant { .. } => has_bool_const = true,
+                O::SelectMachine { .. }
+                | O::BoundaryCall { .. }
+                | O::ExternalCompletion { .. }
+                | O::InvokeNoNormal { .. } => return false,
+                O::CallStructural {
+                    callee: abstract_operations::AbstractCallTarget::Callable { .. },
+                    ..
+                } => return false,
+                O::StructuralScalarFieldStore {
+                    opened_callable: Some(_),
+                    ..
+                } => return false,
+                O::StructuralScalarFieldStore { value, .. }
+                    if matches!(value.scalar_type, ScalarType::Callable(_)) =>
+                {
+                    return false;
+                }
+                O::PrimitiveScalarRead {
+                    storage_scalar: ScalarType::Callable(_),
+                    ..
+                } => {
+                    return false;
+                }
+                O::EstablishActivationClaim { .. }
+                | O::ReleaseActivationClaim { .. }
+                | O::SplitActivationClaim { .. }
+                | O::MergeActivationClaim { .. }
+                | O::EstablishNativeCodeLayout { .. }
+                | O::MachineAddress { .. }
+                | O::ActivateTaskRegister { .. }
+                | O::ReloadSegmentDescriptors { .. }
+                | O::ReadSegmentSelector { .. }
+                | O::ReadTaskRegister { .. }
+                | O::GlobalDescriptorTable { .. }
+                | O::FxState { .. }
+                | O::ObserveStorageLocation { .. }
+                | O::EstablishScalarArray { .. }
+                | O::EstablishStructuralArray { .. }
+                | O::EstablishPrimitiveLocal { .. }
+                | O::PrimitiveLocalStore { .. }
+                | O::StructuralCaseMembership { .. }
+                | O::ByteSequenceSubslice { .. }
+                | O::ByteSequenceRead { .. }
+                | O::ByteSequencePredicate { .. }
+                | O::ByteSequenceEqual { .. }
+                | O::ByteSequenceWrite { .. }
+                | O::StructuralByteSequenceFieldByteStore { .. }
+                | O::ByteSequenceStore { .. }
+                | O::StructuralByteSequenceFieldStore { .. }
+                | O::StructuralByteViewFieldStore { .. }
+                | O::StructuralByteSequenceFieldRead { .. }
+                | O::StructuralByteSequenceFieldLength { .. }
+                | O::ByteSequenceLength { .. }
+                | O::EstablishElementView { .. }
+                | O::ElementViewLength { .. }
+                | O::ElementViewRead { .. }
+                | O::ElementViewWrite { .. }
+                | O::ElementViewSubslice { .. }
+                | O::ElementViewFixedArray { .. }
+                | O::WriteOnlyPrimitiveStore { .. }
+                | O::MoveStructuralField { .. }
+                | O::MoveStructuralValue { .. }
+                | O::DecomposeStructuralValue { .. }
+                | O::TransformContent { .. }
+                | O::PackedIntegerUnary { .. }
+                | O::PackedIntegerBinary { .. }
+                | O::PackedFloatUnary { .. }
+                | O::PackedFloatBinary { .. }
+                | O::PackedIntegerTernary { .. }
+                | O::PackedFloatTernary { .. }
+                | O::StructuralLeafCopy { .. }
+                | O::StoreStructuralField { .. }
+                | O::AtomicEvent { .. }
+                | O::EstablishCase { .. }
+                | O::EstablishByteSequenceConcatenation { .. }
+                | O::EstablishByteSequenceLiteral { .. }
+                | O::EstablishTrivialAffineLocal { .. }
+                | O::EstablishZeroedStructural { .. }
+                | O::EstablishStructuralLocal { .. }
+                | O::EstablishRecord { .. }
+                | O::PortWrite { .. }
+                | O::RegisterAccess { .. }
+                | O::Call { .. }
+                | O::IntegerConstant { .. }
+                | O::IeeeFloatConstant { .. }
+                | O::FloatResultPolicy { .. }
+                | O::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | O::IeeeFloatCompare { .. }
+                | O::StructuralScalarFieldRead { .. }
+                | O::BooleanNot { .. }
+                | O::BooleanEqual { .. }
+                | O::IntegerEqual { .. }
+                | O::IntegerLessThan { .. }
+                | O::IntegerLessOrEqual { .. }
+                | O::IntegerBitwiseNot { .. }
+                | O::IntegerBitOp { .. }
+                | O::IntegerWiden { .. }
+                | O::IntegerExactCast { .. }
+                | O::ScalarRepresentationView { .. }
+                | O::IntegerBitwiseAnd { .. }
+                | O::IntegerBitwiseOr { .. }
+                | O::IntegerBitwiseXor { .. }
+                | O::IntegerShift { .. }
+                | O::IntegerArithmetic { .. }
+                | O::TrappingInteger { .. }
+                | O::Jump { .. }
+                | O::StructuralCase { .. }
+                | O::Return { .. }
+                | O::ReturnUnit { .. }
+                | O::ReturnStructural { .. }
+                | O::EstablishAccessReference { .. }
+                | O::BorrowAt { .. }
+                | O::UpgradeMutability { .. }
+                | O::EstablishReference { .. }
+                | O::ReleaseReference { .. }
+                | O::EliminateEmpty { .. }
+                | O::Crash { .. }
+                | O::PrivilegeExit { .. }
+                | O::CallStructural {
+                    callee: abstract_operations::AbstractCallTarget::Machine(_),
+                    ..
+                }
+                | O::StructuralScalarFieldStore {
+                    opened_callable: None,
+                    ..
+                }
+                | O::PrimitiveScalarRead { .. } => {}
+            }
+            for (_, actions) in node.operation.cleanup_rosters() {
+                if actions.iter().any(|action| {
+                    matches!(
+                        action,
+                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                    )
+                }) {
+                    return false;
+                }
+            }
+            for edge in &node.successors {
+                if edge.cleanup_actions.iter().any(|action| {
+                    matches!(
+                        action,
+                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                    )
+                }) {
+                    return false;
+                }
+            }
+        }
+    }
+    if has_conditional && has_bool_const {
+        // Fall back to full adapt only when a constant boolean may prune a dead call edge.
+        let mut const_bools = Vec::new();
+        for def_block in &function.blocks {
+            for def_node in &def_block.nodes {
+                if let O::BooleanConstant { result, .. } = &def_node.operation {
+                    const_bools.push(*result);
+                }
+            }
+        }
+        for check_block in &function.blocks {
+            for check_node in &check_block.nodes {
+                if let O::Conditional { condition, .. } = &check_node.operation
+                    && const_bools.contains(condition)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn adapt_minimal_callable_flow(function: &PsiOptimizationFunction) -> Option<DescriptorMachine> {
+    let mut graph = DescriptorMachine {
+        id: function.machine,
+        entry: (function.entry, 0),
+        returns: None,
+        places: Vec::new(),
+        place_types: Default::default(),
+        flow: Default::default(),
+        case_constructors: Default::default(),
+        zeroed_case_roots: Default::default(),
+        case_successors: Default::default(),
+        originations: Default::default(),
+        projections: Default::default(),
+        contents_queries: Default::default(),
+        contents_transfers: Default::default(),
+        payload_invalidations: Default::default(),
+        payload_producers: Default::default(),
+        payload_entry_predicates: None,
+        scalar_payload_writes: Default::default(),
+        scalar_payload_reads: Default::default(),
+        unsigned_index_literals: Vec::new(),
+        payload_scalar_definitions: Default::default(),
+        payload_scalar_postconditions: Default::default(),
+        payload_scalar_parameters: Default::default(),
+        payload_edge_predicates: Default::default(),
+        payload_scalar_bindings: Default::default(),
+        private_storage: Default::default(),
+        unresolved_contents_writes: Default::default(),
+        storage_derivations: Default::default(),
+        calls: Default::default(),
+        indexed_call_storage: Default::default(),
+        normal_exits: Vec::new(),
+    };
+    for parameter in &function.structural_parameters {
+        graph
+            .place_types
+            .insert(parameter.place, parameter.structural_type);
+    }
+    for block in &function.blocks {
+        for parameter in &block.structural_parameters {
+            graph
+                .place_types
+                .insert(parameter.place, parameter.structural_type);
+        }
+        let block_len = block.nodes.len();
+        for (index, node) in block.nodes.iter().enumerate() {
+            let position = (block.id, u32::try_from(index).ok()?);
+            if let abstract_operations::byte_literal_establish_pair_pattern!(
+                place,
+                structural_type,
+                ..
+            ) = &node.operation
+            {
+                graph.place_types.insert(place.id, structural_type.id);
+            } else if let Some((_, result)) = node.operation.structural_result() {
+                graph
+                    .place_types
+                    .insert(result.place, result.structural_type);
+            }
+            if matches!(
+                node.operation,
+                O::Return { .. } | O::ReturnUnit { .. } | O::ReturnStructural { .. }
+            ) {
+                graph.normal_exits.push(position);
+            }
+
+            let mut successors = Vec::new();
+            if node.successors.is_empty() {
+                if index + 1 < block_len {
+                    successors.push(DescriptorFlowEdge {
+                        borrowed_header_ends: Box::default(),
+                        edge: None,
+                        effects: Vec::new(),
+                        definitions: Vec::new(),
+                        target: (block.id, position.1 + 1),
+                        parameters: Vec::new(),
+                        bindings: Vec::new(),
+                    });
+                }
+            } else {
+                successors.reserve(node.successors.len());
+                for edge in &node.successors {
+                    successors.push(DescriptorFlowEdge {
+                        borrowed_header_ends: Box::default(),
+                        edge: Some(edge.psi_edge),
+                        effects: Vec::new(),
+                        definitions: Vec::new(),
+                        target: (edge.target, 0),
+                        parameters: Vec::new(),
+                        bindings: Vec::new(),
+                    });
+                }
+            }
+            graph.flow.insert(
+                position,
+                DescriptorFlowStep {
+                    successors,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    for place in &function.structural_places {
+        if let StructuralPlaceKind::TrivialAffineLocal {
+            structural_type, ..
+        } = place.kind
+            && !graph.place_types.contains_key(&place.id)
+        {
+            graph.place_types.insert(place.id, structural_type);
+        }
+    }
+    Some(graph)
+}
+
 pub fn optimized_reference_catalog_graph_reusing<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,

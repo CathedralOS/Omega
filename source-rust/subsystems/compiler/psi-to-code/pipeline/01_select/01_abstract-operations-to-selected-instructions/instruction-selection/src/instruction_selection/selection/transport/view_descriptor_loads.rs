@@ -1788,14 +1788,11 @@ fn reuse_in_dom_tree(
         return;
     }
 
-    let propagated = if available_words.is_empty() {
-        Vec::new()
-    } else {
-        available_words.clone()
-    };
-
+    let propagated = std::mem::take(available_words);
+    let mut child_available = Vec::with_capacity(propagated.len());
     for &child_idx in children {
-        let mut child_available = propagated.clone();
+        child_available.clear();
+        child_available.extend_from_slice(&propagated);
         reuse_in_dom_tree(
             child_idx as usize,
             function,
@@ -1814,6 +1811,7 @@ fn reuse_in_dom_tree(
             any_substituted,
         );
     }
+    *available_words = propagated;
 }
 
 fn reuse_in_block(

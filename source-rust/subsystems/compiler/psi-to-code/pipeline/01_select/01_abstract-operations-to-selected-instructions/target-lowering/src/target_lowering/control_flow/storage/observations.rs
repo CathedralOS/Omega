@@ -771,13 +771,13 @@ fn byte_sequence_operand_gate(
             if scalar.sign() != IntegerSign::Unsigned
                 || scalar.bits() != Some(64)
                 || scalar.is_address()
-                || !function.operations().any(|candidate| {
-                    matches!(candidate,
-                        AbstractOperation::StructuralByteSequenceFieldLength {
-                            source: measured, path, field: measured_field, result, ..
-                        } if *measured == source.place && *path == source.path
-                            && measured_field == field && result.value == *length)
-                })
+                || !live.byte_field_lengths.get(length).is_some_and(
+                    |(measured, path, measured_field)| {
+                        *measured == source.place
+                            && path.as_ref() == source.path.as_slice()
+                            && measured_field == field
+                    },
+                )
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
@@ -887,6 +887,7 @@ mod tests {
 
         let empty_effects: std::sync::Arc<_> = std::sync::Arc::new(Default::default());
         let live = LiveDefinitions {
+            byte_field_lengths: Default::default(),
             borrowed_reference_sources: std::sync::Arc::new(Default::default()),
             stored_reference_effects: &empty_effects,
             reference_position: (BlockId::new(1).unwrap(), 0),

@@ -256,13 +256,20 @@ pub(crate) fn lower<'a>(
                 terminal_semantics::SequenceFieldObservation::Contents,
             )?;
             if argument.access == StructuralAccess::WriteOnlyBorrow
-            || result.scalar_type != unsigned(function, 8)?
-            || !function.operations().any(|operation| matches!(operation,
-                AbstractOperation::StructuralByteSequenceFieldLength { source: measured, path: measured_path, field: measured_field, result: measured_result, .. }
-                if measured == source && terminal_semantics::structural_paths_select_same_location(measured_path, path) && measured_field == field && measured_result.value == *length))
-        {
-            return Err(LoweringError::unsupported_control_flow(function.machine));
-        }
+                || result.scalar_type != unsigned(function, 8)?
+                || !live.byte_field_lengths.get(length).is_some_and(
+                    |(measured, measured_path, measured_field)| {
+                        measured == source
+                            && terminal_semantics::structural_paths_select_same_location(
+                                measured_path,
+                                path,
+                            )
+                            && measured_field == field
+                    },
+                )
+            {
+                return Err(LoweringError::unsupported_control_flow(function.machine));
+            }
             let index_value = *live
                 .integers
                 .get(index)
