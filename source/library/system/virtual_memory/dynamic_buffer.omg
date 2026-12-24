@@ -756,7 +756,7 @@ machine zero_subrange<T [copy]>(
                                 false -> move run,
                                 true -> {
                                     let mid_base: address = ((run.base as u64) + start_bytes) as address;
-                                    lemma_base_plus_mul(run.base, mid_base, start_bytes, start, stride);
+                                    lemma_base_plus_mul(run.base, mid_base, start_bytes, start, run.stride);
                                     match (mid_base as u64) <= MAX_U64 - span_bytes {
                                         false -> move run,
                                         true -> {

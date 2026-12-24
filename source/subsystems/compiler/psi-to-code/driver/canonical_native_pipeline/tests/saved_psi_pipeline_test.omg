@@ -3,6 +3,8 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 // Saved Psi goes through the same inspection, lowering and emission as a project build.
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -392,8 +394,24 @@ public machine test_arm64_process_exit_imports(
     // The decoded program carries the same completion even without publication metadata.
     mutable repeat: [u8; 131072];
     mutable parameters: [|scalar|::ScalarValue; 0] = [];
-    mutable operations: [|scalar|::ScalarOperation; 1] = [bufs.bridge_workspace.operations[0]];
+    mutable operations: [|scalar|::ScalarOperation; 1];
     mutable arguments: [u64; 0] = [];
+    |fixtures|::require_ok(
+        match |scalar_inspection|::inspect_program(
+                @bufs.psiart_bytes[..length],
+                |closed_module|::default_load_limits(),
+                |profile|::profile_target_name(|profile|::PROFILE_WINDOWS_ARM64),
+                @mutable parameters[..],
+                @mutable operations[..],
+                @mutable arguments[..],
+                true,
+                @mutable bufs.ids[..],
+                @mutable bufs.inspection
+            ) {
+            |scalar_inspection|::InspectionStatus::Program -> true,
+            _ -> false
+        }
+    );
     let again: |driver|::CanonicalNativeResult = |bridge|::compile_program(
         |profile|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.inspection.summary,
