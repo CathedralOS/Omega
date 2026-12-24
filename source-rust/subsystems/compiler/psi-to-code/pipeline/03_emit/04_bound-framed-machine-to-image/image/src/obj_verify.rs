@@ -225,12 +225,14 @@ pub fn verify_elf64_image(bytes: &[u8]) -> Result<VerifiedImageSummary, ImageVer
         {
             return Err(ImageVerificationError::OutOfBoundsRegion);
         }
-        if p_align != 0 && !p_align.is_power_of_two() {
+        // Linux ELF targets require 64 KiB (`0x1_0000`) PT_LOAD alignment and
+        // segment separation (`wiki/spec/build/configuration.md`).
+        if p_align != 0x1_0000 {
             return Err(ImageVerificationError::InvalidAlignment);
         }
         // ELF requires `p_offset ≡ p_vaddr (mod p_align)` so the loader can
         // mmap file pages directly at `p_vaddr`.
-        if p_align > 1 && (p_offset & (p_align - 1)) != (p_vaddr & (p_align - 1)) {
+        if (p_offset & (p_align - 1)) != (p_vaddr & (p_align - 1)) {
             return Err(ImageVerificationError::InvalidAlignment);
         }
         if (p_flags & 1) != 0
@@ -732,7 +734,7 @@ mod tests {
         write_u16_le(&mut bytes, 52, 64); // e_ehsize
         write_u16_le(&mut bytes, 54, 56); // e_phentsize
         write_u16_le(&mut bytes, 56, 2); // e_phnum
-        // PT_LOAD[0]: RX at 0x1000..0x2000 -> 0x401000
+        // PT_LOAD[0]: RX at 0x1000..0x2000 -> 0x401000 (64 KiB aligned)
         write_u32_le(&mut bytes, 64, 1);
         write_u32_le(&mut bytes, 64 + 4, 5); // PF_R | PF_X
         write_u64_le(&mut bytes, 64 + 8, 0x1000);
@@ -740,16 +742,16 @@ mod tests {
         write_u64_le(&mut bytes, 64 + 24, 0x40_1000);
         write_u64_le(&mut bytes, 64 + 32, 0x1000);
         write_u64_le(&mut bytes, 64 + 40, 0x1000);
-        write_u64_le(&mut bytes, 64 + 48, 0x1000);
-        // PT_LOAD[1]: RW BSS-only at 0x402000
+        write_u64_le(&mut bytes, 64 + 48, 0x1_0000);
+        // PT_LOAD[1]: RW BSS-only at 0x412000 (64 KiB aligned, matching p_offset % 64 KiB)
         write_u32_le(&mut bytes, 120, 1);
         write_u32_le(&mut bytes, 120 + 4, 6); // PF_R | PF_W
         write_u64_le(&mut bytes, 120 + 8, 0x2000);
-        write_u64_le(&mut bytes, 120 + 16, 0x40_2000);
-        write_u64_le(&mut bytes, 120 + 24, 0x40_2000);
+        write_u64_le(&mut bytes, 120 + 16, 0x41_2000);
+        write_u64_le(&mut bytes, 120 + 24, 0x41_2000);
         write_u64_le(&mut bytes, 120 + 32, 0);
         write_u64_le(&mut bytes, 120 + 40, 0x1000);
-        write_u64_le(&mut bytes, 120 + 48, 0x1000);
+        write_u64_le(&mut bytes, 120 + 48, 0x1_0000);
         bytes
     }
 
@@ -847,6 +849,14 @@ mod tests {
         assert_eq!(
             verify_elf64_image(&elf_wx),
             Err(ImageVerificationError::WriteExecuteViolation)
+        );
+
+        // ELF PT_LOAD with 4 KiB alignment instead of 64 KiB is rejected.
+        let mut elf_4k_align = elf.clone();
+        write_u64_le(&mut elf_4k_align, 64 + 48, 0x1000);
+        assert_eq!(
+            verify_elf64_image(&elf_4k_align),
+            Err(ImageVerificationError::InvalidAlignment)
         );
 
         // ELF entry in uninitialized zero-fill tail (p_filesz < offset < p_memsz) is rejected.

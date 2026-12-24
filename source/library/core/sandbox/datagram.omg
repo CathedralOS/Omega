@@ -8,7 +8,7 @@ public boundary trait Datagram {
         peer: @[u8],
         bytes: @[u8]
     ) -> bool8
-        reaches |authority|::NetworkSend
+        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
         blocks?;
 }
 

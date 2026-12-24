@@ -5,7 +5,7 @@ public machine send(
     peer: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches |authority|::NetworkSend
+    reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
     blocks? {
     blocks? |datagram|::Datagram::send(peer, bytes)
 }

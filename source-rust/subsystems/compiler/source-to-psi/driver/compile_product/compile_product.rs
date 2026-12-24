@@ -72,7 +72,6 @@ pub(crate) mod member_identities;
 #[path = "pipeline/pipeline.rs"]
 mod pipeline;
 pub(crate) mod policy;
-pub mod prior_proof_store;
 mod providers;
 #[path = "selection/selection.rs"]
 mod selection;

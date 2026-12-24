@@ -2044,32 +2044,17 @@ pub(in super::super) fn compile_product_for_extent_target(
             root_purpose,
         );
     drop(lowering);
-    let prior_proof_path = super::super::prior_proof_store::active_prior_proof_path();
-    let loaded_prior_proof = prior_proof_path
-        .as_deref()
-        .and_then(super::super::prior_proof_store::load_prior_proof_artifact);
-    let mut fresh_prior_proof = None;
-    let mut prior_proof_stats = lowered_program_to_checked_program::PriorProofReuseStats::default();
-    let mut prior_pass2_stats = lowered_program_to_checked_program::PriorProofReuseStats::default();
     let judgment = timings.record_scope(stages::JUDGE_SOURCE, |timings| {
         let slow_check = timings.is_enabled();
         timings.record_result_counted(
             stages::CHECK,
             || {
-                let prior_req = prior_proof_path.as_ref().map(|_| {
-                    lowered_program_to_checked_program::PriorProofRequest {
-                        prior: loaded_prior_proof.as_ref(),
-                        capture: Some(&mut fresh_prior_proof),
-                        stats: Some(&mut prior_proof_stats),
-                        pass2_stats: Some(&mut prior_pass2_stats),
-                    }
-                });
                 lowered_program_to_checked_program::with_slow_check_timings(slow_check, || {
                     lowered_program_to_checked_program::judge_publication(
                         compilation,
                         optimization,
                         proof_policy,
-                        prior_req,
+                        None,
                     )
                 })
             },
@@ -2087,30 +2072,6 @@ pub(in super::super) fn compile_product_for_extent_target(
             },
         )
     });
-    let mut saved_prior = false;
-    if judgment.is_ok()
-        && let (Some(path), Some(fresh)) = (prior_proof_path.as_deref(), fresh_prior_proof.as_ref())
-    {
-        saved_prior = super::super::prior_proof_store::store_prior_proof_artifact(path, fresh);
-    }
-    if prior_proof_path.is_some() && timings.is_enabled() {
-        eprintln!(
-            "[tier6a] reused={} rechecked={} total={} decision={} p2_reused={} p2_rechecked={} p2_total={} p2_decision={} loaded_prior={} has_fresh={} saved_prior={}",
-            prior_proof_stats.reused_machines,
-            prior_proof_stats.rechecked_machines,
-            prior_proof_stats.total_machines,
-            prior_proof_stats.decision.as_str(),
-            prior_pass2_stats.reused_machines,
-            prior_pass2_stats.rechecked_machines,
-            prior_pass2_stats.total_machines,
-            prior_pass2_stats.decision.as_str(),
-            loaded_prior_proof.is_some(),
-            fresh_prior_proof.is_some(),
-            saved_prior,
-        );
-    }
-    drop(loaded_prior_proof);
-    drop(fresh_prior_proof);
     let validation = ProductStep::begin(
         timings,
         StageMeta::new(

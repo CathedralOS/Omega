@@ -106,6 +106,27 @@ pub(crate) fn emit_realization_object(
         .map_err(root_error)?;
     let private_bodies = prepared_callbacks.finish_physical()?;
     let program_entry = physical.stage.facts().semantic.admission.program_entry();
+    if is_shared_library {
+        // Validate whole-call-graph stack demand for shared libraries too
+        // (`wiki/spec/resources/storage.md`, `wiki/spec/resources/entry_stacks.md`).
+        let shared_demand = super::body_resources::plan(&physical, &private_bodies, None)?;
+        if let Some(ceiling) = shared_demand.ceiling_bytes()
+            && let Some(profile) = program_entry.map(|entry| entry.source.target_slot().owner)
+            && matches!(
+                profile,
+                target::TargetProfile::IosArm64 | target::TargetProfile::IosArm64Simulator
+            )
+            && ceiling > target::IOS_LOADER_STACK_LIMIT_BYTES
+        {
+            return Err(realization_error(
+                "shared library stack demand",
+                format!(
+                    "composed stack demand ({ceiling} bytes) exceeds iOS target limit ({} bytes)",
+                    target::IOS_LOADER_STACK_LIMIT_BYTES
+                ),
+            ));
+        }
+    }
     let hosted_entry = if !is_shared_library
         && entry_planning::HostedProgramEntryRequest::is_needed(
             &physical.stage.program().frame,
