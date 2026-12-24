@@ -44,10 +44,10 @@ machine collect_endpoints_loop(
                     out_regs[out_len + 1u64] = rel.right;
                     collect_endpoints_loop(rels, idx + 1u64, out_regs, out_len + 2u64)
                 },
-                _ -> out_len
+                false -> out_len
             }
         },
-        _ -> out_len
+        false -> out_len
     }
 }
 
@@ -155,10 +155,10 @@ machine dedup_sorted_u32_loop(
                     arr[write_len] = v;
                     dedup_sorted_u32_loop(arr, len, read_idx + 1u64, write_len + 1u64)
                 },
-                _ -> dedup_sorted_u32_loop(arr, len, read_idx + 1u64, write_len)
+                false -> dedup_sorted_u32_loop(arr, len, read_idx + 1u64, write_len)
             }
         },
-        _ -> write_len
+        false -> write_len
     }
 }
 
@@ -179,7 +179,7 @@ machine init_fill_u32_loop(
             arr[idx] = val;
             init_fill_u32_loop(arr, len, val, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -197,10 +197,10 @@ machine init_identity_parents_loop(
                     parents[idx] = idx as u32;
                     init_identity_parents_loop(parents, len, idx + 1u64)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -220,10 +220,10 @@ machine populate_pos_by_id_loop(
                     pos_by_id[rid] = idx as u32;
                     populate_pos_by_id_loop(regs, reg_count, idx + 1u64, pos_by_id)
                 },
-                _ -> populate_pos_by_id_loop(regs, reg_count, idx + 1u64, pos_by_id)
+                false -> populate_pos_by_id_loop(regs, reg_count, idx + 1u64, pos_by_id)
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -247,13 +247,13 @@ machine find_root_halving(
                     let gp64: u64 = gp as u64;
                     transition gp64 < reg_count {
                         true -> find_root_halving(parents, reg_count, gp64, budget - 1u64),
-                        _ -> p
+                        false -> p
                     }
                 },
-                _ -> pos
+                false -> pos
             }
         },
-        _ -> pos
+        false -> pos
     }
 }
 
@@ -284,16 +284,16 @@ machine union_relations_loop(
                                     parents[rroot] = lroot as u32;
                                     union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
                                 },
-                                _ -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
+                                false -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
                             }
                         },
-                        _ -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
+                        false -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
                     }
                 },
-                _ -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
+                false -> union_relations_loop(rels, idx + 1u64, pos_by_id, parents, reg_count)
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -310,7 +310,7 @@ machine maybe_write_root_by_id(
         true -> {
             root_by_id[rid] = r;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -324,7 +324,7 @@ machine maybe_inc_u32_slot(
         true -> {
             arr[slot] = cur + 1u32;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -349,10 +349,10 @@ machine flatten_roots_and_count_loop(
                     maybe_inc_u32_slot(member_offsets, r + 1u64);
                     flatten_roots_and_count_loop(regs, reg_count, idx + 1u64, parents, root_by_id, member_offsets)
                 },
-                _ -> flatten_roots_and_count_loop(regs, reg_count, idx + 1u64, parents, root_by_id, member_offsets)
+                false -> flatten_roots_and_count_loop(regs, reg_count, idx + 1u64, parents, root_by_id, member_offsets)
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -367,7 +367,7 @@ machine maybe_add_u32_slot(
         true -> {
             offsets[idx] = cur + prev;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -384,7 +384,7 @@ machine prefix_sum_offsets_loop(
             maybe_add_u32_slot(offsets, idx + 1u64, prev);
             prefix_sum_offsets_loop(offsets, reg_count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -402,7 +402,7 @@ machine maybe_scatter_member(
             member_targets[wpos64] = reg;
             offsets[r] = wpos + 1u32;
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -424,10 +424,10 @@ machine scatter_members_loop(
                     maybe_scatter_member(offsets, member_targets, r, regs[idx]);
                     scatter_members_loop(regs, parents, reg_count, idx + 1u64, offsets, member_targets)
                 },
-                _ -> scatter_members_loop(regs, parents, reg_count, idx + 1u64, offsets, member_targets)
+                false -> scatter_members_loop(regs, parents, reg_count, idx + 1u64, offsets, member_targets)
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -442,7 +442,7 @@ machine shift_offsets_right_loop(
             offsets[pos] = offsets[pos - 1u64];
             shift_offsets_right_loop(offsets, pos - 1u64)
         },
-        _ -> {
+        false -> {
             offsets[0u64] = 0u32;
         }
     }
@@ -462,7 +462,7 @@ machine maybe_sort_u32(
         true -> {
             sort_u32_heapsort(arr, len);
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -548,12 +548,12 @@ public machine same_home_leader(
     let id64: u64 = vreg as u64;
     match id64 < root_by_id.length {
         false -> vreg,
-        _ -> {
+        true -> {
             let r: u32 = root_by_id[id64];
             let r64: u64 = r as u64;
             match r != ROOT_UNASSIGNED && r64 < reg_count && r64 < registers.length {
                 true -> registers[r64],
-                _ -> vreg
+                false -> vreg
             }
         }
     }
@@ -569,7 +569,7 @@ public machine same_home_has_multiple_members(
     let id64: u64 = vreg as u64;
     match id64 < root_by_id.length {
         false -> false,
-        _ -> {
+        true -> {
             let r: u32 = root_by_id[id64];
             let r64: u64 = r as u64;
             match r != ROOT_UNASSIGNED && r64 < reg_count {
@@ -581,10 +581,10 @@ public machine same_home_has_multiple_members(
                             let end: u32 = member_offsets[next_r];
                             end >= start && end - start > 1u32
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -600,7 +600,7 @@ public machine same_home_member_range(
     let id64: u64 = vreg as u64;
     match id64 < root_by_id.length {
         false -> MemberRange { in_component: false, start: 0u64, end: 0u64 },
-        _ -> {
+        true -> {
             let r: u32 = root_by_id[id64];
             let r64: u64 = r as u64;
             match r != ROOT_UNASSIGNED && r64 < reg_count {
@@ -612,10 +612,10 @@ public machine same_home_member_range(
                                 start: member_offsets[r64] as u64,
                                 end: member_offsets[next_r] as u64
                             },
-                        _ -> MemberRange { in_component: false, start: 0u64, end: 0u64 }
+                        false -> MemberRange { in_component: false, start: 0u64, end: 0u64 }
                     }
                 },
-                _ -> MemberRange { in_component: false, start: 0u64, end: 0u64 }
+                false -> MemberRange { in_component: false, start: 0u64, end: 0u64 }
             }
         }
     }

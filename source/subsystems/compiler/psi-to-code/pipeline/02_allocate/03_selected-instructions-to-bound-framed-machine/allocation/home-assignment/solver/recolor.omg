@@ -80,9 +80,9 @@ machine index_in_bounds(
         true ->
             match offset < limit - start {
                 true -> start + offset,
-                _ -> limit
+                false -> limit
             },
-        _ -> limit
+        false -> limit
     }
 }
 
@@ -122,14 +122,14 @@ machine assign_extra_members_loop(
                         true -> {
                             homes[vreg] = view;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             assign_extra_members_loop(extra_members, members_start, members_len, view, homes, offset + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -144,7 +144,7 @@ public machine assign_domain_home(
         true -> {
             homes[leader] = view;
         },
-        _ -> {}
+        false -> {}
     };
     assign_extra_members_loop(extra_members, domain.members_start as u64, domain.members_len as u64, view, homes, 0u64);
 }
@@ -158,7 +158,7 @@ machine domain_assigned_view(
     let leader: u64 = domains[domain_index].leader_vreg as u64;
     match leader < homes.length {
         true -> homes[leader],
-        _ -> RECOLOR_VIEW_NONE
+        false -> RECOLOR_VIEW_NONE
     }
 }
 
@@ -190,7 +190,7 @@ machine views_collide(
     let o64: u64 = other as u64;
     match v64 < 64u64 && o64 < 64u64 {
         true -> (blocked_views(alias_masks, neighbor, o64) & bit_for_view(v64)) != 0u64,
-        _ -> true
+        false -> true
     }
 }
 
@@ -225,13 +225,13 @@ machine scan_single_blocker_loop(
                             let assigned: u16 = domain_assigned_view(domains, neighbor, homes);
                             match assigned >= 64u16 || $remaining == 0u64 {
                                 true -> BlockerScanResult { ok: false, has_blocker: false, blocker_domain: 0u64 },
-                                _ -> {
+                                false -> {
                                     $remaining = $remaining - 1u64;
                                     match views_collide(alias_masks, conflict_neighbors[pos], wanted, assigned) {
                                         true ->
                                             match has_blocker {
                                                 true -> BlockerScanResult { ok: false, has_blocker: false, blocker_domain: 0u64 },
-                                                _ ->
+                                                false ->
                                                     scan_single_blocker_loop(
                                                         domain_count,
                                                         domains,
@@ -247,7 +247,7 @@ machine scan_single_blocker_loop(
                                                         neighbor
                                                     )
                                             },
-                                        _ ->
+                                        false ->
                                             scan_single_blocker_loop(
                                                 domain_count,
                                                 domains,
@@ -270,7 +270,7 @@ machine scan_single_blocker_loop(
                 }
             }
         },
-        _ -> BlockerScanResult {
+        false -> BlockerScanResult {
                 ok: true,
                 has_blocker: has_blocker,
                 blocker_domain: blocker_domain
@@ -307,15 +307,15 @@ machine blocker_candidate_free_loop(
                         true -> {
                             let other: u16 = match neighbor == moving_index {
                                 true -> moving_wanted,
-                                _ -> domain_assigned_view(domains, neighbor, homes)
+                                false -> domain_assigned_view(domains, neighbor, homes)
                             };
                             match other >= 64u16 || $remaining == 0u64 {
                                 true -> 2u8,
-                                _ -> {
+                                false -> {
                                     $remaining = $remaining - 1u64;
                                     match views_collide(alias_masks, conflict_neighbors[pos], candidate, other) {
                                         true -> 1u8,
-                                        _ ->
+                                        false ->
                                             blocker_candidate_free_loop(
                                                 domain_count,
                                                 domains,
@@ -338,7 +338,7 @@ machine blocker_candidate_free_loop(
                 }
             }
         },
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -368,15 +368,15 @@ machine sum_blocker_lost_votes_loop(
                         true ->
                             match acc <= 18446744073709551615u64 - (peer.weight as u64) {
                                 true -> acc + (peer.weight as u64),
-                                _ -> 18446744073709551615u64
+                                false -> 18446744073709551615u64
                             },
-                        _ -> acc
+                        false -> acc
                     };
                     sum_blocker_lost_votes_loop(affinities, astart, alen, moving_index, old_view, homes, offset + 1u64, next_acc)
                 }
             }
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -423,10 +423,10 @@ machine find_blocker_replacement_loop(
                         remaining,
                         cand_view + 1u64
                     ),
-                _ -> {
+                false -> {
                     let allowed: bool8 = match !require_coalesce_allow {
                         true -> true,
-                        _ -> {
+                        false -> {
                             let pres_zero: bool8 = cand_view < view_pres_cost.length && view_pres_cost[cand_view] == 0u8;
                             let alen: u64 = blocker_dom.affinities_len as u64;
                             match pres_zero && alen <= 16u64 {
@@ -466,7 +466,7 @@ machine find_blocker_replacement_loop(
                                 remaining,
                                 cand_view + 1u64
                             ),
-                        _ -> {
+                        false -> {
                             let check_res: u8 = blocker_candidate_free_loop(
                                 domain_count,
                                 domains,
@@ -483,10 +483,10 @@ machine find_blocker_replacement_loop(
                             );
                             match check_res == 0u8 {
                                 true -> cand_u16,
-                                _ ->
+                                false ->
                                     match check_res == 2u8 {
                                         true -> RECOLOR_VIEW_NONE,
-                                        _ ->
+                                        false ->
                                             find_blocker_replacement_loop(
                                                 domain_count,
                                                 domains,
@@ -511,7 +511,7 @@ machine find_blocker_replacement_loop(
                 }
             }
         },
-        _ -> RECOLOR_VIEW_NONE
+        false -> RECOLOR_VIEW_NONE
     }
 }
 
@@ -548,20 +548,20 @@ machine exchange_try_view(
     );
     match !scan.ok {
         true -> false,
-        _ ->
+        false ->
             match !scan.has_blocker {
                 true -> {
                     assign_domain_home(dom, extra_members, wanted, homes);
                     true
                 },
-                _ ->
+                false ->
                     match scan.blocker_domain < domain_count && scan.blocker_domain < domains.length {
                         false -> false,
                         true -> {
                             let blocker_old: u16 = domain_assigned_view(domains, scan.blocker_domain, homes);
                             match blocker_old >= 64u16 {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     let repl: u16 = find_blocker_replacement_loop(
                                         domain_count,
                                         domains,
@@ -581,7 +581,7 @@ machine exchange_try_view(
                                     );
                                     match repl == RECOLOR_VIEW_NONE {
                                         true -> false,
-                                        _ -> {
+                                        false -> {
                                             assign_domain_home(domains[scan.blocker_domain], extra_members, repl, homes);
                                             assign_domain_home(dom, extra_members, wanted, homes);
                                             true
@@ -631,7 +631,7 @@ machine repair_candidates_loop(
                             remaining
                         ) {
                         true -> true,
-                        _ ->
+                        false ->
                             repair_candidates_loop(
                                 domain_count,
                                 domains,
@@ -646,7 +646,7 @@ machine repair_candidates_loop(
                                 cand_view + 1u64
                             )
                     },
-                _ ->
+                false ->
                     repair_candidates_loop(
                         domain_count,
                         domains,
@@ -662,7 +662,7 @@ machine repair_candidates_loop(
                     )
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -723,11 +723,11 @@ public machine unplaced_record(
                 true -> {
                     let next_count: u64 = match tracker.error_count < 18446744073709551615u64 {
                         true -> tracker.error_count + 1u64,
-                        _ -> tracker.error_count
+                        false -> tracker.error_count
                     };
                     let next_first: u64 = match tracker.has_first {
                         true -> tracker.first_domain,
-                        _ -> domain_index
+                        false -> domain_index
                     };
                     UnplacedRecordResult {
                         ok: true,
@@ -745,7 +745,7 @@ public machine unplaced_record(
                         true -> {
                             let failed_reg: u32 = match tracker.first_domain < domains.length {
                                 true -> domains[tracker.first_domain].leader_vreg,
-                                _ -> 0u32
+                                false -> 0u32
                             };
                             UnplacedRecordResult { ok: false, failed_register: failed_reg, tracker: tracker }
                         },
@@ -805,7 +805,7 @@ public machine unplaced_resolve(
                         true -> {
                             let next_errors: u64 = match tracker.collect_errors && tracker.error_count > 0u64 {
                                 true -> tracker.error_count - 1u64,
-                                _ -> tracker.error_count
+                                false -> tracker.error_count
                             };
                             UnplacedResolveResult { ok: true, failed_register: 0u32, error_count: next_errors }
                         },
@@ -837,13 +837,13 @@ machine trial_load_colors_loop(
             let v: u16 = domain_assigned_view(domains, idx, homes);
             match v >= 64u16 {
                 true -> false,
-                _ -> {
+                false -> {
                     colors[idx] = v;
                     trial_load_colors_loop(domain_count, domains, homes, colors, idx + 1u64)
                 }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -864,11 +864,11 @@ machine trial_store_colors_loop(
                 true -> {
                     assign_domain_home(domains[idx], extra_members, v, homes);
                 },
-                _ -> {}
+                false -> {}
             };
             trial_store_colors_loop(domain_count, domains, extra_members, colors, homes, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -879,7 +879,7 @@ machine trial_accepts(
     let v64: u64 = view as u64;
     match v64 < 64u64 {
         true -> (domain.candidates_mask & bit_for_view(v64)) != 0u64,
-        _ -> false
+        false -> false
     }
 }
 
@@ -901,11 +901,11 @@ machine trial_undo_loop(
                 true -> {
                     colors[dom] = old_v;
                 },
-                _ -> {}
+                false -> {}
             };
             trial_undo_loop(colors, change_domain, change_old_view, change_len, start, steps_left - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -921,7 +921,7 @@ machine zero_membership_epoch_loop(
             epochs[idx] = 0u64;
             zero_membership_epoch_loop(domain_count, epochs, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -937,7 +937,7 @@ machine trial_advance_epoch(
             $current_epoch = 1u64;
             1u64
         },
-        _ -> {
+        false -> {
             $current_epoch = $current_epoch + 1u64;
             $current_epoch
         }
@@ -967,7 +967,7 @@ machine trial_votes_loop(
                     $ok_out = false;
                     GainDelta { matches: 0i64, weighted: 0i64 }
                 },
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(astart, offset, affinities.length);
                     match pos < affinities.length {
@@ -981,18 +981,18 @@ machine trial_votes_loop(
                             let hit: bool8 = row.has_partner_domain && peer != self_index && peer < domain_count && colors[peer] == view;
                             let next_m: i64 = match hit && matches_acc < 1000000000i64 {
                                 true -> matches_acc + 1i64,
-                                _ -> matches_acc
+                                false -> matches_acc
                             };
                             let next_w: i64 = match hit && weighted_acc < 1000000000i64 {
                                 true -> weighted_acc + (row.weight as i64),
-                                _ -> weighted_acc
+                                false -> weighted_acc
                             };
                             trial_votes_loop(domain_count, affinities, astart, alen, colors, self_index, view, remaining, offset + 1u64, next_m, next_w, ok_out)
                         }
                     }
                 }
             },
-        _ -> GainDelta { matches: matches_acc, weighted: weighted_acc }
+        false -> GainDelta { matches: matches_acc, weighted: weighted_acc }
     }
 }
 
@@ -1030,7 +1030,7 @@ machine trial_move_to(
     );
     match !ok_before {
         true -> false,
-        _ -> {
+        false -> {
             mutable ok_after: bool8 = true;
             let after: GainDelta = trial_votes_loop(
                 domain_count,
@@ -1048,7 +1048,7 @@ machine trial_move_to(
             );
             match !ok_after || $change_len >= change_domain.length || $change_len >= change_old_view.length {
                 true -> false,
-                _ -> {
+                false -> {
                     match after.matches >= -1000000000i64 && after.matches <= 1000000000i64 && before.matches >= -1000000000i64 && before.matches <= 1000000000i64
                             && $gain_matches >= -1000000000i64 && $gain_matches <= 1000000000i64 && after.weighted >= -1000000000i64 && after.weighted <= 1000000000i64
                             && before.weighted >= -1000000000i64 && before.weighted <= 1000000000i64 && $gain_weighted >= -1000000000i64 && $gain_weighted <= 1000000000i64 {
@@ -1096,7 +1096,7 @@ machine trial_exchange_conflicts_loop(
         true ->
             match $remaining == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(cstart, offset, conflict_neighbors.length);
                     match pos < conflict_neighbors.length {
@@ -1111,7 +1111,7 @@ machine trial_exchange_conflicts_loop(
                                             let already: bool8 = membership_epoch[peer] == exchange_epoch;
                                             match colors[peer] != moved_view || !trial_accepts(domains[peer], moved_old) || already {
                                                 true -> false,
-                                                _ ->
+                                                false ->
                                                     match trial_move_to(
                                                             domain_count,
                                                             domains,
@@ -1154,7 +1154,7 @@ machine trial_exchange_conflicts_loop(
                                                     }
                                             }
                                         },
-                                        _ ->
+                                        false ->
                                             trial_exchange_conflicts_loop(
                                                 domain_count,
                                                 domains,
@@ -1182,7 +1182,7 @@ machine trial_exchange_conflicts_loop(
                     }
                 }
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1211,7 +1211,7 @@ machine trial_exchange_partners_loop(
         true ->
             match $remaining == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(astart, offset, affinities.length);
                     match pos < affinities.length {
@@ -1221,7 +1221,7 @@ machine trial_exchange_partners_loop(
                             let peer: u64 = row.partner_domain as u64;
                             let should_follow: bool8 = match row.has_partner_domain && peer < domain_count && peer < domains.length {
                                 true -> colors[peer] == moved_old && trial_accepts(domains[peer], moved_view) && membership_epoch[peer] != exchange_epoch,
-                                _ -> false
+                                false -> false
                             };
                             match should_follow {
                                 true ->
@@ -1263,7 +1263,7 @@ machine trial_exchange_partners_loop(
                                             )
                                         }
                                     },
-                                _ ->
+                                false ->
                                     trial_exchange_partners_loop(
                                         domain_count,
                                         domains,
@@ -1288,7 +1288,7 @@ machine trial_exchange_partners_loop(
                     }
                 }
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1343,7 +1343,7 @@ machine trial_exchange_bfs_loop(
                             0u64
                         ) {
                         true -> false,
-                        _ ->
+                        false ->
                             match !trial_exchange_partners_loop(
                                     domain_count,
                                     domains,
@@ -1364,7 +1364,7 @@ machine trial_exchange_bfs_loop(
                                     0u64
                                 ) {
                                 true -> false,
-                                _ ->
+                                false ->
                                     trial_exchange_bfs_loop(
                                         domain_count,
                                         domains,
@@ -1388,7 +1388,7 @@ machine trial_exchange_bfs_loop(
                 }
             }
         },
-        _ -> {
+        false -> {
             cursor >= $change_len
         }
     }
@@ -1415,7 +1415,7 @@ machine trial_exchange_core(
     let start: u64 = $change_len;
     match start > change_domain.length || start > change_old_view.length {
         true -> 0u8,
-        _ -> {
+        false -> {
             let exchange_epoch: u64 = trial_advance_epoch(domain_count, membership_epoch, current_epoch);
             mutable gain_m: i64 = 0i64;
             mutable gain_w: i64 = 0i64;
@@ -1434,7 +1434,7 @@ machine trial_exchange_core(
                     change_len
                 ) {
                 true -> 0u8,
-                _ -> {
+                false -> {
                     membership_epoch[seed] = exchange_epoch;
                     match !trial_exchange_bfs_loop(
                             domain_count,
@@ -1455,13 +1455,13 @@ machine trial_exchange_core(
                             change_domain.length
                         ) {
                         true -> 0u8,
-                        _ ->
+                        false ->
                             match gain_m > 0i64 && gain_w >= 0i64 {
                                 true -> 1u8,
-                                _ ->
+                                false ->
                                     match gain_m == 0i64 && gain_w == 0i64 {
                                         true -> 2u8,
-                                        _ -> 0u8
+                                        false -> 0u8
                                     }
                             }
                     }
@@ -1496,7 +1496,7 @@ machine trial_follow_partners_loop(
         true ->
             match $remaining == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(astart, offset, affinities.length);
                     match pos < affinities.length {
@@ -1526,18 +1526,18 @@ machine trial_follow_partners_loop(
                                     );
                                     match r == 1u8 {
                                         true -> true,
-                                        _ -> {
+                                        false -> {
                                             let undo_steps: u64 = $change_len;
                                             trial_undo_loop(colors, change_domain, change_old_view, change_len, rollback_end, undo_steps);
                                             false
                                         }
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             };
                             match won {
                                 true -> true,
-                                _ ->
+                                false ->
                                     trial_follow_partners_loop(
                                         domain_count,
                                         domains,
@@ -1562,7 +1562,7 @@ machine trial_follow_partners_loop(
                     }
                 }
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1616,7 +1616,7 @@ machine trial_follow_positions_loop(
                             0u64
                         ) {
                         true -> true,
-                        _ ->
+                        false ->
                             trial_follow_positions_loop(
                                 domain_count,
                                 domains,
@@ -1637,7 +1637,7 @@ machine trial_follow_positions_loop(
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1677,7 +1677,7 @@ machine trial_exchange_with_follow(
     );
     match res == 1u8 {
         true -> true,
-        _ ->
+        false ->
             match res == 2u8 && start <= $change_len && $change_len <= change_domain.length && $change_len <= change_old_view.length {
                 true ->
                     trial_follow_positions_loop(
@@ -1696,7 +1696,7 @@ machine trial_exchange_with_follow(
                         membership_epoch,
                         current_epoch
                     ),
-                _ -> false
+                false -> false
             }
     }
 }
@@ -1730,7 +1730,7 @@ machine trial_coalesce_domain_partners_loop(
         true ->
             match $remaining == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(astart, offset, affinities.length);
                     match pos < affinities.length {
@@ -1763,15 +1763,15 @@ machine trial_coalesce_domain_partners_loop(
                                                     $change_len = 0u64;
                                                     $changed = true;
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     let undo_steps: u64 = $change_len;
                                                     trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
                                                 }
                                             },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             trial_coalesce_domain_partners_loop(
                                 domain_count,
@@ -1796,7 +1796,7 @@ machine trial_coalesce_domain_partners_loop(
                     }
                 }
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1860,7 +1860,7 @@ machine trial_coalesce_pass_loop(
                     )
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1901,7 +1901,7 @@ machine trial_coalesce_fixpoint_loop(
                     0u64
                 ) {
                 true -> false,
-                _ ->
+                false ->
                     match changed {
                         true ->
                             trial_coalesce_fixpoint_loop(
@@ -1919,11 +1919,11 @@ machine trial_coalesce_fixpoint_loop(
                                 current_epoch,
                                 steps_left - 1u64
                             ),
-                        _ -> true
+                        false -> true
                     }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1938,7 +1938,7 @@ machine zero_view_counts_loop(
             counts[idx] = 0u16;
             zero_view_counts_loop(counts, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1957,11 +1957,11 @@ machine tally_view_counts_loop(
                 true -> {
                     counts[v] = counts[v] + 1u16;
                 },
-                _ -> {}
+                false -> {}
             };
             tally_view_counts_loop(domain_count, colors, counts, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1983,7 +1983,7 @@ machine retire_check_conflicts_loop(
         true ->
             match $remaining == 0u64 {
                 true -> 2u8,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(cstart, offset, conflict_neighbors.length);
                     match pos < conflict_neighbors.length {
@@ -1995,7 +1995,7 @@ machine retire_check_conflicts_loop(
                                 true ->
                                     match views_collide(alias_masks, conflict_neighbors[pos], cand_view, colors[peer]) {
                                         true -> 1u8,
-                                        _ ->
+                                        false ->
                                             retire_check_conflicts_loop(
                                                 domain_count,
                                                 conflict_neighbors,
@@ -2013,7 +2013,7 @@ machine retire_check_conflicts_loop(
                     }
                 }
             },
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -2033,10 +2033,10 @@ machine retire_try_candidates_loop(
         true ->
             match (dom.candidates_mask & bit_for_view(cand_view)) == 0u64 {
                 true -> retire_try_candidates_loop(domain_count, dom, conflict_neighbors, alias_masks, view_pres_cost, colors, remaining, cand_view + 1u64),
-                _ ->
+                false ->
                     match $remaining == 0u64 {
                         true -> RECOLOR_VIEW_NONE,
-                        _ -> {
+                        false -> {
                             $remaining = $remaining - 1u64;
                             match cand_view < view_pres_cost.length && view_pres_cost[cand_view] == 0u8 {
                                 false ->
@@ -2064,10 +2064,10 @@ machine retire_try_candidates_loop(
                                     );
                                     match st == 0u8 {
                                         true -> cand_view as u16,
-                                        _ ->
+                                        false ->
                                             match st == 2u8 {
                                                 true -> RECOLOR_VIEW_NONE,
-                                                _ ->
+                                                false ->
                                                     retire_try_candidates_loop(
                                                         domain_count,
                                                         dom,
@@ -2085,7 +2085,7 @@ machine retire_try_candidates_loop(
                         }
                     }
             },
-        _ -> RECOLOR_VIEW_NONE
+        false -> RECOLOR_VIEW_NONE
     }
 }
 
@@ -2121,10 +2121,10 @@ machine retire_preserved_views_loop(
                         true -> {
                             colors[domain_index] = repl;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             retire_preserved_views_loop(
                 domain_count,
@@ -2138,7 +2138,7 @@ machine retire_preserved_views_loop(
                 domain_index + 1u64
             )
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2169,7 +2169,7 @@ machine exchange_improve_slices(
             zero_membership_epoch_loop(domain_count, membership_epoch, 0u64);
             match !trial_load_colors_loop(domain_count, domains, homes, colors, 0u64) {
                 true -> true,
-                _ -> {
+                false -> {
                     mutable remaining: u64 = budget;
                     let ok: bool8 = trial_coalesce_fixpoint_loop(
                         domain_count,
@@ -2191,7 +2191,7 @@ machine exchange_improve_slices(
                             let undo_steps: u64 = $change_len;
                             trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
                         },
-                        _ -> {
+                        false -> {
                             zero_view_counts_loop(view_counts, 0u64);
                             tally_view_counts_loop(domain_count, colors, view_counts, 0u64);
                             retire_preserved_views_loop(
@@ -2318,16 +2318,16 @@ machine fanout_view_weight_loop(
                         true ->
                             match acc <= 18446744073709551615u64 - (row.weight as u64) {
                                 true -> acc + (row.weight as u64),
-                                _ -> acc
+                                false -> acc
                             },
-                        _ -> acc
+                        false -> acc
                     }
                 },
-                _ -> acc
+                false -> acc
             };
             fanout_view_weight_loop(affinities, astart, alen, self_index, target_view, homes, offset + 1u64, next_acc)
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -2366,20 +2366,20 @@ machine fanout_best_partner_view_loop(
                                     let votes: u64 = fanout_view_weight_loop(affinities, astart, alen, self_index, view, homes, 0u64, 0u64);
                                     match votes > best.best_weight {
                                         true -> FanoutBestPick { wanted: view, best_weight: votes },
-                                        _ -> best
+                                        false -> best
                                     }
                                 },
-                                _ -> best
+                                false -> best
                             }
                         },
-                        _ -> best
+                        false -> best
                     }
                 },
-                _ -> best
+                false -> best
             };
             fanout_best_partner_view_loop(cand_mask, astart, alen, self_index, affinities, view_pres_cost, homes, current_view, offset + 1u64, next_best)
         },
-        _ -> best
+        false -> best
     }
 }
 
@@ -2436,10 +2436,10 @@ machine fanout_coalesce_domains_loop(
                                 remaining
                             );
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             fanout_coalesce_domains_loop(
                 domain_count,
@@ -2454,7 +2454,7 @@ machine fanout_coalesce_domains_loop(
                 domain_index + 1u64
             )
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -2567,11 +2567,11 @@ machine trial_occupied_mask_loop(
             let v: u64 = colors[idx] as u64;
             let next_acc: u64 = match v < 64u64 {
                 true -> acc | bit_for_view(v),
-                _ -> acc
+                false -> acc
             };
             trial_occupied_mask_loop(domain_count, colors, idx + 1u64, next_acc)
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -2597,7 +2597,7 @@ machine trial_group_scan_blockers_loop(
         true ->
             match $remaining == 0u64 {
                 true -> 2u8,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(cstart, offset, conflict_neighbors.length);
                     match pos < conflict_neighbors.length {
@@ -2611,7 +2611,7 @@ machine trial_group_scan_blockers_loop(
                                         true ->
                                             match membership_epoch[peer] == group_epoch || ($has_displaced && $displaced_dom != peer) {
                                                 true -> 1u8,
-                                                _ -> {
+                                                false -> {
                                                     $has_displaced = true;
                                                     $displaced_dom = peer;
                                                     trial_group_scan_blockers_loop(
@@ -2631,7 +2631,7 @@ machine trial_group_scan_blockers_loop(
                                                     )
                                                 }
                                             },
-                                        _ ->
+                                        false ->
                                             trial_group_scan_blockers_loop(
                                                 domain_count,
                                                 conflict_neighbors,
@@ -2653,7 +2653,7 @@ machine trial_group_scan_blockers_loop(
                     }
                 }
             },
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -2682,10 +2682,10 @@ machine trial_group_join(
     let dom: RecolorDomain = domains[index];
     match !trial_accepts(dom, target) || ($has_displaced && $displaced_dom == index) {
         true -> 1u8,
-        _ ->
+        false ->
             match colors[index] == target {
                 true -> 0u8,
-                _ -> {
+                false -> {
                     mutable next_has_disp: bool8 = $has_displaced;
                     mutable next_disp_dom: u64 = $displaced_dom;
                     let scan_st: u8 = trial_group_scan_blockers_loop(
@@ -2705,7 +2705,7 @@ machine trial_group_join(
                     );
                     match scan_st != 0u8 {
                         true -> scan_st,
-                        _ -> {
+                        false -> {
                             $has_displaced = next_has_disp;
                             $displaced_dom = next_disp_dom;
                             match trial_move_to(
@@ -2723,7 +2723,7 @@ machine trial_group_join(
                                     change_len
                                 ) {
                                 true -> 0u8,
-                                _ -> 2u8
+                                false -> 2u8
                             }
                         }
                     }
@@ -2762,7 +2762,7 @@ machine trial_group_expand_edges_loop(
         true ->
             match $remaining == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(astart, offset, affinities.length);
                     match pos < affinities.length {
@@ -2795,24 +2795,24 @@ machine trial_group_expand_edges_loop(
                                     );
                                     match jst == 2u8 {
                                         true -> true,
-                                        _ -> {
+                                        false -> {
                                             match jst == 0u8 && $member_count < group_members.length {
                                                 true -> {
                                                     group_members[$member_count] = peer;
                                                     membership_epoch[peer] = group_epoch;
                                                     $member_count = $member_count + 1u64;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             false
                                         }
                                     }
                                 },
-                                _ -> false
+                                false -> false
                             };
                             match aborted {
                                 true -> false,
-                                _ ->
+                                false ->
                                     trial_group_expand_edges_loop(
                                         domain_count,
                                         domains,
@@ -2842,7 +2842,7 @@ machine trial_group_expand_edges_loop(
                     }
                 }
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -2931,7 +2931,7 @@ machine trial_group_bfs_loop(
                 }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -2963,7 +2963,7 @@ machine trial_group_neutral_rotation_loop(
         true ->
             match $remaining == 0u64 {
                 true -> 2u8,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(cstart, offset, conflict_neighbors.length);
                     match pos < conflict_neighbors.length {
@@ -2972,7 +2972,7 @@ machine trial_group_neutral_rotation_loop(
                             let peer: u64 = (conflict_neighbors[pos] & 0x3fffffffu32) as u64;
                             let eligible: bool8 = match peer < domain_count && peer < domains.length && peer != blocker {
                                 true -> membership_epoch[peer] != group_epoch && trial_accepts(domains[peer], old_view) && colors[peer] != old_view,
-                                _ -> false
+                                false -> false
                             };
                             let step_st: u8 = match eligible && peer < domain_count && peer < domains.length {
                                 false -> 0u8,
@@ -2995,10 +2995,10 @@ machine trial_group_neutral_rotation_loop(
                                     );
                                     match !v_ok {
                                         true -> 2u8,
-                                        _ ->
+                                        false ->
                                             match vdelta.matches == 0i64 {
                                                 true -> 0u8,
-                                                _ -> {
+                                                false -> {
                                                     let avail_st: u8 = retire_check_conflicts_loop(
                                                         domain_count,
                                                         conflict_neighbors,
@@ -3012,10 +3012,10 @@ machine trial_group_neutral_rotation_loop(
                                                     );
                                                     match avail_st == 2u8 {
                                                         true -> 2u8,
-                                                        _ ->
+                                                        false ->
                                                             match avail_st != 0u8 {
                                                                 true -> 0u8,
-                                                                _ -> {
+                                                                false -> {
                                                                     mutable prop_m: i64 = base_gain_m;
                                                                     mutable prop_w: i64 = base_gain_w;
                                                                     let before_len: u64 = $change_len;
@@ -3034,10 +3034,10 @@ machine trial_group_neutral_rotation_loop(
                                                                             change_len
                                                                         ) {
                                                                         true -> 2u8,
-                                                                        _ ->
+                                                                        false ->
                                                                             match prop_m > 0i64 && prop_w >= 0i64 {
                                                                                 true -> 1u8,
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     let undo_steps: u64 = $change_len;
                                                                                     trial_undo_loop(
                                                                                         colors,
@@ -3061,7 +3061,7 @@ machine trial_group_neutral_rotation_loop(
                             };
                             match step_st != 0u8 {
                                 true -> step_st,
-                                _ ->
+                                false ->
                                     trial_group_neutral_rotation_loop(
                                         domain_count,
                                         domains,
@@ -3088,7 +3088,7 @@ machine trial_group_neutral_rotation_loop(
                     }
                 }
             },
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -3152,9 +3152,9 @@ machine trial_group_try(
         true ->
             match j0 == 2u8 {
                 true -> 2u8,
-                _ -> 0u8
+                false -> 0u8
             },
-        _ -> {
+        false -> {
             let j1: u8 = trial_group_join(
                 domain_count,
                 domains,
@@ -3179,9 +3179,9 @@ machine trial_group_try(
                 true ->
                     match j1 == 2u8 {
                         true -> 2u8,
-                        _ -> 0u8
+                        false -> 0u8
                     },
-                _ ->
+                false ->
                     match !trial_group_bfs_loop(
                             domain_count,
                             domains,
@@ -3206,12 +3206,12 @@ machine trial_group_try(
                             group_members.length
                         ) {
                         true -> 2u8,
-                        _ ->
+                        false ->
                             match has_displaced {
                                 false ->
                                     match gain_m > 0i64 && gain_w >= 0i64 {
                                         true -> 1u8,
-                                        _ -> 0u8
+                                        false -> 0u8
                                     },
                                 true ->
                                     match displaced_dom < domain_count && displaced_dom < domains.length {
@@ -3231,9 +3231,9 @@ machine trial_group_try(
                                                 true ->
                                                     match $remaining == 0u64 {
                                                         true -> 2u8,
-                                                        _ -> 0u8
+                                                        false -> 0u8
                                                     },
-                                                _ ->
+                                                false ->
                                                     match !trial_move_to(
                                                             domain_count,
                                                             domains,
@@ -3249,10 +3249,10 @@ machine trial_group_try(
                                                             change_len
                                                         ) {
                                                         true -> 2u8,
-                                                        _ ->
+                                                        false ->
                                                             match gain_m > 0i64 && gain_w >= 0i64 {
                                                                 true -> 1u8,
-                                                                _ ->
+                                                                false ->
                                                                     match gain_m == 0i64 && $change_len > 0u64 && change_domain.length > 0u64
                                                                             && change_old_view.length > 0u64 {
                                                                         true -> {
@@ -3283,10 +3283,10 @@ machine trial_group_try(
                                                                                         0u64
                                                                                     )
                                                                                 },
-                                                                                _ -> 0u8
+                                                                                false -> 0u8
                                                                             }
                                                                         },
-                                                                        _ -> 0u8
+                                                                        false -> 0u8
                                                                     }
                                                             }
                                                     }
@@ -3319,16 +3319,16 @@ machine find_two_fresh_targets_loop(
                             $fresh0 = cand as u16;
                             $found_count = 1u64;
                         },
-                        _ -> {
+                        false -> {
                             $fresh1 = cand as u16;
                             $found_count = 2u64;
                         }
                     },
-                _ -> {}
+                false -> {}
             };
             find_two_fresh_targets_loop(free_mask, view_pres_cost, cand + 1u64, fresh0, fresh1, found_count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -3367,7 +3367,7 @@ machine try_group_target_list_loop(
         true ->
             match $remaining == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let tgt: u16 = targets[idx];
                     let t64: u64 = tgt as u64;
@@ -3394,14 +3394,14 @@ machine try_group_target_list_loop(
                             );
                             match gst == 2u8 {
                                 true -> false,
-                                _ ->
+                                false ->
                                     match gst == 1u8 {
                                         true -> {
                                             $change_len = 0u64;
                                             $used_mask = trial_occupied_mask_loop(domain_count, colors, 0u64, 0u64);
                                             true
                                         },
-                                        _ -> {
+                                        false -> {
                                             let undo_steps: u64 = $change_len;
                                             trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
                                             try_group_target_list_loop(
@@ -3431,7 +3431,7 @@ machine try_group_target_list_loop(
                                     }
                             }
                         },
-                        _ ->
+                        false ->
                             try_group_target_list_loop(
                                 domain_count,
                                 domains,
@@ -3458,7 +3458,7 @@ machine try_group_target_list_loop(
                     }
                 }
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -3494,7 +3494,7 @@ machine trial_groups_edges_loop(
         true ->
             match $remaining == 0u64 {
                 true -> false,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let pos: u64 = index_in_bounds(astart, offset, affinities.length);
                     match pos < affinities.length {
@@ -3508,7 +3508,7 @@ machine trial_groups_edges_loop(
                                     let other: u16 = colors[peer];
                                     match orig == other {
                                         true -> true,
-                                        _ -> {
+                                        false -> {
                                             let common: u64 = domains[domain_index].candidates_mask & domains[peer].candidates_mask;
                                             let free_mask: u64 = common & (18446744073709551615u64 ^ $used_mask);
                                             mutable fresh0: u16 = RECOLOR_VIEW_NONE;
@@ -3518,7 +3518,7 @@ machine trial_groups_edges_loop(
                                             let targets: [u16; 4] = [orig, other, fresh0, fresh1];
                                             let tcount: u64 = match fresh_n <= 2u64 {
                                                 true -> 2u64 + fresh_n,
-                                                _ -> 2u64
+                                                false -> 2u64
                                             };
                                             try_group_target_list_loop(
                                                 domain_count,
@@ -3546,11 +3546,11 @@ machine trial_groups_edges_loop(
                                         }
                                     }
                                 },
-                                _ -> true
+                                false -> true
                             };
                             match !step_ok {
                                 true -> false,
-                                _ ->
+                                false ->
                                     trial_groups_edges_loop(
                                         domain_count,
                                         domains,
@@ -3577,7 +3577,7 @@ machine trial_groups_edges_loop(
                     }
                 }
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -3651,7 +3651,7 @@ machine trial_groups_domains_loop(
                     )
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -3682,7 +3682,7 @@ machine collect_preserved_users_loop(
                     },
                 false -> collect_preserved_users_loop(domain_count, domains, old_view, colors, members, member_count, common_mask, idx + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -3708,7 +3708,7 @@ machine stage_bulk_preserved_move_loop(
         true ->
             match $remaining == 0u64 {
                 true -> 2u8,
-                _ -> {
+                false -> {
                     $remaining = $remaining - 1u64;
                     let dom_idx: u64 = group_members[idx];
                     match dom_idx < domain_count && dom_idx < domains.length {
@@ -3728,7 +3728,7 @@ machine stage_bulk_preserved_move_loop(
                             );
                             match av != 0u8 {
                                 true -> av,
-                                _ ->
+                                false ->
                                     match $change_len < change_domain.length && $change_len < change_old_view.length {
                                         false -> 2u8,
                                         true -> {
@@ -3758,7 +3758,7 @@ machine stage_bulk_preserved_move_loop(
                     }
                 }
             },
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -3800,10 +3800,10 @@ machine try_bulk_retire_candidates_loop(
                         group_members,
                         cand_view + 1u64
                     ),
-                _ ->
+                false ->
                     match $remaining == 0u64 {
                         true -> false,
-                        _ -> {
+                        false -> {
                             $remaining = $remaining - 1u64;
                             match cand_view < view_pres_cost.length && view_pres_cost[cand_view] == 0u8 {
                                 false ->
@@ -3841,13 +3841,13 @@ machine try_bulk_retire_candidates_loop(
                                     );
                                     match st == 2u8 {
                                         true -> false,
-                                        _ ->
+                                        false ->
                                             match st == 0u8 {
                                                 true -> {
                                                     $change_len = 0u64;
                                                     true
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     let undo_steps: u64 = $change_len;
                                                     trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
                                                     try_bulk_retire_candidates_loop(
@@ -3874,7 +3874,7 @@ machine try_bulk_retire_candidates_loop(
                         }
                     }
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -3929,14 +3929,14 @@ machine retire_preserved_groups_loop(
                                 group_members,
                                 0u64
                             ),
-                        _ -> true
+                        false -> true
                     }
                 },
-                _ -> true
+                false -> true
             };
             match !ok {
                 true -> false,
-                _ ->
+                false ->
                     retire_preserved_groups_loop(
                         domain_count,
                         domains,
@@ -3954,7 +3954,7 @@ machine retire_preserved_groups_loop(
                     )
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -3985,7 +3985,7 @@ machine exchange_refine_groups_slices(
             zero_membership_epoch_loop(domain_count, membership_epoch, 0u64);
             match !trial_load_colors_loop(domain_count, domains, homes, colors, 0u64) {
                 true -> true,
-                _ -> {
+                false -> {
                     mutable remaining: u64 = budget;
                     mutable used_mask: u64 = trial_occupied_mask_loop(domain_count, colors, 0u64, 0u64);
                     let g_ok: bool8 = trial_groups_domains_loop(
@@ -4023,14 +4023,14 @@ machine exchange_refine_groups_slices(
                                 group_members,
                                 0u64
                             ),
-                        _ -> false
+                        false -> false
                     };
                     match !r_ok {
                         true -> {
                             let undo_steps: u64 = $change_len;
                             trial_undo_loop(colors, change_domain, change_old_view, change_len, 0u64, undo_steps);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     trial_store_colors_loop(domain_count, domains, extra_members, colors, homes, 0u64);
                     true
@@ -4098,7 +4098,7 @@ public machine exchange_refine_groups(
         true -> {
             let clamped_budget: u64 = match budget < RECOLOR_EXCHANGE_BUDGET {
                 true -> budget,
-                _ -> RECOLOR_EXCHANGE_BUDGET
+                false -> RECOLOR_EXCHANGE_BUDGET
             };
             _ = exchange_refine_groups_slices(
                 domain_count,

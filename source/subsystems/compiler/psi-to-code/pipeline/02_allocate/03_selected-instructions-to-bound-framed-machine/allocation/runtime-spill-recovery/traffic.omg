@@ -88,7 +88,7 @@ machine sat_add_u64(
     let max_u64: u64 = 18446744073709551615u64;
     match left > max_u64 - right {
         true -> max_u64,
-        _ -> left + right
+        false -> left + right
     }
 }
 
@@ -118,12 +118,12 @@ machine traffic_entry_better(
     reaches none {
     match !cur.valid {
         true -> true,
-        _ -> {
+        false -> {
             let cand_total: u64 = sat_add_u64(cand_stores, cand_reloads);
             let cur_total: u64 = sat_add_u64(cur.stores, cur.reloads);
             match cand_total != cur_total {
                 true -> cand_total < cur_total,
-                _ -> cand_stores < cur.stores
+                false -> cand_stores < cur.stores
             }
         }
     }
@@ -139,7 +139,7 @@ machine offer_traffic_entry(
         true -> {
             $slot_entry = TrafficEntry { valid: true, stores: cand_stores, reloads: cand_reloads };
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -157,7 +157,7 @@ machine copy_request_slots_loop(
             slots[req_index] = requests[req_index].slot;
             copy_request_slots_loop(requests, request_count, slots, req_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -180,10 +180,10 @@ machine sift_down_u32(
                     let right_child: u64 = heap_len - (tail_count - 1u64);
                     match buf[right_child] > buf[left_child] {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
                 true -> {
@@ -192,10 +192,10 @@ machine sift_down_u32(
                     buf[largest_child] = tmp;
                     sift_down_u32(buf, largest_child, heap_len)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -213,7 +213,7 @@ machine heapify_u32_loop(
             sift_down_u32(buf, root, heap_len);
             heapify_u32_loop(buf, heap_len, root)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -233,7 +233,7 @@ machine extract_heap_u32_loop(
             sift_down_u32(buf, 0u64, last);
             extract_heap_u32_loop(buf, last)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -249,7 +249,7 @@ machine heapsort_u32_slice(
             heapify_u32_loop(buf, count, half);
             extract_heap_u32_loop(buf, count);
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -272,10 +272,10 @@ machine dedup_sorted_u32_loop(
                     buf[write_len] = val;
                     dedup_sorted_u32_loop(buf, count, read_index + 1u64, write_len + 1u64)
                 },
-                _ -> dedup_sorted_u32_loop(buf, count, read_index + 1u64, write_len)
+                false -> dedup_sorted_u32_loop(buf, count, read_index + 1u64, write_len)
             }
         },
-        _ -> write_len
+        false -> write_len
     }
 }
 
@@ -291,7 +291,7 @@ machine binary_search_u32_loop(
     terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> buf.length,
-        _ -> {
+        false -> {
             let half_span: u64 = remaining_span / 2u64;
             transition half_span < remaining_span && half_span <= buf.length - low_index {
                 false -> buf.length,
@@ -300,10 +300,10 @@ machine binary_search_u32_loop(
                     let mid_val: u32 = buf[mid_index];
                     match mid_val == target_val {
                         true -> mid_index,
-                        _ ->
+                        false ->
                             match mid_val < target_val {
                                 true -> binary_search_u32_loop(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target_val),
-                                _ -> binary_search_u32_loop(buf, low_index, half_span, target_val)
+                                false -> binary_search_u32_loop(buf, low_index, half_span, target_val)
                             }
                     }
                 }
@@ -325,7 +325,7 @@ machine clear_traffic_entries_loop(
             entries[state_index] = TrafficEntry { valid: false, stores: 0u64, reloads: 0u64 };
             clear_traffic_entries_loop(entries, count, state_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -343,7 +343,7 @@ machine copy_traffic_entries_loop(
             dst[state_index] = src[state_index];
             copy_traffic_entries_loop(src, dst, count, state_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -369,40 +369,40 @@ machine step_dp_states_loop(
                         true -> {
                             let retained: u64 = match writes {
                                 true -> clean_state + 1u64,
-                                _ -> state_index
+                                false -> state_index
                             };
                             offer_traffic_entry(@mutable next[retained], prefix.stores, prefix.reloads);
                         },
-                        _ -> {
+                        false -> {
                             let reload_add: u64 = match !writes {
                                 true -> 1u64,
-                                _ -> 0u64
+                                false -> 0u64
                             };
                             let base_reloads: u64 = sat_add_u64(prefix.reloads, reload_add);
                             // Bypass the carry register: a write goes straight to memory.
                             let bypass_store_add: u64 = match writes {
                                 true -> 1u64,
-                                _ -> 0u64
+                                false -> 0u64
                             };
                             offer_traffic_entry(@mutable next[state_index], sat_add_u64(prefix.stores, bypass_store_add), base_reloads);
                             // Replace the carry register, writing back any dirty predecessor (`state != 0 && state % 2 == 0`).
                             let dirty_evict: u64 = match state_index != 0u64 && (state_index & 1u64) == 0u64 {
                                 true -> 1u64,
-                                _ -> 0u64
+                                false -> 0u64
                             };
                             let target_state: u64 = match writes {
                                 true -> clean_state + 1u64,
-                                _ -> clean_state
+                                false -> clean_state
                             };
                             offer_traffic_entry(@mutable next[target_state], sat_add_u64(prefix.stores, dirty_evict), base_reloads);
                         }
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             step_dp_states_loop(current, next, state_count, clean_state, writes, state_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -434,13 +434,13 @@ machine run_dp_requests_loop(
                             copy_traffic_entries_loop(next, current, state_count, 0u64);
                             run_dp_requests_loop(requests, request_count, unique_slots, state_count, slots, current, next, req_index + 1u64)
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -460,19 +460,19 @@ machine finalize_dp_states_loop(
                 true -> {
                     let flush_dirty: u64 = match state_index != 0u64 && (state_index & 1u64) == 0u64 {
                         true -> 1u64,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     let total_stores: u64 = sat_add_u64(prefix.stores, flush_dirty);
                     match traffic_entry_better(total_stores, prefix.reloads, best) {
                         true -> TrafficEntry { valid: true, stores: total_stores, reloads: prefix.reloads },
-                        _ -> best
+                        false -> best
                     }
                 },
-                _ -> best
+                false -> best
             };
             finalize_dp_states_loop(current, state_count, state_index + 1u64, next_best)
         },
-        _ -> best
+        false -> best
     }
 }
 
@@ -490,20 +490,20 @@ public machine minimum_spill_traffic_slice(
     let unsupported: TrafficOptimumResult = TrafficOptimumResult { supported: false, stores: 0u64, reloads: 0u64 };
     match request_count > requests.length || request_count > slots.length || request_count > 4611686018427387903u64 {
         true -> unsupported,
-        _ -> {
+        false -> {
             copy_request_slots_loop(requests, request_count, slots, 0u64);
             heapsort_u32_slice(slots, request_count);
             let unique_slots: u64 = dedup_sorted_u32_loop(slots, request_count, 0u64, 0u64);
             let state_count: u64 = 1u64 + unique_slots + unique_slots;
             match state_count > current.length || state_count > next.length {
                 true -> unsupported,
-                _ -> {
+                false -> {
                     clear_traffic_entries_loop(current, state_count, 0u64);
                     current[0u64] = TrafficEntry { valid: true, stores: 0u64, reloads: 0u64 };
                     let dp_ok: bool8 = run_dp_requests_loop(requests, request_count, unique_slots, state_count, slots, current, next, 0u64);
                     match !dp_ok {
                         true -> unsupported,
-                        _ -> {
+                        false -> {
                             let best: TrafficEntry = finalize_dp_states_loop(
                                 current,
                                 state_count,
@@ -512,7 +512,7 @@ public machine minimum_spill_traffic_slice(
                             );
                             match best.valid {
                                 true -> TrafficOptimumResult { supported: true, stores: best.stores, reloads: best.reloads },
-                                _ -> unsupported
+                                false -> unsupported
                             }
                         }
                     }
@@ -546,11 +546,11 @@ machine count_window_stores_loop(
         true -> {
             let next_acc: u64 = match requests[req_index].writes {
                 true -> acc + 1u64,
-                _ -> acc
+                false -> acc
             };
             count_window_stores_loop(requests, request_count, req_index + 1u64, next_acc)
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -570,7 +570,7 @@ machine finish_traffic_window_slice(
             $window_len = 0u64;
             $window_overflowed = false;
         },
-        _ -> {
+        false -> {
             let req_len: u64 = $window_len;
             let overflowed: bool8 = $window_overflowed;
             $window_len = 0u64;
@@ -580,7 +580,7 @@ machine finish_traffic_window_slice(
                 true -> {
                     totals.unsupported = sat_add_u64(totals.unsupported, 1u64);
                 },
-                _ -> {
+                false -> {
                     let opt: TrafficOptimumResult = minimum_spill_traffic_slice(@window_requests[0u64..req_len], req_len, slots, current, next);
                     match opt.supported {
                         true -> {
@@ -591,7 +591,7 @@ machine finish_traffic_window_slice(
                             totals.opt_stores = sat_add_u64(totals.opt_stores, opt.stores);
                             totals.opt_reloads = sat_add_u64(totals.opt_reloads, opt.reloads);
                         },
-                        _ -> {
+                        false -> {
                             totals.unsupported = sat_add_u64(totals.unsupported, 1u64);
                         }
                     };
@@ -610,7 +610,7 @@ machine match_indirect_transfer(
     let no_match: IndirectTransferMatch = IndirectTransferMatch { matched: false, writes: false, bytes: 0u64 };
     match !addr_inst.has_def || !next_inst.has_use || addr_inst.def_vreg != next_inst.use_vreg || next_inst.byte_offset != 0u64 {
         true -> no_match,
-        _ ->
+        false ->
             match next_inst.kind {
                 3u8 -> IndirectTransferMatch { matched: true, writes: false, bytes: 8u64 },
                 4u8 -> IndirectTransferMatch { matched: true, writes: false, bytes: 16u64 },
@@ -634,7 +634,7 @@ machine count_spill_transfer(
         true -> {
             totals.spill_stores = sat_add_u64(totals.spill_stores, 1u64);
         },
-        _ -> {
+        false -> {
             totals.spill_reloads = sat_add_u64(totals.spill_reloads, 1u64);
         }
     };
@@ -673,20 +673,20 @@ machine measure_block_slice_loop(
                                             window_requests[$window_len] = SpillRequest { slot: inst.slot, writes: inst.writes };
                                             $window_len = $window_len + 1u64;
                                         },
-                                        _ -> {
+                                        false -> {
                                             $window_overflowed = true;
                                         }
                                     };
                                 },
-                                _ -> {
+                                false -> {
                                     finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], window_len, window_overflowed);
                                 }
                             };
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ ->
+                false ->
                     match inst.kind == TRAFFIC_INST_SPILL_FRAME_ADDR {
                         true -> {
                             finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], window_len, window_overflowed);
@@ -699,22 +699,22 @@ machine measure_block_slice_loop(
                                             count_spill_transfer(totals, ind.writes, ind.bytes);
                                             totals.frame_bytes = sat_add_u64(totals.frame_bytes, ind.bytes);
                                         },
-                                        _ -> {
+                                        false -> {
                                             totals.unresolved = sat_add_u64(totals.unresolved, 1u64);
                                         }
                                     };
                                 },
-                                _ -> {
+                                false -> {
                                     totals.unresolved = sat_add_u64(totals.unresolved, 1u64);
                                 }
                             };
                         },
-                        _ ->
+                        false ->
                             match inst.kind == TRAFFIC_INST_CALL {
                                 true -> {
                                     finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], window_len, window_overflowed);
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                     }
             };
@@ -732,7 +732,7 @@ machine measure_block_slice_loop(
                 inst_index + 1u64
             )
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -796,6 +796,6 @@ public machine candidate_spill_bytes(
     reaches none {
     match totals.unresolved == 0u64 {
         true -> CandidateBytesResult { valid: true, bytes: totals.spill_bytes },
-        _ -> CandidateBytesResult { valid: false, bytes: 0u64 }
+        false -> CandidateBytesResult { valid: false, bytes: 0u64 }
     }
 }

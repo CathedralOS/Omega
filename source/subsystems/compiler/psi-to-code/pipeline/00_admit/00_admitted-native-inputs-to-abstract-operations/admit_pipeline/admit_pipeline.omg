@@ -563,8 +563,11 @@ machine lower_operation_entry(
                                                     obligation: source_op.obligation
                                                 }
                                             ),
-                                        !is_arithmetic && !conversion && (source_op.obligation != 0 || source_op.overflow_policy != 0) -> false,
-                                        _ -> true
+                                        _ ->
+                                            match !is_arithmetic && !conversion && (source_op.obligation != 0 || source_op.overflow_policy != 0) {
+                                                true -> false,
+                                                false -> true
+                                            }
                                     };
                                     match shift_ok {
                                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT, operation_index),

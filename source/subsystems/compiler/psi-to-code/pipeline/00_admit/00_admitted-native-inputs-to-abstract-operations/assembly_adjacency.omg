@@ -64,10 +64,10 @@ public machine incoming_value(
                 let row: ValueBinding = bindings[i];
                 transition row.parameter == value {
                     true -> row.argument,
-                    _ -> scan(bindings, value, i + 1u64)
+                    false -> scan(bindings, value, i + 1u64)
                 }
             },
-            _ -> value
+            false -> value
         }
     }
 }
@@ -88,28 +88,28 @@ public machine validate_and_collapse_adjacency(
                 resolved_return_value: 0u64,
                 failing_block: blocks[bad_tag_idx].block_id
             },
-        _ -> {
+        false -> {
             transition !has_any_adjacent(blocks, 0u64) {
                 true -> AdjacencyResult {
                         status: ADJ_OK_PASSTHROUGH,
                         resolved_return_value: 0u64,
                         failing_block: 0u64
                     },
-                _ -> {
+                false -> {
                     transition blocks.length == 0u64 {
                         true -> AdjacencyResult {
                                 status: ADJ_ERR_ENTRY_OR_CLAIMS,
                                 resolved_return_value: 0u64,
                                 failing_block: entry_block_id
                             },
-                        _ -> {
+                        false -> {
                             transition blocks[0u64].block_id != entry_block_id || block_entry_claim_count != 0u32 {
                                 true -> AdjacencyResult {
                                         status: ADJ_ERR_ENTRY_OR_CLAIMS,
                                         resolved_return_value: 0u64,
                                         failing_block: entry_block_id
                                     },
-                                _ -> walk(blocks, bindings_pool, incoming_a, incoming_b, 0u64, 0u64)
+                                false -> walk(blocks, bindings_pool, incoming_a, incoming_b, 0u64, 0u64)
                             }
                         }
                     }
@@ -133,10 +133,10 @@ public machine validate_and_collapse_adjacency(
                 let b: AdjacencyBlockRow = blocks[i];
                 transition b.exit_kind <= EXIT_SCALAR_RETURN && b.term_kind <= TERM_RETURN {
                     true -> first_invalid_tag_block(blocks, i + 1u64),
-                    _ -> i
+                    false -> i
                 }
             },
-            _ -> blocks.length
+            false -> blocks.length
         }
     }
 
@@ -152,10 +152,10 @@ public machine validate_and_collapse_adjacency(
             true -> {
                 transition blocks[i].exit_kind == EXIT_ADJACENT {
                     true -> true,
-                    _ -> has_any_adjacent(blocks, i + 1u64)
+                    false -> has_any_adjacent(blocks, i + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -176,7 +176,7 @@ public machine validate_and_collapse_adjacency(
                 };
                 resolve_bindings(cur_in, src, dst, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -192,7 +192,7 @@ public machine validate_and_collapse_adjacency(
                 dst[i] = src[i];
                 copy_bindings(src, dst, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -217,14 +217,14 @@ public machine validate_and_collapse_adjacency(
                             resolved_return_value: 0u64,
                             failing_block: blk.block_id
                         },
-                    _ -> {
+                    false -> {
                         transition !blk.all_interior_integer_consts {
                             true -> AdjacencyResult {
                                     status: ADJ_ERR_NON_CONST_BODY_OP,
                                     resolved_return_value: 0u64,
                                     failing_block: blk.block_id
                                 },
-                            _ -> {
+                            false -> {
                                 transition blk.exit_kind == EXIT_ADJACENT && blk.term_kind == TERM_JUMP && blk.exit_target == blk.term_target_or_value
                                         && blk.structural_binding_count == 0u32 && blk.cleanup_action_count == 0u32 {
                                     true -> {
@@ -244,7 +244,7 @@ public machine validate_and_collapse_adjacency(
                                                                         copy_bindings(@next_in[0u64..bl], cur_in, 0u64);
                                                                         walk(blocks, bindings_pool, cur_in, next_in, bl, next_idx)
                                                                     },
-                                                                    _ ->
+                                                                    false ->
                                                                         AdjacencyResult {
                                                                             status: ADJ_ERR_CAPACITY,
                                                                             resolved_return_value: 0u64,
@@ -252,7 +252,7 @@ public machine validate_and_collapse_adjacency(
                                                                         }
                                                                 }
                                                             },
-                                                            _ ->
+                                                            false ->
                                                                 AdjacencyResult {
                                                                     status: ADJ_ERR_CAPACITY,
                                                                     resolved_return_value: 0u64,
@@ -260,7 +260,7 @@ public machine validate_and_collapse_adjacency(
                                                                 }
                                                         }
                                                     },
-                                                    _ ->
+                                                    false ->
                                                         AdjacencyResult {
                                                             status: ADJ_ERR_INVALID_CHAIN,
                                                             resolved_return_value: 0u64,
@@ -268,14 +268,14 @@ public machine validate_and_collapse_adjacency(
                                                         }
                                                 }
                                             },
-                                            _ -> AdjacencyResult {
+                                            false -> AdjacencyResult {
                                                     status: ADJ_ERR_INVALID_CHAIN,
                                                     resolved_return_value: 0u64,
                                                     failing_block: blk.block_id
                                                 }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         transition blk.exit_kind == EXIT_SCALAR_RETURN && blk.term_kind == TERM_RETURN && idx + 1u64 == blocks.length {
                                             true -> {
                                                 transition blk.cleanup_action_count != 0u32 {
@@ -285,7 +285,7 @@ public machine validate_and_collapse_adjacency(
                                                             resolved_return_value: 0u64,
                                                             failing_block: blk.block_id
                                                         },
-                                                    _ -> {
+                                                    false -> {
                                                         let final_val: u64 = incoming_value(@cur_in[0u64..cur_len], blk.term_target_or_value);
                                                         AdjacencyResult {
                                                             status: ADJ_OK_COLLAPSED,
@@ -295,7 +295,7 @@ public machine validate_and_collapse_adjacency(
                                                     }
                                                 }
                                             },
-                                            _ -> AdjacencyResult {
+                                            false -> AdjacencyResult {
                                                     status: ADJ_ERR_INVALID_CHAIN,
                                                     resolved_return_value: 0u64,
                                                     failing_block: blk.block_id
@@ -308,7 +308,7 @@ public machine validate_and_collapse_adjacency(
                     }
                 }
             },
-            _ -> AdjacencyResult {
+            false -> AdjacencyResult {
                     status: ADJ_ERR_INVALID_CHAIN,
                     resolved_return_value: 0u64,
                     failing_block: 0u64

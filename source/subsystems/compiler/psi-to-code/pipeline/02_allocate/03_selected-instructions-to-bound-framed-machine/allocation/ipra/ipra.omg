@@ -23,10 +23,10 @@ public machine unit_mask_single(
 ) -> UnitMask128 {
     match unit < 64u16 {
         true -> UnitMask128 { lo: 1u64 << (unit as u64), hi: 0u64 },
-        _ -> {
+        false -> {
             match unit < 128u16 {
                 true -> UnitMask128 { lo: 0u64, hi: 1u64 << ((unit - 64u16) as u64) },
-                _ -> unit_mask_empty()
+                false -> unit_mask_empty()
             }
         }
     }
@@ -113,21 +113,21 @@ machine mark_graph_flags_loop(
                         true -> {
                             has_self_loop[u] = true;
                         },
-                        _ -> {
+                        false -> {
                             match !e.is_tail {
                                 true -> {
                                     has_direct_caller[v] = true;
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                         }
                     }
                 },
-                _ -> {}
+                false -> {}
             };
             mark_graph_flags_loop(node_count, edges, idx + 1u64, has_self_loop, has_direct_caller)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -144,10 +144,10 @@ machine find_next_edge(
             let e: CallEdge = edges[scan];
             match e.caller == u && e.callee != u {
                 true -> scan,
-                _ -> find_next_edge(edges, u, scan + 1u64)
+                false -> find_next_edge(edges, u, scan + 1u64)
             }
         },
-        _ -> edges.length
+        false -> edges.length
     }
 }
 
@@ -171,24 +171,24 @@ machine pop_scc_loop(
                 true -> {
                     on_stack[w64] = false;
                 },
-                _ -> {}
+                false -> {}
             };
             match scc_len < scc_buf.length {
                 true -> {
                     scc_buf[scc_len] = w;
                     match w == root {
                         true -> next_len,
-                        _ -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len + 1u64)
+                        false -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len + 1u64)
                     }
                 },
-                _ ->
+                false ->
                     match w == root {
                         true -> next_len,
-                        _ -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len)
+                        false -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len)
                     }
             }
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -299,10 +299,10 @@ machine emit_cycle_scc_loop(
                     };
                     emit_cycle_scc_loop(scc_buf, scc_len, idx + 1u64, out, out_len + 1u64)
                 },
-                _ -> out_len
+                false -> out_len
             }
         },
-        _ -> out_len
+        false -> out_len
     }
 }
 
@@ -344,7 +344,7 @@ machine tarjan_dfs_loop(
             let u64_idx: u64 = u as u64;
             let scan_start: u64 = match frame.edge_scan <= edges.length {
                 true -> frame.edge_scan,
-                _ -> edges.length
+                false -> edges.length
             };
             let found: u64 = find_next_edge(edges, u, scan_start);
             match found < edges.length {
@@ -385,10 +385,10 @@ machine tarjan_dfs_loop(
                                                 budget - 1u64
                                             )
                                         },
-                                        _ -> out_len
+                                        false -> out_len
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     match on_stack[v64] && u64_idx < lowlink.length {
                                         true -> {
                                             let iv: u32 = indices[v64];
@@ -396,10 +396,10 @@ machine tarjan_dfs_loop(
                                                 true -> {
                                                     lowlink[u64_idx] = iv;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             }
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     tarjan_dfs_loop(
                                         node_count,
@@ -423,7 +423,7 @@ machine tarjan_dfs_loop(
                                 }
                             }
                         },
-                        _ ->
+                        false ->
                             tarjan_dfs_loop(
                                 node_count,
                                 edges,
@@ -445,7 +445,7 @@ machine tarjan_dfs_loop(
                             )
                     }
                 },
-                _ -> {
+                false -> {
                     let next_call_len: u64 = top_idx;
                     match next_call_len > 0u64 && u64_idx < node_count {
                         true -> {
@@ -457,13 +457,13 @@ machine tarjan_dfs_loop(
                                         true -> {
                                             lowlink[parent] = lu;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     }
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     match u64_idx < node_count && lowlink[u64_idx] == indices[u64_idx] {
                         true -> {
@@ -500,10 +500,10 @@ machine tarjan_dfs_loop(
                                                 budget - 1u64
                                             )
                                         },
-                                        _ -> out_len
+                                        false -> out_len
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     match scc_count <= scc_buf.length {
                                         true -> {
                                             sort_u32_slice_heapsort(scc_buf, scc_count);
@@ -528,12 +528,12 @@ machine tarjan_dfs_loop(
                                                 budget - 1u64
                                             )
                                         },
-                                        _ -> out_len
+                                        false -> out_len
                                     }
                                 }
                             }
                         },
-                        _ ->
+                        false ->
                             tarjan_dfs_loop(
                                 node_count,
                                 edges,
@@ -557,7 +557,7 @@ machine tarjan_dfs_loop(
                 }
             }
         },
-        _ -> out_len
+        false -> out_len
     }
 }
 
@@ -601,7 +601,7 @@ machine tarjan_roots_loop(
                     call_stack[0u64] = TarjanFrame { node: start as u32, edge_scan: 0u64 };
                     let dfs_budget: u64 = match edges.length <= 1048576u64 && node_count <= 1048576u64 {
                         true -> edges.length + 2u64 * node_count + 2u64,
-                        _ -> 3145730u64
+                        false -> 3145730u64
                     };
                     let next_out: u64 = tarjan_dfs_loop(
                         node_count,
@@ -640,7 +640,7 @@ machine tarjan_roots_loop(
                         next_index
                     )
                 },
-                _ ->
+                false ->
                     tarjan_roots_loop(
                         node_count,
                         start + 1u64,
@@ -660,7 +660,7 @@ machine tarjan_roots_loop(
                     )
             }
         },
-        _ -> out_len
+        false -> out_len
     }
 }
 
@@ -676,7 +676,7 @@ machine init_bool_false(
             buf[idx] = false;
             init_bool_false(buf, len, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -692,7 +692,7 @@ machine init_u32_unvisited(
             buf[idx] = UNVISITED;
             init_u32_unvisited(buf, len, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -717,7 +717,7 @@ machine call_edges_in_bounds(
                 true -> call_edges_in_bounds(node_count, edges, idx + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -861,10 +861,10 @@ machine lookup_callee_clobbers(
         true -> {
             match table[idx].callee_id == callee_id {
                 true -> idx,
-                _ -> lookup_callee_clobbers(table, callee_id, idx + 1u64)
+                false -> lookup_callee_clobbers(table, callee_id, idx + 1u64)
             }
         },
-        _ -> table.length
+        false -> table.length
     }
 }
 
@@ -911,11 +911,11 @@ machine accumulate_inst_clobbers_loop(
                         false -> unit_mask_union(base, inst.raw_clobber_units)
                     }
                 },
-                _ -> unit_mask_union(base, inst.raw_clobber_units)
+                false -> unit_mask_union(base, inst.raw_clobber_units)
             };
             accumulate_inst_clobbers_loop(insts, idx + 1u64, callee_table, sorted_unique, allocatable_units, with_clobbers)
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -1000,7 +1000,7 @@ machine filter_views_loop(
                 false -> filter_views_loop(base_views, blocked, is_write, idx + 1u64, out, written)
             }
         },
-        _ -> FilterViewsResult { ok: true, count: written }
+        false -> FilterViewsResult { ok: true, count: written }
     }
 }
 
@@ -1017,7 +1017,7 @@ machine copy_u16_slice_loop(
             out[idx] = src[idx];
             copy_u16_slice_loop(src, idx + 1u64, out)
         },
-        _ -> idx
+        false -> idx
     }
 }
 
@@ -1270,7 +1270,7 @@ public machine compute_csr_sccs_with_scratch(
             true ->
                 match offsets[idx] <= offsets[idx + 1u64] && offsets[idx + 1u64] <= target_len {
                     true -> csr_offsets_valid(count, offsets, target_len, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -1287,7 +1287,7 @@ public machine compute_csr_sccs_with_scratch(
             true ->
                 match (targets[idx] as u64) < count {
                     true -> csr_targets_valid(count, targets, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -1306,7 +1306,7 @@ public machine compute_csr_sccs_with_scratch(
                 sizes[idx] = 0u32;
                 zero_outputs(count, roots, sizes, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1342,7 +1342,7 @@ public machine compute_csr_sccs_with_scratch(
                 $frame_len = ftop + 1u64;
                 true
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1375,16 +1375,17 @@ public machine compute_csr_sccs_with_scratch(
                                 component_size[root_idx] = component_size[root_idx] + 1u32;
                                 transition member == root {
                                     true -> true,
-                                    _ -> pop_component(root, node_count, tarjan_stack, tarjan_len, on_stack, component_root, component_size, remaining - 1u64)
+                                    false ->
+                                        pop_component(root, node_count, tarjan_stack, tarjan_len, on_stack, component_root, component_size, remaining - 1u64)
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1452,16 +1453,19 @@ public machine compute_csr_sccs_with_scratch(
                                                             tarjan_len,
                                                             frame_len
                                                         ),
-                                                    on_stack[target_idx] && target_stamp < lowlink[node_idx] -> {
-                                                        lowlink[node_idx] = target_stamp;
-                                                        true
-                                                    },
-                                                    _ -> true
+                                                    _ ->
+                                                        match on_stack[target_idx] && target_stamp < lowlink[node_idx] {
+                                                            true -> {
+                                                                lowlink[node_idx] = target_stamp;
+                                                                true
+                                                            },
+                                                            false -> true
+                                                        }
                                                 }
                                             }
                                         }
                                     },
-                                    _ -> {
+                                    false -> {
                                         let node_low: u32 = lowlink[node_idx];
                                         $frame_len = top;
                                         let popped_ok: bool8 = match node_low == indices[node_idx] {
@@ -1476,7 +1480,7 @@ public machine compute_csr_sccs_with_scratch(
                                                     component_size,
                                                     node_count
                                                 ),
-                                            _ -> true
+                                            false -> true
                                         };
                                         match top > 0u64 {
                                             true -> {
@@ -1485,10 +1489,10 @@ public machine compute_csr_sccs_with_scratch(
                                                     true -> {
                                                         lowlink[parent_idx] = node_low;
                                                     },
-                                                    _ -> {}
+                                                    false -> {}
                                                 };
                                             },
-                                            _ -> {}
+                                            false -> {}
                                         };
                                         popped_ok
                                     }
@@ -1573,7 +1577,7 @@ public machine compute_csr_sccs_with_scratch(
                                     component_size
                                 )
                         },
-                    _ -> true
+                    false -> true
                 };
                 match root_ok {
                     false -> false,
@@ -1597,7 +1601,7 @@ public machine compute_csr_sccs_with_scratch(
                         )
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

@@ -71,10 +71,10 @@ public machine check_successor_edge_arity(
 ) -> u8 {
     match target_block_exists {
         false -> TERMINATOR_BLOCK_MISSING,
-        _ -> {
+        true -> {
             match target_scalar_parameter_count == edge_scalar_argument_count && target_structural_parameter_count == edge_structural_argument_count {
                 true -> TERMINATOR_OK,
-                _ -> TERMINATOR_ARITY_MISMATCH
+                false -> TERMINATOR_ARITY_MISMATCH
             }
         }
     }
@@ -87,18 +87,18 @@ public machine check_return_terminator_kind(
 ) -> u8 {
     match machine_result_kind > MACHINE_RESULT_STRUCTURAL || terminator_return_kind > MACHINE_RESULT_STRUCTURAL {
         true -> TERMINATOR_RETURN_MISMATCH,
-        _ ->
+        false ->
             match terminator_return_kind == MACHINE_RESULT_UNIT {
                 true -> {
                     match machine_result_kind == MACHINE_RESULT_SCALAR {
                         true -> TERMINATOR_RETURN_MISMATCH,
-                        _ -> TERMINATOR_OK
+                        false -> TERMINATOR_OK
                     }
                 },
-                _ -> {
+                false -> {
                     match machine_result_kind == terminator_return_kind {
                         true -> TERMINATOR_OK,
-                        _ -> TERMINATOR_RETURN_MISMATCH
+                        false -> TERMINATOR_RETURN_MISMATCH
                     }
                 }
             }
@@ -278,7 +278,7 @@ machine count_unique_entry_claims(
             let seen_before: bool8 = contains_claim(entry_claims, entry_index, claim, 0u64);
             let next_count: u64 = match seen_before {
                 true -> unique_count,
-                _ -> unique_count + 1u64
+                false -> unique_count + 1u64
             };
             count_unique_entry_claims(entry_claims, entry_index + 1u64, next_count)
         }
@@ -301,7 +301,7 @@ machine count_unmatched_content_claims(
             let seen_in_content: bool8 = contains_claim(content_claims, content_index, content_claim, 0u64);
             let next_extra_count: u64 = match matched_entry || seen_in_content {
                 true -> extra_count,
-                _ -> extra_count + 1u64
+                false -> extra_count + 1u64
             };
             count_unmatched_content_claims(entry_claims, content_claims, content_index + 1u64, next_extra_count)
         },

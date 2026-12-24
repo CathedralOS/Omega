@@ -42,7 +42,7 @@ machine bit_dominates(
     requires a < dominates_mask.length {
     match b < 64u64 {
         true -> (dominates_mask[a] & (1u64 << b)) != 0u64,
-        _ -> false
+        false -> false
     }
 }
 
@@ -93,14 +93,14 @@ machine mark_latches_loop(
                         true -> {
                             is_latch[latch] = true;
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             };
             mark_latches_loop(block_count, edges, dominates_mask, idx + 1u64, is_latch)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -130,13 +130,13 @@ machine push_preds_loop(
                             stack[stack_len] = e.src;
                             push_preds_loop(block_count, edges, node, idx + 1u64, seen, in_loop, stack, stack_len + 1u64)
                         },
-                        _ -> push_preds_loop(block_count, edges, node, idx + 1u64, seen, in_loop, stack, stack_len)
+                        false -> push_preds_loop(block_count, edges, node, idx + 1u64, seen, in_loop, stack, stack_len)
                     }
                 },
-                _ -> push_preds_loop(block_count, edges, node, idx + 1u64, seen, in_loop, stack, stack_len)
+                false -> push_preds_loop(block_count, edges, node, idx + 1u64, seen, in_loop, stack, stack_len)
             }
         },
-        _ -> stack_len
+        false -> stack_len
     }
 }
 
@@ -158,7 +158,7 @@ machine walk_loop_preds(
             let next_len: u64 = push_preds_loop(block_count, edges, node, 0u64, seen, in_loop, stack, top);
             walk_loop_preds(block_count, edges, seen, in_loop, stack, next_len, budget - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -174,7 +174,7 @@ machine clear_bools(
             buf[idx] = false;
             clear_bools(buf, len, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -208,17 +208,17 @@ machine mark_loops_from_back_edges(
                                     stack[0u64] = e.src;
                                     walk_loop_preds(block_count, edges, seen, in_loop, stack, 1u64, 64u64);
                                 },
-                                _ -> {}
+                                false -> {}
                             }
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 },
-                _ -> {}
+                false -> {}
             };
             mark_loops_from_back_edges(block_count, edges, dominates_mask, idx + 1u64, seen, in_loop, stack)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -235,10 +235,10 @@ machine dominates_any_latch_loop(
         true -> {
             match is_latch[scan] && bit_dominates(dominates_mask, block_idx, scan) {
                 true -> true,
-                _ -> dominates_any_latch_loop(block_count, block_idx, dominates_mask, is_latch, scan + 1u64)
+                false -> dominates_any_latch_loop(block_count, block_idx, dominates_mask, is_latch, scan + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -264,7 +264,7 @@ machine classify_cold_blocks_loop(
             cold_out[idx] = is_cold;
             classify_cold_blocks_loop(block_count, dominates_mask, in_loop, is_latch, has_clobber_call, cold_out, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -283,7 +283,7 @@ machine edges_in_bounds(
                 true -> edges_in_bounds(block_count, edges, idx + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -301,7 +301,7 @@ machine dominance_reflexive(
                 true -> dominance_reflexive(block_count, dominates_mask, idx + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -319,76 +319,16 @@ public machine find_conditional_cold_call_blocks(
         },
         false -> {
             mutable is_latch: [bool8; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
+                false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
             ];
             mutable in_loop: [bool8; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
+                false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
             ];
             mutable seen: [bool8; 16] = [
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                false
+                false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false
             ];
             mutable stack: [u32; 16] = [
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32,
-                0u32
+                0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
             ];
             mark_latches_loop(block_count, edges, dominates_mask, 0u64, @mutable is_latch[..]);
             mark_loops_from_back_edges(block_count, edges, dominates_mask, 0u64, @mutable seen[..], @mutable in_loop[..], @mutable stack[..]);
@@ -619,10 +559,10 @@ machine any_touched_in_range(
         true -> {
             match touches[start] {
                 true -> true,
-                _ -> any_touched_in_range(touches, start + 1u64, end_inclusive)
+                false -> any_touched_in_range(touches, start + 1u64, end_inclusive)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -644,14 +584,14 @@ machine build_intervals_loop(
                 true -> {
                     match defs_or_pins[call_idx] {
                         true -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 },
-                        _ -> {
+                        false -> {
                             match written > 0u64 {
                                 true -> {
                                     let prev_pos: u64 = written - 1u64;
                                     let prev: CallInterval = out[prev_pos];
                                     match call_idx <= prev.end_inst {
                                         true -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 },
-                                        _ -> {
+                                        false -> {
                                             let can_merge: bool8 = prev.end_inst < touches.length && !any_touched_in_range(
                                                 touches,
                                                 prev.end_inst + 1u64,
@@ -662,39 +602,39 @@ machine build_intervals_loop(
                                                     out[prev_pos] = CallInterval { start_inst: prev.start_inst, end_inst: call_idx };
                                                     build_intervals_loop(touches, defs_or_pins, call_indices, idx + 1u64, out, written)
                                                 },
-                                                _ -> {
+                                                false -> {
                                                     match written < out.length {
                                                         true -> {
                                                             out[written] = CallInterval { start_inst: call_idx, end_inst: call_idx };
                                                             build_intervals_loop(touches, defs_or_pins, call_indices, idx + 1u64, out, written + 1u64)
                                                         },
-                                                        _ -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
+                                                        false -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
                                                     }
                                                 }
                                             }
                                         }
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     match written < out.length {
                                         true -> {
                                             out[written] = CallInterval { start_inst: call_idx, end_inst: call_idx };
                                             build_intervals_loop(touches, defs_or_pins, call_indices, idx + 1u64, out, written + 1u64)
                                         },
-                                        _ -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
+                                        false -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
                                     }
                                 }
                             }
                         }
                     }
                 },
-                _ -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
+                false -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
             }
         },
-        _ -> {
+        false -> {
             match written > 0u64 {
                 true -> IntervalResult { status: INTERVAL_OK, count: written },
-                _ -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
+                false -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
             }
         }
     }
@@ -736,13 +676,13 @@ machine scan_eligibility_loop(
             let hits_class: bool8 = unit_mask_intersects(s.clobbers, class_units);
             match !s.is_cold && hits_class && (s.component_live_across || s.candidate_live_across) {
                 true -> false,
-                _ -> {
+                false -> {
                     let next_cold: bool8 = has_cold_cross || (s.is_cold && hits_class && s.candidate_live_across);
                     scan_eligibility_loop(sites, class_units, idx + 1u64, next_cold)
                 }
             }
         },
-        _ -> has_cold_cross
+        false -> has_cold_cross
     }
 }
 
@@ -819,24 +759,24 @@ public machine spill_width_for_register(
         true ->
             match scalar_bits == 8u32 || scalar_bits == 16u32 || scalar_bits == 32u32 || scalar_bits == 64u32 {
                 true -> SPILL_WIDTH_WORD,
-                _ ->
+                false ->
                     match scalar_bits == 128u32 {
                         true -> SPILL_WIDTH_PACKED128,
-                        _ ->
+                        false ->
                             match scalar_bits == 256u32 {
                                 true -> SPILL_WIDTH_PACKED256,
-                                _ ->
+                                false ->
                                     match scalar_bits == 512u32 {
                                         true -> SPILL_WIDTH_PACKED512,
-                                        _ -> SPILL_WIDTH_UNSUPPORTED
+                                        false -> SPILL_WIDTH_UNSUPPORTED
                                     }
                             }
                     }
             },
-        _ ->
+        false ->
             match scalar_kind == SCALAR_KIND_IEEE_FLOAT || scalar_kind == SCALAR_KIND_BOOLEAN {
                 true -> SPILL_WIDTH_WORD,
-                _ -> SPILL_WIDTH_UNSUPPORTED
+                false -> SPILL_WIDTH_UNSUPPORTED
             }
     }
 }
@@ -851,7 +791,7 @@ public machine is_live_across_call(
 ) -> bool8 {
     match call_defines_reg {
         true -> false,
-        _ -> scan_fragments(fragments, block_id, after_point, 0u64)
+        false -> scan_fragments(fragments, block_id, after_point, 0u64)
     }
 
     machine scan_fragments(
@@ -867,10 +807,10 @@ public machine is_live_across_call(
                 let f: LiveRangeFragmentRow = frags[frag_index];
                 match f.block_id == target_block && f.start_point <= point && point < f.end_point {
                     true -> true,
-                    _ -> scan_fragments(frags, target_block, point, frag_index + 1u64)
+                    false -> scan_fragments(frags, target_block, point, frag_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -894,11 +834,11 @@ public machine plan_cold_store_and_reload_emission(
 ) -> ColdEmissionPlan {
     let store_scratch: u64 = match store_has_scratch_operand {
         true -> 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let load_scratch: u64 = match load_has_scratch_operand {
         true -> 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     match transfer_kind == TRANSFER_GPR_WORD_DIRECT_FRAME {
         true ->
@@ -911,7 +851,7 @@ public machine plan_cold_store_and_reload_emission(
                 slot_byte_size: 8u32,
                 slot_alignment: 8u32
             },
-        _ ->
+        false ->
             match transfer_kind == TRANSFER_GPR_WORD_INDIRECT_LOAD {
                 true ->
                     ColdEmissionPlan {
@@ -923,7 +863,7 @@ public machine plan_cold_store_and_reload_emission(
                         slot_byte_size: 8u32,
                         slot_alignment: 8u32
                     },
-                _ ->
+                false ->
                     match transfer_kind == TRANSFER_FLOAT_WORD_DIRECT_FRAME {
                         true ->
                             ColdEmissionPlan {
@@ -935,7 +875,7 @@ public machine plan_cold_store_and_reload_emission(
                                 slot_byte_size: 8u32,
                                 slot_alignment: 8u32
                             },
-                        _ ->
+                        false ->
                             match transfer_kind == TRANSFER_PACKED128_DIRECT_FRAME {
                                 true ->
                                     ColdEmissionPlan {
@@ -947,7 +887,7 @@ public machine plan_cold_store_and_reload_emission(
                                         slot_byte_size: 16u32,
                                         slot_alignment: 16u32
                                     },
-                                _ ->
+                                false ->
                                     match transfer_kind == TRANSFER_PACKED128_INDIRECT {
                                         true ->
                                             ColdEmissionPlan {
@@ -959,7 +899,7 @@ public machine plan_cold_store_and_reload_emission(
                                                 slot_byte_size: 16u32,
                                                 slot_alignment: 16u32
                                             },
-                                        _ ->
+                                        false ->
                                             match transfer_kind == TRANSFER_PACKED256_INDIRECT {
                                                 true ->
                                                     ColdEmissionPlan {
@@ -971,7 +911,7 @@ public machine plan_cold_store_and_reload_emission(
                                                         slot_byte_size: 32u32,
                                                         slot_alignment: 32u32
                                                     },
-                                                _ ->
+                                                false ->
                                                     match transfer_kind == TRANSFER_PACKED512_INDIRECT {
                                                         true ->
                                                             ColdEmissionPlan {
@@ -983,7 +923,7 @@ public machine plan_cold_store_and_reload_emission(
                                                                 slot_byte_size: 64u32,
                                                                 slot_alignment: 64u32
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             ColdEmissionPlan {
                                                                 supported: false,
                                                                 store_inst_count: 0u64,

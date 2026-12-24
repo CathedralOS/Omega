@@ -79,18 +79,18 @@ public machine flat_map_get(
                         let k: u64 = rows[mid].key;
                         transition k == key {
                             true -> OptU64 { some: true, value: rows[mid].value },
-                            _ -> {
+                            false -> {
                                 transition k < key {
                                     true -> bsearch(rows, key, mid + 1u64, span_m1 - half),
-                                    _ -> bsearch(rows, key, lo, half)
+                                    false -> bsearch(rows, key, lo, half)
                                 }
                             }
                         }
                     },
-                    _ -> OptU64 { some: false, value: 0u64 }
+                    false -> OptU64 { some: false, value: 0u64 }
                 }
             },
-            _ -> OptU64 { some: false, value: 0u64 }
+            false -> OptU64 { some: false, value: 0u64 }
         }
     }
 }
@@ -101,7 +101,7 @@ public machine flat_map_is_strictly_sorted(
 ) -> bool8 {
     transition rows.length <= 1u64 {
         true -> true,
-        _ -> check(rows, 1u64)
+        false -> check(rows, 1u64)
     }
 
     machine check(
@@ -114,10 +114,10 @@ public machine flat_map_is_strictly_sorted(
             true -> {
                 transition rows[i - 1u64].key >= rows[i].key {
                     true -> false,
-                    _ -> check(rows, i + 1u64)
+                    false -> check(rows, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -413,10 +413,10 @@ machine loop_memory_accesses_valid(
             let acc: LoopMemoryAccess = accesses[i];
             transition acc.access_kind <= ACCESS_WRITE && acc.index_kind <= INDEX_OTHER {
                 true -> loop_memory_accesses_valid(accesses, i + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -432,13 +432,13 @@ public machine check_loop_fusion_legality(
     transition !l1.starts_at_zero || !l2.starts_at_zero || !l1.unit_stride_plus_one || !l2.unit_stride_plus_one || !l1.strict_less_than || !l2.strict_less_than
             || !l1.empty_cleanups || !l2.empty_cleanups || l1.iv_type_tag != l2.iv_type_tag || l1.iv_bits != l2.iv_bits || l1.bound_value != l2.bound_value {
         true -> FUSE_ERR_BOUND_OR_TYPE_MISMATCH,
-        _ -> {
+        false -> {
             transition !l1.all_ops_allowed || !l2.all_ops_allowed {
                 true -> FUSE_ERR_DISALLOWED_OP,
-                _ -> {
+                false -> {
                     transition !loop_memory_accesses_valid(l1_accesses, 0u64) || !loop_memory_accesses_valid(l2_accesses, 0u64) {
                         true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
-                        _ -> check_pairs(l1_accesses, l2_accesses, 0u64)
+                        false -> check_pairs(l1_accesses, l2_accesses, 0u64)
                     }
                 }
             }
@@ -456,10 +456,10 @@ public machine check_loop_fusion_legality(
             true -> {
                 transition !check_against_l2(a1[i], a2, 0u64) {
                     true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
-                    _ -> check_pairs(a1, a2, i + 1u64)
+                    false -> check_pairs(a1, a2, i + 1u64)
                 }
             },
-            _ -> FUSE_OK
+            false -> FUSE_OK
         }
     }
 
@@ -478,10 +478,10 @@ public machine check_loop_fusion_legality(
                 let both_iv: bool8 = acc1.index_kind == INDEX_IV && acc2.index_kind == INDEX_IV;
                 transition same_place && any_write && !both_iv {
                     true -> false,
-                    _ -> check_against_l2(acc1, a2, j + 1u64)
+                    false -> check_against_l2(acc1, a2, j + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -975,7 +975,7 @@ public machine check_cross_loop_dependence_flat_map(
 ) -> u8 {
     transition !loop_memory_accesses_valid(loop1_accesses, 0u64) || !loop_memory_accesses_valid(loop2_accesses, 0u64) {
         true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
-        _ -> {
+        false -> {
             let build_count: u64 = collect_loop1_flags(loop1_accesses, 0u64, place_flags_scratch, 0u64);
             match build_count == 18446744073709551615u64 {
                 true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,

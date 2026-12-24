@@ -49,10 +49,10 @@ public machine loop_depth_weight(
 ) -> u64 {
     match depth == 0u32 {
         true -> 0u64,
-        _ -> {
+        false -> {
             let clamped: u32 = match depth - 1u32 > 16u32 {
                 true -> 16u32,
-                _ -> depth - 1u32
+                false -> depth - 1u32
             };
             pow8(clamped, 1u64)
         }
@@ -68,9 +68,9 @@ public machine loop_depth_weight(
             true ->
                 match acc <= 35184372088832u64 {
                     true -> pow8(rem - 1u32, acc * 8u64),
-                    _ -> 281474976710656u64
+                    false -> 281474976710656u64
                 },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -87,10 +87,10 @@ public machine is_recovery_candidate(
 ) -> bool8 {
     match is_foreign_return_transport {
         true -> false,
-        _ ->
+        false ->
             match origin == ORIGIN_INSTRUCTION_RESULT || origin == ORIGIN_BLOCK_PARAMETER || origin == ORIGIN_STRUCTURAL_OBSERVATION || origin == ORIGIN_ABI_TRANSPORT {
                 true -> true,
-                _ ->
+                false ->
                     match origin == ORIGIN_INSTRUCTION_SCRATCH {
                         true -> {
                             let fixed_int: bool8 = scalar_kind == SCALAR_INTEGER && (integer_bits == 8u16 || integer_bits == 16u16 || integer_bits == 32u16
@@ -98,7 +98,7 @@ public machine is_recovery_candidate(
                             let float_scratch: bool8 = scalar_kind == SCALAR_FLOAT && is_scalar_float_scratch_def;
                             fixed_int || float_scratch || is_frame_address_def || is_entry_register
                         },
-                        _ -> origin == ORIGIN_ENTRY_PARAMETER && is_entry_register
+                        false -> origin == ORIGIN_ENTRY_PARAMETER && is_entry_register
                     }
             }
     }
@@ -121,7 +121,7 @@ public machine saturating_add_u64(
 ) -> u64 {
     match b > 18446744073709551615u64 - a {
         true -> 18446744073709551615u64,
-        _ -> a + b
+        false -> a + b
     }
 }
 
@@ -131,7 +131,7 @@ public machine saturating_mul_access(
 ) -> u64 {
     match access == ACCESS_USE_DEF {
         true -> saturating_add_u64(weight, weight),
-        _ -> weight
+        false -> weight
     }
 }
 
@@ -147,7 +147,7 @@ public machine score_loop_uses(
     requires domain_count <= loop_domains.length && occ_count <= occurrences.length {
     match domain_count == 0u64 || occ_count == 0u64 {
         true -> transfer_loop_uses,
-        _ -> scan_occs(loop_domains, domain_count, occurrences, 0u64, occ_count, transfer_loop_uses)
+        false -> scan_occs(loop_domains, domain_count, occurrences, 0u64, occ_count, transfer_loop_uses)
     }
 
     machine lookup_weight(
@@ -160,7 +160,7 @@ public machine score_loop_uses(
         terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> 0u64,
-            _ -> {
+            false -> {
                 let half_span: u64 = remaining_span / 2u64;
                 transition half_span < remaining_span && half_span <= loop_domains.length - low_index {
                     false -> 0u64,
@@ -169,10 +169,10 @@ public machine score_loop_uses(
                         let d: LoopDomain = loop_domains[mid_index];
                         match point >= d.start && point < d.end {
                             true -> d.weight,
-                            _ ->
+                            false ->
                                 match point >= d.end {
                                     true -> lookup_weight(loop_domains, mid_index + 1u64, (remaining_span - half_span) - 1u64, point),
-                                    _ -> lookup_weight(loop_domains, low_index, half_span, point)
+                                    false -> lookup_weight(loop_domains, low_index, half_span, point)
                                 }
                         }
                     }
@@ -197,11 +197,11 @@ public machine score_loop_uses(
                 let w: u64 = lookup_weight(loop_domains, 0u64, domain_count, occ.point);
                 let next_total: u64 = match w > 0u64 {
                     true -> saturating_add_u64(total, saturating_mul_access(w, occ.access)),
-                    _ -> total
+                    false -> total
                 };
                 scan_occs(loop_domains, domain_count, occurrences, i + 1u64, occ_count, next_total)
             },
-            _ -> total
+            false -> total
         }
     }
 }
@@ -214,13 +214,13 @@ public machine is_indexed_reg(
 ) -> bool8 {
     match !has_bitmap {
         true -> true,
-        _ -> {
+        false -> {
             let idx: u64 = reg_id as u64;
             let word_idx: u64 = idx / 64u64;
             let bit_idx: u64 = idx % 64u64;
             match word_idx < indexed_bits.length {
                 true -> ((indexed_bits[word_idx] >> bit_idx) & 1u64) != 0u64,
-                _ -> false
+                false -> false
             }
         }
     }
@@ -256,9 +256,9 @@ public machine collect_sorted_neighbors(
             true ->
                 match buf[idx - 1u64] < buf[idx] {
                     true -> is_strictly_sorted_u32(buf, len, idx + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -279,10 +279,10 @@ public machine collect_sorted_neighbors(
                         let right_child: u64 = heap_len - (tail_count - 1u64);
                         match buf[right_child] > buf[left_child] {
                             true -> right_child,
-                            _ -> left_child
+                            false -> left_child
                         }
                     },
-                    _ -> left_child
+                    false -> left_child
                 };
                 transition heap_len - largest_child < heap_len - root_index && buf[largest_child] > buf[root_index] {
                     true -> {
@@ -291,10 +291,10 @@ public machine collect_sorted_neighbors(
                         buf[largest_child] = tmp;
                         sift_down_u32(buf, largest_child, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -307,7 +307,7 @@ public machine collect_sorted_neighbors(
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_u32(buf, root, len);
                 heapify_u32(buf, len, root)
@@ -323,7 +323,7 @@ public machine collect_sorted_neighbors(
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let last: u64 = heap_len - 1u64;
                 let max_elem: u32 = buf[0u64];
                 buf[0u64] = buf[last];
@@ -351,10 +351,10 @@ public machine collect_sorted_neighbors(
                         buf[write_idx] = cur;
                         dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx + 1u64)
                     },
-                    _ -> dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx)
+                    false -> dedup_sorted_u32(buf, len, read_idx + 1u64, write_idx)
                 }
             },
-            _ -> write_idx
+            false -> write_idx
         }
     }
 
@@ -366,10 +366,10 @@ public machine collect_sorted_neighbors(
         ensures result <= len {
         transition len <= 1u64 {
             true -> len,
-            _ ->
+            false ->
                 match is_strictly_sorted_u32(@buf[..], len, 1u64) {
                     true -> len,
-                    _ -> {
+                    false -> {
                         heapify_u32(buf, len, len / 2u64);
                         drain_heap_u32(buf, len);
                         dedup_sorted_u32(buf, len, 1u64, 1u64)
@@ -388,7 +388,7 @@ public machine collect_sorted_neighbors(
         terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
-            _ -> {
+            false -> {
                 let half_span: u64 = remaining_span / 2u64;
                 transition half_span < remaining_span && half_span <= buf.length - low_index {
                     false -> false,
@@ -397,10 +397,10 @@ public machine collect_sorted_neighbors(
                         let v: u32 = buf[mid_index];
                         match v == target {
                             true -> true,
-                            _ ->
+                            false ->
                                 match v < target {
                                     true -> contains_u32_sorted(buf, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
-                                    _ -> contains_u32_sorted(buf, low_index, half_span, target)
+                                    false -> contains_u32_sorted(buf, low_index, half_span, target)
                                 }
                         }
                     }
@@ -429,7 +429,7 @@ public machine collect_sorted_neighbors(
                     true -> {
                         let neighbor: u32 = match hit_lower {
                             true -> p.higher,
-                            _ -> p.lower
+                            false -> p.lower
                         };
                         match written < out_neighbors.length {
                             true -> {
@@ -452,10 +452,10 @@ public machine collect_sorted_neighbors(
                             }
                         }
                     },
-                    _ -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written)
+                    false -> scan_pairs(interference, i + 1u64, pair_count, reg_id, out_neighbors, written)
                 }
             },
-            _ -> |cb|::OptU64 { some: true, value: written }
+            false -> |cb|::OptU64 { some: true, value: written }
         }
     }
 }

@@ -69,10 +69,10 @@ machine find_closing_home(
         true -> {
             match closing[idx].block_id == block_id {
                 true -> idx,
-                _ -> find_closing_home(closing, len, block_id, idx + 1u64)
+                false -> find_closing_home(closing, len, block_id, idx + 1u64)
             }
         },
-        _ -> len
+        false -> len
     }
 }
 
@@ -94,13 +94,13 @@ machine upsert_closing_home(
             closing[pos] = entry;
             UpsertClosingResult { ok: true, len: len }
         },
-        _ -> {
+        false -> {
             match len < closing.length {
                 true -> {
                     closing[len] = entry;
                     UpsertClosingResult { ok: true, len: len + 1u64 }
                 },
-                _ -> UpsertClosingResult { ok: false, len: len }
+                false -> UpsertClosingResult { ok: false, len: len }
             }
         }
     }
@@ -129,7 +129,7 @@ machine derive_segments_loop(
                 false -> {
                     let effective_has_prev: bool8 = match seg.is_fragment_start {
                         true -> false,
-                        _ -> has_prev
+                        false -> has_prev
                     };
                     let current_home: ClosingHome = ClosingHome {
                         block_id: seg.block_id,
@@ -141,10 +141,10 @@ machine derive_segments_loop(
                         true -> {
                             match effective_has_prev {
                                 true -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
-                                _ -> {
+                                false -> {
                                     let up: UpsertClosingResult = match seg.is_fragment_end {
                                         true -> upsert_closing_home(closing, closing_len, current_home),
-                                        _ -> UpsertClosingResult { ok: true, len: closing_len }
+                                        false -> UpsertClosingResult { ok: true, len: closing_len }
                                     };
                                     match up.ok {
                                         false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
@@ -165,7 +165,7 @@ machine derive_segments_loop(
                                 }
                             }
                         },
-                        _ -> {
+                        false -> {
                             match seg.opening_kind == OPENING_INCOMING_SOURCE_EDGE {
                                 true -> {
                                     let pos: u64 = find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64);
@@ -176,7 +176,7 @@ machine derive_segments_loop(
                                                 true -> {
                                                     let up: UpsertClosingResult = match seg.is_fragment_end {
                                                         true -> upsert_closing_home(closing, closing_len, current_home),
-                                                        _ -> UpsertClosingResult { ok: true, len: closing_len }
+                                                        false -> UpsertClosingResult { ok: true, len: closing_len }
                                                     };
                                                     match up.ok {
                                                         false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
@@ -195,29 +195,29 @@ machine derive_segments_loop(
                                                             )
                                                     }
                                                 },
-                                                _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
                                             }
                                         },
-                                        _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                        false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     match seg.opening_kind == OPENING_INCOMPATIBLE_FIXED_USE {
                                         false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
                                         true -> {
                                             let incoming_pos: u64 = match seg.has_incoming {
                                                 true -> find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64),
-                                                _ -> closing_len
+                                                false -> closing_len
                                             };
                                             let has_src: bool8 = match seg.has_incoming {
                                                 true -> seg.connector_target == seg.block_id && incoming_pos < closing_len,
-                                                _ -> effective_has_prev
+                                                false -> effective_has_prev
                                             };
                                             match has_src {
                                                 true -> {
                                                     let src: ClosingHome = match seg.has_incoming && incoming_pos < closing_len {
                                                         true -> closing[incoming_pos],
-                                                        _ -> prev_home
+                                                        false -> prev_home
                                                     };
                                                     match seg.view == seg.expected_dest_view && src.allocation_domain != seg.allocation_domain
                                                             && out_len < out.length {
@@ -239,7 +239,7 @@ machine derive_segments_loop(
                                                             };
                                                             let up: UpsertClosingResult = match seg.is_fragment_end {
                                                                 true -> upsert_closing_home(closing, closing_len, current_home),
-                                                                _ -> UpsertClosingResult { ok: true, len: closing_len }
+                                                                false -> UpsertClosingResult { ok: true, len: closing_len }
                                                             };
                                                             match up.ok {
                                                                 false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
@@ -258,10 +258,10 @@ machine derive_segments_loop(
                                                                     )
                                                             }
                                                         },
-                                                        _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                                        false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
                                                     }
                                                 },
-                                                _ -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
+                                                false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
                                             }
                                         }
                                     }
@@ -272,7 +272,7 @@ machine derive_segments_loop(
                 }
             }
         },
-        _ ->
+        false ->
             match expect_fragment_start {
                 true -> DeriveResult { status: EVIDENCE_OK, boundary_count: out_len },
                 false -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len }
@@ -402,10 +402,10 @@ machine group_seen_earlier(
         true -> {
             match same_group(boundaries[scan], first) {
                 true -> true,
-                _ -> group_seen_earlier(boundaries, first, limit, scan + 1u64)
+                false -> group_seen_earlier(boundaries, first, limit, scan + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1017,70 +1017,10 @@ public machine plan_copy_emissions(
                             match boundaries.length <= 64u64 {
                                 true -> {
                                     mutable scratch_indices: [u64; 64] = [
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64,
-                                        0u64
+                                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                                        0u64, 0u64, 0u64, 0u64
                                     ];
                                     let zero_run: GroupRun = GroupRun { first_boundary_index: 0u64, run_start: 0u64, run_end: 0u64 };
                                     mutable scratch_runs: [GroupRun; 64] = [
@@ -1407,10 +1347,10 @@ machine dest_seen_earlier(
             let b: AuthenticatedBoundary = boundaries[scan];
             match b.site_instruction == inst && b.site_operand == operand {
                 true -> true,
-                _ -> dest_seen_earlier(boundaries, inst, operand, limit, scan + 1u64)
+                false -> dest_seen_earlier(boundaries, inst, operand, limit, scan + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1425,10 +1365,10 @@ machine check_unique_destinations_loop(
             let b: AuthenticatedBoundary = boundaries[idx];
             match dest_seen_earlier(boundaries, b.site_instruction, b.site_operand, idx, 0u64) {
                 true -> false,
-                _ -> check_unique_destinations_loop(boundaries, idx + 1u64)
+                false -> check_unique_destinations_loop(boundaries, idx + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 

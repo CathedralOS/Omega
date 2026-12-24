@@ -174,10 +174,10 @@ machine contains_u32_sorted(
                                 }
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -187,7 +187,7 @@ machine is_sorted_u64(
 ) -> bool8 {
     transition items.length <= 1u64 {
         true -> true,
-        _ -> check(items, 1u64)
+        false -> check(items, 1u64)
     }
 
     machine check(
@@ -255,10 +255,10 @@ machine contains_u64_sorted(
                                 }
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -506,7 +506,7 @@ public machine find_rejoinable_product_sorted(
                     }
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 
@@ -534,7 +534,7 @@ public machine find_rejoinable_product_sorted(
                         }
                 }
             },
-            _ -> RejoinLookup { found: false, index: 0u64 }
+            false -> RejoinLookup { found: false, index: 0u64 }
         }
     }
 }
@@ -544,7 +544,7 @@ machine suppliers_sorted_by_package_key(
 ) -> bool8 {
     transition suppliers.length <= 1u64 {
         true -> true,
-        _ -> check(suppliers, 1u64)
+        false -> check(suppliers, 1u64)
     }
 
     machine check(
@@ -590,7 +590,7 @@ machine find_supplier_component_sorted(
     let start: u64 = lower_bound(suppliers, package_key, 0u64, suppliers.length);
     transition start < suppliers.length && suppliers[start].package_key == package_key {
         true -> RejoinLookup { found: true, index: start },
-        _ -> RejoinLookup { found: false, index: 0u64 }
+        false -> RejoinLookup { found: false, index: 0u64 }
     }
 
     machine lower_bound(
@@ -623,7 +623,7 @@ machine find_supplier_component_sorted(
                     }
                 }
             },
-            _ -> low_index
+            false -> low_index
         }
     }
 }
