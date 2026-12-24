@@ -194,16 +194,6 @@ public machine check_git_destination_components_slice(
     }
 }
 
-public machine check_git_destination_components(
-    kinds: @[u64; 8],
-    raw_count: u64
-) -> bool8 {
-    transition (raw_count > 8u64) {
-        true -> false,
-        false -> check_git_destination_components_slice(@kinds[0u64..raw_count])
-    }
-}
-
 public machine snapshot_metadata_matches(
     expected: SnapshotIdentity,
     actual: SnapshotIdentity
@@ -570,66 +560,6 @@ public machine verify_captured_snapshot_shape_in_slice(
         status: out.status,
         matched_dirs: out.matched_dirs,
         matched_leaves: out.matched_leaves
-    }
-}
-
-public machine verify_captured_snapshot_shape(
-    expected_dirs: @[u64; 8],
-    raw_dir_count: u64,
-    expected_leaves: @[ExpectedLeaf; 8],
-    raw_leaf_count: u64,
-    captured: @[CapturedNode; 8],
-    raw_cap_count: u64
-) -> ShapeVerifyOutcome {
-    transition (raw_dir_count > 8u64 || raw_leaf_count > 8u64 || raw_cap_count > 8u64) {
-        true -> ShapeVerifyOutcome {
-                status: SHAPE_ERR_INVALID_INPUT,
-                matched_dirs: 0u64,
-                matched_leaves: 0u64
-            },
-        false -> {
-            mutable seen_dirs: [bool8; 8];
-            mutable seen_leaves: [bool8; 8];
-            verify_captured_snapshot_shape_in_slice(
-                @expected_dirs[0u64..raw_dir_count],
-                @expected_leaves[0u64..raw_leaf_count],
-                @captured[0u64..raw_cap_count],
-                @mutable seen_dirs[..],
-                @mutable seen_leaves[..]
-            )
-        }
-    }
-}
-
-public machine verify_captured_snapshot_shape_with_cursor(
-    expected_dirs: @[u64; 8],
-    raw_dir_count: u64,
-    expected_leaves: @[ExpectedLeaf; 8],
-    raw_leaf_count: u64,
-    captured: @[CapturedNode; 8],
-    raw_cap_count: u64
-) -> CursorShapeOutcome {
-    transition (raw_dir_count > 8u64 || raw_leaf_count > 8u64 || raw_cap_count > 8u64) {
-        true ->
-            CursorShapeOutcome {
-                status: SHAPE_ERR_INVALID_INPUT,
-                matched_dirs: 0u64,
-                matched_leaves: 0u64,
-                cursor_hits: 0u64,
-                fallback_searches: 0u64,
-                dir_path_clones: 0u64
-            },
-        false -> {
-            mutable seen_dirs: [bool8; 8];
-            mutable seen_leaves: [bool8; 8];
-            verify_captured_snapshot_shape_with_cursor_in_slice(
-                @expected_dirs[0u64..raw_dir_count],
-                @expected_leaves[0u64..raw_leaf_count],
-                @captured[0u64..raw_cap_count],
-                @mutable seen_dirs[..],
-                @mutable seen_leaves[..]
-            )
-        }
     }
 }
 
