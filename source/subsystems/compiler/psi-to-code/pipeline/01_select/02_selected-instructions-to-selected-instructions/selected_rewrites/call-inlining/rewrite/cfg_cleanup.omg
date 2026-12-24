@@ -6,7 +6,7 @@ Covers:
 - `classify_edge_transfer_action` (`fold_edge_transfer_chains`): A -> E -> B
   bypass vs fold-into-A eligibility, copy-row register class checks,
   cross-source `OperationContinuation` preservation, and full B parameter coverage
-- `resolve_trivial_jump_chain` & `can_thread_fallthrough_edge`
+- `resolve_trivial_jump_chain_with_visited` & `can_thread_fallthrough_edge`
   (`thread_trivial_jump_blocks`): cycle-safe trivial-jump chaining to terminal
   `Source` blocks and Stage 12 fallthrough predecessor/cycle constraints
 - `can_merge_single_predecessor_pair` (`merge_single_predecessor_blocks`):
@@ -357,20 +357,6 @@ public machine resolve_trivial_jump_chain_with_visited(
         true -> {
             clear_bool_prefix_loop(visited, blocks.length, 0u64);
             follow_trivial_jump_visited_loop(blocks, entry_block_id, start_index, start_index, visited, 0u64)
-        }
-    }
-}
-
-public machine resolve_trivial_jump_chain(
-    blocks: @[TrivialJumpBlockRow],
-    entry_block_id: u64,
-    start_index: u64
-) -> TrivialJumpChainResult {
-    transition start_index < blocks.length && blocks.length <= 64u64 {
-        false -> TrivialJumpChainResult { resolved: false, target_block_index: start_index, hops: 0u64 },
-        true -> {
-            mutable visited: [bool8; 64];
-            resolve_trivial_jump_chain_with_visited(blocks, entry_block_id, start_index, @mutable visited[..])
         }
     }
 }

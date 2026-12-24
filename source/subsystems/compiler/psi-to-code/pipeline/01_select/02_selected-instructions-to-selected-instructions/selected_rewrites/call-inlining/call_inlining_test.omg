@@ -69,7 +69,16 @@ public machine test_callee_cycles_and_parallel_copy_hazards()
     ];
     mutable preds: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable in_cycle: [bool8; 4] = [false, false, false, false];
-    require_true(|ip|::analyze_callee_cycles(@blocks[..], 4u64, @mutable preds[..], @mutable in_cycle[..]));
+    mutable visited: [bool8; 4];
+    mutable queue: [u64; 4];
+    require_true(|ip|::analyze_callee_cycles_with_scratch(
+        @blocks[..],
+        4u64,
+        @mutable preds[..],
+        @mutable in_cycle[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    ));
     require_true(preds[0u64] == 0u64 && preds[1u64] == 2u64 && preds[2u64] == 1u64 && preds[3u64] == 1u64);
     require_true(!in_cycle[0u64] && in_cycle[1u64] && in_cycle[2u64] && !in_cycle[3u64]);
 
@@ -91,13 +100,27 @@ public machine test_callee_cycles_and_parallel_copy_hazards()
         |ip|::CfgBlock { succ_0: 1u64, succ_1: 0u64, succ_count: 3u64 },
         |ip|::CfgBlock { succ_0: 0u64, succ_1: 0u64, succ_count: 0u64 }
     ];
-    require_true(!|ip|::analyze_callee_cycles(@bad_succ_count[..], 2u64, @mutable preds[..], @mutable in_cycle[..]));
+    require_true(!|ip|::analyze_callee_cycles_with_scratch(
+        @bad_succ_count[..],
+        2u64,
+        @mutable preds[..],
+        @mutable in_cycle[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    ));
     require_true(preds[0u64] == 99u64 && in_cycle[0u64]);
     let oob_succ: [|ip|::CfgBlock; 2] = [
         |ip|::CfgBlock { succ_0: 1u64, succ_1: 0u64, succ_count: 1u64 },
         |ip|::CfgBlock { succ_0: 7u64, succ_1: 0u64, succ_count: 1u64 }
     ];
-    require_true(!|ip|::analyze_callee_cycles(@oob_succ[..], 2u64, @mutable preds[..], @mutable in_cycle[..]));
+    require_true(!|ip|::analyze_callee_cycles_with_scratch(
+        @oob_succ[..],
+        2u64,
+        @mutable preds[..],
+        @mutable in_cycle[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    ));
     require_true(preds[0u64] == 99u64 && in_cycle[0u64]);
 }
 
@@ -734,7 +757,8 @@ public machine test_cfg_cleanup_edge_transfer_and_threading()
     blocks[3].origin = |cfg|::ORIGIN_SOURCE;
     blocks[3].inst_count = 2;
 
-    let chain: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain(@blocks[..], 10, 1);
+    mutable visited4: [bool8; 4];
+    let chain: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain_with_visited(@blocks[..], 10u64, 1u64, @mutable visited4[..]);
     require_true(chain.resolved && chain.target_block_index == 3 && chain.hops == 2);
 
     // 18-block trivial jump chain beyond old MAX_BLOCKS = 16 resolves cleanly.
@@ -749,7 +773,8 @@ public machine test_cfg_cleanup_edge_transfer_and_threading()
     blocks18[17].block_id = 117;
     blocks18[17].origin = |cfg|::ORIGIN_SOURCE;
     blocks18[17].inst_count = 1;
-    let chain18: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain(@blocks18[..], 100, 1);
+    mutable visited18: [bool8; 18];
+    let chain18: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain_with_visited(@blocks18[..], 100u64, 1u64, @mutable visited18[..]);
     require_true(chain18.resolved && chain18.target_block_index == 17 && chain18.hops == 1);
 
     // Fallthrough chain 3 -> 0 would form a cycle when threading 0 -> 3.
