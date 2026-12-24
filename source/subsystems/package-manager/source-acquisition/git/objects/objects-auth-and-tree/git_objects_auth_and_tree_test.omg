@@ -22,255 +22,51 @@ public machine test_git_canonical_tree_entry_ordering()
     satisfies GitObjectsAuthAndTreeTests::run
     crashes? Trap {
     // "foo" (dir -> "foo/", '/'=47) vs "foo-bar" (file, '-'=45) -> foo-bar < foo/
-    let foo: [u8; 16] = [
-        102u8,
-        111u8,
-        111u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let foo_dash: [u8; 16] = [
-        102u8,
-        111u8,
-        111u8,
-        45u8,
-        98u8,
-        97u8,
-        114u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let foo_zero: [u8; 16] = [
-        102u8,
-        111u8,
-        111u8,
-        48u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
+    let foo: [u8; 3] = [102u8, 111u8, 111u8];
+    let foo_dash: [u8; 7] = [102u8, 111u8, 111u8, 45u8, 98u8, 97u8, 114u8];
+    let foo_zero: [u8; 4] = [102u8, 111u8, 111u8, 48u8];
 
-    assert_eq_u64(|goat|::git_tree_entry_order(@foo_dash, 7u64, false, @foo, 3u64, true), |goat|::ORD_LESS);
-    assert_eq_u64(|goat|::git_tree_entry_order(@foo, 3u64, true, @foo_dash, 7u64, false), |goat|::ORD_GREATER);
+    assert_eq_u64(|goat|::git_tree_entry_order_slice(@foo_dash[..], false, @foo[..], true), |goat|::ORD_LESS);
+    assert_eq_u64(|goat|::git_tree_entry_order_slice(@foo[..], true, @foo_dash[..], false), |goat|::ORD_GREATER);
     // "foo" (dir -> '/') < "foo0" ('0'=48)
-    assert_eq_u64(|goat|::git_tree_entry_order(@foo, 3u64, true, @foo_zero, 4u64, false), |goat|::ORD_LESS);
+    assert_eq_u64(|goat|::git_tree_entry_order_slice(@foo[..], true, @foo_zero[..], false), |goat|::ORD_LESS);
     // "foo" (file -> '\0') < "foo-bar" ('-'=45)
-    assert_eq_u64(|goat|::git_tree_entry_order(@foo, 3u64, false, @foo_dash, 7u64, false), |goat|::ORD_LESS);
-    assert_eq_u64(|goat|::git_tree_entry_order(@foo, 3u64, true, @foo, 3u64, true), |goat|::ORD_EQUAL);
+    assert_eq_u64(|goat|::git_tree_entry_order_slice(@foo[..], false, @foo_dash[..], false), |goat|::ORD_LESS);
+    assert_eq_u64(|goat|::git_tree_entry_order_slice(@foo[..], true, @foo[..], true), |goat|::ORD_EQUAL);
 }
 
 public machine test_portable_component_and_reserved_windows_devices()
     satisfies GitObjectsAuthAndTreeTests::run
     crashes? Trap {
     // "main.omg" -> OK
-    let main_omg: [u8; 16] = [
-        109u8,
-        97u8,
-        105u8,
-        110u8,
-        46u8,
-        111u8,
-        109u8,
-        103u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_eq_u64(|goat|::validate_portable_git_component(@main_omg, 8u64), |goat|::COMP_OK);
+    let main_omg: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8];
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@main_omg[..]), |goat|::COMP_OK);
 
     // "cOn.txt" -> reserved device CON
-    let con_txt: [u8; 16] = [
-        99u8,
-        79u8,
-        110u8,
-        46u8,
-        116u8,
-        120u8,
-        116u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_eq_u64(|goat|::validate_portable_git_component(@con_txt, 7u64), |goat|::COMP_ERR_RESERVED_DEVICE);
+    let con_txt: [u8; 7] = [99u8, 79u8, 110u8, 46u8, 116u8, 120u8, 116u8];
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@con_txt[..]), |goat|::COMP_ERR_RESERVED_DEVICE);
 
     // "com9.omg" -> reserved device COM9; "com0.omg" -> OK
-    let com9: [u8; 16] = [
-        99u8,
-        111u8,
-        109u8,
-        57u8,
-        46u8,
-        111u8,
-        109u8,
-        103u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let com0: [u8; 16] = [
-        99u8,
-        111u8,
-        109u8,
-        48u8,
-        46u8,
-        111u8,
-        109u8,
-        103u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_eq_u64(|goat|::validate_portable_git_component(@com9, 8u64), |goat|::COMP_ERR_RESERVED_DEVICE);
-    assert_eq_u64(|goat|::validate_portable_git_component(@com0, 8u64), |goat|::COMP_OK);
+    let com9: [u8; 8] = [99u8, 111u8, 109u8, 57u8, 46u8, 111u8, 109u8, 103u8];
+    let com0: [u8; 8] = [99u8, 111u8, 109u8, 48u8, 46u8, 111u8, 109u8, 103u8];
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@com9[..]), |goat|::COMP_ERR_RESERVED_DEVICE);
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@com0[..]), |goat|::COMP_OK);
 
     // "CONOUT$" -> reserved device
-    let conout: [u8; 16] = [
-        67u8,
-        79u8,
-        78u8,
-        79u8,
-        85u8,
-        84u8,
-        36u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_eq_u64(|goat|::validate_portable_git_component(@conout, 7u64), |goat|::COMP_ERR_RESERVED_DEVICE);
+    let conout: [u8; 7] = [67u8, 79u8, 78u8, 79u8, 85u8, 84u8, 36u8];
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@conout[..]), |goat|::COMP_ERR_RESERVED_DEVICE);
 
     // Space-padded stem "CON .txt" -> reserved device CON; "COM0 .om" -> OK
-    let con_sp: [u8; 16] = [
-        67u8,
-        79u8,
-        78u8,
-        32u8,
-        46u8,
-        116u8,
-        120u8,
-        116u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_eq_u64(|goat|::validate_portable_git_component(@con_sp, 8u64), |goat|::COMP_ERR_RESERVED_DEVICE);
-    let com0_sp: [u8; 16] = [
-        67u8,
-        79u8,
-        77u8,
-        48u8,
-        32u8,
-        46u8,
-        111u8,
-        109u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_eq_u64(|goat|::validate_portable_git_component(@com0_sp, 8u64), |goat|::COMP_OK);
+    let con_sp: [u8; 8] = [67u8, 79u8, 78u8, 32u8, 46u8, 116u8, 120u8, 116u8];
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@con_sp[..]), |goat|::COMP_ERR_RESERVED_DEVICE);
+    let com0_sp: [u8; 8] = [67u8, 79u8, 77u8, 48u8, 32u8, 46u8, 111u8, 109u8];
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@com0_sp[..]), |goat|::COMP_OK);
 
     // Trailing dot "foo." and forbidden char "a:b"
-    let trail_dot: [u8; 16] = [
-        102u8,
-        111u8,
-        111u8,
-        46u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let colon: [u8; 16] = [
-        97u8,
-        58u8,
-        98u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    assert_eq_u64(|goat|::validate_portable_git_component(@trail_dot, 4u64), |goat|::COMP_ERR_TRAILING_DOT_OR_SPACE);
-    assert_eq_u64(|goat|::validate_portable_git_component(@colon, 3u64), |goat|::COMP_ERR_FORBIDDEN_CHAR);
+    let trail_dot: [u8; 4] = [102u8, 111u8, 111u8, 46u8];
+    let colon: [u8; 3] = [97u8, 58u8, 98u8];
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@trail_dot[..]), |goat|::COMP_ERR_TRAILING_DOT_OR_SPACE);
+    assert_eq_u64(|goat|::validate_portable_git_component_slice(@colon[..]), |goat|::COMP_ERR_FORBIDDEN_CHAR);
 }
 
 public machine test_mode_classification_and_symlink_depth_confinement()
@@ -285,198 +81,121 @@ public machine test_mode_classification_and_symlink_depth_confinement()
     assert_eq_u64(|goat|::classify_git_tree_mode(100664u64, true), |goat|::CLASS_UNSUPPORTED);
 
     // Link at depth 2 ("a/b/link"): "../c/d" stays inside snapshot
-    let safe_steps: [u64; 8] = [
-        |goat|::STEP_DOTDOT,
-        |goat|::STEP_NORMAL,
-        |goat|::STEP_NORMAL,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_eq_u64(|goat|::validate_git_symlink_depth(2u64, @safe_steps, 3u64), |goat|::SYMLINK_OK);
+    let safe_steps: [u64; 3] = [|goat|::STEP_DOTDOT, |goat|::STEP_NORMAL, |goat|::STEP_NORMAL];
+    assert_eq_u64(|goat|::validate_git_symlink_depth_slice(2u64, @safe_steps[..]), |goat|::SYMLINK_OK);
 
     // Link at depth 1 ("a/link"): "../../escape" escapes snapshot
-    let escape_steps: [u64; 8] = [
-        |goat|::STEP_DOTDOT,
-        |goat|::STEP_DOTDOT,
-        |goat|::STEP_NORMAL,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_eq_u64(|goat|::validate_git_symlink_depth(1u64, @escape_steps, 3u64), |goat|::SYMLINK_ERR_ESCAPES);
+    let escape_steps: [u64; 3] = [|goat|::STEP_DOTDOT, |goat|::STEP_DOTDOT, |goat|::STEP_NORMAL];
+    assert_eq_u64(|goat|::validate_git_symlink_depth_slice(1u64, @escape_steps[..]), |goat|::SYMLINK_ERR_ESCAPES);
 
     // Link targeting .git metadata rejected
-    let git_steps: [u64; 8] = [
-        |goat|::STEP_DOTDOT,
-        |goat|::STEP_GIT_META,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_eq_u64(|goat|::validate_git_symlink_depth(1u64, @git_steps, 2u64), |goat|::SYMLINK_ERR_GIT_METADATA);
+    let git_steps: [u64; 2] = [|goat|::STEP_DOTDOT, |goat|::STEP_GIT_META];
+    assert_eq_u64(|goat|::validate_git_symlink_depth_slice(1u64, @git_steps[..]), |goat|::SYMLINK_ERR_GIT_METADATA);
 }
 
 public machine test_entries_already_in_git_tree_order()
     satisfies GitObjectsAuthAndTreeTests::run
     crashes? Trap {
-    let foo: [u8; 16] = [
-        102u8,
-        111u8,
-        111u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let foo_dash: [u8; 16] = [
-        102u8,
-        111u8,
-        111u8,
-        45u8,
-        98u8,
-        97u8,
-        114u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let foo_zero: [u8; 16] = [
-        102u8,
-        111u8,
-        111u8,
-        48u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+    // Pool layout: [0..3]="foo", [3..10]="foo-bar", [10..14]="foo0"
+    let pool: [u8; 14] = [
+        102u8, 111u8, 111u8, 102u8, 111u8, 111u8, 45u8, 98u8, 97u8, 114u8, 102u8, 111u8, 111u8, 48u8
     ];
 
     // Canonical Git tree order: "foo-bar" (file) < "foo" (dir -> "foo/") < "foo0" (file).
-    let canonical_order: [|goat|::GitDirectoryEntrySummary; 3] = [
-        |goat|::GitDirectoryEntrySummary { name: foo_dash, name_length: 7u64, is_tree: false },
-        |goat|::GitDirectoryEntrySummary { name: foo, name_length: 3u64, is_tree: true },
-        |goat|::GitDirectoryEntrySummary { name: foo_zero, name_length: 4u64, is_tree: false }
+    let canonical_order: [|goat|::GitDirectorySpanEntry; 3] = [
+        |goat|::GitDirectorySpanEntry { name_start: 3u64, name_len: 7u64, is_tree: false },
+        |goat|::GitDirectorySpanEntry { name_start: 0u64, name_len: 3u64, is_tree: true },
+        |goat|::GitDirectorySpanEntry { name_start: 10u64, name_len: 4u64, is_tree: false }
     ];
-    let canonical_ok: u64 = match |goat|::entries_already_in_git_tree_order(@canonical_order[..], 3u64) {
+    let canonical_ok: u64 = match |goat|::entries_already_in_git_tree_order_spans(@pool[..], @canonical_order[..], 3u64) {
         true -> 1u64,
         false -> 0u64
     };
     assert_eq_u64(canonical_ok, 1u64);
 
     // Plain-byte order ("foo" dir before "foo-bar" file) is NOT Git tree order.
-    let plain_byte_order: [|goat|::GitDirectoryEntrySummary; 2] = [
-        |goat|::GitDirectoryEntrySummary { name: foo, name_length: 3u64, is_tree: true },
-        |goat|::GitDirectoryEntrySummary { name: foo_dash, name_length: 7u64, is_tree: false }
+    let plain_byte_order: [|goat|::GitDirectorySpanEntry; 2] = [
+        |goat|::GitDirectorySpanEntry { name_start: 0u64, name_len: 3u64, is_tree: true },
+        |goat|::GitDirectorySpanEntry { name_start: 3u64, name_len: 7u64, is_tree: false }
     ];
-    let plain_ok: u64 = match |goat|::entries_already_in_git_tree_order(@plain_byte_order[..], 2u64) {
+    let plain_ok: u64 = match |goat|::entries_already_in_git_tree_order_spans(@pool[..], @plain_byte_order[..], 2u64) {
         true -> 1u64,
         false -> 0u64
     };
     assert_eq_u64(plain_ok, 0u64);
 }
 
-machine make_indexed_name(
+machine write_indexed_name_7(
+    pool: @mutable [u8],
+    base: u64,
     tag: u8
-) -> [u8; 16] {
-    [
-        101u8,
-        95u8,
-        tag,
-        46u8,
-        111u8,
-        109u8,
-        103u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ]
+)
+    requires base <= 153u64 && base + 7u64 <= pool.length {
+    pool[base] = 101u8;
+    pool[base + 1u64] = 95u8;
+    pool[base + 2u64] = tag;
+    pool[base + 3u64] = 46u8;
+    pool[base + 4u64] = 111u8;
+    pool[base + 5u64] = 109u8;
+    pool[base + 6u64] = 103u8;
 }
 
-machine push_entries_loop(
-    dir: @mutable |goat|::FlatGitDirectoryIndex,
+machine push_entries_slice_loop(
+    hdr: @mutable |goat|::FlatGitDirectoryHeader,
+    pool: @mutable [u8],
+    entries: @mutable [|goat|::GitDirectorySpanEntry],
+    hashes: @mutable [u64],
+    buckets: @mutable [u64],
     idx: u64,
     limit: u64
 )
-    requires idx <= limit
+    requires idx <= limit && limit <= 20u64 && pool.length >= 160u64 && entries.length >= 20u64 && hashes.length >= 20u64 && buckets.length >= 64u64
     crashes? Trap
     terminates by limit - idx {
-    transition (idx >= limit || idx >= 20u64) {
+    transition (idx >= limit) {
         true -> {},
         false -> {
             let tag: u8 = (65u64 + idx) as u8;
-            let name: [u8; 16] = make_indexed_name(tag);
-            let entry: |goat|::GitDirectoryEntrySummary = |goat|::GitDirectoryEntrySummary { name: name, name_length: 7u64, is_tree: false };
-            let inserted: u64 = match |goat|::flat_git_dir_push_unique(dir, entry) {
+            let base: u64 = idx * 7u64;
+            write_indexed_name_7(pool, base, tag);
+            let entry: |goat|::GitDirectorySpanEntry = |goat|::GitDirectorySpanEntry { name_start: base, name_len: 7u64, is_tree: false };
+            let inserted: u64 = match |goat|::flat_git_dir_slice_push_unique(hdr, @pool[..], entries, hashes, buckets, entry) {
                 true -> 1u64,
                 false -> 0u64
             };
             assert_eq_u64(inserted, 1u64);
-            let found: u64 = |goat|::flat_git_dir_lookup(dir, @name, 7u64);
+            let found: u64 = |goat|::flat_git_dir_slice_lookup(hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @pool[base..base + 7u64]);
             assert_eq_u64(found, idx);
-            push_entries_loop(dir, idx + 1u64, limit)
+            push_entries_slice_loop(hdr, pool, entries, hashes, buckets, idx + 1u64, limit)
         }
     }
 }
 
-machine verify_entries_loop(
-    dir: @mutable |goat|::FlatGitDirectoryIndex,
+machine verify_entries_slice_loop(
+    hdr: @mutable |goat|::FlatGitDirectoryHeader,
+    pool: @[u8],
+    entries: @mutable [|goat|::GitDirectorySpanEntry],
+    hashes: @mutable [u64],
+    buckets: @mutable [u64],
     idx: u64,
     limit: u64
 )
-    requires idx <= limit
+    requires idx <= limit && limit <= 20u64 && pool.length >= 160u64 && entries.length >= 20u64 && hashes.length >= 20u64 && buckets.length >= 64u64
     crashes? Trap
     terminates by limit - idx {
-    transition (idx >= limit || idx >= 20u64) {
+    transition (idx >= limit) {
         true -> {},
         false -> {
-            let tag: u8 = (65u64 + idx) as u8;
-            let name: [u8; 16] = make_indexed_name(tag);
-            let found: u64 = |goat|::flat_git_dir_lookup(dir, @name, 7u64);
+            let base: u64 = idx * 7u64;
+            let found: u64 = |goat|::flat_git_dir_slice_lookup(hdr, pool, @entries[..], @hashes[..], @buckets[..], @pool[base..base + 7u64]);
             assert_eq_u64(found, idx);
-            let dup_entry: |goat|::GitDirectoryEntrySummary = |goat|::GitDirectoryEntrySummary { name: name, name_length: 7u64, is_tree: false };
-            let dup_inserted: u64 = match |goat|::flat_git_dir_push_unique(dir, dup_entry) {
+            let dup_entry: |goat|::GitDirectorySpanEntry = |goat|::GitDirectorySpanEntry { name_start: base, name_len: 7u64, is_tree: false };
+            let dup_inserted: u64 = match |goat|::flat_git_dir_slice_push_unique(hdr, pool, entries, hashes, buckets, dup_entry) {
                 true -> 1u64,
                 false -> 0u64
             };
             assert_eq_u64(dup_inserted, 0u64);
-            verify_entries_loop(dir, idx + 1u64, limit)
+            verify_entries_slice_loop(hdr, pool, entries, hashes, buckets, idx + 1u64, limit)
         }
     }
 }
@@ -484,103 +203,95 @@ machine verify_entries_loop(
 public machine test_flat_git_directory_index_linear_and_open_addressed()
     satisfies GitObjectsAuthAndTreeTests::run
     crashes? Trap {
-    mutable dir: |goat|::FlatGitDirectoryIndex = zero_value::<|goat|::FlatGitDirectoryIndex>();
-    |goat|::flat_git_dir_reset(@mutable dir);
+    mutable hdr: |goat|::FlatGitDirectoryHeader = |goat|::FlatGitDirectoryHeader { entry_count: 0u64, index_active: false };
+    mutable pool: [u8; 160];
+    mutable entries: [|goat|::GitDirectorySpanEntry; 20];
+    mutable hashes: [u64; 20];
+    mutable buckets: [u64; 64];
+    |goat|::flat_git_dir_slice_reset(@mutable hdr, @mutable buckets[..]);
 
     // Linear scan regime (8 entries): index stays inactive, duplicates rejected.
-    push_entries_loop(@mutable dir, 0u64, 8u64);
-    let active_at_8: u64 = match dir.index_active {
+    push_entries_slice_loop(@mutable hdr, @mutable pool[..], @mutable entries[..], @mutable hashes[..], @mutable buckets[..], 0u64, 8u64);
+    let active_at_8: u64 = match hdr.index_active {
         true -> 1u64,
         false -> 0u64
     };
     assert_eq_u64(active_at_8, 0u64);
 
     // Negative twin: absent name returns GIT_DIR_NOT_FOUND.
-    let missing: [u8; 16] = make_indexed_name(122u8);
-    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @missing, 7u64), |goat|::GIT_DIR_NOT_FOUND);
+    mutable missing: [u8; 7];
+    write_indexed_name_7(@mutable missing[..], 0u64, 122u8);
+    assert_eq_u64(|goat|::flat_git_dir_slice_lookup(@hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @missing[..]), |goat|::GIT_DIR_NOT_FOUND);
 
     // Cross threshold (> 8) into open-addressed bucket regime up to 16 entries.
-    push_entries_loop(@mutable dir, 8u64, 16u64);
-    let active_at_16: u64 = match dir.index_active {
+    push_entries_slice_loop(@mutable hdr, @mutable pool[..], @mutable entries[..], @mutable hashes[..], @mutable buckets[..], 8u64, 16u64);
+    let active_at_16: u64 = match hdr.index_active {
         true -> 1u64,
         false -> 0u64
     };
     assert_eq_u64(active_at_16, 1u64);
-    assert_eq_u64(dir.entry_count, 16u64);
+    assert_eq_u64(hdr.entry_count, 16u64);
 
     // Positive + negative twin across all 16 entries under open-addressed lookup.
-    verify_entries_loop(@mutable dir, 0u64, 16u64);
-    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @missing, 7u64), |goat|::GIT_DIR_NOT_FOUND);
+    verify_entries_slice_loop(@mutable hdr, @pool[..], @mutable entries[..], @mutable hashes[..], @mutable buckets[..], 0u64, 16u64);
+    assert_eq_u64(|goat|::flat_git_dir_slice_lookup(@hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @missing[..]), |goat|::GIT_DIR_NOT_FOUND);
 
     // Clearing the index drops open-addressed lookup while preserving entries.
-    |goat|::flat_git_dir_clear_index(@mutable dir);
-    let active_after_clear: u64 = match dir.index_active {
+    |goat|::flat_git_dir_slice_clear_index(@mutable hdr, @mutable buckets[..]);
+    let active_after_clear: u64 = match hdr.index_active {
         true -> 1u64,
         false -> 0u64
     };
     assert_eq_u64(active_after_clear, 0u64);
-    let first: [u8; 16] = make_indexed_name(65u8);
-    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @first, 7u64), 0u64);
+    assert_eq_u64(|goat|::flat_git_dir_slice_lookup(@hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @pool[0u64..7u64]), 0u64);
 }
 
 public machine test_git_auth_and_tree_fail_closed_boundaries()
     satisfies GitObjectsAuthAndTreeTests::run
     crashes? Trap {
-    let main_omg: [u8; 16] = [
-        109u8,
-        97u8,
-        105u8,
-        110u8,
-        46u8,
-        111u8,
-        109u8,
-        103u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    // Over-long component (> 16 bytes) rejected instead of silently truncated.
-    assert_eq_u64(|goat|::validate_portable_git_component(@main_omg, 17u64), |goat|::COMP_ERR_FORBIDDEN_CHAR);
-
     // Symlink depth > 255 must not wrap via 8-bit masking (depth 256 + ".." stays at 255).
-    let dotdot_once: [u64; 8] = [|goat|::STEP_DOTDOT, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_eq_u64(|goat|::validate_git_symlink_depth(256u64, @dotdot_once, 1u64), |goat|::SYMLINK_OK);
+    let dotdot_once: [u64; 1] = [|goat|::STEP_DOTDOT];
+    assert_eq_u64(|goat|::validate_git_symlink_depth_slice(256u64, @dotdot_once[..]), |goat|::SYMLINK_OK);
 
-    // Unknown step tag and over-long step count fail closed.
-    let unknown_step: [u64; 8] = [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_eq_u64(|goat|::validate_git_symlink_depth(2u64, @unknown_step, 1u64), |goat|::SYMLINK_ERR_BAD_COMPONENT);
-    assert_eq_u64(|goat|::validate_git_symlink_depth(2u64, @dotdot_once, 9u64), |goat|::SYMLINK_ERR_BAD_COMPONENT);
+    // Unknown step tag fails closed.
+    let unknown_step: [u64; 1] = [99u64];
+    assert_eq_u64(|goat|::validate_git_symlink_depth_slice(2u64, @unknown_step[..]), |goat|::SYMLINK_ERR_BAD_COMPONENT);
 
-    // Over-long entry name in tree-order check fails closed even for a single entry.
-    let overlong_single: [|goat|::GitDirectoryEntrySummary; 1] = [|goat|::GitDirectoryEntrySummary { name: main_omg, name_length: 17u64, is_tree: false }];
-    let single_ok: u64 = match |goat|::entries_already_in_git_tree_order(@overlong_single[..], 1u64) {
+    // Out-of-pool entry span in tree-order check fails closed even for a single entry.
+    let tiny_pool: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8];
+    let overlong_single: [|goat|::GitDirectorySpanEntry; 1] = [|goat|::GitDirectorySpanEntry { name_start: 0u64, name_len: 17u64, is_tree: false }];
+    let single_ok: u64 = match |goat|::entries_already_in_git_tree_order_spans(@tiny_pool[..], @overlong_single[..], 1u64) {
         true -> 1u64,
         false -> 0u64
     };
     assert_eq_u64(single_ok, 0u64);
 
-    // Flat directory rejects over-long names on push and lookup, and ignores stale bucket slots >= entry_count.
-    mutable dir: |goat|::FlatGitDirectoryIndex = zero_value::<|goat|::FlatGitDirectoryIndex>();
-    |goat|::flat_git_dir_reset(@mutable dir);
-    let overlong_entry: |goat|::GitDirectoryEntrySummary = |goat|::GitDirectoryEntrySummary { name: main_omg, name_length: 17u64, is_tree: false };
-    let pushed_overlong: u64 = match |goat|::flat_git_dir_push_unique(@mutable dir, overlong_entry) {
+    // Flat directory rejects out-of-pool spans on push and ignores stale bucket slots >= entry_count.
+    mutable hdr: |goat|::FlatGitDirectoryHeader = |goat|::FlatGitDirectoryHeader { entry_count: 0u64, index_active: false };
+    mutable pool: [u8; 160];
+    mutable entries: [|goat|::GitDirectorySpanEntry; 20];
+    mutable hashes: [u64; 20];
+    mutable buckets: [u64; 64];
+    |goat|::flat_git_dir_slice_reset(@mutable hdr, @mutable buckets[..]);
+    let overlong_entry: |goat|::GitDirectorySpanEntry = |goat|::GitDirectorySpanEntry { name_start: 155u64, name_len: 10u64, is_tree: false };
+    let pushed_overlong: u64 = match |goat|::flat_git_dir_slice_push_unique(
+            @mutable hdr,
+            @pool[..],
+            @mutable entries[..],
+            @mutable hashes[..],
+            @mutable buckets[..],
+            overlong_entry
+        ) {
         true -> 1u64,
         false -> 0u64
     };
     assert_eq_u64(pushed_overlong, 0u64);
 
-    push_entries_loop(@mutable dir, 0u64, 10u64);
-    let ninth_name: [u8; 16] = make_indexed_name(74u8);
-    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @ninth_name, 7u64), 9u64);
-    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @ninth_name, 17u64), |goat|::GIT_DIR_NOT_FOUND);
+    push_entries_slice_loop(@mutable hdr, @mutable pool[..], @mutable entries[..], @mutable hashes[..], @mutable buckets[..], 0u64, 10u64);
+    assert_eq_u64(|goat|::flat_git_dir_slice_lookup(@hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @pool[63u64..70u64]), 9u64);
     // Shrinking entry_count without clearing buckets must not return stale index 9.
-    dir.entry_count = 9u64;
-    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @ninth_name, 7u64), |goat|::GIT_DIR_NOT_FOUND);
+    hdr.entry_count = 9u64;
+    assert_eq_u64(|goat|::flat_git_dir_slice_lookup(@hdr, @pool[..], @entries[..], @hashes[..], @buckets[..], @pool[63u64..70u64]), |goat|::GIT_DIR_NOT_FOUND);
 }
 
 machine fill_pool_name_24_loop(
@@ -804,30 +515,6 @@ public machine test_unbounded_slice_tree_auth_and_48_entry_flat_dir()
     assert_eq_u64(entries[8u64].name_start, 777u64);
     assert_eq_u64(hashes[8u64], 123456789u64);
     assert_eq_u64(bad_act_buckets[0u64], 555u64);
-
-    mutable fixed_dir: |goat|::FlatGitDirectoryIndex = zero_value::<|goat|::FlatGitDirectoryIndex>();
-    |goat|::flat_git_dir_reset(@mutable fixed_dir);
-    push_entries_loop(@mutable fixed_dir, 0u64, 10u64);
-    fill_u64_loop(@mutable fixed_dir.buckets[..], 0u64, 0u64);
-    fixed_dir.entries[10u64] = |goat|::GitDirectoryEntrySummary {
-        name: make_indexed_name(88u8),
-        name_length: 9u64,
-        is_tree: true
-    };
-    fixed_dir.entry_hashes[10u64] = 246813579u64;
-    let fresh_fixed: |goat|::GitDirectoryEntrySummary = |goat|::GitDirectoryEntrySummary {
-        name: make_indexed_name(90u8),
-        name_length: 7u64,
-        is_tree: false
-    };
-    let fixed_full_ok: u64 = match |goat|::flat_git_dir_push_unique(@mutable fixed_dir, fresh_fixed) {
-        true -> 1u64,
-        false -> 0u64
-    };
-    assert_eq_u64(fixed_full_ok, 0u64);
-    assert_eq_u64(fixed_dir.entry_count, 10u64);
-    assert_eq_u64(fixed_dir.entries[10u64].name_length, 9u64);
-    assert_eq_u64(fixed_dir.entry_hashes[10u64], 246813579u64);
 
     machine fill_u64_loop(
         buf: @mutable [u64],

@@ -159,16 +159,14 @@ machine check_phase1_git_and_cache(
     let domain08: @[u8] = |pm_sub_08|::build_declaration_commitment_domain();
     let dir11: |pm_sub_11|::DirectoryTableHeader = |pm_sub_11|::empty_directory_header();
     let dec14: |pm_sub_14|::Decimal20 = |pm_sub_14|::format_decimal_u64(42u64);
-    let stem15: [u8; 16] = [
-        109u8, 97u8, 105u8, 110u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-    ];
+    let stem15: [u8; 4] = [109u8, 97u8, 105u8, 110u8];
     let z17: [u8; 64] = |pm_sub_17|::zero64();
     |pm_sub_00|::earliest_duplicate_data_coordinate(@empty_coords[..]) == |pm_sub_00|::NO_DUP_INDEX && spec.encoder_max_bytes > 0u64 && |pm_sub_01|::encoder_check(enc01) == |pm_sub_01|::ENC_OK
         && rdr02.depth == 0u64 && |pm_sub_03|::saturating_add_u64(3u64, 4u64) == 7u64 && |pm_sub_04|::git_cache_custody_byte_limit(1024u64) > 0u64
         && |pm_sub_05|::verify_extended_acl_tags_slice(@acl_tags[0u64..0u64], false) == |pm_sub_05|::OWNER_MODE_OK && p32.len == 0u64 && role_res07.is_unique
         && role_res07.strictly_ascending && domain08.length > 0u64 && |pm_sub_09|::carries_blob(|pm_sub_09|::KIND_FILE) && |pm_sub_10|::git_init_arg_count(|pm_sub_10|::ALGO_SHA256) == 7u64
         && dir11.len == 0u64 && |pm_sub_12|::git_resolution_captured_output_ceiling(1024u64) > 0u64 && |pm_sub_13|::phase_root_kind(|pm_sub_13|::PHASE_FETCH) > 0u64
-        && dec14.len == 2u64 && !|pm_sub_15|::is_reserved_windows_device_stem(@stem15, 4u64) && |pm_sub_16|::carries_blob(|pm_sub_16|::KIND_FILE)
+        && dec14.len == 2u64 && !|pm_sub_15|::is_reserved_windows_device_stem_slice(@stem15[..]) && |pm_sub_16|::carries_blob(|pm_sub_16|::KIND_FILE)
         && z17[0u64] == 0u8
 }
 

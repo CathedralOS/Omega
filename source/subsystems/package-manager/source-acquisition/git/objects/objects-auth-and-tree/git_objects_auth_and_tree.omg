@@ -39,17 +39,6 @@ public const SYMLINK_ERR_BAD_COMPONENT: u64 = 3u64;
 
 const U64_MAX: u64 = 18446744073709551615u64;
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit {
-    transition (value > limit) {
-        true -> limit,
-        false -> value
-    }
-}
-
 machine min_u64(
     a: u64,
     b: u64
@@ -138,19 +127,6 @@ public machine git_tree_entry_order_slice(
             }
         }
     }
-}
-
-public machine git_tree_entry_order(
-    left_name: @[u8; 16],
-    raw_left_len: u64,
-    left_is_tree: bool8,
-    right_name: @[u8; 16],
-    raw_right_len: u64,
-    right_is_tree: bool8
-) -> u64 {
-    let left_len: u64 = cap_u64(raw_left_len, 16u64);
-    let right_len: u64 = cap_u64(raw_right_len, 16u64);
-    git_tree_entry_order_slice(@left_name[0u64..left_len], left_is_tree, @right_name[0u64..right_len], right_is_tree)
 }
 
 public machine classify_git_tree_mode(
@@ -286,16 +262,6 @@ public machine is_reserved_windows_device_stem_slice(
     }
 }
 
-public machine is_reserved_windows_device_stem(
-    stem: @[u8; 16],
-    raw_len: u64
-) -> bool8 {
-    transition (raw_len > 16u64) {
-        true -> false,
-        false -> is_reserved_windows_device_stem_slice(@stem[0u64..raw_len])
-    }
-}
-
 public machine validate_portable_git_component_slice(
     bytes: @[u8]
 ) -> u64 {
@@ -314,16 +280,6 @@ public machine validate_portable_git_component_slice(
                 }
             }
         }
-    }
-}
-
-public machine validate_portable_git_component(
-    bytes: @[u8; 16],
-    raw_len: u64
-) -> u64 {
-    transition (raw_len > 16u64) {
-        true -> COMP_ERR_FORBIDDEN_CHAR,
-        false -> validate_portable_git_component_slice(@bytes[0u64..raw_len])
     }
 }
 
@@ -378,26 +334,9 @@ public machine validate_git_symlink_depth_slice(
     symlink_depth_slice_loop(steps, 0u64, link_depth)
 }
 
-public machine validate_git_symlink_depth(
-    link_depth: u64,
-    steps: @[u64; 8],
-    raw_count: u64
-) -> u64 {
-    transition (raw_count > 8u64) {
-        true -> SYMLINK_ERR_BAD_COMPONENT,
-        false -> validate_git_symlink_depth_slice(link_depth, @steps[0u64..raw_count])
-    }
-}
-
 public data GitDirectorySpanEntry [copy] {
     name_start: u64;
     name_len: u64;
-    is_tree: bool8;
-}
-
-public data GitDirectoryEntrySummary [copy] {
-    name: [u8; 16];
-    name_length: u64;
     is_tree: bool8;
 }
 
@@ -462,76 +401,15 @@ public machine entries_already_in_git_tree_order_spans(
     }
 }
 
-machine entries_in_git_tree_order_loop(
-    entries: @[GitDirectoryEntrySummary],
-    entry_count: u64,
-    entry_index: u64
-) -> bool8
-    requires entry_count <= entries.length
-    requires entry_count >= 2u64
-    requires entry_index <= entry_count - 1u64
-    terminates by entry_count - entry_index {
-    transition entry_index < entry_count - 1u64 {
-        false -> true,
-        true -> {
-            let left: GitDirectoryEntrySummary = entries[entry_index];
-            let right: GitDirectoryEntrySummary = entries[entry_index + 1u64];
-            let llen: u64 = left.name_length;
-            let rlen: u64 = right.name_length;
-            transition (llen > 16u64 || rlen > 16u64) {
-                true -> false,
-                false -> {
-                    let left_name: [u8; 16] = left.name;
-                    let right_name: [u8; 16] = right.name;
-                    let order: u64 = git_tree_entry_order_slice(@left_name[0u64..llen], left.is_tree, @right_name[0u64..rlen], right.is_tree);
-                    transition order != ORD_GREATER {
-                        true -> entries_in_git_tree_order_loop(entries, entry_count, entry_index + 1u64),
-                        false -> false
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `authentication.rs::authenticate_git_directory`: skips `sort_unstable_by`
-// when arrival-ordered entries from `git ls-tree` are already in Git tree order.
-public machine entries_already_in_git_tree_order(
-    entries: @[GitDirectoryEntrySummary],
-    entry_count: u64
-) -> bool8
-    requires entry_count <= entries.length {
-    transition entry_count == 0u64 {
-        true -> true,
-        false -> {
-            transition entry_count == 1u64 {
-                true -> entries[0u64].name_length <= 16u64,
-                false -> entries_in_git_tree_order_loop(entries, entry_count, 0u64)
-            }
-        }
-    }
-}
-
 // Mirrors `authentication.rs::AuthenticatedGitDirectory`: linear scan up to 8
 // entries, transitioning to a flat open-addressed bucket index (no HashMap)
 // with a last-entry fast path and cached per-entry hashes.
 public const GIT_DIR_INDEX_THRESHOLD: u64 = 8u64;
-public const GIT_DIR_MAX_ENTRIES: u64 = 32u64;
-public const GIT_DIR_BUCKET_COUNT: u64 = 64u64;
-public const GIT_DIR_BUCKET_MASK: u64 = 63u64;
 public const GIT_DIR_EMPTY_BUCKET: u64 = 18446744073709551615u64;
 public const GIT_DIR_NOT_FOUND: u64 = 18446744073709551615u64;
 
 public data FlatGitDirectoryHeader [copy] {
     entry_count: u64;
-    index_active: bool8;
-}
-
-public data FlatGitDirectoryIndex {
-    entries: [GitDirectoryEntrySummary; 32];
-    entry_hashes: [u64; 32];
-    entry_count: u64;
-    buckets: [u64; 64];
     index_active: bool8;
 }
 
@@ -564,14 +442,6 @@ public machine hash_git_entry_name_slice(
     hash_entry_name_slice_loop(name, 0u64, 14695981039346656037u64)
 }
 
-public machine hash_git_entry_name(
-    name: @[u8; 16],
-    raw_len: u64
-) -> u64 {
-    let len: u64 = cap_u64(raw_len, 16u64);
-    hash_git_entry_name_slice(@name[0u64..len])
-}
-
 machine entry_names_equal_slice(
     left: @[u8],
     right: @[u8]
@@ -579,18 +449,6 @@ machine entry_names_equal_slice(
     transition (left.length != right.length) {
         true -> false,
         false -> cmp_prefix_slice_loop(left, right, left.length, 0u64) == ORD_EQUAL
-    }
-}
-
-machine entry_names_equal(
-    left: @[u8; 16],
-    left_len: u64,
-    right: @[u8; 16],
-    right_len: u64
-) -> bool8 {
-    transition (left_len > 16u64 || right_len > 16u64 || left_len != right_len) {
-        true -> false,
-        false -> entry_names_equal_slice(@left[0u64..left_len], @right[0u64..right_len])
     }
 }
 
@@ -900,207 +758,6 @@ public machine flat_git_dir_slice_push_unique(
                                             true
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine flat_git_dir_reset(
-    dir: @mutable FlatGitDirectoryIndex
-) {
-    dir.entry_count = 0u64;
-    dir.index_active = false;
-    clear_buckets_slice_loop(@mutable dir.buckets[..], 0u64);
-}
-
-public machine flat_git_dir_clear_index(
-    dir: @mutable FlatGitDirectoryIndex
-) {
-    dir.index_active = false;
-    clear_buckets_slice_loop(@mutable dir.buckets[..], 0u64);
-}
-
-machine flat_git_dir_activate_loop(
-    dir: @mutable FlatGitDirectoryIndex,
-    count: u64,
-    idx: u64
-)
-    requires idx <= count && count <= GIT_DIR_MAX_ENTRIES
-    terminates by count - idx {
-    transition (idx >= count) {
-        true -> {},
-        false -> {
-            let existing: GitDirectoryEntrySummary = dir.entries[idx];
-            let existing_name: [u8; 16] = existing.name;
-            let h: u64 = hash_git_entry_name(@existing_name, existing.name_length);
-            dir.entry_hashes[idx] = h;
-            let start_slot: u64 = h & GIT_DIR_BUCKET_MASK;
-            let _placed: bool8 = insert_bucket_slice_loop(@mutable dir.buckets[..], idx, start_slot, 0u64);
-            flat_git_dir_activate_loop(dir, count, idx + 1u64)
-        }
-    }
-}
-
-machine flat_git_dir_lookup_linear_loop(
-    dir: @FlatGitDirectoryIndex,
-    name: @[u8; 16],
-    len: u64,
-    count: u64,
-    idx: u64
-) -> u64
-    requires idx <= count && count <= GIT_DIR_MAX_ENTRIES
-    terminates by count - idx {
-    transition (idx >= count) {
-        true -> GIT_DIR_NOT_FOUND,
-        false -> {
-            let existing: GitDirectoryEntrySummary = dir.entries[idx];
-            let existing_name: [u8; 16] = existing.name;
-            transition entry_names_equal(@existing_name, existing.name_length, name, len) {
-                true -> idx,
-                false -> flat_git_dir_lookup_linear_loop(dir, name, len, count, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine flat_git_dir_lookup_bucket_loop(
-    dir: @FlatGitDirectoryIndex,
-    name: @[u8; 16],
-    len: u64,
-    count: u64,
-    target_hash: u64,
-    start_slot: u64,
-    probe: u64
-) -> u64
-    requires count <= GIT_DIR_MAX_ENTRIES && start_slot < GIT_DIR_BUCKET_COUNT && probe <= GIT_DIR_BUCKET_COUNT
-    terminates by GIT_DIR_BUCKET_COUNT - probe {
-    transition (probe >= GIT_DIR_BUCKET_COUNT) {
-        true -> GIT_DIR_NOT_FOUND,
-        false -> {
-            let slot: u64 = (start_slot + probe) & GIT_DIR_BUCKET_MASK;
-            let entry_index: u64 = dir.buckets[slot];
-            transition entry_index == GIT_DIR_EMPTY_BUCKET {
-                true -> GIT_DIR_NOT_FOUND,
-                false -> {
-                    transition entry_index < count {
-                        false -> GIT_DIR_NOT_FOUND,
-                        true -> {
-                            transition dir.entry_hashes[entry_index] == target_hash {
-                                true -> {
-                                    let existing: GitDirectoryEntrySummary = dir.entries[entry_index];
-                                    let existing_name: [u8; 16] = existing.name;
-                                    transition entry_names_equal(@existing_name, existing.name_length, name, len) {
-                                        true -> entry_index,
-                                        false -> flat_git_dir_lookup_bucket_loop(dir, name, len, count, target_hash, start_slot, probe + 1u64)
-                                    }
-                                },
-                                false -> flat_git_dir_lookup_bucket_loop(dir, name, len, count, target_hash, start_slot, probe + 1u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine flat_git_dir_lookup(
-    dir: @FlatGitDirectoryIndex,
-    name: @[u8; 16],
-    raw_len: u64
-) -> u64 {
-    let count: u64 = dir.entry_count;
-    transition raw_len > 16u64 || count == 0u64 || count > GIT_DIR_MAX_ENTRIES {
-        true -> GIT_DIR_NOT_FOUND,
-        false -> {
-            let last_idx: u64 = count - 1u64;
-            let last: GitDirectoryEntrySummary = dir.entries[last_idx];
-            let last_name: [u8; 16] = last.name;
-            transition entry_names_equal(@last_name, last.name_length, name, raw_len) {
-                true -> last_idx,
-                false -> {
-                    transition dir.index_active {
-                        true -> {
-                            let h: u64 = hash_git_entry_name(name, raw_len);
-                            let start_slot: u64 = h & GIT_DIR_BUCKET_MASK;
-                            flat_git_dir_lookup_bucket_loop(dir, name, raw_len, count, h, start_slot, 0u64)
-                        },
-                        false -> flat_git_dir_lookup_linear_loop(dir, name, raw_len, count, 0u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine all_fixed_entries_valid_loop(
-    entries: @[GitDirectoryEntrySummary; 32],
-    count: u64,
-    idx: u64
-) -> bool8
-    requires idx <= count && count <= GIT_DIR_MAX_ENTRIES
-    terminates by count - idx {
-    transition idx >= count {
-        true -> true,
-        false -> {
-            transition entries[idx].name_length <= 16u64 {
-                true -> all_fixed_entries_valid_loop(entries, count, idx + 1u64),
-                false -> false
-            }
-        }
-    }
-}
-
-public machine flat_git_dir_push_unique(
-    dir: @mutable FlatGitDirectoryIndex,
-    entry: GitDirectoryEntrySummary
-) -> bool8 {
-    let count: u64 = dir.entry_count;
-    transition count >= GIT_DIR_MAX_ENTRIES || entry.name_length > 16u64 {
-        true -> false,
-        false -> {
-            let entry_name: [u8; 16] = entry.name;
-            let len: u64 = entry.name_length;
-            let existing: u64 = flat_git_dir_lookup(dir, @entry_name, len);
-            transition existing != GIT_DIR_NOT_FOUND {
-                true -> false,
-                false -> {
-                    let h: u64 = hash_git_entry_name(@entry_name, len);
-                    let next_count: u64 = count + 1u64;
-                    match dir.index_active {
-                        true -> {
-                            let start_slot: u64 = h & GIT_DIR_BUCKET_MASK;
-                            match insert_bucket_slice_loop(@mutable dir.buckets[..], count, start_slot, 0u64) {
-                                false -> false,
-                                true -> {
-                                    dir.entries[count] = entry;
-                                    dir.entry_hashes[count] = h;
-                                    dir.entry_count = next_count;
-                                    true
-                                }
-                            }
-                        },
-                        false -> {
-                            transition next_count > GIT_DIR_INDEX_THRESHOLD && !all_fixed_entries_valid_loop(@dir.entries, count, 0u64) {
-                                true -> false,
-                                false -> {
-                                    dir.entries[count] = entry;
-                                    dir.entry_hashes[count] = h;
-                                    dir.entry_count = next_count;
-                                    match next_count > GIT_DIR_INDEX_THRESHOLD {
-                                        true -> {
-                                            clear_buckets_slice_loop(@mutable dir.buckets[..], 0u64);
-                                            flat_git_dir_activate_loop(dir, next_count, 0u64);
-                                            dir.index_active = true;
-                                        },
-                                        false -> {}
-                                    };
-                                    true
                                 }
                             }
                         }
