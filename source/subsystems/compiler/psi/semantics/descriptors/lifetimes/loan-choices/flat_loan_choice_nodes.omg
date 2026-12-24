@@ -705,19 +705,8 @@ machine edge_lower_bound(
                 true -> {
                     let current_edge: FlowPredecessorEdge = edges[mid_index];
                     match target_position_less_than(current_edge.target_block_id, current_edge.target_ordinal, key.target_block_id, key.target_ordinal) {
-                        true -> {
-                            let next_low: u64 = mid_index + 1u64;
-                            transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                true -> edge_lower_bound(edges, next_low, high_index, key),
-                                false -> low_index
-                            }
-                        },
-                        false -> {
-                            transition mid_index - low_index < high_index - low_index {
-                                true -> edge_lower_bound(edges, low_index, mid_index, key),
-                                false -> low_index
-                            }
-                        }
+                        true -> edge_lower_bound(edges, mid_index + 1u64, high_index, key),
+                        false -> edge_lower_bound(edges, low_index, mid_index, key)
                     }
                 }
             }
@@ -743,19 +732,8 @@ machine edge_upper_bound(
                 true -> {
                     let current_edge: FlowPredecessorEdge = edges[mid_index];
                     match target_position_less_than(key.target_block_id, key.target_ordinal, current_edge.target_block_id, current_edge.target_ordinal) {
-                        true -> {
-                            transition mid_index - low_index < high_index - low_index {
-                                true -> edge_upper_bound(edges, low_index, mid_index, key),
-                                false -> low_index
-                            }
-                        },
-                        false -> {
-                            let next_low: u64 = mid_index + 1u64;
-                            transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                true -> edge_upper_bound(edges, next_low, high_index, key),
-                                false -> low_index
-                            }
-                        }
+                        true -> edge_upper_bound(edges, low_index, mid_index, key),
+                        false -> edge_upper_bound(edges, mid_index + 1u64, high_index, key)
                     }
                 }
             }
@@ -1009,19 +987,8 @@ machine lower_bound_predecessor_target(
                 false -> low_index,
                 true -> {
                     transition target_position_less_than(edges[mid_index].target_block_id, edges[mid_index].target_ordinal, target_block_id, target_ordinal) {
-                        true -> {
-                            let next_low: u64 = mid_index + 1u64;
-                            transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                true -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, next_low, high_index),
-                                false -> low_index
-                            }
-                        },
-                        false -> {
-                            transition mid_index - low_index < high_index - low_index {
-                                true -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, low_index, mid_index),
-                                false -> low_index
-                            }
-                        }
+                        true -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, mid_index + 1u64, high_index),
+                        false -> lower_bound_predecessor_target(edges, target_block_id, target_ordinal, low_index, mid_index)
                     }
                 }
             }

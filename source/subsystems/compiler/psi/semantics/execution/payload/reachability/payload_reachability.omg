@@ -423,25 +423,21 @@ public machine predecessors_backward(
                                         }
                                     }
                                 };
-                                transition next <= positions.length {
-                                    false -> QueueUpdate { valid: false, count: 0 },
-                                    true ->
-                                        pred_edges_for_dst(
-                                            positions,
-                                            edges,
-                                            bindings,
-                                            rows,
-                                            dst_cond,
-                                            out_positions_bits,
-                                            out_edges_bits,
-                                            conds,
-                                            in_queue,
-                                            queue,
-                                            head,
-                                            next,
-                                            index + 1
-                                        )
-                                }
+                                pred_edges_for_dst(
+                                    positions,
+                                    edges,
+                                    bindings,
+                                    rows,
+                                    dst_cond,
+                                    out_positions_bits,
+                                    out_edges_bits,
+                                    conds,
+                                    in_queue,
+                                    queue,
+                                    head,
+                                    next,
+                                    index + 1
+                                )
                             }
                         }
                     }
