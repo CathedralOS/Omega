@@ -63,6 +63,8 @@ public const TY_KIND_CONST_IMPLEMENTATION: u8 = 21u8;
 // A signature may index a result by an ordinary input. The symbol keeps
 // distinct binders apart. The zero-based position selects the call operand.
 public const TY_KIND_INPUT_INDEX: u8 = 22u8;
+// An atomic cell wrapping its resident value type in `data_a`.
+public const TY_KIND_ATOMIC: u8 = 23u8;
 // Reference access tags stored in `data_b` for `TY_KIND_REFERENCE`.
 public const REF_ACCESS_SHARED: u32 = |semantics|::REF_SHARED as u32;
 public const REF_ACCESS_MUTABLE: u32 = |semantics|::REF_MUTABLE as u32;

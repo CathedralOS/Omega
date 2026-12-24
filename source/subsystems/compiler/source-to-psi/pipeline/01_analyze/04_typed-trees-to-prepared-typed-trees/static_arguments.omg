@@ -118,7 +118,7 @@ public machine static_structure(
 ) -> u32 {
     let kind: u8 = |tside|::type_kind(@typed.pool, supplied);
     transition {
-        enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && (kind == |tside|::TY_KIND_GENERIC_INSTANCE || kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE) ->
+        enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && (kind == |tside|::TY_KIND_GENERIC_INSTANCE || kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_ATOMIC || kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE) ->
             supplied,
         _ -> |tside|::structured_argument(resolved, @typed.pool, supplied)
     }
@@ -420,7 +420,7 @@ machine match_generic_param(
             offset == 0 && kind == |tside|::TY_KIND_SLICE && actual_kind == |tside|::TY_KIND_REFERENCE ->
                 slice_elements(@typed.pool, formal_type, |tside|::type_data_a(@typed.pool, actual_type)),
             kind != actual_kind -> InferenceCursor { .. },
-            offset == 0 && (kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) ->
+            offset == 0 && (kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_ATOMIC) ->
                 elements(@typed.pool, formal_type, actual_type),
             kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, formal_type) == |tside|::type_data_a(@typed.pool, actual_type) && |tside|::type_data_c(@typed.pool, formal_type) == |tside|::type_data_c(@typed.pool, actual_type) -> {
                 let formal_base: u64 = |tside|::type_data_b(@typed.pool, formal_type) as u64;

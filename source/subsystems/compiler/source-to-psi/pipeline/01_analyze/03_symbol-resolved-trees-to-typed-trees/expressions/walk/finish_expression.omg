@@ -877,10 +877,10 @@ machine finish_expression_type(
                                                 }
                                             }
                                         },
-                                        recv_kind == |tside|::TY_KIND_INT || recv_ty == |tside|::TYPE_BOOL ->
+                                        recv_kind == |tside|::TY_KIND_ATOMIC ->
                                             |members|::atomic_method_result(
                                                 |members|::atomic_member(source, @tables.expressions.path_text, value.member),
-                                                recv_ty,
+                                                |tside|::type_data_a(@typed.pool, recv_ty),
                                                 resolved,
                                                 span_start,
                                                 span_end,

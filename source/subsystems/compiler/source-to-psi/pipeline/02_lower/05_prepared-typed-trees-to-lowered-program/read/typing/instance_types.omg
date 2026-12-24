@@ -344,7 +344,7 @@ machine childless_image(
                     )
             }
         },
-        kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT ->
+        kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT || kind == |tside|::TY_KIND_ATOMIC ->
             (slot + 1) as u32,
         _ -> |tside|::TYPE_NONE
     }

@@ -889,23 +889,33 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
     let text: @[u8] = "cell.compare_exchange";
     mutable typed: |tside|::TypedSyntaxSideTable;
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-    |type_declarations|::set_sym_type(@mutable typed, parameter, |tside|::TYPE_U64);
+    let atomic_u64_missing: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_U64, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, parameter, atomic_u64_missing);
     |fixtures|::prepare(@mutable tables.spellings, text);
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
 
     resolved.atomic_outcomes[identity as u64] = owner;
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-    |type_declarations|::set_sym_type(@mutable typed, parameter, |tside|::TYPE_U64);
+    let atomic_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_U64, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, parameter, atomic_u64);
     |fixtures|::prepare(@mutable tables.spellings, text);
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     let args: [u32; 1] = [|tside|::TYPE_U64];
     let expected: u32 = |tside|::find_generic_instance(@typed.pool, owner, @args[..]);
     require_ok(|tside|::is_ok(@typed) && expected != |tside|::TYPE_NONE && typed.expr_types[1] == expected && typed.expr_types[2] == expected);
 
+    // Negative twin: plain non-atomic u64 must not expose atomic methods (`LANG-06`).
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    |type_declarations|::set_sym_type(@mutable typed, parameter, |tside|::TYPE_U64);
+    |fixtures|::prepare(@mutable tables.spellings, text);
+    |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNKNOWN_FIELD);
+
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     let wide: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0, 128, 0);
-    |type_declarations|::set_sym_type(@mutable typed, parameter, wide);
+    let atomic_wide: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, wide, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, parameter, atomic_wide);
     |fixtures|::prepare(@mutable tables.spellings, text);
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     let wide_args: [u32; 1] = [wide];
@@ -917,7 +927,8 @@ public machine test_exchange_uses_the_installed_outcome_and_receiver_element()
     };
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     let wide_load: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0, 128, 0);
-    |type_declarations|::set_sym_type(@mutable typed, parameter, wide_load);
+    let atomic_wide_load: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, wide_load, 0u32, 0u32);
+    |type_declarations|::set_sym_type(@mutable typed, parameter, atomic_wide_load);
     |fixtures|::prepare(@mutable tables.spellings, "cell.load");
     |typer|::type_machine_body(@tables, @resolved, @parameters, @clauses, declaration, caller, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_NOT_CALLABLE);
@@ -5008,7 +5019,9 @@ public machine test_generic_atomic_reference_and_qualified_wide_resident()
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     let generic: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(3), @mutable typed);
     let named: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(4), @mutable typed);
-    require_ok(|tside|::is_ok(@typed) && generic != |tside|::TYPE_NONE && generic == named);
+    let raw_u32_ref: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U32, |tside|::REF_ACCESS_SHARED, 0u32);
+    require_ok(|tside|::is_ok(@typed) && generic != |tside|::TYPE_NONE && generic == named && !|tside|::types_compatible(@typed.pool, raw_u32_ref, named));
+    require_ok(|tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, named)) == |tside|::TY_KIND_ATOMIC);
     resolved.type_syms[0] = wide;
     tables.type_references.arguments[0] = make_handle(5);
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);

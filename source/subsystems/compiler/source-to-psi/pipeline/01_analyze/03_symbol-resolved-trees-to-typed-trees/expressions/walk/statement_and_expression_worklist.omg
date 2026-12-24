@@ -1203,11 +1203,10 @@ machine publish_inferred_type(
     ) -> bool8
         terminates by remaining {
         let kind: u8 = |tside|::type_kind(pool, candidate);
-        transition (remaining == 0 || kind < |tside|::TY_KIND_UNIT || kind > |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_UNTYPED_INT
-                || kind == |tside|::TY_KIND_UNTYPED_FLOAT) {
+        transition (remaining == 0 || kind < |tside|::TY_KIND_UNIT || kind > |tside|::TY_KIND_ATOMIC || kind == |tside|::TY_KIND_UNTYPED_INT || kind == |tside|::TY_KIND_UNTYPED_FLOAT) {
             true -> false,
             false -> {
-                transition (kind == |tside|::TY_KIND_ARRAY) {
+                transition (kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_ATOMIC) {
                     true -> determined(pool, |tside|::type_data_a(pool, candidate), remaining - 1),
                     false -> true
                 }

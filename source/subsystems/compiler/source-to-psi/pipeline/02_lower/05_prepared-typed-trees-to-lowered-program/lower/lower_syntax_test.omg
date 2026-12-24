@@ -3088,7 +3088,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
         )
     };
     resolved.expr_syms[5] = cell_sym;
-    typed.expr_types[5] = |tside|::TYPE_U32;
+    typed.expr_types[5] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ATOMIC, |tside|::TYPE_U32, 0u32, 0u32);
 
     // Expr 6: Member cell.store (7..12)
     tables.expressions.nodes[6] = |exprs|::ExpressionNode::Member {
