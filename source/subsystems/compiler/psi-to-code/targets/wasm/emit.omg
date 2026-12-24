@@ -5,6 +5,7 @@ use {native_machine_forms}/entry.omg as publication;
 use integer_arithmetic.omg as arithmetic;
 use lowering/atomics_and_memory64.omg as atomics;
 use lowering/cfg/cfg_stackifier.omg as stackifier;
+use lowering/cfg/graph.omg;
 use lowering/cfg/structure.omg;
 use components/component_interface.omg as iface;
 use components/cabi_realloc.omg as cabi;
@@ -1227,10 +1228,62 @@ machine emitted(
     }
 }
 
+data LocalFlowPlan {
+    header: |structure|::PlanHeader;
+    position: [u64; |ir|::MAX_ABSTRACT_BLOCKS];
+    rows: [|structure|::Block; |ir|::MAX_ABSTRACT_BLOCKS];
+    scopes: [|stackifier|::ScopeOpenEntry; |ir|::MAX_ABSTRACT_BLOCKS * 2];
+}
+
+machine plan_local_flow(
+    terms: @[|ir|::AbstractTerminatorEntry],
+    first: u64,
+    entry: u64,
+    flow: @mutable LocalFlowPlan
+) -> bool8 {
+    mutable ord_block: [u64; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable ord_pos: [u64; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable ord_cond: [bool8; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable ord_edges: [|stackifier|::CfgEdgePair; |ir|::MAX_ABSTRACT_BLOCKS * 2];
+    mutable g_nodes: [|graph|::Node; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable g_frames: [|graph|::Visit; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable g_reach: [bool8; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable g_comp: [u64; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable g_sizes: [u64; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable g_members: [u64; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable a_offsets: [u64; |ir|::MAX_ABSTRACT_BLOCKS + 1];
+    mutable a_preds: [u64; |ir|::MAX_ABSTRACT_BLOCKS * 2];
+    mutable a_loops: [|stackifier|::ScopeSpan; |ir|::MAX_ABSTRACT_BLOCKS];
+    mutable a_forwards: [|stackifier|::ScopeSpan; |ir|::MAX_ABSTRACT_BLOCKS];
+    |structure|::structure_slices(
+        terms,
+        first,
+        entry,
+        @mutable flow.header,
+        @mutable flow.position[..],
+        @mutable flow.rows[..],
+        @mutable flow.scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable g_nodes[..],
+        @mutable g_frames[..],
+        @mutable g_reach[..],
+        @mutable g_comp[..],
+        @mutable g_sizes[..],
+        @mutable g_members[..],
+        @mutable a_offsets[..],
+        @mutable a_preds[..],
+        @mutable a_loops[..],
+        @mutable a_forwards[..]
+    )
+}
+
 machine transfer(
     program: @|ir|::AbstractOperationProgram,
     function: FunctionRange,
-    flow: @|structure|::Plan,
+    flow: @LocalFlowPlan,
     pos: u64,
     target: u64,
     edge: |ir|::ScalarEdge,
@@ -1259,12 +1312,12 @@ machine transfer(
                         true -> flow.position[dest],
                         false -> |ir|::MAX_ABSTRACT_BLOCKS
                     };
-                    let depth: u64 = |structure|::branch_depth(flow, pos, dest, conditional);
+                    let depth: u64 = |structure|::branch_depth_slices(flow.header, @flow.position[..], @flow.rows[..], pos, dest, conditional);
                     transition {
                         depth == |structure|::FALLTHROUGH -> emitted(at),
                         depth > MAX_OPS_POOL || next >= |ir|::MAX_ABSTRACT_BLOCKS -> OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
                         _ -> {
-                            let branch: u64 = match flow.dispatch {
+                            let branch: u64 = match flow.header.dispatch {
                                 false -> at,
                                 true -> {
                                     let pc: u64 = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, next as u32));
@@ -1737,11 +1790,11 @@ machine lower_one_machine_to_wasm(
     let first: u64 = f.row.blocks_start;
     let count: u64 = f.row.blocks_len;
     let entry: u64 = f.row.entry_block_id;
-    mutable flow: |structure|::Plan;
+    mutable flow: LocalFlowPlan;
     let ready: bool8 = entry > first && entry - first <= count && first <= program.terminators.length && count <= program.terminators.length - first
-        && |structure|::structure(@program.terminators[first..first + count], first, entry - first - 1, @mutable flow);
-    let reachable: u64 = flow.count;
-    let plan: FunctionBindingsPlan = bind_function_locals(program, f, flow.dispatch, locals_start, workspace);
+        && plan_local_flow(@program.terminators[first..first + count], first, entry - first - 1, @mutable flow);
+    let reachable: u64 = flow.header.count;
+    let plan: FunctionBindingsPlan = bind_function_locals(program, f, flow.header.dispatch, locals_start, workspace);
     let scope: FunctionRange = FunctionRange { first: first, count: count, locals: plan.binding_count };
     transition {
         !ready || reachable == 0 || reachable > |ir|::MAX_ABSTRACT_BLOCKS || reachable > count ->
@@ -1752,7 +1805,7 @@ machine lower_one_machine_to_wasm(
         entry <= first || entry - first > count || first > program.blocks.length || count > program.blocks.length - first ->
             LowerFunctionResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
         _ -> {
-            let start: u64 = match flow.dispatch {
+            let start: u64 = match flow.header.dispatch {
                 false -> ops_start,
                 true -> {
                     // Reverse postorder starts with the entry at state zero.
@@ -1767,8 +1820,9 @@ machine lower_one_machine_to_wasm(
             let body: OpCursorResult = lower_blocks(program, scope, @flow, 0, start, workspace);
             let end: u64 = match {
                 body.status != WASM_COMPILE_OK || body.next_ops_cursor > MAX_OPS_POOL -> body.next_ops_cursor,
-                !flow.dispatch && count == 1 && flow.rows[0].closes == 0 -> body.next_ops_cursor,
-                !flow.dispatch -> push_wasm_op(@mutable workspace.ops_pool[..], body.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE)),
+                !flow.header.dispatch && count == 1 && flow.rows[0].closes == 0 -> body.next_ops_cursor,
+                !flow.header.dispatch ->
+                    push_wasm_op(@mutable workspace.ops_pool[..], body.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE)),
                 _ -> {
                     let guard: u64 = push_wasm_op(@mutable workspace.ops_pool[..], body.next_ops_cursor, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
                     let close: u64 = push_wasm_op(@mutable workspace.ops_pool[..], guard, |atomics|::wasm_op_simple(|atomics|::OP_END));
@@ -1808,7 +1862,7 @@ machine lower_one_machine_to_wasm(
 machine lower_blocks(
     program: @|ir|::AbstractOperationProgram,
     function: FunctionRange,
-    flow: @|structure|::Plan,
+    flow: @LocalFlowPlan,
     offset: u64,
     cursor: u64,
     state: @mutable WasmWorkspace
@@ -1821,7 +1875,7 @@ machine lower_blocks(
     };
     let index: u64 = function.first +| row.offset;
     transition {
-        cursor > MAX_OPS_POOL || offset == flow.count || offset == function.count -> emitted(cursor),
+        cursor > MAX_OPS_POOL || offset == flow.header.count || offset == function.count -> emitted(cursor),
         offset >= |ir|::MAX_ABSTRACT_BLOCKS || row.offset >= function.count || index >= |ir|::MAX_ABSTRACT_BLOCKS ->
             OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
         _ -> {
@@ -1829,7 +1883,7 @@ machine lower_blocks(
             let term: |ir|::AbstractTerminatorEntry = program.terminators[index];
             let start: u64 = block.operations_start;
             let count: u64 = block.operations_len;
-            let guarded: u64 = match flow.dispatch {
+            let guarded: u64 = match flow.header.dispatch {
                 true -> push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_simple(|atomics|::OP_END)),
                 false -> brackets(@mutable state.ops_pool[..], cursor, flow, row.first, row.opens, true)
             };
@@ -1855,7 +1909,7 @@ machine lower_blocks(
                             transition exit.status != WASM_COMPILE_OK {
                                 true -> exit,
                                 false -> {
-                                    let ends: u64 = match flow.dispatch {
+                                    let ends: u64 = match flow.header.dispatch {
                                         true -> 0,
                                         false -> row.closes
                                     };
@@ -1874,7 +1928,7 @@ machine lower_blocks(
 machine brackets(
     ops: @mutable [|atomics|::WasmOp],
     cursor: u64,
-    flow: @|structure|::Plan,
+    flow: @LocalFlowPlan,
     i: u64,
     count: u64,
     opening: bool8
@@ -1888,7 +1942,7 @@ machine brackets(
         _ -> {
             let op: |atomics|::WasmOp = match {
                 !opening -> |atomics|::wasm_op_simple(|atomics|::OP_END),
-                !flow.dispatch && flow.scopes[i].is_loop -> |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY),
+                !flow.header.dispatch && flow.scopes[i].is_loop -> |atomics|::wasm_op_block(|atomics|::OP_LOOP, |atomics|::BLOCK_EMPTY),
                 _ -> |atomics|::wasm_op_block(|atomics|::OP_BLOCK, |atomics|::BLOCK_EMPTY)
             };
             let next: u64 = push_wasm_op(ops, cursor, op);
@@ -1900,7 +1954,7 @@ machine brackets(
 machine lower_exit(
     program: @|ir|::AbstractOperationProgram,
     function: FunctionRange,
-    flow: @|structure|::Plan,
+    flow: @LocalFlowPlan,
     pos: u64,
     term: |ir|::AbstractTerminatorEntry,
     cursor: u64,
@@ -1997,7 +2051,19 @@ public machine validate_component_wasm_binary(
 ) -> |comp_val|::ComponentValidationFullResult {
     let empty_buf: [u8; 1] = [0u8];
     let empty_spans: [|comp_val|::ComponentNameSpan; 1] = [|comp_val|::ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
-    |comp_val|::validate_component_binary(component_bytes, byte_length, @empty_buf[0u64..0u64], @empty_spans[0u64..0u64], true)
+    mutable core_decl_stack: [u32; 16];
+    mutable comp_type_frames: [|comp_val|::CompInstanceTypeFrame; 16];
+    mutable empty_seen: [bool8; 1];
+    |comp_val|::validate_component_binary_into(
+        component_bytes,
+        byte_length,
+        @empty_buf[0u64..0u64],
+        @empty_spans[0u64..0u64],
+        true,
+        @mutable core_decl_stack[..],
+        @mutable comp_type_frames[..],
+        @mutable empty_seen[0u64..0u64]
+    )
 }
 
 // Match the freestanding branch of targets/wasm/src/emit.rs. Keep the

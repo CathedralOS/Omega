@@ -4,6 +4,7 @@ use lowering/scalar/arithmetic.omg as arith;
 use lowering/atomics_and_memory64.omg as am;
 use components/cabi_realloc.omg as cr;
 use lowering/cfg/cfg_stackifier.omg as cfg;
+use lowering/cfg/graph.omg;
 use lowering/cfg/structure.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use components/component_model.omg as cm;
@@ -226,12 +227,26 @@ public machine test_wit_cabi_layout_and_topo_record_ordering(
     require_ok(lay_many.indirect_params);
 
     // Topological WIT record ordering:
-    //   0 depends on 1 and 2 (mask = 6)
-    //   1 depends on 2 (mask = 4)
-    //   2 has no deps (mask = 0)
+    //   0 depends on 1 and 2
+    //   1 depends on 2
+    //   2 has no deps
     // -> must emit [2, 1, 0].
-    let deps_dag: [u64; 3] = [6u64, 4u64, 0u64];
-    let topo_ok: |wwp|::TopoRecordResult = |wwp|::order_wit_records_topo(3u64, @deps_dag[..], @mutable bufs.topo_order[..]);
+    let dag_offsets: [u64; 4] = [0u64, 2u64, 3u64, 3u64];
+    let dag_targets: [u64; 3] = [1u64, 2u64, 2u64];
+    mutable rev_offsets: [u64; 4];
+    mutable rev_deps: [u64; 3];
+    mutable in_degree: [u64; 3];
+    mutable ready_heap: [u64; 3];
+    let topo_ok: |wwp|::TopoRecordResult = |wwp|::order_wit_records_topo_csr(
+        3u64,
+        @dag_offsets[..],
+        @dag_targets[..],
+        @mutable bufs.topo_order[..],
+        @mutable rev_offsets[..],
+        @mutable rev_deps[..],
+        @mutable in_degree[..],
+        @mutable ready_heap[..]
+    );
     require_ok(topo_ok.ok);
     require_ok(topo_ok.emitted_count == 3u64);
     require_ok(bufs.topo_order[0u64] == 2u64);
@@ -239,8 +254,18 @@ public machine test_wit_cabi_layout_and_topo_record_ordering(
     require_ok(bufs.topo_order[2u64] == 0u64);
 
     // Cyclic records (0 depends on 1, 1 depends on 0) fail closed.
-    let deps_cyc: [u64; 2] = [2u64, 1u64];
-    let topo_cyc: |wwp|::TopoRecordResult = |wwp|::order_wit_records_topo(2u64, @deps_cyc[..], @mutable bufs.topo_order[..]);
+    let cyc_offsets: [u64; 3] = [0u64, 1u64, 2u64];
+    let cyc_targets: [u64; 2] = [1u64, 0u64];
+    let topo_cyc: |wwp|::TopoRecordResult = |wwp|::order_wit_records_topo_csr(
+        2u64,
+        @cyc_offsets[..],
+        @cyc_targets[..],
+        @mutable bufs.topo_order[..],
+        @mutable rev_offsets[0u64..3u64],
+        @mutable rev_deps[0u64..2u64],
+        @mutable in_degree[0u64..2u64],
+        @mutable ready_heap[0u64..2u64]
+    );
     require_ok(!topo_cyc.ok);
 }
 
@@ -588,25 +613,130 @@ public machine test_stackifier_structures_reachable_loops_and_dispatches_multipl
     terms[2] = branch(13, 14);
     terms[3].terminator_kind = |ir|::ADMIT_TERM_RETURN_UNIT;
     terms[4] = jump(12);
-    mutable plan: |structure|::Plan;
-    require_ok(|structure|::structure(@terms[..], 9, 1, @mutable plan));
-    require_ok(!plan.dispatch && plan.count == 4);
-    require_ok(plan.rows[0].offset == 1 && plan.rows[1].offset == 2 && plan.rows[2].offset == 4 && plan.rows[3].offset == 3);
-    require_ok(plan.rows[1].loop_height > 0 && plan.rows[3].forward_height > 0);
-    require_ok(|structure|::branch_depth(@plan, 0, 2, false) == |structure|::FALLTHROUGH);
-    require_ok(|structure|::branch_depth(@plan, 2, 2, false) == 0);
+    mutable hdr: |structure|::PlanHeader;
+    mutable plan_pos: [u64; 5];
+    mutable plan_rows: [|structure|::Block; 5];
+    mutable plan_scopes: [|cfg|::ScopeOpenEntry; 10];
+    mutable ord_block: [u64; 5];
+    mutable ord_pos: [u64; 5];
+    mutable ord_cond: [bool8; 5];
+    mutable ord_edges: [|cfg|::CfgEdgePair; 10];
+    mutable g_nodes: [|graph|::Node; 5];
+    mutable g_frames: [|graph|::Visit; 5];
+    mutable g_reach: [bool8; 5];
+    mutable g_comp: [u64; 5];
+    mutable g_sizes: [u64; 5];
+    mutable g_members: [u64; 5];
+    mutable a_offsets: [u64; 6];
+    mutable a_preds: [u64; 10];
+    mutable a_loops: [|cfg|::ScopeSpan; 5];
+    mutable a_forwards: [|cfg|::ScopeSpan; 5];
+    require_ok(|structure|::structure_slices(
+        @terms[..],
+        9,
+        1,
+        @mutable hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable g_nodes[..],
+        @mutable g_frames[..],
+        @mutable g_reach[..],
+        @mutable g_comp[..],
+        @mutable g_sizes[..],
+        @mutable g_members[..],
+        @mutable a_offsets[..],
+        @mutable a_preds[..],
+        @mutable a_loops[..],
+        @mutable a_forwards[..]
+    ));
+    require_ok(!hdr.dispatch && hdr.count == 4);
+    require_ok(plan_rows[0].offset == 1 && plan_rows[1].offset == 2 && plan_rows[2].offset == 4 && plan_rows[3].offset == 3);
+    require_ok(plan_rows[1].loop_height > 0 && plan_rows[3].forward_height > 0);
+    require_ok(|structure|::branch_depth_slices(hdr, @plan_pos[..], @plan_rows[..], 0, 2, false) == |structure|::FALLTHROUGH);
+    require_ok(|structure|::branch_depth_slices(hdr, @plan_pos[..], @plan_rows[..], 2, 2, false) == 0);
     // The entry can now bypass the inner header, including when the body
     // branches back to the outer entry and Tarjan sees only one component.
     terms[1] = branch(12, 14);
-    require_ok(|structure|::structure(@terms[..], 9, 1, @mutable plan) && plan.dispatch);
-    require_ok(plan.count == 4 && plan.position[1] == 0);
-    require_ok(|structure|::branch_depth(@plan, 0, 2, true) == 4);
-    require_ok(|structure|::branch_depth(@plan, 3, 4, false) == 0);
-    require_ok(|structure|::branch_depth(@plan, 0, 0, true) == |cfg|::NO_ENTRY_NODE);
+    require_ok(|structure|::structure_slices(
+        @terms[..],
+        9,
+        1,
+        @mutable hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable g_nodes[..],
+        @mutable g_frames[..],
+        @mutable g_reach[..],
+        @mutable g_comp[..],
+        @mutable g_sizes[..],
+        @mutable g_members[..],
+        @mutable a_offsets[..],
+        @mutable a_preds[..],
+        @mutable a_loops[..],
+        @mutable a_forwards[..]
+    ) && hdr.dispatch);
+    require_ok(hdr.count == 4 && plan_pos[1] == 0);
+    require_ok(|structure|::branch_depth_slices(hdr, @plan_pos[..], @plan_rows[..], 0, 2, true) == 4);
+    require_ok(|structure|::branch_depth_slices(hdr, @plan_pos[..], @plan_rows[..], 3, 4, false) == 0);
+    require_ok(|structure|::branch_depth_slices(hdr, @plan_pos[..], @plan_rows[..], 0, 0, true) == |cfg|::NO_ENTRY_NODE);
     terms[4] = branch(11, 12);
-    require_ok(|structure|::structure(@terms[..], 9, 1, @mutable plan) && plan.dispatch);
+    require_ok(|structure|::structure_slices(
+        @terms[..],
+        9,
+        1,
+        @mutable hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable g_nodes[..],
+        @mutable g_frames[..],
+        @mutable g_reach[..],
+        @mutable g_comp[..],
+        @mutable g_sizes[..],
+        @mutable g_members[..],
+        @mutable a_offsets[..],
+        @mutable a_preds[..],
+        @mutable a_loops[..],
+        @mutable a_forwards[..]
+    ) && hdr.dispatch);
     terms[4] = jump(15);
-    require_ok(!|structure|::structure(@terms[..], 9, 1, @mutable plan));
+    require_ok(!|structure|::structure_slices(
+        @terms[..],
+        9,
+        1,
+        @mutable hdr,
+        @mutable plan_pos[..],
+        @mutable plan_rows[..],
+        @mutable plan_scopes[..],
+        @mutable ord_block[..],
+        @mutable ord_pos[..],
+        @mutable ord_cond[..],
+        @mutable ord_edges[..],
+        @mutable g_nodes[..],
+        @mutable g_frames[..],
+        @mutable g_reach[..],
+        @mutable g_comp[..],
+        @mutable g_sizes[..],
+        @mutable g_members[..],
+        @mutable a_offsets[..],
+        @mutable a_preds[..],
+        @mutable a_loops[..],
+        @mutable a_forwards[..]
+    ));
 
     machine jump(
         to: u64
@@ -1271,25 +1401,32 @@ public machine test_wasm_component_binary_validator(
     require_ok(cust_sec.status == |leb|::CODEC_OK);
 
     // Validate the full component binary (including recursive zero-copy CoreModule check).
-    let val_ok: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure(@bufs.module_bytes[..], cust_sec.next_cursor);
+    mutable core_decl_stack: [u32; 16];
+    mutable comp_type_frames: [|cv|::CompInstanceTypeFrame; 16];
+    let val_ok: |cv|::ComponentValidationResult = |cv|::validate_component_binary_structure_into(
+        @bufs.module_bytes[..],
+        cust_sec.next_cursor,
+        @mutable core_decl_stack[..],
+        @mutable comp_type_frames[..]
+    );
     require_ok(val_ok.status == |cv|::COMP_VAL_OK && val_ok.section_count == 2u64 && val_ok.core_module_count == 1u32 && val_ok.custom_section_count == 1u32);
 
     // Negative twins: empty component (no CoreModule), bad header, unknown section ID 12, corrupt embedded CoreModule.
     let no_mod: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];
-    require_ok(|cv|::validate_component_binary_structure(@no_mod[..], 8u64).status == |cv|::COMP_VAL_ERR_NO_CORE_MODULE);
+    require_ok(|cv|::validate_component_binary_structure_into(@no_mod[..], 8u64, @mutable core_decl_stack[..], @mutable comp_type_frames[..]).status == |cv|::COMP_VAL_ERR_NO_CORE_MODULE);
 
     let bad_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
-    require_ok(|cv|::validate_component_binary_structure(@bad_hdr[..], 8u64).status == |cv|::COMP_VAL_ERR_BAD_HEADER);
+    require_ok(|cv|::validate_component_binary_structure_into(@bad_hdr[..], 8u64, @mutable core_decl_stack[..], @mutable comp_type_frames[..]).status == |cv|::COMP_VAL_ERR_BAD_HEADER);
 
     let bad_sec: [u8; 10] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8, 12u8, 0u8
     ];
-    require_ok(|cv|::validate_component_binary_structure(@bad_sec[..], 10u64).status == |cv|::COMP_VAL_ERR_BAD_SECTION_ID);
+    require_ok(|cv|::validate_component_binary_structure_into(@bad_sec[..], 10u64, @mutable core_decl_stack[..], @mutable comp_type_frames[..]).status == |cv|::COMP_VAL_ERR_BAD_SECTION_ID);
 
     let bad_core_mod: [u8; 12] = [
         0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8, 1u8, 2u8, 0xFFu8, 0xFFu8
     ];
-    require_ok(|cv|::validate_component_binary_structure(@bad_core_mod[..], 12u64).status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
+    require_ok(|cv|::validate_component_binary_structure_into(@bad_core_mod[..], 12u64, @mutable core_decl_stack[..], @mutable comp_type_frames[..]).status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
 
     // Zero-copy extern name decoding: valid kebab name + rejected tag 0x02.
     let valid_ext_name: [u8; 5] = [0x00u8, 0x03u8, 0x6Cu8, 0x6Fu8, 0x67u8]; // kebab "log"

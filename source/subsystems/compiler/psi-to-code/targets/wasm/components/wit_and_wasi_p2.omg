@@ -181,66 +181,8 @@ public machine compute_record_cabi_layout(
     record_cabi_loop(field_kinds, 0u64, 0u32, 1u32, 0u32)
 }
 
-machine find_ready_record(
-    record_count: u64,
-    dep_masks: @[u64],
-    emitted_mask: u64,
-    i: u64
-) -> u64
-    requires record_count <= 64u64 && record_count <= dep_masks.length && i <= record_count
-    ensures result <= record_count
-    terminates by record_count - i {
-    transition i < record_count {
-        false -> record_count,
-        _ -> {
-            let bit: u64 = 1u64 << i;
-            let already: bool8 = (emitted_mask & bit) != 0u64;
-            let deps_ready: bool8 = (dep_masks[i] & emitted_mask) == dep_masks[i];
-            match !already && deps_ready {
-                true -> i,
-                _ -> find_ready_record(record_count, dep_masks, emitted_mask, i + 1u64)
-            }
-        }
-    }
-}
-
-machine order_records_loop(
-    record_count: u64,
-    dep_masks: @[u64],
-    out_order: @mutable [u64],
-    emitted_mask: u64,
-    emitted_count: u64
-) -> TopoRecordResult
-    requires record_count <= 64u64 && record_count <= dep_masks.length && record_count <= out_order.length
-    requires emitted_count <= record_count
-    terminates by record_count - emitted_count {
-    transition emitted_count < record_count {
-        false -> TopoRecordResult { ok: true, emitted_count: emitted_count },
-        _ -> {
-            let pick: u64 = find_ready_record(record_count, dep_masks, emitted_mask, 0u64);
-            match pick < record_count {
-                false -> TopoRecordResult { ok: false, emitted_count: emitted_count },
-                _ -> {
-                    out_order[emitted_count] = pick;
-                    let next_mask: u64 = emitted_mask | (1u64 << pick);
-                    order_records_loop(record_count, dep_masks, out_order, next_mask, emitted_count + 1u64)
-                }
-            }
-        }
-    }
-}
-
-public machine order_wit_records_topo(
-    record_count: u64,
-    dep_masks: @[u64],
-    out_order: @mutable [u64]
-) -> TopoRecordResult
-    requires record_count <= 64u64 && record_count <= dep_masks.length && record_count <= out_order.length {
-    order_records_loop(record_count, dep_masks, out_order, 0u64, 0u64)
-}
-
-// O((V + E) log V) deterministic min-heap Kahn topological sort over CSR record dependencies.
-// Matches `order_wit_records_topo`'s lowest-index-first tie-breaking without the 64-record bitmask cap.
+// O((V + E) log V) deterministic min-heap Kahn topological sort over CSR record dependencies
+// with lowest-index-first tie-breaking.
 public machine order_wit_records_topo_csr(
     record_count: u64,
     dep_offsets: @[u64],

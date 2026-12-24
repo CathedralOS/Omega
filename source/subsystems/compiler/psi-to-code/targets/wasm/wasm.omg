@@ -188,15 +188,6 @@ public machine wasm_op_simple(
     |am|::wasm_op_simple(kind)
 }
 
-public machine wasm_cfg_order(
-    terms: @[|ir|::AbstractTerminatorEntry],
-    first: u64,
-    entry: u64,
-    out: @mutable |cfgg|::Order
-) -> bool8 {
-    |cfgg|::order(terms, first, entry, out)
-}
-
 public machine wasm_cfg_order_slices(
     terms: @[|ir|::AbstractTerminatorEntry],
     first: u64,
@@ -229,15 +220,6 @@ public machine wasm_cfg_order_slices(
         sizes,
         members
     )
-}
-
-public machine wasm_cfg_structure(
-    terms: @[|ir|::AbstractTerminatorEntry],
-    first: u64,
-    entry: u64,
-    plan: @mutable |cfgs|::Plan
-) -> bool8 {
-    |cfgs|::structure(terms, first, entry, plan)
 }
 
 public machine wasm_cfg_structure_slices(
