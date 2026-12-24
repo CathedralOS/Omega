@@ -77,18 +77,6 @@ public machine expected_branch_evidence_len_slice(
     count_evidence_slice_loop(has_literal, 0u64, 0u64)
 }
 
-// 1:1 with `correlated_forbidden_roots_evidence` expected `ax_ev` count pre-check.
-public machine expected_branch_evidence_len(
-    has_literal: [bool8; 8],
-    step_count: u64
-) -> u64 {
-    let clamped: u64 = match step_count <= 8u64 {
-        true -> step_count,
-        false -> 8u64
-    };
-    expected_branch_evidence_len_slice(@has_literal[0u64..clamped]).len
-}
-
 machine checked_add_i64(
     a: i64,
     b: i64
@@ -189,18 +177,6 @@ public machine solve_divisor_chain_slices(
     }
 }
 
-public machine solve_divisor_chain(
-    rev_ops: [u64; 8],
-    rev_lits: [i64; 8],
-    count: u64,
-    target_val: i64
-) -> SolveResult {
-    transition count > 8u64 {
-        true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
-        false -> solve_divisor_chain_slices(@rev_ops[0u64..count], @rev_lits[0u64..count], target_val)
-    }
-}
-
 // 1:1 with `eval_dividend` evaluating forward dividend chain at root value
 // across arbitrary chain lengths and full exact `i64` arithmetic range.
 machine eval_dividend_slice_loop(
@@ -260,18 +236,6 @@ public machine eval_dividend_chain_slices(
     transition ops.length != lits.length {
         true -> EvalResult { ok: false, value: 0i64 },
         false -> eval_dividend_slice_loop(ops, lits, 0u64, root_val)
-    }
-}
-
-public machine eval_dividend_chain(
-    ops: [u64; 8],
-    lits: [i64; 8],
-    count: u64,
-    root_val: i64
-) -> EvalResult {
-    transition count > 8u64 {
-        true -> EvalResult { ok: false, value: 0i64 },
-        false -> eval_dividend_chain_slices(@ops[0u64..count], @lits[0u64..count], root_val)
     }
 }
 

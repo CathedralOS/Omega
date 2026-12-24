@@ -22,55 +22,34 @@ machine assert_true(
 public machine test_solve_divisor_and_evidence_count()
     satisfies BoundedForbiddenRootChainsTests::run
     crashes? Trap {
-    let lits_mask: [bool8; 8] = [true, false, true, false, false, false, false, false];
-    assert_true(|frc|::expected_branch_evidence_len(lits_mask, 3u64) == 5u64);
+    let lits_mask: [bool8; 3] = [true, false, true];
+    let ev_len: |frc|::EvidenceLenResult = |frc|::expected_branch_evidence_len_slice(@lits_mask[..]);
+    assert_true(ev_len.ok && ev_len.len == 5u64);
 
     // Forward divisor: (root * 2) + 4 = target.
     // Reversed steps: [Add 4, Mul 2].
-    let rev_ops: [u64; 8] = [
-        |frc|::BIN_ADD,
-        |frc|::BIN_MUL,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let rev_lits: [i64; 8] = [4i64, 2i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    let rev_ops: [u64; 2] = [|frc|::BIN_ADD, |frc|::BIN_MUL];
+    let rev_lits: [i64; 2] = [4i64, 2i64];
 
     // Solve (root * 2) + 4 = 0 => root = -2.
-    let s0: |frc|::SolveResult = |frc|::solve_divisor_chain(rev_ops, rev_lits, 2u64, 0i64);
+    let s0: |frc|::SolveResult = |frc|::solve_divisor_chain_slices(@rev_ops[..], @rev_lits[..], 0i64);
     assert_true(s0.kind == |frc|::SOLVE_ROOT);
     assert_true(s0.root_val == -2i64);
 
     // Solve (root * 2) + 4 = -1 => 2*root = -5 => REFUTED (odd != even).
-    let sm1: |frc|::SolveResult = |frc|::solve_divisor_chain(rev_ops, rev_lits, 2u64, -1i64);
+    let sm1: |frc|::SolveResult = |frc|::solve_divisor_chain_slices(@rev_ops[..], @rev_lits[..], -1i64);
     assert_true(sm1.kind == |frc|::SOLVE_REFUTED);
-
-    // Count exceeding fixed 8-step capacity fails closed as SOLVE_NONE.
-    assert_true(|frc|::solve_divisor_chain(rev_ops, rev_lits, 9u64, 0i64).kind == |frc|::SOLVE_NONE);
 }
 
 public machine test_eval_dividend_and_disjunct_3()
     satisfies BoundedForbiddenRootChainsTests::run
     crashes? Trap {
     // Forward dividend: (root * 3) - 5 at root = 4 => 7.
-    let ops: [u64; 8] = [
-        |frc|::BIN_MUL,
-        |frc|::BIN_SUB,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let lits: [i64; 8] = [3i64, 5i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
-    let ev: |frc|::EvalResult = |frc|::eval_dividend_chain(ops, lits, 2u64, 4i64);
+    let ops: [u64; 2] = [|frc|::BIN_MUL, |frc|::BIN_SUB];
+    let lits: [i64; 2] = [3i64, 5i64];
+    let ev: |frc|::EvalResult = |frc|::eval_dividend_chain_slices(@ops[..], @lits[..], 4i64);
     assert_true(ev.ok);
     assert_true(ev.value == 7i64);
-    assert_true(!|frc|::eval_dividend_chain(ops, lits, 9u64, 4i64).ok);
 
     let d0: |frc|::Disjunct3Encoding = |frc|::encode_disjunct_3(0u64);
     assert_true(d0.outer_tag == 0u64 && !d0.has_inner_tag);
@@ -170,18 +149,7 @@ public machine test_unbounded_chains_and_full_i64_range()
         |frc|::BIN_SUB
     ];
     let lits12: [i64; 12] = [
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        3i64,
-        6000000i64
+        1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 3i64, 6000000i64
     ];
     let rev_ops12: [u64; 12] = [
         |frc|::BIN_SUB,
@@ -198,18 +166,7 @@ public machine test_unbounded_chains_and_full_i64_range()
         |frc|::BIN_ADD
     ];
     let rev_lits12: [i64; 12] = [
-        6000000i64,
-        3i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64
+        6000000i64, 3i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64
     ];
 
     let fwd_ev: |frc|::EvalResult = |entrypoints|::forbidden_root_chains_eval_dividend_slices(@ops12[..], @lits12[..], 2000000i64);

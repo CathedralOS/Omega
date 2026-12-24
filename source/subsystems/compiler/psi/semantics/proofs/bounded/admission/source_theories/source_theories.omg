@@ -75,15 +75,6 @@ public machine validate_source_integer_positions_slice(
     }
 }
 
-public machine validate_source_integer_positions(
-    carrier: u64,
-    carrier_kind: u64,
-    inductive_model_len: u64,
-    rest_positions: [u64; 9]
-) -> bool8 {
-    validate_source_integer_positions_slice(carrier, carrier_kind, inductive_model_len, @rest_positions[..])
-}
-
 // 1:1 with `source_head` O(1) WHNF fast-path classification (avoids cloning
 // `self.declarations` into `Signature::from_declarations` on already-WHNF terms).
 public machine source_head_fast_path_whnf(

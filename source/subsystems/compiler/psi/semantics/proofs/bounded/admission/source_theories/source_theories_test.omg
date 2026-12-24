@@ -22,30 +22,22 @@ public machine test_source_integer_positions_validation()
     crashes? Trap {
     // Ordinary abstract carrier at 10 expects rest at 11..19.
     let ord_rest: [u64; 9] = [11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64];
-    assert_true(|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_ORDINARY, 0u64, ord_rest));
+    assert_true(|st|::validate_source_integer_positions_slice(10u64, |st|::DECL_KIND_ORDINARY, 0u64, @ord_rest[..]));
 
     // Inductive integer model of length 5 at 10 expects rest at 15..23.
     let ind_rest: [u64; 9] = [15u64, 16u64, 17u64, 18u64, 19u64, 20u64, 21u64, 22u64, 23u64];
-    assert_true(|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_INDUCTIVE, 5u64, ind_rest));
-    assert_true(!|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_INDUCTIVE, 5u64, ord_rest));
-    assert_true(!|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_OTHER, 5u64, ind_rest));
+    assert_true(|st|::validate_source_integer_positions_slice(10u64, |st|::DECL_KIND_INDUCTIVE, 5u64, @ind_rest[..]));
+    assert_true(!|st|::validate_source_integer_positions_slice(10u64, |st|::DECL_KIND_INDUCTIVE, 5u64, @ord_rest[..]));
+    assert_true(!|st|::validate_source_integer_positions_slice(10u64, |st|::DECL_KIND_OTHER, 5u64, @ind_rest[..]));
 
     // High carrier (>= 2^20) and model length (>= 16) do not silently wrap via bitmasks.
     let big_carrier: u64 = 1048576u64;
     let big_rest: [u64; 9] = [
-        1048592u64,
-        1048593u64,
-        1048594u64,
-        1048595u64,
-        1048596u64,
-        1048597u64,
-        1048598u64,
-        1048599u64,
-        1048600u64
+        1048592u64, 1048593u64, 1048594u64, 1048595u64, 1048596u64, 1048597u64, 1048598u64, 1048599u64, 1048600u64
     ];
     let wrapped_rest: [u64; 9] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
-    assert_true(|st|::validate_source_integer_positions(big_carrier, |st|::DECL_KIND_INDUCTIVE, 16u64, big_rest));
-    assert_true(!|st|::validate_source_integer_positions(big_carrier, |st|::DECL_KIND_INDUCTIVE, 16u64, wrapped_rest));
+    assert_true(|st|::validate_source_integer_positions_slice(big_carrier, |st|::DECL_KIND_INDUCTIVE, 16u64, @big_rest[..]));
+    assert_true(!|st|::validate_source_integer_positions_slice(big_carrier, |st|::DECL_KIND_INDUCTIVE, 16u64, @wrapped_rest[..]));
 }
 
 public machine test_source_head_whnf_fast_path()
