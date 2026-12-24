@@ -368,77 +368,6 @@ machine copy_raw_boundaries_loop(
     }
 }
 
-machine boundary_seen_before_loop(
-    invocations: @[ReachedInvocationSpec],
-    limit: u64,
-    boundary_id: u64,
-    scan_cursor: u64
-) -> bool8
-    requires scan_cursor <= limit
-    requires limit <= invocations.length
-    terminates by limit - scan_cursor {
-    transition scan_cursor < limit {
-        false -> false,
-        true -> {
-            let spec: ReachedInvocationSpec = invocations[scan_cursor];
-            match spec.has_boundary && spec.boundary_id == boundary_id {
-                true -> true,
-                false -> boundary_seen_before_loop(invocations, limit, boundary_id, scan_cursor + 1u64)
-            }
-        }
-    }
-}
-
-machine collect_unique_verified_fallback(
-    invocations: @[ReachedInvocationSpec],
-    invocation_cursor: u64,
-    out_boundaries: @mutable [u64],
-    write_cursor: u64
-) -> u64
-    requires invocation_cursor <= invocations.length
-    requires write_cursor <= out_boundaries.length
-    ensures result <= out_boundaries.length
-    terminates by invocations.length - invocation_cursor {
-    transition invocation_cursor < invocations.length {
-        false -> write_cursor,
-        true -> {
-            let spec: ReachedInvocationSpec = invocations[invocation_cursor];
-            match spec.has_boundary && !boundary_seen_before_loop(invocations, invocation_cursor, spec.boundary_id, 0u64) && write_cursor < out_boundaries.length {
-                false -> collect_unique_verified_fallback(invocations, invocation_cursor + 1u64, out_boundaries, write_cursor),
-                true -> {
-                    out_boundaries[write_cursor] = spec.boundary_id;
-                    collect_unique_verified_fallback(invocations, invocation_cursor + 1u64, out_boundaries, write_cursor + 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine count_unique_within_capacity(
-    invocations: @[ReachedInvocationSpec],
-    invocation_cursor: u64,
-    capacity: u64,
-    unique_count: u64
-) -> bool8
-    requires invocation_cursor <= invocations.length
-    requires unique_count <= capacity
-    terminates by invocations.length - invocation_cursor {
-    transition invocation_cursor < invocations.length {
-        false -> true,
-        true -> {
-            let spec: ReachedInvocationSpec = invocations[invocation_cursor];
-            match spec.has_boundary && !boundary_seen_before_loop(invocations, invocation_cursor, spec.boundary_id, 0u64) {
-                false -> count_unique_within_capacity(invocations, invocation_cursor + 1u64, capacity, unique_count),
-                true ->
-                    match unique_count < capacity {
-                        false -> false,
-                        true -> count_unique_within_capacity(invocations, invocation_cursor + 1u64, capacity, unique_count + 1u64)
-                    }
-            }
-        }
-    }
-}
-
 // Collects unique sorted reached boundary call IDs in O(N + M log M) using a
 // caller-owned scratch slice, leaving `out_boundaries` untouched on any error.
 public machine collect_reached_boundary_calls_with_scratch(
@@ -462,44 +391,6 @@ public machine collect_reached_boundary_calls_with_scratch(
                 }
             }
         }
-    }
-}
-
-public machine collect_reached_boundary_calls(
-    invocations: @[ReachedInvocationSpec],
-    out_boundaries: @mutable [u64]
-) -> BoundaryReachResult {
-    let pre: SpecCountResult = validate_specs_and_count_boundaries(invocations, 0u64, 0u64);
-    transition {
-        pre.status != ERR_OK -> BoundaryReachResult { status: pre.status, boundary_count: 0u64 },
-        pre.raw_boundary_count <= out_boundaries.length -> {
-            let copied: u64 = copy_raw_boundaries_loop(invocations, 0u64, out_boundaries, 0u64);
-            heapsort_u64_prefix(out_boundaries, copied);
-            let unique_count: u64 = dedup_sorted_u64_prefix(out_boundaries, copied);
-            BoundaryReachResult { status: ERR_OK, boundary_count: unique_count }
-        },
-        pre.raw_boundary_count <= 256u64 -> {
-            mutable scratch_buf: [u64; 256];
-            let copied: u64 = copy_raw_boundaries_loop(invocations, 0u64, @mutable scratch_buf[..], 0u64);
-            heapsort_u64_prefix(@mutable scratch_buf[..], copied);
-            let unique_count: u64 = dedup_sorted_u64_prefix(@mutable scratch_buf[..], copied);
-            transition unique_count > out_boundaries.length {
-                true -> BoundaryReachResult { status: ERR_CAPACITY, boundary_count: 0u64 },
-                false -> {
-                    copy_u64_prefix_loop(@scratch_buf[..], out_boundaries, unique_count, 0u64);
-                    BoundaryReachResult { status: ERR_OK, boundary_count: unique_count }
-                }
-            }
-        },
-        _ ->
-            match count_unique_within_capacity(invocations, 0u64, out_boundaries.length, 0u64) {
-                false -> BoundaryReachResult { status: ERR_CAPACITY, boundary_count: 0u64 },
-                true -> {
-                    let unique_count: u64 = collect_unique_verified_fallback(invocations, 0u64, out_boundaries, 0u64);
-                    heapsort_u64_prefix(out_boundaries, unique_count);
-                    BoundaryReachResult { status: ERR_OK, boundary_count: unique_count }
-                }
-            }
     }
 }
 

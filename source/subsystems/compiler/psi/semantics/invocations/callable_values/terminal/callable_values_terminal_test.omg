@@ -54,18 +54,23 @@ public machine test_implementations_and_boundary_reach()
             ceiling_has_invocations: false
         }
     ];
+    mutable scratch_b: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable out_b: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let r_ok: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocs_ok[..], @mutable out_b[..]);
+    let r_ok: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls_with_scratch(@invocs_ok[..], @mutable scratch_b[..], @mutable out_b[..]);
     assert_true(r_ok.status == |cvt|::ERR_OK && r_ok.boundary_count == 2u64);
     assert_true(out_b[0u64] == 10u64 && out_b[1u64] == 20u64);
 
     let invocs_opaque_no_b: [|cvt|::ReachedInvocationSpec; 1] = [|cvt|::ReachedInvocationSpec { has_boundary: false, boundary_id: 0u64, boundary_declared: false, target_kind: |cvt|::REACH_OPAQUE, ceiling_contract_present: true, ceiling_has_invocations: false }];
-    let r_err: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocs_opaque_no_b[..], @mutable out_b[..]);
+    let r_err: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls_with_scratch(
+        @invocs_opaque_no_b[..],
+        @mutable scratch_b[..],
+        @mutable out_b[..]
+    );
     assert_true(r_err.status == |cvt|::ERR_OPAQUE_NO_BOUNDARY && r_err.boundary_count == 0u64);
 
     // Capacity overflow fails closed without mutating caller buffer.
     mutable small_out: [u64; 1] = [999u64];
-    let r_cap: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocs_ok[..], @mutable small_out[..]);
+    let r_cap: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls_with_scratch(@invocs_ok[..], @mutable scratch_b[..], @mutable small_out[..]);
     assert_true(r_cap.status == |cvt|::ERR_CAPACITY && r_cap.boundary_count == 0u64);
     assert_true(small_out[0u64] == 999u64);
 
@@ -89,7 +94,11 @@ public machine test_implementations_and_boundary_reach()
         }
     ];
     mutable preserved_out: [u64; 2] = [123u64, 456u64];
-    let r_kind: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocs_bad_kind[..], @mutable preserved_out[..]);
+    let r_kind: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls_with_scratch(
+        @invocs_bad_kind[..],
+        @mutable scratch_b[..],
+        @mutable preserved_out[..]
+    );
     assert_true(r_kind.status == |cvt|::ERR_INVALID_TARGET_KIND && r_kind.boundary_count == 0u64);
     assert_true(preserved_out[0u64] == 123u64 && preserved_out[1u64] == 456u64);
 }
@@ -234,18 +243,6 @@ public machine test_boundary_reach_heapsort_and_scratch()
     );
     assert_true(short_scratch.status == |cvt|::ERR_CAPACITY && short_scratch.boundary_count == 0u64);
     assert_true(preserved_small[0u64] == 4242u64);
-
-    // 4. Direct 2-arg path also deduplicates 300 reversed rows -> 150 ascending IDs cleanly.
-    mutable direct_out: [u64; 300];
-    let direct_res: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocations[..], @mutable direct_out[..]);
-    assert_true(direct_res.status == |cvt|::ERR_OK && direct_res.boundary_count == 150u64);
-    verify_ascending_boundaries(@direct_out[0u64..150u64], 0u64);
-
-    // 5. Direct 2-arg path with raw_count (300) > out.length (150) >= unique_count (150) succeeds cleanly.
-    mutable exact_out: [u64; 150];
-    let exact_res: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocations[..], @mutable exact_out[..]);
-    assert_true(exact_res.status == |cvt|::ERR_OK && exact_res.boundary_count == 150u64);
-    verify_ascending_boundaries(@exact_out[..], 0u64);
 }
 
 public machine test_expand_step_worker_roots_transitive_and_capacity()

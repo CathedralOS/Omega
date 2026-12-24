@@ -41,8 +41,6 @@ public const RESIDENT_INVALID: u8 = 0u8;
 public const RESIDENT_SCALAR: u8 = 1u8;
 public const RESIDENT_STRUCTURAL: u8 = 2u8;
 
-public const MAX_ARRAY_DEPTH: u64 = 16u64;
-
 public data StructuralTypeRow [copy] {
     id: u64;
     identity: u64;
@@ -556,58 +554,6 @@ public machine resolve_ram_region_resident_with_scratch(
                                 let d: StructuralTypeRow = declarations[row.index];
                                 match d.shape_kind == SHAPE_FIXED_ARRAY && d.array_len != 0u64 {
                                     true -> walk(declarations, dense, d.element_or_referent, is_stable, visited, depth + 1u64),
-                                    false ->
-                                        match d.shape_kind == SHAPE_SCALAR {
-                                            true -> ResidentResolution { kind: RESIDENT_SCALAR, leaf_type: cur_type, depth: depth },
-                                            false ->
-                                                match (d.shape_kind == SHAPE_RECORD || d.shape_kind == SHAPE_SUM) && is_stable {
-                                                    true -> ResidentResolution { kind: RESIDENT_STRUCTURAL, leaf_type: cur_type, depth: depth },
-                                                    false -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth }
-                                                }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-        }
-    }
-}
-
-/// 1:1 port of the nested `FixedArray` resident traversal in
-/// `access_ram_plan_correspondence` using dense O(1) structural type lookup.
-/// Acyclic chains terminate within `declarations.length` steps without a fixed
-/// `MAX_ARRAY_DEPTH` cap; cycles fail closed when `depth == declarations.length`.
-public machine resolve_ram_region_resident(
-    declarations: @[StructuralTypeRow],
-    start_type: u64,
-    is_stable_observation: bool8
-) -> ResidentResolution {
-    let dense: bool8 = structural_types_are_dense(declarations);
-    walk(declarations, dense, start_type, is_stable_observation, 0u64)
-
-    machine walk(
-        declarations: @[StructuralTypeRow],
-        dense: bool8,
-        cur_type: u64,
-        is_stable: bool8,
-        depth: u64
-    ) -> ResidentResolution
-        requires depth <= declarations.length
-        terminates by declarations.length - depth {
-        transition depth < declarations.length {
-            false -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
-            true ->
-                match cur_type == 0u64 {
-                    true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
-                    false -> {
-                        let row: LookupResult = lookup_unique_type(declarations, dense, cur_type);
-                        match !row.found || row.index >= declarations.length {
-                            true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
-                            false -> {
-                                let d: StructuralTypeRow = declarations[row.index];
-                                match d.shape_kind == SHAPE_FIXED_ARRAY && d.array_len != 0u64 {
-                                    true -> walk(declarations, dense, d.element_or_referent, is_stable, depth + 1u64),
                                     false ->
                                         match d.shape_kind == SHAPE_SCALAR {
                                             true -> ResidentResolution { kind: RESIDENT_SCALAR, leaf_type: cur_type, depth: depth },
