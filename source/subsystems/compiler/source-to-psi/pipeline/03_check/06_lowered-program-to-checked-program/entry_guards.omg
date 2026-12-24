@@ -3144,7 +3144,7 @@ machine branch_sum_at_most_const(
     };
     scan(program, history, verdict, a_val, b_val, right_const, branches, positive, negative, 0u64, capped)
 
-    machine same_val(
+    machine same_leaf(
         program: @|ir|::LoweredProgram,
         history: @|projections|::History,
         observed: u32,
@@ -3159,10 +3159,33 @@ machine branch_sum_at_most_const(
             _ -> {
                 let oi: |ir|::LoweredInst = program.insts[oid - 1u64];
                 let ai: |ir|::LoweredInst = program.insts[aid - 1u64];
-                oi.op == |ir|::OP_LOAD_LOCAL && ai.op == |ir|::OP_LOAD_LOCAL && oi.arg_a == ai.arg_a && oi.type_id == ai.type_id && |projections|::unmodified(
+                (oi.op == |ir|::OP_CONST_UINT && ai.op == |ir|::OP_CONST_UINT && oi.type_id == ai.type_id && oi.imm_u64 == ai.imm_u64) || (oi.op == |ir|::OP_LOAD_LOCAL
+                    && ai.op == |ir|::OP_LOAD_LOCAL && oi.arg_a == ai.arg_a && oi.type_id == ai.type_id && |projections|::unmodified(history, observed)
+                    && |projections|::unmodified(history, actual))
+            }
+        }
+    }
+
+    machine same_val(
+        program: @|ir|::LoweredProgram,
+        history: @|projections|::History,
+        observed: u32,
+        actual: u32
+    ) -> bool8 {
+        let oid: u64 = observed as u64;
+        let aid: u64 = actual as u64;
+        transition {
+            same_leaf(program, history, observed, actual) -> true,
+            observed == 0u32 || actual == 0u32 || oid > program.insts.length || aid > program.insts.length -> false,
+            _ -> {
+                let oi: |ir|::LoweredInst = program.insts[oid - 1u64];
+                let ai: |ir|::LoweredInst = program.insts[aid - 1u64];
+                (oi.op == |ir|::OP_SUB || oi.op == |ir|::OP_ADD) && oi.op == ai.op && oi.type_id == ai.type_id && oi.imm_u64 == ai.imm_u64 && same_leaf(
+                    program,
                     history,
-                    observed
-                ) && |projections|::unmodified(history, actual)
+                    oi.arg_a,
+                    ai.arg_a
+                ) && same_leaf(program, history, oi.arg_b, ai.arg_b)
             }
         }
     }
