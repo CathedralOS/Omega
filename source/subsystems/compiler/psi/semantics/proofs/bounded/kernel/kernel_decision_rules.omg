@@ -276,25 +276,6 @@ public machine decide_bitwise_relation_into(
     }
 }
 
-// Convenience wrapper with a 64-op stack scratch buffer.
-public machine decide_bitwise_relation(
-    rel: u8,
-    width: u16,
-    signed: bool8,
-    num_atoms: u8,
-    tape: @[BitwiseOp],
-    left_slot: u8,
-    right_slot: u8
-) -> u8 {
-    match tape.length > 64u64 {
-        true -> KERNEL_DECIDE_LIMIT,
-        false -> {
-            mutable values: [u64; 64];
-            decide_bitwise_relation_into(rel, width, signed, num_atoms, tape, left_slot, right_slot, @mutable values[..])
-        }
-    }
-}
-
 // Carry/borrow LSB-to-MSB reachable-state DFA for fixed-width wrapping
 // addition/subtraction guarded comparisons, using a caller-owned `vals`
 // buffer of at least `terms.length` entries.
@@ -688,26 +669,6 @@ public machine decide_additive_dfa_into(
                 run_positions(width, signed, rows, terms, cmps, required_mask, goal_bit, cur_states, nlen, next_states, seen_bits, vals, pos + 1u16)
             },
             false -> verify_final_states(cur_states, cur_len, 0u64, required_mask, goal_bit)
-        }
-    }
-}
-
-// Convenience wrapper with a 64-term stack scratch buffer.
-public machine decide_additive_dfa(
-    width: u16,
-    signed: bool8,
-    num_atoms: u8,
-    state_bits: u8,
-    terms: @[AdditiveOp],
-    cmps: @[AdditiveCmp],
-    required_mask: u16,
-    goal_bit: u16
-) -> u8 {
-    match terms.length > 64u64 {
-        true -> KERNEL_DECIDE_LIMIT,
-        false -> {
-            mutable vals: [bool8; 64];
-            decide_additive_dfa_into(width, signed, num_atoms, state_bits, terms, cmps, required_mask, goal_bit, @mutable vals[..])
         }
     }
 }

@@ -55,66 +55,44 @@ public machine test_definition_dispatch_and_ambiguity_detection()
 public machine test_canonical_order_and_affine_chain_fold()
     satisfies BoundedAffineWitnessCheckingTests::run
     crashes? Trap {
-    let defs: [u64; 8] = [1u64, 3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let lits_ok_present: [bool8; 8] = [true, false, true, false, false, false, false, false];
-    let lits_ok_idx: [u64; 8] = [0u64, 0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|awc|::check_definition_chain_order(defs, lits_ok_present, lits_ok_idx, 3u64, 3u64) == |awc|::ORDER_OK);
-    assert_true(|awc|::check_definition_chain_order(defs, lits_ok_present, lits_ok_idx, 3u64, 2u64) == |awc|::ORDER_LITERAL_COUNT_MISMATCH);
+    let defs: [u64; 3] = [1u64, 3u64, 5u64];
+    let lits_ok_present: [bool8; 3] = [true, false, true];
+    let lits_ok_idx: [u64; 3] = [0u64, 0u64, 2u64];
+    assert_true(|awc|::check_definition_chain_order_slices(@defs[..], @lits_ok_present[..], @lits_ok_idx[..]) == |awc|::ORDER_OK);
+    assert_true(|awc|::check_definition_chain_order_slices(@defs[..], @lits_ok_present[0u64..2u64], @lits_ok_idx[0u64..2u64]) == |awc|::ORDER_LITERAL_COUNT_MISMATCH);
 
-    let lits_bad_idx: [u64; 8] = [1u64, 0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|awc|::check_definition_chain_order(defs, lits_ok_present, lits_bad_idx, 3u64, 3u64) == |awc|::ORDER_LITERAL_NOT_PRIOR);
+    let lits_bad_idx: [u64; 3] = [1u64, 0u64, 2u64];
+    assert_true(|awc|::check_definition_chain_order_slices(@defs[..], @lits_ok_present[..], @lits_bad_idx[..]) == |awc|::ORDER_LITERAL_NOT_PRIOR);
 
-    let defs_non_canon: [u64; 8] = [2u64, 2u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|awc|::check_definition_chain_order(defs_non_canon, lits_ok_present, lits_ok_idx, 3u64, 3u64) == |awc|::ORDER_NON_CANONICAL);
+    let defs_non_canon: [u64; 3] = [2u64, 2u64, 5u64];
+    assert_true(|awc|::check_definition_chain_order_slices(@defs_non_canon[..], @lits_ok_present[..], @lits_ok_idx[..]) == |awc|::ORDER_NON_CANONICAL);
 
     // Fold: (x + 3) * 2 - 4 => 2*x + 2.
-    let steps: [u64; 8] = [
-        |awc|::STEP_ADD,
-        |awc|::STEP_MULTIPLY,
-        |awc|::STEP_SUBTRACT,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let lits: [i64; 8] = [3i64, 2i64, 4i64, 0i64, 0i64, 0i64, 0i64, 0i64];
-    let folded: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain(steps, lits, 3u64);
+    let steps: [u64; 3] = [|awc|::STEP_ADD, |awc|::STEP_MULTIPLY, |awc|::STEP_SUBTRACT];
+    let lits: [i64; 3] = [3i64, 2i64, 4i64];
+    let folded: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain_slices(@steps[..], @lits[..]);
     assert_true(folded.status == |awc|::CHAIN_OK);
     assert_true(folded.coefficient == 2i64);
     assert_true(folded.offset == 2i64);
     assert_true(folded.steps == 3u64);
 
     // Zero divisor triggers CHAIN_ZERO_DIV.
-    let div_steps: [u64; 8] = [|awc|::STEP_DIVIDE, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let div_lits: [i64; 8] = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
-    let div_res: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain(div_steps, div_lits, 1u64);
+    let div_steps: [u64; 1] = [|awc|::STEP_DIVIDE];
+    let div_lits: [i64; 1] = [0i64];
+    let div_res: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain_slices(@div_steps[..], @div_lits[..]);
     assert_true(div_res.status == |awc|::CHAIN_ZERO_DIV);
 
     // Shift resets affine coefficient/offset to (1, 0).
-    let shift_steps: [u64; 8] = [
-        |awc|::STEP_ADD,
-        |awc|::STEP_SHIFT_LEFT,
-        |awc|::STEP_ADD,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let shift_lits: [i64; 8] = [7i64, 2i64, 5i64, 0i64, 0i64, 0i64, 0i64, 0i64];
-    let shift_res: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain(shift_steps, shift_lits, 3u64);
+    let shift_steps: [u64; 3] = [|awc|::STEP_ADD, |awc|::STEP_SHIFT_LEFT, |awc|::STEP_ADD];
+    let shift_lits: [i64; 3] = [7i64, 2i64, 5i64];
+    let shift_res: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain_slices(@shift_steps[..], @shift_lits[..]);
     assert_true(shift_res.status == |awc|::CHAIN_OK);
     assert_true(shift_res.coefficient == 1i64);
     assert_true(shift_res.offset == 5i64);
 
-    // Negative twins: count > 8 and unknown step kind fail closed.
-    let eight_defs: [u64; 8] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
-    let no_lits: [bool8; 8] = [false, false, false, false, false, false, false, false];
-    assert_true(|awc|::check_definition_chain_order(eight_defs, no_lits, lits_ok_idx, 9u64, 9u64) == |awc|::ORDER_NON_CANONICAL);
-    assert_true(|awc|::evaluate_affine_chain(steps, lits, 9u64).status == |awc|::CHAIN_OVERFLOW);
-    let bad_steps: [u64; 8] = [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|awc|::evaluate_affine_chain(bad_steps, lits, 1u64).status == |awc|::CHAIN_OVERFLOW);
+    // Negative twin: unknown step kind fails closed.
+    let bad_steps: [u64; 1] = [99u64];
+    assert_true(|awc|::evaluate_affine_chain_slices(@bad_steps[..], @lits[0u64..1u64]).status == |awc|::CHAIN_OVERFLOW);
 }
 
 public machine test_unbounded_order_and_full_i64_affine_fold()
@@ -153,18 +131,7 @@ public machine test_unbounded_order_and_full_i64_affine_fold()
         |awc|::STEP_SUBTRACT
     ];
     let vals12: [i64; 12] = [
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        1000000i64,
-        5000i64,
-        1000000000i64
+        1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 1000000i64, 5000i64, 1000000000i64
     ];
     let folded: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain_slices(@steps12[..], @vals12[..]);
     assert_true(folded.status == |awc|::CHAIN_OK && folded.coefficient == 5000i64 && folded.offset == 49000000000i64 && folded.steps == 12u64);

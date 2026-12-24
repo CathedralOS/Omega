@@ -301,17 +301,6 @@ public machine normalize_sorted_polynomial_into(
     }
 }
 
-public machine summarize_normalized_polynomial(
-    sorted_keys: [u64; 8],
-    coeffs: [i64; 8],
-    count: u64
-) -> MonomialSummary {
-    transition count > 8u64 {
-        true -> MonomialSummary { valid: false, kept_count: 0u64, cancelled_count: 0u64 },
-        false -> summarize_normalized_polynomial_slice(@sorted_keys[..count], @coeffs[..count], MAX_MULTIPLE_MONOMIALS)
-    }
-}
-
 // 1:1 with `check_multiple_bound` (`target <= 0` or `0 <= target` without cloning).
 public machine matches_multiple_zero_bound(
     premise_ok: bool8,
