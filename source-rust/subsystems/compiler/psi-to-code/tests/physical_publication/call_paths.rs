@@ -23,7 +23,8 @@ use super::*;
 use calling_conventions::{ValueLocation, ValuePlacement, ValueShape};
 use machine_code::call_origins::PhysicalInternalCallOrigin;
 use optimization_core::{Optimization, OptimizationSelections, PostTerminalOptimizationSelections};
-use post_allocation_machine::{PostAllocationMachineInstruction, PostAllocationMachineProgram};
+use post_allocation_machine::PostAllocationMachineProgram;
+use post_allocation_machine::editable::EditableInstruction;
 use selected_instructions::{
     MachineAlternativeFamily as Family, SelectedCallTarget, SelectedFunction,
     SelectedInstructionId, SelectedInstructionKind as Kind,
@@ -351,10 +352,17 @@ fn check_calls(bytes: &[u8]) {
                 assert_eq!(program.entry, entry);
                 assert_eq!(program.function(entry).unwrap(), selected);
                 assert_eq!(placed.blocks.len(), 1);
-                assert_eq!(placed.blocks[0].block, selected.entry_block);
-                let bindings = &placed.blocks[0].instructions;
-                let sites = expected.trace(target, program, selected, bindings).unwrap();
-                expected.challenge_trace(target, program, selected, bindings);
+                let block = placed.blocks.at(0);
+                assert_eq!(block.block, selected.entry_block);
+                let bindings: Vec<EditableInstruction> = block
+                    .instructions
+                    .iter()
+                    .map(EditableInstruction::from)
+                    .collect();
+                let sites = expected
+                    .trace(target, program, selected, &bindings)
+                    .unwrap();
+                expected.challenge_trace(target, program, selected, &bindings);
                 observed = Some((selected.clone(), sites, program.identity));
             },
         );

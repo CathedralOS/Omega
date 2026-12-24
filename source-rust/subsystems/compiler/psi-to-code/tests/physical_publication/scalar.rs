@@ -3,7 +3,8 @@
 // exact machine-code bytes across the hosted targets.
 
 use super::*;
-use post_allocation_machine::{PostAllocationMachineInstruction, PostAllocationMachineProgram};
+use post_allocation_machine::PostAllocationMachineProgram;
+use post_allocation_machine::editable::EditableInstruction;
 use selected_instructions::{
     MachineAlternativeFamily, MachineEncodedEffects, SelectedBlockOrigin, SelectedFunction,
     SelectedInstructionKind as Kind, SelectedTerminator, VirtualRegisterOrigin,
@@ -150,7 +151,7 @@ impl Literal {
         &self,
         program: &PostAllocationMachineProgram,
         selected: &SelectedFunction,
-        binding: &[PostAllocationMachineInstruction],
+        binding: &[EditableInstruction],
     ) -> Result<(), &'static str> {
         let [write, read] = binding else {
             return Err("physical instruction count");
@@ -285,11 +286,15 @@ impl Literal {
             .function(self.machine)
             .unwrap();
         let placed = program.machine.function(self.machine).unwrap();
-        let [block] = placed.blocks.as_slice() else {
-            panic!("unexpected physical block count")
-        };
+        assert_eq!(placed.blocks.len(), 1, "unexpected physical block count");
+        let block = placed.blocks.at(0);
         assert_eq!(block.block, selected.entry_block);
-        let binding = &block.instructions;
+        let binding_rows: Vec<EditableInstruction> = block
+            .instructions
+            .iter()
+            .map(EditableInstruction::from)
+            .collect();
+        let binding = &binding_rows;
         self.verify(program, selected, binding).unwrap();
 
         let mut changed = selected.clone();
@@ -337,7 +342,7 @@ impl Literal {
             Err("physical binding")
         );
         let mut changed = binding.clone();
-        changed[1].unit_uses = changed[1].implicit_unit_uses.clone();
+        changed[1].unit_uses = changed[1].implicit_unit_uses;
         assert_eq!(
             self.verify(program, selected, &changed),
             Err("return effects")

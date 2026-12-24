@@ -4,7 +4,8 @@
 use super::scalar::ScalarTarget;
 use super::*;
 use optimization_core::AcceptedObligationFactIdentity;
-use post_allocation_machine::{PostAllocationMachineInstruction, PostAllocationMachineProgram};
+use post_allocation_machine::PostAllocationMachineProgram;
+use post_allocation_machine::editable::EditableInstruction;
 use selected_instructions::{
     MachineAlternativeFamily, SelectedBlockOrigin, SelectedFunction,
     SelectedInstructionKind as Kind, SelectedTerminator, VirtualRegisterOrigin,
@@ -116,7 +117,7 @@ impl Difference {
         target: ScalarTarget,
         program: &PostAllocationMachineProgram,
         selected: &SelectedFunction,
-        binding: &[PostAllocationMachineInstruction],
+        binding: &[EditableInstruction],
         accepted_fact: AcceptedObligationFactIdentity,
     ) -> Result<(), &'static str> {
         let [definition, returned] = binding else {
@@ -304,11 +305,15 @@ impl Difference {
             .function(self.machine)
             .unwrap();
         let placed = program.machine.function(self.machine).unwrap();
-        let [block] = placed.blocks.as_slice() else {
-            panic!("unexpected physical block count")
-        };
+        assert_eq!(placed.blocks.len(), 1, "unexpected physical block count");
+        let block = placed.blocks.at(0);
         assert_eq!(block.block, selected.entry_block);
-        let binding = &block.instructions;
+        let binding_rows: Vec<EditableInstruction> = block
+            .instructions
+            .iter()
+            .map(EditableInstruction::from)
+            .collect();
+        let binding = &binding_rows;
         let profile = target.profile;
         self.verify(target, program, selected, binding, accepted_fact)
             .unwrap();
@@ -380,7 +385,7 @@ impl Difference {
             Err("placed result")
         );
         let mut changed = binding.clone();
-        changed[0].unit_uses = changed[0].operands[0].read_units.clone();
+        changed[0].unit_uses = changed[0].operands[0].read_units;
         assert_eq!(
             self.verify(target, program, selected, &changed, accepted_fact),
             Err("physical effects")

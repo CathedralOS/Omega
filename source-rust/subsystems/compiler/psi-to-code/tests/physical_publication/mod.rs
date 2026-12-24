@@ -165,7 +165,9 @@ fn emit_body_with_target<'execution>(
     // A physical program whose machine plan differs from the one the frame
     // was planned for cannot take the installation resources.
     let mut other_physical = physical.stage.program().frame.instructions.clone();
-    Arc::make_mut(&mut other_physical.machine).functions.clear();
+    Arc::make_mut(&mut other_physical.machine)
+        .rows
+        .edit(|functions| functions.clear());
     assert_eq!(
         installation_admission::BoundInstallationAuthority::verify(
             &other_physical,

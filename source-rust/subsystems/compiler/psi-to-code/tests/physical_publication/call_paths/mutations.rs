@@ -8,7 +8,7 @@ impl Expected {
         target: ScalarTarget,
         program: &PostAllocationMachineProgram,
         selected: &SelectedFunction,
-        bindings: &[PostAllocationMachineInstruction],
+        bindings: &[EditableInstruction],
     ) {
         let mut wrong = selected.clone();
         let literal = &mut wrong.blocks[0].instructions[0];
@@ -50,30 +50,31 @@ impl Expected {
         // replaying the contents of the units distinguishes this from
         // a consistent relocation.
         let mut rerouted = bindings.to_vec();
-        let mut other = bindings[copies[1]].operands[0].clone();
+        let mut other = bindings[copies[1]].operands[0];
         other.virtual_register = bindings[copies[0]].operands[0].virtual_register;
         rerouted[copies[0]].operands[0] = other;
-        rerouted[copies[0]].unit_uses = bindings[copies[1]].unit_uses.clone();
+        rerouted[copies[0]].unit_uses = bindings[copies[1]].unit_uses;
         assert_eq!(
             self.trace(target, program, selected, &rerouted),
             Err("register contents")
         );
 
         let mut damaged = program.clone();
-        let leaf = Arc::make_mut(&mut damaged.machine)
-            .functions
-            .iter_mut()
-            .find(|row| row.machine == self.calls[0].target)
-            .unwrap();
         let after = bindings
             .iter()
             .position(|row| row.alternative.key.family == Family::CallScalar)
             .unwrap()
             + 2;
-        let clobbered = bindings[after].operands[0].read_units.clone();
-        let first = &mut leaf.blocks[0].instructions[0];
-        first.unit_clobbers = clobbered.clone();
-        first.implicit_unit_clobbers = clobbered;
+        let clobbered = bindings[after].operands[0].read_units;
+        Arc::make_mut(&mut damaged.machine).rows.edit(|functions| {
+            let leaf = functions
+                .iter_mut()
+                .find(|row| row.machine == self.calls[0].target)
+                .unwrap();
+            let first = &mut leaf.blocks[0].instructions[0];
+            first.unit_clobbers = clobbered;
+            first.implicit_unit_clobbers = clobbered;
+        });
         assert_eq!(
             self.trace(target, &damaged, selected, bindings),
             Err("register contents")
@@ -96,7 +97,7 @@ impl Expected {
         let mut replaced = bindings.to_vec();
         wrong.blocks[0].instructions[second].operands[0] =
             selected.blocks[0].instructions[first].operands[0];
-        replaced[second].operands[0] = bindings[first].operands[0].clone();
+        replaced[second].operands[0] = bindings[first].operands[0];
         assert_eq!(
             self.trace(target, program, &wrong, &replaced),
             Err("call inputs")
