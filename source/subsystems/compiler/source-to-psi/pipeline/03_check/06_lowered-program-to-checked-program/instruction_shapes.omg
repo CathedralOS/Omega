@@ -1444,10 +1444,12 @@ machine valid_stored_contract(
                     _ ->
                         match bound_for_local(program, facts, program.locals[local - 1]) {
                             |lpir|::CallableBound::Input { maximum } ->
-                                program.guarantees[owner] in |lpir|::ScalarGuarantee::Precondition && exact(program.locals[position].entry_range, maximum)
-                                    && no_extra_guards(program, owner + 1, program.guard_count),
+                                program.guarantees[owner] in |lpir|::ScalarGuarantee::Precondition && exact(
+                                    |lpir|::local_entry_range_at(program, position),
+                                    maximum
+                                ) && no_extra_guards(program, owner + 1, program.guard_count),
                             |lpir|::CallableBound::Output { maximum } ->
-                                program.guarantees[owner] in |lpir|::ScalarGuarantee::Relation && program.locals[position].entry_range in |lpir|::EntryRange::Unrestricted
+                                program.guarantees[owner] in |lpir|::ScalarGuarantee::Relation && |lpir|::local_entry_range_at(program, position) in |lpir|::EntryRange::Unrestricted
                                     && exact(program.result_ranges[owner], maximum),
                             _ -> false
                         }
@@ -1551,7 +1553,7 @@ machine valid_stored_contract(
         transition {
             remaining == 0 -> true,
             first >= program.locals.length || first >= (program.local_count as u64) -> false,
-            program.locals[first].entry_multiple != 0 || !(program.locals[first].entry_range in |lpir|::EntryRange::Unrestricted) || !scalar(facts, program.locals[first].type_id) ->
+            program.locals[first].entry_multiple != 0 || !(|lpir|::local_entry_range_at(program, first) in |lpir|::EntryRange::Unrestricted) || !scalar(facts, program.locals[first].type_id) ->
                 false,
             _ -> unrestricted(program, facts, first + 1, remaining - 1)
         }

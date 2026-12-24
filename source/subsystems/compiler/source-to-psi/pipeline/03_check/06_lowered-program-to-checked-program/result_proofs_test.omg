@@ -817,7 +817,7 @@ public machine test_linear_relation_entry_guards_and_range_tightening_twins()
     let c_idx: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_U64, true, false);
     let c_rem: u32 = |ir|::append_local(@mutable program, 2u32, |types|::TYPE_U64, true, false);
     require_ok(c_idx == 1u32 && c_rem == 2u32);
-    program.locals[0].entry_range = |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 4096i128 };
+    |ir|::set_local_entry_range(@mutable program, (0) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 4096i128 });
     let b_c: u32 = |ir|::append_block(@mutable program);
     _ = |ir|::append_inst(@mutable program, b_c, |ir|::OP_PARAM, |types|::TYPE_U64, c_idx, 0u32, 0u64);
     _ = |ir|::append_inst(@mutable program, b_c, |ir|::OP_PARAM, |types|::TYPE_U64, c_rem, 0u32, 0u64);
@@ -828,7 +828,7 @@ public machine test_linear_relation_entry_guards_and_range_tightening_twins()
     let i_idx: u32 = |ir|::append_local(@mutable program, 3u32, |types|::TYPE_U64, true, false);
     let i_rem: u32 = |ir|::append_local(@mutable program, 4u32, |types|::TYPE_U64, true, false);
     require_ok(i_idx == 3u32 && i_rem == 4u32);
-    program.locals[2].entry_range = |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 4095i128 };
+    |ir|::set_local_entry_range(@mutable program, (2) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 4095i128 });
     let b_i: u32 = |ir|::append_block(@mutable program);
     _ = |ir|::append_inst(@mutable program, b_i, |ir|::OP_PARAM, |types|::TYPE_U64, i_idx, 0u32, 0u64);
     _ = |ir|::append_inst(@mutable program, b_i, |ir|::OP_PARAM, |types|::TYPE_U64, i_rem, 0u32, 0u64);
@@ -950,7 +950,7 @@ public machine test_linear_relation_bounded_caller_rhs_proves_const_sum_bound()
     let s_pos: u32 = |ir|::append_local(@mutable program, 204u32, u64_ty, true, false);
     let s_len: u32 = |ir|::append_local(@mutable program, 205u32, u64_ty, true, false);
     require_ok(s_start == 3u32 && s_pos == 4u32 && s_len == 5u32);
-    program.locals[3].entry_range = |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65535i128 };
+    |ir|::set_local_entry_range(@mutable program, (3) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65535i128 });
 
     let b_f: u32 = |ir|::append_block(@mutable program);
     _ = |ir|::append_inst(@mutable program, b_f, |ir|::OP_PARAM, u64_ty, f_start, 0u32, 0u64);
@@ -1027,12 +1027,12 @@ public machine test_linear_relation_bounded_caller_rhs_proves_const_sum_bound()
     require_ok(|checker|::is_admitted(@verdict));
 
     // Negative twin 1: pos <= 65537 does not prove start + len <= 65536 -> refused!
-    program.locals[3].entry_range = |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65537i128 };
+    |ir|::set_local_entry_range(@mutable program, (3) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65537i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 
     // Negative twin 2: mutable pos cannot rely on its entry_range -> refused!
-    program.locals[3].entry_range = |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65535i128 };
+    |ir|::set_local_entry_range(@mutable program, (3) as u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65535i128 });
     program.locals[3].is_mutable = true;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);

@@ -5494,7 +5494,7 @@ machine narrow(
                     let prior: |ir|::EntryRange = match {
                         is_result && owner < program.result_ranges.length -> program.result_ranges[owner],
                         returned && deref && owner < |ir|::MAX_LOWERED_MACHINES -> |ir|::deref_ensure_at(program, owner).range,
-                        _ -> parameter.entry_range
+                        _ -> |ir|::local_entry_range_at(program, id - 1u64)
                     };
                     let range: |ir|::EntryRange = match bound {
                         ParameterBound::Exclusion { value } -> intersect_ne(typed, ty, prior, value),
@@ -5515,7 +5515,9 @@ machine narrow(
                                 },
                                 _ -> {
                                     let integer_parameter: bool8 = !length && kind == |tside|::TY_KIND_INT;
-                                    record_interval(@mutable program.locals[id - 1], minimum, maximum, bound, integer_parameter);
+                                    let prev_range: |ir|::EntryRange = |ir|::local_entry_range_at(program, id - 1u64);
+                                    record_interval(@mutable program.locals[id - 1], prev_range, minimum, maximum, bound, integer_parameter);
+                                    |ir|::set_local_entry_range(program, id - 1u64, range);
                                     true
                                 }
                             }
@@ -5527,17 +5529,18 @@ machine narrow(
 
     machine record_interval(
         parameter: @mutable |ir|::LoweredLocal,
+        prev_range: |ir|::EntryRange,
         minimum: i128,
         maximum: i128,
         bound: ParameterBound,
         integer_parameter: bool8
     ) {
         // Retain each prior comparison only as long as its endpoint survives.
-        parameter.minimum_op = match parameter.entry_range {
+        parameter.minimum_op = match prev_range {
             |ir|::EntryRange::Bounded { minimum as previous,.. } if minimum == previous -> parameter.minimum_op,
             _ -> |ir|::OP_NONE
         };
-        parameter.maximum_op = match parameter.entry_range {
+        parameter.maximum_op = match prev_range {
             |ir|::EntryRange::Bounded { maximum as previous,.. } if maximum == previous -> parameter.maximum_op,
             _ -> |ir|::OP_NONE
         };
@@ -5569,7 +5572,6 @@ machine narrow(
             },
             _ -> {}
         };
-        parameter.entry_range = |ir|::EntryRange::Bounded { minimum: minimum, maximum: maximum };
     }
 }
 

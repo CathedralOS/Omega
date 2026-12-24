@@ -579,7 +579,7 @@ machine check_preconditions(
                     },
                     false -> {}
                 };
-                match program.locals[parameter].entry_range {
+                match |lpir|::local_entry_range_at(program, parameter) {
                     |lpir|::EntryRange::Unrestricted -> {},
                     |lpir|::EntryRange::Bounded { minimum, maximum } -> {
                         let param_kind: u8 = |lowered_types|::type_kind(

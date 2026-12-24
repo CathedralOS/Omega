@@ -49,7 +49,7 @@ public machine receiver_type(
                 row.sym_id != symbol || row.return_type != |types|::TYPE_UNIT || row.param_count != 1 -> |types|::TYPE_NONE,
                 row.param_start != row.local_start || row.local_count == 0 || parameter >= (program.local_count as u64) || parameter >= program.locals.length ->
                     |types|::TYPE_NONE,
-                program.residual_requires[index] || !(program.locals[parameter].entry_range in |ir|::EntryRange::Unrestricted) -> |types|::TYPE_NONE,
+                program.residual_requires[index] || !(|ir|::local_entry_range_at(program, parameter) in |ir|::EntryRange::Unrestricted) -> |types|::TYPE_NONE,
                 |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != 1 || |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT ->
                     |types|::TYPE_NONE,
                 argument >= typed.pool.args.length || argument >= (typed.pool.args_count as u64) -> |types|::TYPE_NONE,

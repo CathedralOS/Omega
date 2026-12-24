@@ -28,7 +28,7 @@ machine tighten_collection_length(
     let seed: |cverdict|::Interval = match local > 0 && local <= program.locals.length && program.locals[local - 1].is_param {
         false -> base,
         true ->
-            match program.locals[local - 1].entry_range {
+            match |lpir|::local_entry_range_at(program, local - 1) {
                 |lpir|::EntryRange::Unrestricted -> base,
                 |lpir|::EntryRange::Bounded { minimum, maximum } -> {
                     let entry: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };

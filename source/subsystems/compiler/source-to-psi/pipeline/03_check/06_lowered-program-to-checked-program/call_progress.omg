@@ -98,6 +98,7 @@ machine projected_field(
 machine literal_distance_fits(
     facts: @|types|::LoweredTypes,
     local: |ir|::LoweredLocal,
+    entry_range: |ir|::EntryRange,
     progress: |ir|::RankingComponent
 ) -> bool8 {
     let carrier: |checked|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, local.type_id), false);
@@ -108,7 +109,7 @@ machine literal_distance_fits(
         !carrier.known || limit > carrier.maximum || scale == 0 || offset > carrier.maximum -> false,
         progress.bounded_distance -> true,
         _ -> {
-            let range: |checked|::Interval = match local.entry_range {
+            let range: |checked|::Interval = match entry_range {
                 |ir|::EntryRange::Bounded { minimum, maximum } -> |checked|::Interval { known: true, minimum: minimum, maximum: maximum },
                 _ -> carrier
             };
@@ -157,7 +158,8 @@ machine rank(
                     transition {
                         !local.is_param || local.is_mutable || !is_unsigned_scalar || prog.rank_scale == 0u64 -> Rank { .. },
                         prog.bounded_distance && (prog.rank_scale != 1 || prog.rank_offset != 0) -> Rank { .. },
-                        prog.fixed_limit > 0 && (upper_id != 0 || prog.rank_upper_is_length || !literal_distance_fits(facts, local, prog)) -> Rank { .. },
+                        prog.fixed_limit > 0 && (upper_id != 0 || prog.rank_upper_is_length || !literal_distance_fits(facts, local, |ir|::local_entry_range_at(program, id - 1u64), prog)) ->
+                            Rank { .. },
                         prog.fixed_limit > 0 ->
                             Rank {
                                 local: id as u32,

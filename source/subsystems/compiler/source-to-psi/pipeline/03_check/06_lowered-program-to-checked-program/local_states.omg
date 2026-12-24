@@ -32,7 +32,7 @@ machine init_local_states(
             };
             |check_workspace|::set_state_init(states, slot, program.locals[slot].is_param);
             |check_workspace|::set_state_range(states, slot, |cverdict|::Interval { .. });
-            match program.locals[slot].entry_range {
+            match |lpir|::local_entry_range_at(program, slot) {
                 |lpir|::EntryRange::Unrestricted -> {},
                 |lpir|::EntryRange::Bounded { minimum, maximum } -> {
                     let ty: u32 = program.locals[slot].type_id;

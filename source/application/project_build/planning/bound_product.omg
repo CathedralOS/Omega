@@ -576,7 +576,7 @@ machine cli_parameter(
             let argument: u32 = |product|::process_argument(@checked.typed.pool, checked.typed.sym_types[symbol - 1]);
             transition {
                 argument == |types|::TYPE_NONE || !local_row.is_param || local_row.is_mutable || local_row.type_id != argument -> false,
-                !(local_row.entry_range in |ir|::EntryRange::Unrestricted) -> false,
+                !(|ir|::local_entry_range_at(@checked.lowered, parameter) in |ir|::EntryRange::Unrestricted) -> false,
                 formal == 0 || formal >(checked.resolved.symbol_count as u64) || formal > |symbols|::MAX_SYMBOLS || formal > checked.typed.sym_types.length ->
                     false,
                 checked.resolved.symbol_kind[formal - 1] != |symbols|::KIND_PARAMETER || checked.resolved.symbol_parent[formal - 1] != row.sym_id || checked.typed.sym_types[formal - 1] != argument ->

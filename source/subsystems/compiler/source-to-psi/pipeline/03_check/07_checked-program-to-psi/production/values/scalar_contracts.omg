@@ -145,7 +145,7 @@ machine emit_param_ranges(
                     let carrier: |scalar|::ScalarType = local_types[slot];
                     let ok: bool8 = match val_id != 0u64 && (is_integer_carrier(carrier) || |scalar|::is_boolean(carrier)) {
                         false -> true,
-                        true -> emit_param_range(program.locals[slot].entry_range, val_id, carrier, first_require, input)
+                        true -> emit_param_range(|ir|::local_entry_range_at(program, slot), val_id, carrier, first_require, input)
                     };
                     transition ok {
                         false -> false,
