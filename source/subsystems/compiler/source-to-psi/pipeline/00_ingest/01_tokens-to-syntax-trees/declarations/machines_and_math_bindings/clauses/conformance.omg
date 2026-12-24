@@ -42,13 +42,13 @@ public machine parse_satisfies_traits(
         |references|::TypeResult::Parsed { handle, rest } -> {
             transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
                 false -> {
-                    let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, trait_start.pos);
+                    let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, (trait_start.pos as u64));
                     transition |input|::take_optional_file_qualifier(stream, trait_start, generation) {
                         |input|::FileQualifierResult::Taken { rest as name,.. } ->
                             Result::Bare {
                                 head: |tokens|::TokenSpan {
                                     start: first.start,
-                                    end: |tokens|::stream_span(stream, name.pos).end
+                                    end: |tokens|::stream_span(stream, (name.pos as u64)).end
                                 },
                                 site: rest
                             },
@@ -90,7 +90,7 @@ machine finish_requirement(
     binding: |syntax|::SatisfiesClause,
     rest: |input|::ParserCursor
 ) -> Result {
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
     transition {
         |keywords|::lexeme_equals(word, "via") -> Result::RetiredVia { site: rest },
         |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA || |keywords|::lexeme_equals(word, "satisfies") ->

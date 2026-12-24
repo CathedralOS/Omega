@@ -152,7 +152,7 @@ public machine parse_slice(
         clause in Clause::Invokes -> members_slice(source, stream, cursor, generation, table, stack, handles, state, clause, 1),
         _ -> {
             let bound: bool8 = |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS_EQUAL;
-            let none: bool8 = !bound && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "none");
+            let none: bool8 = !bound && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))), "none");
             let first: |input|::ParserCursor = match bound || none {
                 true -> |input|::cursor_advance(stream, cursor),
                 false -> cursor
@@ -196,7 +196,7 @@ machine members_slice(
     remaining: u64
 ) -> Result
     terminates by remaining {
-    let head: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let head: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
     let replacement: u32 = |checks|::classify_retired_operational_reach(|text|::spelling(source, head));
     transition {
         remaining == 0 -> {

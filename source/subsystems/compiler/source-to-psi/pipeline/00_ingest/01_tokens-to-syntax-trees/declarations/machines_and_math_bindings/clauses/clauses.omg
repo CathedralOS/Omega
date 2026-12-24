@@ -205,7 +205,7 @@ machine parse_machine_clauses_with_pending(
         delegation_site: cursor,
         ..
     };
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     transition {
         (owner in Owner::Refinement) || !|keywords|::lexeme_equals(word, "satisfies") ->
             scan_without_services(source, stream, cursor, item, page, table, stack, context, context.first),
@@ -426,7 +426,7 @@ machine scan_without_services(
                                         site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                     },
                                 |facts|::Result::Parsed { rest as next } -> {
-                                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                                     let rows: |spans|::PageHandleSpan = match page.fact_count > base && base < 4294967295u32 {
                                         true ->
                                             |spans|::PageHandleSpan {
@@ -442,9 +442,9 @@ machine scan_without_services(
                                                 issue: Issue::NamedFactCount,
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
-                                        named && has_selector(source, @page.items[..], first as u64, index as u64, |tokens|::stream_span(stream, rest.pos)) ->
+                                        named && has_selector(source, @page.items[..], first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
                                             Result::Invalid {
-                                                issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, rest.pos) },
+                                                issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
                                         _ -> {
@@ -604,7 +604,7 @@ machine scan(
                                         site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                     },
                                 |facts|::Result::Parsed { rest as next } -> {
-                                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                                     let rows: |spans|::PageHandleSpan = match page.fact_count > base && base < 4294967295u32 {
                                         true ->
                                             |spans|::PageHandleSpan {
@@ -620,9 +620,9 @@ machine scan(
                                                 issue: Issue::NamedFactCount,
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
-                                        named && has_selector(source, @page.items[..], first as u64, index as u64, |tokens|::stream_span(stream, rest.pos)) ->
+                                        named && has_selector(source, @page.items[..], first as u64, index as u64, |tokens|::stream_span(stream, (rest.pos as u64))) ->
                                             Result::Invalid {
-                                                issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, rest.pos) },
+                                                issue: Issue::DuplicateSelector { name: |tokens|::stream_span(stream, (rest.pos as u64)) },
                                                 site: |input|::expected_one_of_here(stream, label.rest, 0u8).source_span
                                             },
                                         _ -> {
@@ -695,7 +695,7 @@ machine take_non_service_clause(
     index: u32
 ) -> Step
     crashes? Trap {
-    let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     let signature: bool8 = context.owner in Owner::Signature;
     let refinement: bool8 = context.owner in Owner::Refinement;
     let word: u32 = |effects|::classify_machine_clause_word(spelling);
@@ -735,7 +735,7 @@ machine take_non_service_clause(
         word == |effects|::CLAUSE_WORD_STACK && |facts|::clause_boundary(source, stream, cursor, false) ->
             same_stack_demand(source, stream, cursor, after, item),
         word == |effects|::CLAUSE_WORD_TERMINATES -> {
-            let next: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
+            let next: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64)));
             transition {
                 question && !item.terminates_guarantee -> Step::Invalid { issue: Issue::DuplicateTermination, at: after },
                 question && item.ranking_subjects.count != 0 -> Step::Invalid { issue: Issue::ConflictingOptOut, at: after },
@@ -853,7 +853,7 @@ machine take_clause(
     let step: Step = take_non_service_clause(source, stream, cursor, item, page, table, stack, first, context, index);
     transition step {
         Step::NeedsServices -> {
-            let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+            let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
             let refinement: bool8 = context.owner in Owner::Refinement;
             let word: u32 = |effects|::classify_machine_clause_word(spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -929,7 +929,7 @@ machine retired_ranking_block(
         false -> false,
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, first.pos)));
+            let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, (first.pos as u64))));
             (word == |effects|::CLAUSE_WORD_RETIRED_DECREASES || word == |effects|::CLAUSE_WORD_RETIRED_INCREASES) && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(
                 stream,
                 |input|::cursor_advance(stream, first)
@@ -944,7 +944,7 @@ machine at_contextual_from(
     cursor: |input|::ParserCursor
 ) -> bool8 {
     cursor.pos < cursor.end && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) && |keywords|::lexeme_equals(
-        |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
+        |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))),
         "from"
     )
 }
@@ -990,7 +990,7 @@ machine parse_delegated_binders(
             transition |input|::take_identifier(stream, cursor, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword_cursor.pos);
+                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword_cursor.pos as u64));
                     page.items[index as u64] = |syntax|::OperationalClause {
                         kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: false },
                         binding: member,
@@ -1042,7 +1042,7 @@ machine parse_delegation_args(
                 |expressions|::ExpressionResult::Refused { error, site } -> |facts|::Result::Expression { error: error, site: site },
                 |expressions|::ExpressionResult::Parsed { handle, rest } -> {
                     let slot: u64 = page.fact_count as u64;
-                    let start_tok: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                    let start_tok: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                     page.facts[slot] = |syntax|::ProofFact::Expression { value: handle };
                     page.fact_spans[slot] = |spans|::SyntaxSourceSpan {
                         source_id: cursor.source_id as u64,
@@ -1082,7 +1082,7 @@ machine take_crash(
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
         |input|::IdentifierResult::Taken { rest,.. } -> {
-            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let spelling: @[u8] = |text|::spelling(source, name);
             let cause: u32 = |effects|::classify_crash_cause(spelling);
             transition {
@@ -1141,7 +1141,7 @@ machine take_crash(
                                                     },
                                                 false -> |spans|::PageHandleSpan { .. }
                                             };
-                                            let kw_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword_cursor.pos);
+                                            let kw_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword_cursor.pos as u64));
                                             page.items[index as u64] = |syntax|::OperationalClause {
                                                 kind: |syntax|::ClauseKind::CallbackDelegation { axis: axis, mapped: has_parens },
                                                 binding: member,

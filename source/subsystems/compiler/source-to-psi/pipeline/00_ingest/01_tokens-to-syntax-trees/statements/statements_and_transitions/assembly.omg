@@ -140,7 +140,7 @@ machine read_contract(
     terminates by remaining {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let clause: u32 = |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)));
+    let clause: u32 = |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))));
     transition {
         remaining == 0 -> Result::Incomplete,
         code == |input|::PUNCT_LEFT_BRACE -> Result::Parsed { rest: after },
@@ -261,7 +261,7 @@ machine read_blocks(
     crashes? Trap {
     let index: u64 = table.statements.assembly.used.blocks as u64;
     let active: u64 = open.arena_index as u64;
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     let closing: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE;
     transition {
         remaining == 0 || active > index || index > table.statements.assembly.blocks.length -> Result::Incomplete,
@@ -368,7 +368,7 @@ machine starts_label(
     cursor: |input|::ParserCursor
 ) -> bool8 {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64)));
     let next: u32 = match {
         |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> |rules|::ASM_TOK_COLON,
         |keywords|::lexeme_equals(word, "requires") -> |rules|::ASM_TOK_REQUIRES,
@@ -399,7 +399,7 @@ machine instructions(
     terminates by remaining
     crashes? Trap {
     let slot: u64 = table.statements.assembly.used.instructions as u64;
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     transition {
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: cursor },
         |keywords|::lexeme_equals(word, "asm") -> Result::Parsed { rest: cursor },
@@ -551,7 +551,7 @@ machine rank(
     contract: @mutable |ir|::Contract
 ) -> Result {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, site);
-    let keyword: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, after.pos));
+    let keyword: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64)));
     let arrow: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
     transition {
         !|keywords|::lexeme_equals(keyword, "by") -> Result::Invalid { issue: Issue::ExpectedBy, site: after },

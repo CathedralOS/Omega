@@ -63,14 +63,14 @@ public machine positional(
     let parsed: |pos|::PositionalPatternResult = |pos|::append_positional_pattern(
         stream,
         source,
-        opening.pos,
-        opening.end,
+        (opening.pos as u64),
+        (opening.end as u64),
         opening.source_id,
         generation,
         table
     );
     mutable site: |input|::ParserCursor = opening;
-    site.pos = parsed.next_pos;
+    site.pos = |input|::bounded_pos(parsed.next_pos);
     transition parsed.status {
         |pos|::POS_OK -> Result::Parsed { rest: site },
         |pos|::POS_ERR_TOO_MANY_COMPONENTS -> Result::Incomplete,
@@ -89,7 +89,7 @@ public machine positional_issue(
     match status {
         |pos|::POS_ERR_REST_NOT_LAST -> Issue::PositionRest,
         |pos|::POS_ERR_SINGLE_NAME_NO_COMMA -> Issue::Single,
-        |pos|::POS_ERR_DUPLICATE_BINDING -> Issue::Duplicate { name: |tokens|::stream_span(stream, site.pos) },
+        |pos|::POS_ERR_DUPLICATE_BINDING -> Issue::Duplicate { name: |tokens|::stream_span(stream, (site.pos as u64)) },
         |pos|::POS_ERR_EXPECTED_COMMA_OR_CLOSE -> Issue::ComponentSeparator,
         |pos|::POS_ERR_EXPECTED_CLOSE -> Issue::MissingComponent,
         _ -> Issue::InvalidComponent
@@ -132,7 +132,7 @@ machine fields(
             };
             let marker: |ids|::Identifier = |ids|::ident_source_backed(
                 generation,
-                |pattern|::location(cursor.source_id, |tokens|::stream_span(stream, cursor.pos))
+                |pattern|::location(cursor.source_id, |tokens|::stream_span(stream, (cursor.pos as u64)))
             );
             let selector: |semantics|::PatternSelector = |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_REST, .. };
             transition {
@@ -175,7 +175,7 @@ machine field(
                 true -> |input|::cursor_advance(stream, rest),
                 false -> cursor
             };
-            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, binding.pos);
+            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, (binding.pos as u64));
             let binds: bool8 = !rename || !|keywords|::lexeme_equals(|text|::spelling(source, name), "_");
             let end: u64 = table.match_field_count as u64;
             transition {

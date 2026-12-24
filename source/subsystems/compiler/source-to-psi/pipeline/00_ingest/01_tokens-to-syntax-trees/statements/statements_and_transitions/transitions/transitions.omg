@@ -49,11 +49,11 @@ public machine begin_transition_subjects(
         !brace.found -> |subjects|::SubjectStep::ExpectedBlock,
         brace.offset == 0u64 -> |subjects|::SubjectStep::Ready {
                 captures: |relocation|::PageHandleSpan { .. },
-                block_pos: cursor.pos
+                block_pos: (cursor.pos as u64)
             },
         _ -> {
             mutable header: |input|::ParserCursor = cursor;
-            header.end = cursor.pos +| brace.offset;
+            header.end = |input|::bounded_pos((cursor.pos as u64) +| brace.offset);
             |subjects|::begin_dispatch_subjects(stream, header)
         }
     }

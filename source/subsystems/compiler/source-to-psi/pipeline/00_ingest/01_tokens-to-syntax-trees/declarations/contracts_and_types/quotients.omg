@@ -79,7 +79,7 @@ machine application(
                         Part::SelectedRelation -> {
                             next.equivalence.relation = handle;
                             transition code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
-                                    |text|::spelling(source, |tokens|::stream_span(stream, rest.pos)),
+                                    |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64))),
                                     "satisfies"
                                 ) {
                                 true -> application(source, stream, after, tables, stack, next, Part::Trait, remaining - 1),

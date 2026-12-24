@@ -58,20 +58,20 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
     |cm|::stream_finish(@mutable bufs.stream);
 
     mutable input: |ti|::ParserCursor = |ti|::ParserCursor {
-        source_owner: |owner|::RetainedSourceHandle { arena_index: 1u32, generation: 13u32 },
         source_id: 7u32,
-        pos: 1u64,
-        end: bufs.stream.token_len,
+        pos: 1u32,
+        end: match bufs.stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+            true -> bufs.stream.token_len as u32,
+            false -> |cm|::COMPACT_MAX_TOKENS as u32
+        },
         depth: |ti|::PARSER_MAX_NESTING_DEPTH - 1u16,
         constant_position: true
     };
     transition |ti|::cursor_deepen(@bufs.stream, input) {
         |ti|::DeepenResult::Deepened { cursor } -> {
             require_true(cursor.depth == 1024u16 && cursor.constant_position);
-            require_true(cursor.source_owner.generation == 13u32);
             let next: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, cursor);
             let before: |ti|::ParserCursor = |ti|::cursor_slice_before(cursor, next);
-            require_true(next.source_owner.generation == 13u32 && before.source_owner.generation == 13u32);
             require_true(cursor.source_id == input.source_id && cursor.pos == input.pos);
             check_limit(@bufs.stream, cursor, false);
             check_limit(@bufs.stream, |ti|::cursor_advance(@bufs.stream, cursor), true);
@@ -131,9 +131,9 @@ public machine test_qualified_head_span_trims_only_the_outer_trivia(
     |cm|::stream_finish(@mutable bufs.stream);
 
     mutable input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
-    input.pos = 0u64;
+    input.pos = 0u32;
     mutable declaration: |ti|::ParserCursor = input;
-    declaration.pos = 8u64;
+    declaration.pos = 8u32;
     let rest: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, declaration);
     let head_span: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, input, rest);
     require_true(head_span.source_id == 7u32 && head_span.start == 1u32 && head_span.end == 17u32);
@@ -289,7 +289,7 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     let group: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, input);
     require_true(|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, group));
     mutable bounded: |ti|::ParserCursor = group;
-    bounded.end = 4u64;
+    bounded.end = 4u32;
     require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, bounded));
     bounded.end = group.pos;
     require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, bounded));
@@ -305,7 +305,7 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     require_true(close_paren.found && close_paren.offset == 9u64);
 
     mutable rest: |ti|::ParserCursor = input;
-    rest.pos = 13u64;
+    rest.pos = 13u32;
     let before: |ti|::ParserCursor = |ti|::cursor_slice_before(input, rest);
     require_true(!|ti|::find_top_level_punctuation(@bufs.stream, before, |ti|::PUNCT_SEMICOLON).found);
     let at_start: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, rest, |ti|::PUNCT_SEMICOLON);
@@ -511,7 +511,7 @@ public machine test_wired_all_token_input_entrypoints(
     let cur1: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, cur0);
     require_true(|ti|::cursor_code(@bufs.stream, cur1) == |cm|::TAG_INVALID);
 
-    let flt_bad: bool8 = match |lit|::take_float_text("foo", @bufs.stream, cur0) {
+    let flt_bad: bool8 = match |lit|::take_float_text("foo", @bufs.stream, cur0, |owner|::RetainedSourceHandle { .. }) {
         |lit|::FloatResult::Invalid -> true,
         _ -> false
     };

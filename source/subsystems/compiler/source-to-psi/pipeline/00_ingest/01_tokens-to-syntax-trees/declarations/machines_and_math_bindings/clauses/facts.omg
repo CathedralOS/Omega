@@ -41,7 +41,7 @@ machine clause_word_is_an_operand(
     let code: u8 = |input|::cursor_code(stream, after);
     transition {
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS -> true,
-        code == |tokens|::KIND_IDENTIFIER -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, after.pos)), "in"),
+        code == |tokens|::KIND_IDENTIFIER -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64))), "in"),
         code < |tokens|::PUNCT_BASE -> false,
         _ -> {
             transition code - |tokens|::PUNCT_BASE {
@@ -101,8 +101,8 @@ machine domain_boundary(
     cursor: |input|::ParserCursor,
     after_separator: bool8
 ) -> bool8 {
-    let first: u64 = cursor.pos;
-    let end: u64 = cursor.end;
+    let first: u64 = (cursor.pos as u64);
+    let end: u64 = (cursor.end as u64);
     transition {
         first >= end -> true,
         !stream.finished || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > stream.kinds.length -> false,
@@ -121,7 +121,7 @@ public machine assembly_clause(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8 {
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     |keywords|::lexeme_equals(word, "clobbers") || |keywords|::lexeme_equals(word, "registers")
 }
 
@@ -137,14 +137,14 @@ machine boundary_at(
         cursor.pos >= cursor.end -> true,
         owner in FactOwner::Domain -> domain_boundary(source, stream, cursor, false),
         owner in FactOwner::DefaultDomain -> {
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
             code == |input|::PUNCT_LEFT_BRACE || starts_requirement(source, stream, cursor) || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
                 word,
                 "access"
             ))
         },
         owner in FactOwner::Capability -> {
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
             cursor.end <= stream.kinds.length && |rules|::capability_contract_terminator(@stream.kinds[cursor.pos..cursor.end], word)
         },
         _ -> {
@@ -170,7 +170,7 @@ public machine clause_boundary(
         !refinement && code == |input|::PUNCT_LEFT_BRACE -> true,
         !|tokens|::compact_is_identifier_for_parser(code) -> false,
         _ -> {
-            let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)));
+            let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))));
             transition {
                 word == |effects|::CLAUSE_WORD_REQUIRES || word == |effects|::CLAUSE_WORD_ENSURES -> true,
                 word == |effects|::CLAUSE_WORD_SATISFIES -> !refinement,
@@ -180,7 +180,7 @@ public machine clause_boundary(
                     let number: u8 = |input|::cursor_code(stream, size);
                     let unit: |input|::ParserCursor = |input|::cursor_advance(stream, size);
                     number >= |tokens|::INT_BASE && number < |tokens|::FLOAT_BASE && |keywords|::lexeme_equals(
-                        |text|::spelling(source, |tokens|::stream_span(stream, unit.pos)),
+                        |text|::spelling(source, |tokens|::stream_span(stream, (unit.pos as u64))),
                         "bytes"
                     )
                 },
@@ -197,7 +197,7 @@ public machine starts_requirement(
     cursor: |input|::ParserCursor
 ) -> bool8 {
     |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
-        |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
+        |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))),
         "requires"
     )
 }
@@ -305,17 +305,17 @@ machine starts_following_item(
     stack: @mutable |refs|::Stack
 ) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     let item: u32 = |items|::classify_top_level_item_word(code, word);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let tail: u8 = |input|::cursor_code(stream, next);
     transition {
         item_keyword(code) || item == |items|::ITEM_WORD_CAPABILITY || item == |items|::ITEM_WORD_LET || item == |items|::ITEM_WORD_PUBLIC -> true,
-        stream.finished && cursor.pos <= cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && |items|::named_implementation_prefix(source, stream, cursor.pos, cursor.end) ->
+        stream.finished && cursor.pos <= cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && |items|::named_implementation_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64)) ->
             true,
         item == |items|::ITEM_WORD_BOUNDARY ->
             item_keyword(tail) || tail == |tokens|::KEYWORD_BASE + |keywords|::KW_LET || |keywords|::lexeme_equals(
-                |text|::spelling(source, |tokens|::stream_span(stream, next.pos)),
+                |text|::spelling(source, |tokens|::stream_span(stream, (next.pos as u64))),
                 "trait"
             ),
         item == |items|::ITEM_WORD_DOMAIN -> {
@@ -496,11 +496,11 @@ machine may_have_top_level_logical_operator(
         false -> stream.kinds.length
     };
     let limit: u64 = match cursor.end <= stream_len {
-        true -> cursor.end,
+        true -> (cursor.end as u64),
         false -> stream_len
     };
     match cursor.pos < limit {
-        true -> scan(@stream.kinds[..limit], cursor.pos, 0u64),
+        true -> scan(@stream.kinds[..limit], (cursor.pos as u64), 0u64),
         false -> false
     }
 
@@ -848,7 +848,7 @@ machine parse_fact(
         |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
         |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
             transition |keywords|::lexeme_equals(word, "in") {
                 false -> expression_fact(owner, source, stream, rest, handle, page, @mutable table.expressions),
                 true -> {

@@ -47,7 +47,12 @@ public machine bind_subject(
     capture: |rel|::PageHandle
 ) -> |rel|::PageHandle {
     let pair: |bindings|::SubjectBinding = |bindings|::capture_subject(stream, cursor, table, capture);
-    transition pair.name.arena_index != 0 && pair.saved.arena_index != 0 && introduce(pending, |tokens|::stream_span(stream, cursor.pos), pair.saved, 0) {
+    transition pair.name.arena_index != 0 && pair.saved.arena_index != 0 && introduce(
+            pending,
+            |tokens|::stream_span(stream, (cursor.pos as u64)),
+            pair.saved,
+            0
+        ) {
         true -> pair.name,
         false -> |rel|::PageHandle { .. }
     }
@@ -232,7 +237,7 @@ public machine push(
                     source_id: rest.source_id as u64,
                     span: |rel|::SyntaxSpan {
                         start: |tokens|::stream_span(stream, frame.arm_start_token).start as u64,
-                        end: arm_end(stream, rest.pos)
+                        end: arm_end(stream, (rest.pos as u64))
                     }
                 }
             };

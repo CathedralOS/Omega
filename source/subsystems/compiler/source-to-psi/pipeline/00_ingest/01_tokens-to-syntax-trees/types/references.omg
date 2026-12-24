@@ -993,7 +993,7 @@ machine unwind(
                             @mutable stack.expressions,
                             level,
                             current,
-                            cursor.end - 1,
+                            (cursor.end as u64) - 1u64,
                             separator,
                             target,
                             after_member
@@ -1424,13 +1424,13 @@ machine try_parse_contiguous_qualified_type(
     allows_domain_suffix: bool8,
     table: @mutable |types|::TypeReferenceTable
 ) -> SimpleTypeResult {
-    let start_pos: u64 = cursor.pos;
+    let start_pos: u64 = (cursor.pos as u64);
     transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < cursor.end && cursor.end <= stream.kinds.length && stream.kinds[start_pos + 1u64] == |tokens|::KIND_IDENTIFIER
             && stream.kinds[start_pos + 2u64] == |input|::PUNCT_PIPE && stream.kinds[start_pos + 3u64] == |input|::PUNCT_COLON_COLON && stream.kinds[start_pos + 4u64] == |tokens|::KIND_IDENTIFIER {
         false -> simple_type_miss(),
         true -> {
             mutable name_cursor: |input|::ParserCursor = cursor;
-            name_cursor.pos = start_pos + 4u64;
+            name_cursor.pos = (start_pos + 4u64) as u32;
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, name_cursor);
             let next_code: u8 = |input|::cursor_code(stream, after);
             let name_slot: u64 = table.used;
@@ -1492,7 +1492,7 @@ machine try_parse_simple_plain_type(
     transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER {
         false -> simple_type_miss(),
         true -> {
-            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let next_code: u8 = |input|::cursor_code(stream, after);
             let name_slot: u64 = table.used;
@@ -1567,7 +1567,7 @@ machine try_parse_simple_named_type_general(
             transition |input|::cursor_code(stream, name_cursor) == |tokens|::KIND_IDENTIFIER {
                 false -> simple_type_miss(),
                 true -> {
-                    let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name_cursor.pos);
+                    let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (name_cursor.pos as u64));
                     let after: |input|::ParserCursor = |input|::cursor_advance(stream, name_cursor);
                     let next_code: u8 = |input|::cursor_code(stream, after);
                     let name_slot: u64 = table.used;
@@ -1794,19 +1794,19 @@ public machine parse_expression_handle_with_stack(
     transition status {
         |expressions|::FAST_PARSED -> {
             mutable rest: |input|::ParserCursor = cursor;
-            rest.pos = stack.expressions.fast_pos;
+            rest.pos = |input|::bounded_pos(stack.expressions.fast_pos);
             |expressions|::ExpressionResult::Parsed { handle: stack.expressions.fast_handle, rest: rest }
         },
         |expressions|::FAST_EXPECTED -> {
             |trees|::rewind_operand(tables, checkpoint);
             mutable site: |input|::ParserCursor = cursor;
-            site.pos = stack.expressions.fast_pos;
+            site.pos = |input|::bounded_pos(stack.expressions.fast_pos);
             |expressions|::ExpressionResult::Expected { code: stack.expressions.fast_expected_code, site: site }
         },
         |expressions|::FAST_REFUSED -> {
             |trees|::rewind_operand(tables, checkpoint);
             mutable site: |input|::ParserCursor = cursor;
-            site.pos = stack.expressions.fast_pos;
+            site.pos = |input|::bounded_pos(stack.expressions.fast_pos);
             |expressions|::ExpressionResult::Refused { error: stack.expressions.fast_error, site: site }
         },
         |expressions|::FAST_INCOMPLETE -> {
@@ -2607,7 +2607,7 @@ machine advance_type(
                                 head_end > rest.pos && head_end < rest.end -> {
                                     // Validate just the first generic before retaining the full selection.
                                     mutable head: |input|::ParserCursor = rest;
-                                    head.end = head_end;
+                                    head.end = (head_end) as u32;
                                     stack.pending_frame = SmallFrame::SelectedReceiver {
                                         post_check: |args|::NamedPostCheck {
                                             authored: rest,

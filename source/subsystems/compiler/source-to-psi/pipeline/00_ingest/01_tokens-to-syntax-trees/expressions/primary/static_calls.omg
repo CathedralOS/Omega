@@ -128,7 +128,7 @@ machine applied_requirement_member(
     generation: u32
 ) -> RequirementHead {
     let head_end: u64 = closing +| 1;
-    called_member(stream, rest, generation, separator.pos, head_end, head_end, |tokens|::COMPACT_MAX_TOKENS)
+    called_member(stream, rest, generation, (separator.pos as u64), head_end, head_end, |tokens|::COMPACT_MAX_TOKENS)
 }
 
 machine called_member(
@@ -150,7 +150,7 @@ machine called_member(
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let boundary: |input|::StaticArgumentEnd = match at_expression_arguments(stream, rest) {
                         true -> |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)),
-                        false -> |input|::StaticArgumentEnd::Closed { closing: start.pos, rest: rest }
+                        false -> |input|::StaticArgumentEnd::Closed { closing: (start.pos as u64), rest: rest }
                     };
                     transition boundary {
                         |input|::StaticArgumentEnd::Unclosed -> RequirementHead::Absent,
@@ -347,7 +347,7 @@ machine finish_selection(
                                 root: root,
                                 parent: parent,
                                 path: members,
-                                separator: rest.pos
+                                separator: (rest.pos as u64)
                             };
                             finish_selection(source, stream, generation, pending, table, owner, next, position, remaining - 1)
                         }
@@ -425,7 +425,7 @@ machine path_route(
         PathEnd::Found { rest, single_member } -> {
             let tail: u8 = |input|::cursor_code(stream, rest);
             transition {
-                single_member && (tail == GREATER || tail == |input|::PUNCT_COMMA) && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "bool") ->
+                single_member && (tail == GREATER || tail == |input|::PUNCT_COMMA) && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))), "bool") ->
                     Route::Type,
                 tail == GREATER || tail == |input|::PUNCT_COMMA || tail == LESS -> Route::Inline,
                 single_member && tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT -> {
@@ -449,7 +449,7 @@ machine path_route(
                     }
                 },
                 tail == |input|::PUNCT_LEFT_BRACKET -> Route::Type,
-                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in") -> Route::Type,
+                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64))), "in") -> Route::Type,
                 _ -> Route::Value
             }
         }
@@ -467,7 +467,7 @@ public machine rejected_operand_site(
     mutable site: |input|::ParserCursor = original;
     match retried && operand.selection.path.count != 0 {
         true -> {
-            site.pos = operand.selection.separator;
+            site.pos = |input|::bounded_pos(operand.selection.separator);
         },
         false -> {}
     };
@@ -519,7 +519,7 @@ machine finish_list(
         false ->
             Result::Uninvoked {
                 application: |values|::StaticSymbolApplication { arguments: arguments, lifetime_arguments: lifetimes, .. },
-                end: |tokens|::stream_span(stream, closing.pos).end as u64,
+                end: |tokens|::stream_span(stream, (closing.pos as u64)).end as u64,
                 after: after
             }
     }
@@ -645,7 +645,7 @@ machine read_argument(
             transition can_suspend && tail != GREATER && tail != |input|::PUNCT_COMMA {
                 true -> suspend_operand(list, cursor, Route::Value),
                 false -> {
-                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                     transition |literals|::parse_integer_literal(source, span, |tokens|::decode_integer_literal_kind(head), rest) {
                         |literals|::IntegerResult::Taken { value, digits,.. } -> {
                             let item: |values|::StaticMachineArgument = |values|::StaticMachineArgument::ConstLiteral { value: value, digits: digits };
@@ -762,7 +762,7 @@ machine store_argument(
                 slot >= pending.items.length -> ArgumentStep::Stop { result: Result::Incomplete },
                 _ -> {
                     pending.items[slot] = item;
-                    pending.ends[slot] = |tokens|::stream_span(stream, rest.pos).start;
+                    pending.ends[slot] = |tokens|::stream_span(stream, (rest.pos as u64)).start;
                     pending.count = slot + 1;
                     match comma {
                         true -> ArgumentStep::Read { cursor: next, list: list },
@@ -907,7 +907,7 @@ machine argument_suffix(
                     let end: u64 = pending.count;
                     match end > 0 && end <= pending.ends.length {
                         true -> {
-                            pending.ends[end - 1] = |tokens|::stream_span(stream, cursor.pos).start;
+                            pending.ends[end - 1] = |tokens|::stream_span(stream, (cursor.pos as u64)).start;
                         },
                         false -> {}
                     };
@@ -954,7 +954,7 @@ machine close_arguments(
                         false -> {}
                     };
                     table.static_arguments[last_slot] = last;
-                    table.static_argument_ends[last_slot] = |tokens|::stream_span(stream, closing.pos).start;
+                    table.static_argument_ends[last_slot] = |tokens|::stream_span(stream, (closing.pos as u64)).start;
                     pending.count = first;
                     table.static_count = (last_slot + 1) as u32;
                     let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);

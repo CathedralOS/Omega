@@ -179,7 +179,7 @@ machine word(
     cursor: |input|::ParserCursor,
     spelling: @[u8]
 ) -> bool8 {
-    cursor.pos < cursor.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), spelling)
+    cursor.pos < cursor.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))), spelling)
 }
 
 // Identifier handles denote occurrences. Equality here is equality of

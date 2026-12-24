@@ -57,7 +57,7 @@ public machine begin(
     mutable site: Site = Site {
         depth: depth,
         base: base,
-        span: location(cursor.source_id, |tokens|::stream_span(stream, cursor.pos)),
+        span: location(cursor.source_id, |tokens|::stream_span(stream, (cursor.pos as u64))),
         ..
     };
     site.node.value = value;
@@ -73,12 +73,12 @@ public machine begin(
         |suffix|::CastSuffixHead::Recast -> {
             let access: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, |input|::cursor_advance(stream, after));
             site.node.form = |semantics|::cast_form_recast(access.mode);
-            site.node.target_label.start = (|tokens|::stream_span(stream, access.rest.pos)).start;
+            site.node.target_label.start = (|tokens|::stream_span(stream, (access.rest.pos as u64))).start;
             Action::Target { site: site, cursor: access.rest }
         },
         |suffix|::CastSuffixHead::ValueType -> {
             site.node.form = |semantics|::cast_form_value();
-            site.node.target_label.start = (|tokens|::stream_span(stream, after.pos)).start;
+            site.node.target_label.start = (|tokens|::stream_span(stream, (after.pos as u64))).start;
             Action::Target { site: site, cursor: after }
         }
     }
@@ -106,7 +106,7 @@ machine entry(
             },
         _ -> {
             mutable site: Site = previous;
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, sign.pos);
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (sign.pos as u64));
             site.span = location(sign.source_id, span);
             site.node.target_label.start = span.start;
             site.node.form = |semantics|::cast_form_entry(item);
@@ -125,9 +125,9 @@ public machine target(
     requires rest.pos > 0 {
     mutable site: Site = previous;
     site.node.target_type = handle;
-    site.node.target_label.end = (|tokens|::stream_span(stream, rest.pos - 1)).end;
+    site.node.target_label.end = (|tokens|::stream_span(stream, (rest.pos as u64) - 1u64)).end;
     let recast: bool8 = |semantics|::cast_form_is_recast(site.node.form);
-    let trailing: bool8 = |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in");
+    let trailing: bool8 = |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64))), "in");
     transition {
         !trailing -> Action::Ready { site: site, rest: rest },
         !recast -> Action::Refused {
@@ -155,7 +155,7 @@ public machine publish(
             tables.type_references.nodes[slot] = |types|::TypeReferenceNode::Unit;
             tables.type_references.count = slot + 1;
             site.node.target_type = |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation };
-            site.node.target_label.end = (|tokens|::stream_span(stream, rest.pos - 1)).end;
+            site.node.target_label.end = (|tokens|::stream_span(stream, (rest.pos as u64) - 1u64)).end;
         },
         false -> {}
     };

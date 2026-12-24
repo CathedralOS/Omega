@@ -63,13 +63,13 @@ public machine parse_path_handle_span(
 ) -> PathResult {
     // Contiguous 5-token fast path for `|alias|::item` (not followed by `::`),
     // avoiding checkpoint/rewind and recursive member dispatch on the hottest path form.
-    let start_pos: u64 = start.pos;
+    let start_pos: u64 = (start.pos as u64);
     transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < start.end && start.end <= stream.kinds.length && stream.kinds[start_pos] == |input|::PUNCT_PIPE
             && stream.kinds[start_pos + 1u64] == |tokens|::KIND_IDENTIFIER && stream.kinds[start_pos + 2u64] == |input|::PUNCT_PIPE && stream.kinds[start_pos + 3u64] == SEPARATOR
             && |tokens|::compact_is_identifier_for_parser(stream.kinds[start_pos + 4u64]) && !(requested in PathSpelling::Head) && !(requested in PathSpelling::StaticArgument) {
         true -> {
             mutable item_cursor: |input|::ParserCursor = start;
-            item_cursor.pos = start_pos + 4u64;
+            item_cursor.pos = (start_pos + 4u64) as u32;
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, item_cursor);
             transition |input|::cursor_code(stream, rest) != SEPARATOR {
                 false -> parse_path_handle_span_general(source, stream, start, generation, table, requested),
@@ -197,7 +197,7 @@ public machine field_name(
             let after_head: |input|::ParserCursor = |input|::cursor_advance(stream, start);
             transition |input|::cursor_code(stream, after_head) != SEPARATOR {
                 true -> {
-                    let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start.pos);
+                    let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (start.pos as u64));
                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                         source_id: start.source_id as u64,
                         span: |rel|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
@@ -379,8 +379,8 @@ machine spelling(
     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
         source_id: first.source_id as u64,
         span: |rel|::SyntaxSpan {
-            start: |tokens|::stream_span(stream, first.pos).start as u64,
-            end: |tokens|::stream_span(stream, last.pos).end as u64
+            start: |tokens|::stream_span(stream, (first.pos as u64)).start as u64,
+            end: |tokens|::stream_span(stream, (last.pos as u64)).end as u64
         }
     };
     transition {
@@ -413,13 +413,13 @@ machine append_spelling(
     transition {
         prefix.owned_start > base || prefix.owned_len != base - prefix.owned_start -> |ids|::ident_missing(),
         _ -> {
-            let end: u64 = copy_tokens(source, stream, first, last.pos, @mutable arena.owned_bytes[..], base, token_count);
+            let end: u64 = copy_tokens(source, stream, first, (last.pos as u64), @mutable arena.owned_bytes[..], base, token_count);
             transition end > base {
                 false -> |ids|::ident_missing(),
                 true -> {
                     mutable name: |ids|::Identifier = prefix;
                     name.owned_len = end - prefix.owned_start;
-                    name.source_span.span.end = |tokens|::stream_span(stream, last.pos).end as u64;
+                    name.source_span.span.end = |tokens|::stream_span(stream, (last.pos as u64)).end as u64;
                     arena.owned_len = end;
                     name
                 }
@@ -438,7 +438,7 @@ machine copy_tokens(
     remaining: u64
 ) -> u64
     terminates by remaining {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
     let first: u64 = span.start as u64;
     let end: u64 = span.end as u64;
     transition {

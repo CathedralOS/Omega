@@ -30,7 +30,7 @@ public machine parse_static_name(
                     transition slot < table.names.length && slot < 4294967295u64 {
                         false -> NameResult::Full,
                         true -> {
-                            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                                 source_id: cursor.source_id as u64,
                                 span: |spans|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
