@@ -15,7 +15,11 @@ data Placement {
     costs: [u8; 64];
     volatile_views: u64;
     homes: [u16; 1024];
-    exchange: |recolor|::ExchangeWorkspace;
+    colors: [u16; 1024];
+    change_domain: [u64; 2048];
+    change_old_view: [u16; 2048];
+    view_counts: [u16; 64];
+    membership_epoch: [u64; 1024];
 }
 
 machine prepare_views(
@@ -446,7 +450,7 @@ public machine place_homes(
                     transition repaired && (!use_incumbent || verify(@placement, count, 0u64)) {
                         false -> false,
                         true -> {
-                            |recolor|::recolor_coalesce(
+                            _ = |recolor|::recolor_coalesce_into(
                                 count,
                                 @placement.domains[..],
                                 @members[..],
@@ -454,8 +458,14 @@ public machine place_homes(
                                 @placement.affinities[..],
                                 @placement.aliases[..],
                                 @placement.costs[..],
+                                |recolor|::RECOLOR_REPAIR_BUDGET,
+                                |recolor|::RECOLOR_EXCHANGE_BUDGET,
                                 @mutable placement.homes[..],
-                                @mutable placement.exchange
+                                @mutable placement.colors[..],
+                                @mutable placement.change_domain[..],
+                                @mutable placement.change_old_view[..],
+                                @mutable placement.view_counts[..],
+                                @mutable placement.membership_epoch[..]
                             );
                             transition verify(@placement, count, 0u64) {
                                 false -> false,

@@ -3,9 +3,6 @@
 // Mirrors `allocation/home_assignment/compute/placement/recolor.rs` and
 // `allocation/home_assignment/compute/placement/recolor/exchange.rs` 1:1.
 
-public const RECOLOR_MAX_DOMAINS: u64 = 1024u64;
-public const RECOLOR_MAX_VIEWS: u64 = 64u64;
-public const RECOLOR_MAX_CHANGES: u64 = 2048u64;
 public const RECOLOR_VIEW_NONE: u16 = 65535u16;
 public const RECOLOR_DOMAIN_NONE: u32 = 4294967295u32;
 public const RECOLOR_REPAIR_BUDGET: u64 = 4096u64;
@@ -46,17 +43,6 @@ public data UnplacedResolveResult [copy] {
     ok: bool8;
     failed_register: u32;
     error_count: u64;
-}
-
-public data ExchangeWorkspace {
-    colors: [u16; 1024];
-    change_domain: [u64; 2048];
-    change_old_view: [u16; 2048];
-    change_len: u64;
-    view_counts: [u16; 64];
-    group_members: [u64; 64];
-    membership_epoch: [u64; 1024];
-    current_epoch: u64;
 }
 
 data BlockerScanResult [copy] {
@@ -2255,43 +2241,6 @@ public machine exchange_improve_into(
     )
 }
 
-// Mirrors `recolor/exchange.rs::improve` 1:1.
-public machine exchange_improve(
-    domain_count: u64,
-    domains: @[RecolorDomain],
-    extra_members: @[u32],
-    conflict_neighbors: @[u32],
-    affinities: @[WeightedAffinity],
-    alias_masks: @[u64],
-    view_pres_cost: @[u8],
-    homes: @mutable [u16],
-    ws: @mutable ExchangeWorkspace
-) {
-    match domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length {
-        false -> {},
-        true -> {
-            _ = exchange_improve_slices(
-                domain_count,
-                domains,
-                extra_members,
-                conflict_neighbors,
-                affinities,
-                alias_masks,
-                view_pres_cost,
-                RECOLOR_EXCHANGE_BUDGET,
-                homes,
-                @mutable ws.colors[..],
-                @mutable ws.change_domain[..],
-                @mutable ws.change_old_view[..],
-                @mutable ws.change_len,
-                @mutable ws.view_counts[..],
-                @mutable ws.membership_epoch[..],
-                @mutable ws.current_epoch
-            );
-        }
-    }
-}
-
 // ---------- Fan-out copy coalescing (`recolor.rs::coalesce`) ----------
 
 machine fanout_view_weight_loop(
@@ -2515,39 +2464,6 @@ public machine recolor_coalesce_into(
                     )
                 }
             }
-        }
-    }
-}
-
-// Mirrors `recolor.rs::coalesce` 1:1 (fan-out revisit followed by `exchange::improve`).
-public machine recolor_coalesce(
-    domain_count: u64,
-    domains: @[RecolorDomain],
-    extra_members: @[u32],
-    conflict_neighbors: @[u32],
-    affinities: @[WeightedAffinity],
-    alias_masks: @[u64],
-    view_pres_cost: @[u8],
-    homes: @mutable [u16],
-    ws: @mutable ExchangeWorkspace
-) {
-    match domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length && affinities.length > 0u64 {
-        false -> {},
-        true -> {
-            mutable remaining: u64 = RECOLOR_REPAIR_BUDGET;
-            fanout_coalesce_domains_loop(
-                domain_count,
-                domains,
-                extra_members,
-                conflict_neighbors,
-                affinities,
-                alias_masks,
-                view_pres_cost,
-                homes,
-                @mutable remaining,
-                0u64
-            );
-            exchange_improve(domain_count, domains, extra_members, conflict_neighbors, affinities, alias_masks, view_pres_cost, homes, ws);
         }
     }
 }
@@ -4078,46 +3994,4 @@ public machine exchange_refine_groups_into(
         membership_epoch,
         @mutable current_epoch
     )
-}
-
-// Mirrors `recolor/exchange/groups.rs::refine` 1:1.
-public machine exchange_refine_groups(
-    domain_count: u64,
-    domains: @[RecolorDomain],
-    extra_members: @[u32],
-    conflict_neighbors: @[u32],
-    affinities: @[WeightedAffinity],
-    alias_masks: @[u64],
-    view_pres_cost: @[u8],
-    budget: u64,
-    homes: @mutable [u16],
-    ws: @mutable ExchangeWorkspace
-) {
-    match domain_count <= RECOLOR_MAX_DOMAINS && domain_count <= domains.length {
-        false -> {},
-        true -> {
-            let clamped_budget: u64 = match budget < RECOLOR_EXCHANGE_BUDGET {
-                true -> budget,
-                false -> RECOLOR_EXCHANGE_BUDGET
-            };
-            _ = exchange_refine_groups_slices(
-                domain_count,
-                domains,
-                extra_members,
-                conflict_neighbors,
-                affinities,
-                alias_masks,
-                view_pres_cost,
-                clamped_budget,
-                homes,
-                @mutable ws.colors[..],
-                @mutable ws.change_domain[..],
-                @mutable ws.change_old_view[..],
-                @mutable ws.change_len,
-                @mutable ws.group_members[..],
-                @mutable ws.membership_epoch[..],
-                @mutable ws.current_epoch
-            );
-        }
-    }
 }

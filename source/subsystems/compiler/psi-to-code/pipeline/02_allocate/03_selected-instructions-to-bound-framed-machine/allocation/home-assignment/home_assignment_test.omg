@@ -75,37 +75,49 @@ public machine test_packed_selection_tree_mrv_degree_and_key_updates()
 public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
     satisfies HomeAssignmentTests::run
     crashes? Trap {
-    // Domain 0: viable {view 0, view 1} (mask 0b11 = 3), interferes with 1 & 2 (deg 2, picked before 2!).
-    // Domain 1: viable {view 0, view 2} (mask 0b101 = 5), interferes with 0 & 2 (deg 2).
-    // Domain 2: viable {view 0, view 1} (mask 0b11 = 3), interferes with 0 & 1 (deg 2).
-    // Now add Domain 3: viable {view 0} (mask 0b01 = 1)? Wait: a 1-candidate domain pops first.
-    // Instead test lookahead when Domain 0 (viable {0, 1}, deg 2) pops FIRST (smaller first_point),
-    // interfering with Domain 1 (viable {0, 1}, deg 1) and Domain 2 (viable {0}, Wait -> pops first).
-    // Better: Domain 0 (viable {0, 1}, fp=0, conflicts with 1 & 2),
-    // Domain 1 (viable {0, 2}, fp=1, conflicts with 0),
+    // Domain 0 (viable {0, 1}, fp=0, conflicts with 1 & 2),
+    // Domain 1 (viable {0, 2}, fp=1, conflicts with 0 & 2),
     // Domain 2 (viable {0, 1}, fp=2, conflicts with 0 & 1) -> all 3 color cleanly without conflict!
     let specs: [|pl|::DomainSpec; 3] = [
         |pl|::DomainSpec {
             viable_mask: 3u64,
             first_point: 0u32,
-            conflict_mask: 6u64,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 5u64,
             first_point: 1u32,
-            conflict_mask: 5u64,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 3u64,
             first_point: 2u32,
-            conflict_mask: 3u64,
             affinity_partner: |pl|::NO_PARTNER
         }
     ];
+    let offsets: [u32; 4] = [0u32, 2u32, 4u32, 6u32];
+    let neighbors: [u32; 6] = [1u32, 2u32, 0u32, 2u32, 0u32, 1u32];
+    let empty_views: [|pl|::PhysicalViewUnit; 0] = [];
+    mutable active: [bool8; 3] = [false, false, false];
+    mutable viable: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable degrees: [u16; 3] = [0u16, 0u16, 0u16];
+    mutable init_keys: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable tree: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable homes: [u16; 3] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE, |pl|::VIEW_NONE];
-    let status: u32 = |pl|::assign_homes_packed(@specs[..], 0u64, @mutable homes[..]);
+    let status: u32 = |pl|::assign_homes_packed_csr_into(
+        @specs[..],
+        @offsets[..],
+        @neighbors[..],
+        @empty_views[..],
+        0u64,
+        4u64,
+        @mutable active[..],
+        @mutable viable[..],
+        @mutable degrees[..],
+        @mutable init_keys[..],
+        @mutable tree[..],
+        @mutable homes[..]
+    );
     require_ok(status == |pl|::ASSIGN_OK && homes[0u64] != homes[1u64] && homes[0u64] != homes[2u64] && homes[1u64] != homes[2u64] && homes[0u64] < 2u16
         && homes[2u64] < 2u16 && homes[1u64] == 2u16);
 
@@ -114,18 +126,31 @@ public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
         |pl|::DomainSpec {
             viable_mask: 1u64,
             first_point: 0u32,
-            conflict_mask: 2u64,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 1u64,
             first_point: 1u32,
-            conflict_mask: 1u64,
             affinity_partner: |pl|::NO_PARTNER
         }
     ];
+    let u_offsets: [u32; 3] = [0u32, 1u32, 2u32];
+    let u_neighbors: [u32; 2] = [1u32, 0u32];
     mutable uncolorable_homes: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
-    let bad_status: u32 = |pl|::assign_homes_packed(@uncolorable[..], 0u64, @mutable uncolorable_homes[..]);
+    let bad_status: u32 = |pl|::assign_homes_packed_csr_into(
+        @uncolorable[..],
+        @u_offsets[..],
+        @u_neighbors[..],
+        @empty_views[..],
+        0u64,
+        2u64,
+        @mutable active[0u64..2u64],
+        @mutable viable[0u64..2u64],
+        @mutable degrees[0u64..2u64],
+        @mutable init_keys[0u64..2u64],
+        @mutable tree[0u64..4u64],
+        @mutable uncolorable_homes[..]
+    );
     require_ok(bad_status == |pl|::ASSIGN_NO_COMPATIBLE_HOME);
 }
 
@@ -139,18 +164,33 @@ public machine test_assign_homes_affinity_coalescing_and_preservation_order()
         |pl|::DomainSpec {
             viable_mask: 5u64,
             first_point: 0u32,
-            conflict_mask: 0u64,
             affinity_partner: |pl|::NO_PARTNER
         },
-        |pl|::DomainSpec {
-            viable_mask: 7u64,
-            first_point: 5u32,
-            conflict_mask: 0u64,
-            affinity_partner: 0u32
-        }
+        |pl|::DomainSpec { viable_mask: 7u64, first_point: 5u32, affinity_partner: 0u32 }
     ];
+    let offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    let neighbors: [u32; 0] = [];
+    let empty_views: [|pl|::PhysicalViewUnit; 0] = [];
+    mutable active: [bool8; 2] = [false, false];
+    mutable viable: [u64; 2] = [0u64, 0u64];
+    mutable degrees: [u16; 2] = [0u16, 0u16];
+    mutable init_keys: [u64; 2] = [0u64, 0u64];
+    mutable tree: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable homes: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
-    let status: u32 = |pl|::assign_homes_packed(@specs[..], 1u64, @mutable homes[..]);
+    let status: u32 = |pl|::assign_homes_packed_csr_into(
+        @specs[..],
+        @offsets[..],
+        @neighbors[..],
+        @empty_views[..],
+        1u64,
+        2u64,
+        @mutable active[..],
+        @mutable viable[..],
+        @mutable degrees[..],
+        @mutable init_keys[..],
+        @mutable tree[..],
+        @mutable homes[..]
+    );
     require_ok(status == |pl|::ASSIGN_OK && homes[0u64] == 2u16 && homes[1u64] == 2u16);
 }
 
@@ -174,7 +214,8 @@ public machine test_x86_select_i64_coalesces_dst_with_when_false_or_when_true()
             destination_domain: 5u32
         }
     ];
-    let conflict_masks: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let conflict_offsets: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let conflict_neighbors: [u32; 0] = [];
     let zero_edge: |pl|::TwoAddressPreferenceEdge = |pl|::TwoAddressPreferenceEdge { source_domain: 0u32, destination_domain: 0u32, weight: 0u32 };
     mutable edges: [|pl|::TwoAddressPreferenceEdge; 8] = [
         zero_edge,
@@ -186,7 +227,7 @@ public machine test_x86_select_i64_coalesces_dst_with_when_false_or_when_true()
         zero_edge,
         zero_edge
     ];
-    let edge_count: u64 = |pl|::collect_x86_64_two_address_preferences(@insts[..], @conflict_masks[..], @mutable edges[..]);
+    let edge_count: u64 = |pl|::collect_x86_64_two_address_preferences_csr(@insts[..], @conflict_offsets[..], @conflict_neighbors[..], @mutable edges[..]);
     require_ok(edge_count == 4u64 && edges[0u64].weight == 2u32 && edges[1u64].weight == 2u32);
 
     let all_mask: u64 = 15u64; // views {0, 1, 2, 3}
@@ -595,47 +636,64 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
     let tiny_aff_total: u64 = |pa|::build_prepared_affinities(2u64, @dom_of_small[..], @aff_pair[..], @mutable tiny_offs[..], @mutable tiny_affs[..]);
     require_ok(tiny_aff_total == 0u64 && tiny_offs[0u64] == 0u32 && tiny_offs[1u64] == 0u32 && tiny_offs[2u64] == 0u32);
 
-    // 4. Placement fail-closed checks: asymmetric conflict mask, self-conflict, and OOB two-address domain.
-    let asym_specs: [|pl|::DomainSpec; 2] = [
+    // 4. Placement fail-closed checks: asymmetric CSR conflicts, self-conflict, and OOB two-address domain.
+    let pl_specs: [|pl|::DomainSpec; 2] = [
         |pl|::DomainSpec {
             viable_mask: 3u64,
-            conflict_mask: 2u64,
             first_point: 0u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 3u64,
-            conflict_mask: 0u64,
             first_point: 1u32,
             affinity_partner: |pl|::NO_PARTNER
         }
     ];
-    let self_specs: [|pl|::DomainSpec; 2] = [
-        |pl|::DomainSpec {
-            viable_mask: 3u64,
-            conflict_mask: 1u64,
-            first_point: 0u32,
-            affinity_partner: |pl|::NO_PARTNER
-        },
-        |pl|::DomainSpec {
-            viable_mask: 3u64,
-            conflict_mask: 0u64,
-            first_point: 1u32,
-            affinity_partner: |pl|::NO_PARTNER
-        }
-    ];
+    let asym_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let asym_neighbors: [u32; 1] = [1u32];
+    let self_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let self_neighbors: [u32; 1] = [0u32];
+    let empty_pl_views: [|pl|::PhysicalViewUnit; 0] = [];
+    mutable pl_active: [bool8; 2] = [false, false];
+    mutable pl_viable: [u64; 2] = [0u64, 0u64];
+    mutable pl_degrees: [u16; 2] = [0u16, 0u16];
+    mutable pl_keys: [u64; 2] = [0u64, 0u64];
+    mutable pl_tree: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable pl_homes: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
-    require_ok(|pl|::assign_homes_packed(@asym_specs[..], 0u64, @mutable pl_homes[..]) == |pl|::ASSIGN_NO_COMPATIBLE_HOME && |pl|::assign_homes_packed(
-        @self_specs[..],
+    require_ok(|pl|::assign_homes_packed_csr_into(
+        @pl_specs[..],
+        @asym_offsets[..],
+        @asym_neighbors[..],
+        @empty_pl_views[..],
         0u64,
+        2u64,
+        @mutable pl_active[..],
+        @mutable pl_viable[..],
+        @mutable pl_degrees[..],
+        @mutable pl_keys[..],
+        @mutable pl_tree[..],
+        @mutable pl_homes[..]
+    ) == |pl|::ASSIGN_NO_COMPATIBLE_HOME && |pl|::assign_homes_packed_csr_into(
+        @pl_specs[..],
+        @self_offsets[..],
+        @self_neighbors[..],
+        @empty_pl_views[..],
+        0u64,
+        2u64,
+        @mutable pl_active[..],
+        @mutable pl_viable[..],
+        @mutable pl_degrees[..],
+        @mutable pl_keys[..],
+        @mutable pl_tree[..],
         @mutable pl_homes[..]
     ) == |pl|::ASSIGN_NO_COMPATIBLE_HOME);
 
     let oob_inst: [|pl|::TwoAddressInst; 1] = [|pl|::TwoAddressInst { kind: |pl|::TWO_ADDR_KIND_NON_COMMUTATIVE_INT, first_source_domain: 99u32, second_source_domain: 0u32, destination_domain: 1u32 }];
-    let c_masks: [u64; 2] = [0u64, 0u64];
+    let c_offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    let c_neighbors: [u32; 0] = [];
     let ze: |pl|::TwoAddressPreferenceEdge = |pl|::TwoAddressPreferenceEdge { source_domain: 0u32, destination_domain: 0u32, weight: 0u32 };
     mutable out_edges: [|pl|::TwoAddressPreferenceEdge; 2] = [ze, ze];
-    require_ok(|pl|::collect_x86_64_two_address_preferences(@oob_inst[..], @c_masks[..], @mutable out_edges[..]) == 0u64);
+    require_ok(|pl|::collect_x86_64_two_address_preferences_csr(@oob_inst[..], @c_offsets[..], @c_neighbors[..], @mutable out_edges[..]) == 0u64);
 }
 
 public machine test_singleton_domain_csr_propagation_worklist()
@@ -906,8 +964,12 @@ public machine test_recolor_repair_fanout_coalesce_and_kempe_exchange()
         }
     ];
     mutable ex_homes: [u16; 5] = [0u16, 1u16, 1u16, 0u16, 5u16];
-    mutable ws: |rc|::ExchangeWorkspace;
-    |rc|::recolor_coalesce(
+    mutable ex_colors: [u16; 5] = [0u16, 0u16, 0u16, 0u16, 0u16];
+    mutable ex_chg_dom: [u64; 32];
+    mutable ex_chg_old: [u16; 32];
+    mutable ex_view_counts: [u16; 64];
+    mutable ex_epoch: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    require_ok(|rc|::recolor_coalesce_into(
         5u64,
         @ex_domains[..],
         @extra_members[..],
@@ -915,9 +977,15 @@ public machine test_recolor_repair_fanout_coalesce_and_kempe_exchange()
         @ex_affs[..],
         @ex_aliases[..],
         @pres_zero[..],
+        |rc|::RECOLOR_REPAIR_BUDGET,
+        |rc|::RECOLOR_EXCHANGE_BUDGET,
         @mutable ex_homes[..],
-        @mutable ws
-    );
+        @mutable ex_colors[..],
+        @mutable ex_chg_dom[..],
+        @mutable ex_chg_old[..],
+        @mutable ex_view_counts[..],
+        @mutable ex_epoch[..]
+    ));
     // Kempe swap moves dom0 -> 1 (matching dom2) and dom1 -> 0 (matching dom3), and retires dom4 from preserved 5 -> 6!
     require_ok(ex_homes[0u64] == 1u16 && ex_homes[1u64] == 0u16 && ex_homes[2u64] == 1u16 && ex_homes[3u64] == 0u16 && ex_homes[4u64] == 6u16);
 }
@@ -933,7 +1001,7 @@ public machine test_exchange_refine_groups_coalescing_and_bulk_preserved_retirem
     // 2. Bulk preserved-view retirement:
     //    - dom4 and dom5 BOTH occupy preserved view 5 (pres_cost[5] == 4), do not interfere with each other,
     //      and share free caller-saved view 6 (pres_cost[6] == 0).
-    //    Single-domain retirement cannot retire view 5 (count == 2), but `exchange_refine_groups` moves BOTH to view 6!
+    //    Single-domain retirement cannot retire view 5 (count == 2), but `exchange_refine_groups_into` moves BOTH to view 6!
     let aliases: [u64; 8] = [1u64, 2u64, 4u64, 8u64, 16u64, 32u64, 64u64, 128u64];
     let pres_cost: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 0u8, 0u8];
     let no_extra: [u32; 1] = [0u32];
@@ -1029,8 +1097,12 @@ public machine test_exchange_refine_groups_coalescing_and_bulk_preserved_retirem
         }
     ];
     mutable homes: [u16; 6] = [0u16, 1u16, 2u16, 0u16, 5u16, 5u16];
-    mutable ws: |rc|::ExchangeWorkspace;
-    |rc|::exchange_refine_groups(
+    mutable colors: [u16; 6] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
+    mutable chg_dom: [u64; 64];
+    mutable chg_old: [u16; 64];
+    mutable grp_members: [u64; 64];
+    mutable epoch: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_ok(|rc|::exchange_refine_groups_into(
         6u64,
         @domains[..],
         @no_extra[..],
@@ -1040,8 +1112,12 @@ public machine test_exchange_refine_groups_coalescing_and_bulk_preserved_retirem
         @pres_cost[..],
         4096u64,
         @mutable homes[..],
-        @mutable ws
-    );
+        @mutable colors[..],
+        @mutable chg_dom[..],
+        @mutable chg_old[..],
+        @mutable grp_members[..],
+        @mutable epoch[..]
+    ));
     // Group {0, 1, 2} coalesced to view 0, displaced blocker dom3 moved to vacated view 1,
     // and both dom4 & dom5 retired together from preserved view 5 -> view 6!
     require_ok(homes[0u64] == 0u16 && homes[1u64] == 0u16 && homes[2u64] == 0u16 && homes[3u64] == 1u16);
@@ -1871,7 +1947,12 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
     let costs: [u8; 2] = [0u8, 3u8];
     let empty_members: [u32; 0] = [];
     let empty_affs: [|rc|::WeightedAffinity; 0] = [];
-    mutable ws: |rc|::ExchangeWorkspace;
+    mutable ex_colors: [u16; 65];
+    mutable ex_chg_dom: [u64; 128];
+    mutable ex_chg_old: [u16; 128];
+    mutable ex_view_counts: [u16; 64];
+    mutable ex_grp_members: [u64; 64];
+    mutable ex_epoch: [u64; 65];
 
     // 1. Out-of-range view (64u16) fails closed as colliding in recolor_repair and is rejected by trial_load_colors_loop.
     let repair_domains: [|rc|::RecolorDomain; 2] = [
@@ -1915,7 +1996,7 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
     let oob_conflict: [u32; 1] = [99u32];
     let retire_dom_bad: [|rc|::RecolorDomain; 1] = [|rc|::RecolorDomain { leader_vreg: 0u32, members_start: 0u32, members_len: 0u32, candidates_mask: 3u64, conflicts_start: 0u32, conflicts_len: 1u32, affinities_start: 0u32, affinities_len: 0u32 }];
     mutable retire_homes_bad: [u16; 1] = [1u16];
-    |rc|::exchange_improve(
+    require_ok(|rc|::exchange_improve_into(
         1u64,
         @retire_dom_bad[..],
         @empty_members[..],
@@ -1923,14 +2004,19 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
         @empty_affs[..],
         @aliases[..],
         @costs[..],
+        |rc|::RECOLOR_EXCHANGE_BUDGET,
         @mutable retire_homes_bad[..],
-        @mutable ws
-    );
+        @mutable ex_colors[0u64..1u64],
+        @mutable ex_chg_dom[..],
+        @mutable ex_chg_old[..],
+        @mutable ex_view_counts[..],
+        @mutable ex_epoch[0u64..1u64]
+    ));
     require_ok(retire_homes_bad[0u64] == 1u16);
 
     let retire_dom_ok: [|rc|::RecolorDomain; 1] = [|rc|::RecolorDomain { leader_vreg: 0u32, members_start: 0u32, members_len: 0u32, candidates_mask: 3u64, conflicts_start: 0u32, conflicts_len: 0u32, affinities_start: 0u32, affinities_len: 0u32 }];
     mutable retire_homes_ok: [u16; 1] = [1u16];
-    |rc|::exchange_improve(
+    require_ok(|rc|::exchange_improve_into(
         1u64,
         @retire_dom_ok[..],
         @empty_members[..],
@@ -1938,9 +2024,14 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
         @empty_affs[..],
         @aliases[..],
         @costs[..],
+        |rc|::RECOLOR_EXCHANGE_BUDGET,
         @mutable retire_homes_ok[..],
-        @mutable ws
-    );
+        @mutable ex_colors[0u64..1u64],
+        @mutable ex_chg_dom[..],
+        @mutable ex_chg_old[..],
+        @mutable ex_view_counts[..],
+        @mutable ex_epoch[0u64..1u64]
+    ));
     require_ok(retire_homes_ok[0u64] == 0u16);
 
     // 3. OOB conflict peer in trial_group_scan_blockers_loop rejects group coalescing move.
@@ -1982,7 +2073,7 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
     ];
     let costs_zero: [u8; 2] = [0u8, 0u8];
     mutable grp_homes_bad: [u16; 2] = [0u16, 1u16];
-    |rc|::exchange_refine_groups(
+    require_ok(|rc|::exchange_refine_groups_into(
         2u64,
         @grp_doms_bad[..],
         @empty_members[..],
@@ -1992,16 +2083,20 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
         @costs_zero[..],
         512u64,
         @mutable grp_homes_bad[..],
-        @mutable ws
-    );
+        @mutable ex_colors[0u64..2u64],
+        @mutable ex_chg_dom[..],
+        @mutable ex_chg_old[..],
+        @mutable ex_grp_members[..],
+        @mutable ex_epoch[0u64..2u64]
+    ));
     require_ok(grp_homes_bad[0u64] == 0u16 && grp_homes_bad[1u64] == 1u16);
 
-    // 4. Bulk preserved-view retirement skips when > 64 domains share a preserved view (no partial 64/65 move); 64 domains retire cleanly.
+    // 4. Bulk preserved-view retirement skips when > group_members.length (64) domains share a preserved view (no partial 64/65 move); 64 domains retire cleanly.
     mutable doms_65: [|rc|::RecolorDomain; 65];
     mutable homes_65: [u16; 65];
     fill_bulk_retire_domains(@mutable doms_65[..], @mutable homes_65[..], 0u64);
     let empty_conflicts: [u32; 0] = [];
-    |rc|::exchange_refine_groups(
+    require_ok(|rc|::exchange_refine_groups_into(
         65u64,
         @doms_65[..],
         @empty_members[..],
@@ -2011,11 +2106,15 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
         @costs[..],
         4096u64,
         @mutable homes_65[..],
-        @mutable ws
-    );
+        @mutable ex_colors[..],
+        @mutable ex_chg_dom[..],
+        @mutable ex_chg_old[..],
+        @mutable ex_grp_members[..],
+        @mutable ex_epoch[..]
+    ));
     require_ok(homes_65[0u64] == 1u16 && homes_65[64u64] == 1u16);
 
-    |rc|::exchange_refine_groups(
+    require_ok(|rc|::exchange_refine_groups_into(
         64u64,
         @doms_65[0u64..64u64],
         @empty_members[..],
@@ -2025,8 +2124,12 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
         @costs[..],
         4096u64,
         @mutable homes_65[0u64..64u64],
-        @mutable ws
-    );
+        @mutable ex_colors[0u64..64u64],
+        @mutable ex_chg_dom[..],
+        @mutable ex_chg_old[..],
+        @mutable ex_grp_members[..],
+        @mutable ex_epoch[0u64..64u64]
+    ));
     require_ok(homes_65[0u64] == 0u16 && homes_65[63u64] == 0u16);
 }
 
@@ -2217,24 +2320,56 @@ public machine test_aarch64_float_vector_bridge_cross_class_coalescing()
     let specs: [|pl|::DomainSpec; 2] = [
         |pl|::DomainSpec {
             viable_mask: 1u64,
-            conflict_mask: 0u64,
             first_point: 0u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 12u64,
-            conflict_mask: 0u64,
             first_point: 1u32,
             affinity_partner: 0u32
         }
     ];
+    let offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    let neighbors: [u32; 0] = [];
+    mutable active: [bool8; 2] = [false, false];
+    mutable viable: [u64; 2] = [0u64, 0u64];
+    mutable degrees: [u16; 2] = [0u16, 0u16];
+    mutable init_keys: [u64; 2] = [0u64, 0u64];
+    mutable tree: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable homes_with_views: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
-    let st_views: u32 = |pl|::assign_homes_packed_with_views(@specs[..], @views[..], 4u64, @mutable homes_with_views[..]);
+    let st_views: u32 = |pl|::assign_homes_packed_csr_into(
+        @specs[..],
+        @offsets[..],
+        @neighbors[..],
+        @views[..],
+        4u64,
+        2u64,
+        @mutable active[..],
+        @mutable viable[..],
+        @mutable degrees[..],
+        @mutable init_keys[..],
+        @mutable tree[..],
+        @mutable homes_with_views[..]
+    );
     require_ok(st_views == |pl|::ASSIGN_OK && homes_with_views[0u64] == 0u16 && homes_with_views[1u64] == 2u16);
 
     // Negative twin: without cross-class view descriptors, q0 gets no affinity bonus and q16 (view 3) wins.
+    let empty_views: [|pl|::PhysicalViewUnit; 0] = [];
     mutable homes_plain: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
-    let st_plain: u32 = |pl|::assign_homes_packed(@specs[..], 4u64, @mutable homes_plain[..]);
+    let st_plain: u32 = |pl|::assign_homes_packed_csr_into(
+        @specs[..],
+        @offsets[..],
+        @neighbors[..],
+        @empty_views[..],
+        4u64,
+        2u64,
+        @mutable active[..],
+        @mutable viable[..],
+        @mutable degrees[..],
+        @mutable init_keys[..],
+        @mutable tree[..],
+        @mutable homes_plain[..]
+    );
     require_ok(st_plain == |pl|::ASSIGN_OK && homes_plain[0u64] == 0u16 && homes_plain[1u64] == 3u16);
 }
 
@@ -3227,7 +3362,6 @@ machine init_80_cliques_csr_loop(
             };
             specs[idx] = |pl|::DomainSpec {
                 viable_mask: 15u64,
-                conflict_mask: 0u64,
                 first_point: idx as u32,
                 affinity_partner: aff
             };
@@ -3535,43 +3669,36 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
     let specs_x0: [|pl|::DomainSpec; 7] = [
         |pl|::DomainSpec {
             viable_mask: 1u64,
-            conflict_mask: 0u64,
             first_point: 0u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 1u32,
             affinity_partner: 0u32
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 2u32,
             affinity_partner: 1u32
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 3u32,
             affinity_partner: 2u32
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 4u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 5u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 6u32,
             affinity_partner: |pl|::NO_PARTNER
         }
@@ -3614,43 +3741,36 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
     let specs_x5: [|pl|::DomainSpec; 7] = [
         |pl|::DomainSpec {
             viable_mask: 32u64,
-            conflict_mask: 0u64,
             first_point: 0u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 1u32,
             affinity_partner: 0u32
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 2u32,
             affinity_partner: 1u32
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 3u32,
             affinity_partner: 2u32
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 4u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 5u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 6u32,
             affinity_partner: |pl|::NO_PARTNER
         }
@@ -3678,43 +3798,36 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
     let specs_blocked: [|pl|::DomainSpec; 7] = [
         |pl|::DomainSpec {
             viable_mask: 1u64,
-            conflict_mask: 0u64,
             first_point: 0u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 1u32,
             affinity_partner: 0u32
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 2u32,
             affinity_partner: 1u32
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 3u32,
             affinity_partner: 2u32
         },
         |pl|::DomainSpec {
             viable_mask: 1u64,
-            conflict_mask: 0u64,
             first_point: 4u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 5u32,
             affinity_partner: |pl|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
-            conflict_mask: 0u64,
             first_point: 6u32,
             affinity_partner: |pl|::NO_PARTNER
         }
