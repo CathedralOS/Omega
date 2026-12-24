@@ -9,9 +9,9 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use publication/canonical_publish.omg as canon;
-use publication/machines/machine_graph.omg;
-use publication/machines/operand_paths.omg;
-use publication/machines/operation_checks.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/machines/encoding/operand_paths.omg;
+use publication/machines/checks/operation_checks.omg;
 
 const MAX_TARGETS_WITH_EXIT: u64 = |scalar|::MAX_BLOCKS_PER_MACHINE + 1u64;
 

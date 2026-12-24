@@ -1,19 +1,19 @@
-use publication/sections/program_interfaces.omg as interfaces;
+use publication/sections/entries/program_interfaces.omg as interfaces;
 use publication/providers/provider_selections.omg as selections;
 use publication/providers/provider_candidates.omg as candidates;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 use publication/providers/calling_policy_requests.omg as policies;
 use {psi_application_identity}/encoding.omg as identity;
 use {wire}/hashes/digest_encoder.omg as digest;
-use publication/sections/boundary_contract.omg;
+use publication/sections/contracts/boundary_contract.omg;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/canonical_publish.omg as canon;
-use publication/sections/contract_digest.omg;
+use publication/sections/contracts/contract_digest.omg;
 use publication/identities/identity_table.omg;
-use publication/machines/machine_graph.omg;
-use publication/sections/publication_lists.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/sections/tables/publication_lists.omg;
 
 machine intern_policy(
     input: @|canon|::CanonicalPublishInput,

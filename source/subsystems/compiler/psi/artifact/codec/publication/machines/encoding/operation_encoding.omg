@@ -12,8 +12,8 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_artifact_wire}/codecs/structural/structural_stores.omg as sstores;
 use publication/canonical_publish.omg as canon;
-use publication/machines/operand_paths.omg;
-use publication/sections/publication_lists.omg;
+use publication/machines/encoding/operand_paths.omg;
+use publication/sections/tables/publication_lists.omg;
 
 machine write_one_scalar_op(
     input: @|canon|::CanonicalPublishInput,

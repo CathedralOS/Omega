@@ -12,10 +12,10 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use publication/canonical_publish.omg as canon;
-use publication/sections/contract_digest.omg;
-use publication/machines/machine_graph.omg;
-use publication/sections/publication_lists.omg;
-use publication/machines/structural_arguments.omg;
+use publication/sections/contracts/contract_digest.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/sections/tables/publication_lists.omg;
+use publication/machines/checks/structural_arguments.omg;
 
 machine write_machine_signature(
     input: @|canon|::CanonicalPublishInput,

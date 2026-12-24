@@ -1,15 +1,15 @@
 use {wire}/codec_bytes.omg;
-use publication/sections/program_interfaces.omg as interfaces;
-use publication/machines/recursive_calls.omg;
+use publication/sections/entries/program_interfaces.omg as interfaces;
+use publication/machines/graph/recursive_calls.omg;
 use publication/providers/calling_policy_requests.omg as policies;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
-use publication/sections/callable_sections.omg;
+use publication/sections/tables/callable_sections.omg;
 use publication/canonical_publish.omg as canon;
-use publication/machines/machine_bodies.omg;
-use publication/machines/proof_plan.omg;
-use publication/sections/publication_lists.omg;
-use publication/sections/service_sections.omg;
-use publication/sections/structural_sections.omg;
+use publication/machines/encoding/machine_bodies.omg;
+use publication/machines/graph/proof_plan.omg;
+use publication/sections/tables/publication_lists.omg;
+use publication/sections/tables/service_sections.omg;
+use publication/sections/tables/structural_sections.omg;
 use publication/providers/target_records.omg;
 
 machine encode_semantic_module(

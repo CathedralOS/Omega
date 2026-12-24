@@ -10,8 +10,8 @@ use {psi_wire_value_foundations}/value_foundations.omg as foundations;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use publication/canonical_publish.omg as canon;
-use publication/machines/machine_graph.omg;
-use publication/machines/operand_paths.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/machines/encoding/operand_paths.omg;
 
 machine validate_nonzero_struct_ids(
     input: @|canon|::CanonicalPublishInput,

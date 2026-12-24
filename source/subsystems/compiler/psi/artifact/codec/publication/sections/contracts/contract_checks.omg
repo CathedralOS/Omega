@@ -2,7 +2,7 @@ use integer_evidence.omg as evidence;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use publication/canonical_publish.omg as canon;
-use publication/machines/structural_checks.omg;
+use publication/machines/checks/structural_checks.omg;
 
 machine find_scalar_param_type(
     input: @|canon|::CanonicalPublishInput,

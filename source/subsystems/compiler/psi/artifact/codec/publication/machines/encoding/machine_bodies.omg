@@ -1,10 +1,10 @@
 use {wire}/codec_bytes.omg;
 use {psi_wire_machine_wire}/machine_wire.omg as mwire;
-use publication/machines/block_encoding.omg;
+use publication/machines/encoding/block_encoding.omg;
 use publication/canonical_publish.omg as canon;
-use publication/machines/machine_signatures.omg;
-use publication/sections/publication_lists.omg;
-use publication/machines/structural_arguments.omg;
+use publication/machines/encoding/machine_signatures.omg;
+use publication/sections/tables/publication_lists.omg;
+use publication/machines/checks/structural_arguments.omg;
 
 machine write_ranked_scc(
     input: @|canon|::CanonicalPublishInput,

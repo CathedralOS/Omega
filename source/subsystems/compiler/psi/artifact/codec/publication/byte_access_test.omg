@@ -6,8 +6,8 @@ use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg;
 use {psi_wire_block_wire}/block_wire.omg as block;
 use publication/canonical_publish.omg as canon;
-use publication/machines/operation_checks.omg as checks;
-use publication/machines/operation_encoding.omg as encoding;
+use publication/machines/checks/operation_checks.omg as checks;
+use publication/machines/encoding/operation_encoding.omg as encoding;
 
 public trait ByteAccessTests {
     machine run(

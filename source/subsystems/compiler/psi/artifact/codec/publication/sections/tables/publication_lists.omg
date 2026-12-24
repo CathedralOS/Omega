@@ -2,7 +2,7 @@ use {wire}/codec_bytes.omg;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use publication/canonical_publish.omg as canon;
-use publication/machines/machine_graph.omg;
+use publication/machines/graph/machine_graph.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 machine write_u64_slice(

@@ -1,9 +1,9 @@
-use publication/machines/recursive_calls.omg;
+use publication/machines/graph/recursive_calls.omg;
 use {wire}/codec_bytes.omg;
-use publication/machines/block_encoding.omg;
+use publication/machines/encoding/block_encoding.omg;
 use publication/canonical_publish.omg as canon;
-use publication/machines/machine_graph.omg;
-use publication/sections/publication_lists.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/sections/tables/publication_lists.omg;
 
 machine write_plans(
     out: @mutable [u8],

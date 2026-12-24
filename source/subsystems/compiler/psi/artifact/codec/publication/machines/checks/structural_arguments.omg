@@ -5,7 +5,7 @@ use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use publication/canonical_publish.omg as canon;
-use publication/machines/operand_paths.omg;
+use publication/machines/encoding/operand_paths.omg;
 
 machine write_structural_places(
     input: @|canon|::CanonicalPublishInput,

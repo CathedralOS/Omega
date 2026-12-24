@@ -1,4 +1,4 @@
-use publication/sections/program_interfaces.omg as interfaces;
+use publication/sections/entries/program_interfaces.omg as interfaces;
 use {psi_callable_encoding}/machine_declarations.omg as machine_decl;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_declaration_encoding}/error.omg as decl_err;
@@ -7,8 +7,8 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publication/canonical_publish.omg as canon;
 use publication/identities/domain_identities.omg;
 use publication/identities/identity_table.omg;
-use publication/machines/machine_checks.omg;
-use publication/machines/machine_graph.omg;
+use publication/machines/checks/machine_checks.omg;
+use publication/machines/graph/machine_graph.omg;
 use publication/identities/provider_identities.omg;
 use publication/providers/service_reach.omg;
 use publication/identities/structural_identities.omg;

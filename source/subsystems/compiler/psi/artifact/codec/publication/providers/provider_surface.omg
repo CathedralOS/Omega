@@ -14,7 +14,7 @@ use {psi_wire_service_schema_wire}/methods/receiver.omg;
 use {psi_wire_service_schema_wire}/methods/service_method.omg as method;
 use {psi_wire_service_schema_wire}/methods/method_body.omg as body;
 use publication/canonical_publish.omg as canon;
-use publication/sections/publication_lists.omg as lists;
+use publication/sections/tables/publication_lists.omg as lists;
 
 public data Method [copy] {
     boundary: u64;

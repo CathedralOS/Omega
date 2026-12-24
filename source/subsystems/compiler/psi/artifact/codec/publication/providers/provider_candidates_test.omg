@@ -1,5 +1,5 @@
 use {wire}/codec_bytes.omg as encoded_bytes;
-use publication/machines/recursive_calls.omg;
+use publication/machines/graph/recursive_calls.omg;
 use inspection/scalar_inspection.omg as inspect;
 use inspection/selected_providers.omg as install;
 use {wire}/cursor.omg;
@@ -12,7 +12,7 @@ use codec_test.omg as fixture;
 use tests/fixtures/entry/program.omg;
 use publication/providers/provider_candidates.omg as candidates;
 use publication/canonical_publish.omg as canon;
-use publication/sections/publication_lists.omg as lists;
+use publication/sections/tables/publication_lists.omg as lists;
 use publication/closed_module.omg as cm;
 use envelope.omg as env;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;

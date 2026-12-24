@@ -1,6 +1,6 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
-use publication/sections/program_interfaces.omg as interfaces;
-use publication/sections/side_table_contract.omg as side_table;
+use publication/sections/entries/program_interfaces.omg as interfaces;
+use publication/sections/contracts/side_table_contract.omg as side_table;
 use {psi_application_identity}/encoding.omg as identity;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
@@ -8,8 +8,8 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use publication/canonical_publish.omg as canon;
-use publication/machines/machine_graph.omg;
-use publication/sections/publication_lists.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/sections/tables/publication_lists.omg;
 
 // The chain is only a lookup index. Slot order is still the first
 // occurrence order in the input, and only equal bytes share a slot.

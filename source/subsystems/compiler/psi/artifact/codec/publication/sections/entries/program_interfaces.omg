@@ -10,7 +10,7 @@ use {psi_publication_records}/published_entry.omg as publication;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as modules;
 use publication/providers/calling_policy_requests.omg as policies;
-use publication/sections/entry_signatures.omg;
+use publication/sections/entries/entry_signatures.omg;
 use publication/providers/provider_selections.omg as providers;
 
 // Matches the provider rows in the portable module reader.

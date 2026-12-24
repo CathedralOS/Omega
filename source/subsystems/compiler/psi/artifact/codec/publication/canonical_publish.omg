@@ -11,11 +11,11 @@ using the existing Omega wire and codec encoders.
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
-use publication/sections/program_interfaces.omg as interfaces;
+use publication/sections/entries/program_interfaces.omg as interfaces;
 use publication/providers/provider_selections.omg as selections;
 use publication/providers/provider_candidates.omg as candidates;
-use publication/machines/recursive_calls.omg;
-use publication/sections/entry_signatures.omg;
+use publication/machines/graph/recursive_calls.omg;
+use publication/sections/entries/entry_signatures.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 use publication/providers/calling_policy_requests.omg as policies;
 use {psi_application_identity}/encoding.omg as identity;
@@ -45,15 +45,15 @@ use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use envelope.omg;
-use publication/sections/contract_checks.omg;
+use publication/sections/contracts/contract_checks.omg;
 use publication/identities/identity_table.omg;
 use publication/identities/input_identities.omg;
-use publication/machines/machine_graph.omg;
-use publication/machines/operation_evidence.omg;
-use publication/sections/publication_lists.omg;
-use publication/sections/publication_provenance.omg;
+use publication/machines/graph/machine_graph.omg;
+use publication/machines/graph/operation_evidence.omg;
+use publication/sections/tables/publication_lists.omg;
+use publication/sections/entries/publication_provenance.omg;
 use publication/providers/target_records.omg;
-use publication/sections/semantic_sections.omg;
+use publication/sections/tables/semantic_sections.omg;
 
 // A published machine needs one slot in the wire module's calling and
 // identity tables. Keep publication and inspection on the same budget.
