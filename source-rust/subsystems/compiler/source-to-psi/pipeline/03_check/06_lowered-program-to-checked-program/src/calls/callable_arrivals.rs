@@ -37,10 +37,10 @@ fn check_witness(
     for nominal in &witness.nominal_premises {
         if nominal.path.root != nominal.occurrence.symbol
             || witness.members.span(nominal.path.members).is_none()
-            || witness
+            || !witness
                 .required_inputs
                 .get(nominal.occurrence.ordinal)
-                .is_none_or(|formal| formal.occurrence != nominal.occurrence)
+                .is_some_and(|formal| formal.occurrence == nominal.occurrence)
         {
             return Err(crate::refusal(
                 RefusalReason::ForeignIdentity,

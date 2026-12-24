@@ -24,10 +24,10 @@ impl Storage<'_> {
             return Ok(false);
         };
         let position = position as usize;
-        if target
+        if !target
             .structural_parameters
             .get(position)
-            .is_none_or(|parameter| parameter.place != root)
+            .is_some_and(|parameter| parameter.place == root)
         {
             return Ok(false);
         }

@@ -673,10 +673,10 @@ pub(super) fn examine_generic_forms(
                        further: &mut Vec<Refusal>| {
         let mut examined = Vec::new();
         let template = form.template;
-        if form
+        if !form
             .applies
             .as_ref()
-            .is_none_or(|applied| applied.iter().any(|position| *position >= count))
+            .is_some_and(|applied| applied.iter().all(|position| *position < count))
         {
             let first = MachineId::new(1).expect("1 is nonzero");
             examined.push(GenericForm::Decided(Err(refusal(

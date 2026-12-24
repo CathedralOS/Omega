@@ -1225,11 +1225,11 @@ impl<'a> Storage<'a> {
                     };
                     if self.projection_type(sum, concerns) != Some(ty)
                         || !tested.storage.same_single_region(watched)
-                        || tested.storage.single_place().is_none_or(|place| {
+                        || !tested.storage.single_place().is_some_and(|place| {
                             place
                                 .segments
                                 .iter()
-                                .any(|part| matches!(part, Segment::RuntimeIndex { .. }))
+                                .all(|part| !matches!(part, Segment::RuntimeIndex { .. }))
                         })
                     {
                         return Ok(None);

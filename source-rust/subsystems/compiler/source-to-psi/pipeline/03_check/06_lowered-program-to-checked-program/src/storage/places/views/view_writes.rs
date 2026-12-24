@@ -656,7 +656,7 @@ impl<'a> Storage<'a> {
                 // not a substitute for the loans its fields retain.
                 for (carrier, is_pointer) in carriers {
                     let origins = references.symbolic_source_origins(self.machine, *at, &carrier);
-                    if is_pointer && origins.as_ref().is_none_or(Vec::is_empty) {
+                    if is_pointer && !origins.as_ref().is_some_and(|origins| !origins.is_empty()) {
                         return Err(crate::refusal(
                             terminal_check_tables::RefusalReason::Unestablished,
                             self.machine,
@@ -796,9 +796,9 @@ impl<'a> Storage<'a> {
         if !may_upgrade && access != StructuralAccess::MutableBorrow {
             return Ok(false);
         }
-        Ok(self
+        Ok(!self
             .carried_writable_referents(element, StructuralAccess::MutableBorrow, may_upgrade)
-            .is_none_or(|carried| !carried.is_empty()))
+            .is_some_and(|carried| carried.is_empty()))
     }
 
     fn payload_descriptors(
@@ -887,7 +887,7 @@ impl<'a> Storage<'a> {
                             | ByteSequenceCarrier::BoundedView { access, .. }
                     ) | StructuralTypeShape::ElementView { access, .. }
                         if may_upgrade
-                            || access.is_none_or(|access| access == StructuralAccess::MutableBorrow)
+                            || !access.is_some_and(|access| access != StructuralAccess::MutableBorrow)
                 ) && !found.descriptors.contains(&descriptor)
                 {
                     found.descriptors.push(descriptor);

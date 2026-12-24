@@ -950,7 +950,7 @@ impl Prover<'_> {
                 else {
                     continue;
                 };
-                if big_values.get(*id).is_none_or(Option::is_none) {
+                if !big_values.get(*id).is_some_and(Option::is_some) {
                     let evaluated = eval_scalar_as_math(
                         term,
                         &|v| big_values.get(v).and_then(|slot| slot.as_ref().cloned()),
@@ -976,7 +976,7 @@ impl Prover<'_> {
                         }
                     }
                 }
-                if scalar_values.get(*id).is_none_or(Option::is_none)
+                if !scalar_values.get(*id).is_some_and(Option::is_some)
                     && let Some(calculated) =
                         known_scalar_value_with(term, |v| scalar_values.get(v).copied().flatten())
                     && let Some(slot) = scalar_values.get_mut(*id)

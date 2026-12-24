@@ -447,7 +447,7 @@ impl Prover<'_> {
                             }) {
                                 continue;
                             }
-                            if self.definitions.get(*other_id).is_none_or(Option::is_none)
+                            if !self.definitions.get(*other_id).is_some_and(Option::is_some)
                                 && (self.values.is_storage_content(*other_id)
                                     || self.values.is_block_parameter(*other_id))
                                 && !self.values.is_entry_storage_content(*other_id)
@@ -1084,7 +1084,7 @@ impl Prover<'_> {
         });
 
         if let Some(&first) = candidates.first()
-            && models[0].is_none_or(|v| integer.compare(first, v) == Some(Ordering::Less))
+            && !models[0].is_some_and(|v| integer.compare(first, v) != Some(Ordering::Less))
         {
             for &candidate in candidates.iter().take(1) {
                 if models[0].is_some_and(|v| integer.compare(candidate, v) != Some(Ordering::Less))
@@ -1115,11 +1115,12 @@ impl Prover<'_> {
                         )
                     });
                 if let Some(found) = hit {
-                    if models[0].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Less)) {
+                    if !models[0].is_some_and(|v| integer.compare(found, v) != Some(Ordering::Less))
+                    {
                         models[0] = Some(found);
                     }
-                    if models[1]
-                        .is_none_or(|v| integer.compare(found, v) == Some(Ordering::Greater))
+                    if !models[1]
+                        .is_some_and(|v| integer.compare(found, v) != Some(Ordering::Greater))
                     {
                         models[1] = Some(found);
                     }
@@ -1128,7 +1129,7 @@ impl Prover<'_> {
             }
         }
         if let Some(&last) = candidates.last()
-            && models[1].is_none_or(|v| integer.compare(last, v) == Some(Ordering::Greater))
+            && !models[1].is_some_and(|v| integer.compare(last, v) != Some(Ordering::Greater))
         {
             for &candidate in candidates.iter().rev().take(1) {
                 if models[1]
@@ -1160,12 +1161,13 @@ impl Prover<'_> {
                         )
                     });
                 if let Some(found) = hit {
-                    if models[1]
-                        .is_none_or(|v| integer.compare(found, v) == Some(Ordering::Greater))
+                    if !models[1]
+                        .is_some_and(|v| integer.compare(found, v) != Some(Ordering::Greater))
                     {
                         models[1] = Some(found);
                     }
-                    if models[0].is_none_or(|v| integer.compare(found, v) == Some(Ordering::Less)) {
+                    if !models[0].is_some_and(|v| integer.compare(found, v) != Some(Ordering::Less))
+                    {
                         models[0] = Some(found);
                     }
                     break;

@@ -2370,7 +2370,7 @@ pub(super) fn fill_contract_facts<'a>(
                 .applied_operations
                 .iter()
                 .filter(|applied| {
-                    applied.callee == callee && applied.site.is_none_or(|site| site == row.site)
+                    applied.callee == callee && !applied.site.is_some_and(|site| site != row.site)
                 })
                 .map(|applied| applied.statement.clone())
                 .collect::<Vec<_>>(),

@@ -217,9 +217,9 @@ fn collect_referenced_indices(
         }
         ProofRule::FloatIntegerConversion { premise, computed } => {
             visit(premise, assumptions, axioms, seen)
-                && computed
+                && !computed
                     .as_deref()
-                    .is_none_or(|c| visit(c, assumptions, axioms, seen))
+                    .is_some_and(|c| !visit(c, assumptions, axioms, seen))
         }
         ProofRule::ValueEqualityTransport {
             premise,

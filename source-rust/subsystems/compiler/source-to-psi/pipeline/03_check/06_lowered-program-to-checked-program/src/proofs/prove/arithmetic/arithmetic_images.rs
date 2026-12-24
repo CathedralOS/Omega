@@ -536,8 +536,8 @@ impl<'a> Prover<'a> {
         let Some(target) = target else {
             let direct = self.mathematical_relation_image(term, direction, preferred);
             if direct.as_ref().is_some_and(|image| {
-                preferred.is_none_or(|limit| {
-                    super::mathematical_bounds::image_satisfies(image, limit, direction)
+                !preferred.is_some_and(|limit| {
+                    !super::mathematical_bounds::image_satisfies(image, limit, direction)
                 })
             }) {
                 return direct;

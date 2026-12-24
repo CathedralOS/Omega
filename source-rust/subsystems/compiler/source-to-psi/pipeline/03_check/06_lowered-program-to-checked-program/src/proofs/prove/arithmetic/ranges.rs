@@ -533,8 +533,8 @@ impl Prover<'_> {
                 let Some(literal) = literal else {
                     continue;
                 };
-                let better = best.as_ref().is_none_or(|best| {
-                    matches!(
+                let better = !best.as_ref().is_some_and(|best| {
+                    !matches!(
                         (literal.compare(integer, &best.literal), direction),
                         (Some(Ordering::Less), Direction::Upper)
                             | (Some(Ordering::Greater), Direction::Lower)
@@ -1791,8 +1791,8 @@ impl Prover<'_> {
             if denotes.as_ref() != Ok(&image) {
                 continue;
             }
-            let better = best.as_ref().is_none_or(|best| {
-                matches!(
+            let better = !best.as_ref().is_some_and(|best| {
+                !matches!(
                     (
                         BoundLiteral::from(found).compare(*scalar_type, &best.literal),
                         direction

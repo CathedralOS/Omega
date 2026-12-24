@@ -329,7 +329,7 @@ impl<'a> Storage<'a> {
             // descriptor.
             let behind_shared_reference = references.first().is_some_and(|(position, access)| {
                 *access == StructuralAccess::SharedBorrow
-                    && view_elements.first().is_none_or(|first| position < first)
+                    && !view_elements.first().is_some_and(|first| position >= first)
             });
             let replaceable = match producer {
                 // The producer establishes this descriptor once. Releasing or

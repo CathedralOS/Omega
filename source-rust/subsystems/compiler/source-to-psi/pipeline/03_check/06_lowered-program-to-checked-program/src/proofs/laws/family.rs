@@ -52,7 +52,9 @@ pub(super) fn prove_family(
     // hypothesis. A family may mix the two.
     let integer = positions.map(|positions| constant(arena, positions.vocabulary.carrier));
     let over_data = |arena: &TermArena, proposition: TermHandle| match arena.get(proposition) {
-        Term::Id { ty, .. } => integer.is_none_or(|integer| !arena.structurally_equal(ty, integer)),
+        Term::Id { ty, .. } => {
+            !integer.is_some_and(|integer| arena.structurally_equal(ty, integer))
+        }
         Term::Dummy
         | Term::Variable(_)
         | Term::Sort(_)

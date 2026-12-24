@@ -1884,7 +1884,9 @@ fn scalar_formals_with_origins(
             Some(ValueOrigin::MachineParameter { position }) => position,
             _ => return Err(foreign(formal.id, "an erased formal's row is not a formal")),
         };
-        let increasing = erased_positions.last().is_none_or(|last| *last < position);
+        let increasing = !erased_positions
+            .last()
+            .is_some_and(|last| *last >= position);
         if !increasing || usize::try_from(position).map_or(true, |position| position >= total) {
             return Err(foreign(
                 formal.id,

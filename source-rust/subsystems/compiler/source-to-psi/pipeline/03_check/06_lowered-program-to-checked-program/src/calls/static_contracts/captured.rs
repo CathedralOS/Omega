@@ -106,13 +106,13 @@ pub(super) fn checking_header<'a>(
     };
     let ordinary = question.required.scalar_parameters.len();
     if elaboration.value_parameters.get(machine) != Some(&captured.len())
-        || selected
+        || !selected
             .scalar_parameters
             .get(ordinary..)
-            .is_none_or(|tail| {
-                tail.len() != captured.len()
-                    || tail.iter().zip(captured).any(|(formal, ty)| {
-                        formal.scalar_type != *ty || !formal.qualifications.is_empty()
+            .is_some_and(|tail| {
+                tail.len() == captured.len()
+                    && tail.iter().zip(captured).all(|(formal, ty)| {
+                        formal.scalar_type == *ty && formal.qualifications.is_empty()
                     })
             })
     {

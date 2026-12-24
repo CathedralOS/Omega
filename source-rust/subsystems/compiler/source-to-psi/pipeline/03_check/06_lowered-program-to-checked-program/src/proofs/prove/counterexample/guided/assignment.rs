@@ -89,8 +89,8 @@ impl Prover<'_> {
             {
                 let range = effective_intervals.get(id).and_then(Option::as_ref);
                 let fits = |lit: &ScalarTerm| {
-                    range.is_none_or(|r| {
-                        lit.integer_value()
+                    !range.is_some_and(|r| {
+                        !lit.integer_value()
                             .is_some_and(|(_, v)| r.contains_integer(v))
                     })
                 };

@@ -1079,10 +1079,10 @@ impl<'a> Storage<'a> {
         let Shape::Scalar(scalar_type) = self.shape(&leaf, concerns)? else {
             return Err(self.foreign(concerns, "an extent has no scalar carrier"));
         };
-        if operation
+        if !operation
             .result
             .scalar_ref()
-            .is_none_or(|result| result.scalar_type != scalar_type)
+            .is_some_and(|result| result.scalar_type == scalar_type)
         {
             return Err(self.foreign(
                 concerns,
@@ -1730,8 +1730,8 @@ impl<'a> Storage<'a> {
             } => {
                 let source = self.byte_field_argument(*source, path, *field, concerns)?;
                 self.readable_byte_view(operation, source.place, &source.path)?;
-                if operation.result.scalar_ref().is_none_or(|result| {
-                    result.scalar_type != byte || result.qualifications != Default::default()
+                if !operation.result.scalar_ref().is_some_and(|result| {
+                    result.scalar_type == byte && result.qualifications == Default::default()
                 }) {
                     return Err(self.foreign(concerns, "a byte read must produce a plain u8"));
                 }
@@ -1772,21 +1772,21 @@ impl<'a> Storage<'a> {
                 else {
                     return Err(self.foreign(concerns, "an element read needs a declared view"));
                 };
-                if operation.result.scalar_ref().is_none_or(|result| {
+                if !operation.result.scalar_ref().is_some_and(|result| {
                     terminal_semantics::element_view_read_scalar(self.types, *element, path)
-                        != Some(result.scalar_type)
+                        == Some(result.scalar_type)
                 }) {
                     return Err(
                         self.foreign(concerns, "an element read needs a copyable scalar leaf")
                     );
                 }
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
-                    || terminal_semantics::structural_projection_authority(
+                    || !terminal_semantics::structural_projection_authority(
                         self.lowered,
                         self.types,
                         source,
                     )
-                    .is_none_or(|available| !source.access.admits_referent(available))
+                    .is_some_and(|available| source.access.admits_referent(available))
                 {
                     return Err(self.foreign(concerns, "an element read needs a readable view"));
                 }

@@ -721,8 +721,8 @@ impl<'a> Prover<'a> {
             }) {
                 // A false conclusion refutes an implication only on a path
                 // where its premise holds, including argument formation.
-                return condition.is_none_or(|condition| {
-                    self.prove_direct_subgoal(condition).is_ok_and(|proof| {
+                return !condition.is_some_and(|condition| {
+                    !self.prove_direct_subgoal(condition).is_ok_and(|proof| {
                         proof_admission::accept_proof_evidence(
                             self.context,
                             condition,
