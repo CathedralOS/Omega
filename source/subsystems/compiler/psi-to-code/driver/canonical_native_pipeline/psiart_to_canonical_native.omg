@@ -14,6 +14,8 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admitted_bridge;
 use canonical_native_pipeline.omg as driver;
+use tier6b_incremental_backend.omg as t6b;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
 
 public const BRIDGE_STAGE_DECODE: u8 = |admitted_bridge|::BRIDGE_STAGE_DECODE;
 public const BRIDGE_ERR_INVALID_PSIART: u32 = |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART;
@@ -326,6 +328,176 @@ public machine compile_program_wasm(
             transition lowered.ok {
                 false -> failed_bridge(lowered.error_code, lowered.error_site, selected_profile),
                 true -> |driver|::run_wasm_pipeline(@workspace.input_program, selected_profile, wasm_workspace, image_output)
+            }
+        }
+    }
+}
+
+public data IncrementalRequest {
+    saved: SavedPsiRequest;
+    compiler_identity: [u8; 32];
+}
+
+public data IncrementalBridgeWorkspace {
+    tier6b: |t6b|::Tier6bWorkspace;
+    summaries: [|sec6|::MachineSummary; 256];
+    content_digests: [[u8; 32]; 256];
+    caller_dirty: [bool8; 256];
+}
+
+public machine compile_saved_psi_incremental(
+    artifact_bytes: @[u8],
+    request: IncrementalRequest,
+    prior_bytes: @[u8],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    incremental_workspace: @mutable IncrementalBridgeWorkspace,
+    image_output: @mutable [u8],
+    snapshot_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |t6b|::Tier6bRunResult {
+    let profile: u8 = request.saved.selected_profile;
+    let inspected: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::inspect_saved_program(
+        artifact_bytes,
+        request.saved.load_limits,
+        profile,
+        @request.saved.imports.table,
+        @mutable workspace.parameters[..],
+        @mutable workspace.operations[..],
+        @mutable workspace.arguments[..],
+        ids,
+        scratch
+    );
+    transition !inspected.ok {
+        true ->
+            |t6b|::Tier6bRunResult {
+                native: failed_bridge(inspected.error_code, inspected.error_site, profile),
+                plan: |t6b|::Tier6bPlanSummary {
+                    prior_status: |t6b|::TIER6B_ERR_BACKEND_FAILED,
+                    decision: |t6b|::TIER6B_DECISION_FULL_RECOMPILE,
+                    ..
+                },
+                snapshot: |t6b|::Tier6bEncodeResult {
+                    status: |t6b|::TIER6B_ERR_BACKEND_FAILED,
+                    written_bytes: 0u64
+                }
+            },
+        false -> {
+            mutable declarations: |publication|::ExternalImportTable = request.saved.imports.table;
+            transition scratch.summary.blocks.count > scratch.summary.blocks.rows.length || !|admission|::complete_imports(
+                    @mutable declarations,
+                    profile,
+                    uses_exit(@scratch.summary.blocks, 0u64)
+                ) {
+                true ->
+                    |t6b|::Tier6bRunResult {
+                        native: failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0u64, profile),
+                        plan: |t6b|::Tier6bPlanSummary {
+                            prior_status: |t6b|::TIER6B_ERR_BACKEND_FAILED,
+                            decision: |t6b|::TIER6B_DECISION_FULL_RECOMPILE,
+                            ..
+                        },
+                        snapshot: |t6b|::Tier6bEncodeResult {
+                            status: |t6b|::TIER6B_ERR_BACKEND_FAILED,
+                            written_bytes: 0u64
+                        }
+                    },
+                false -> {
+                    let lowered: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::lower_input(
+                        profile,
+                        @mutable scratch.summary,
+                        declarations,
+                        @mutable workspace.parameters[..],
+                        @mutable workspace.operations[..],
+                        @mutable workspace.arguments[..],
+                        @mutable workspace.input_program
+                    );
+                    transition !lowered.ok {
+                        true ->
+                            |t6b|::Tier6bRunResult {
+                                native: failed_bridge(lowered.error_code, lowered.error_site, profile),
+                                plan: |t6b|::Tier6bPlanSummary {
+                                    prior_status: |t6b|::TIER6B_ERR_BACKEND_FAILED,
+                                    decision: |t6b|::TIER6B_DECISION_FULL_RECOMPILE,
+                                    ..
+                                },
+                                snapshot: |t6b|::Tier6bEncodeResult {
+                                    status: |t6b|::TIER6B_ERR_BACKEND_FAILED,
+                                    written_bytes: 0u64
+                                }
+                            },
+                        false -> {
+                            let fn_count: u64 = workspace.input_program.function_count;
+                            transition fn_count == 0u64 || fn_count > incremental_workspace.summaries.length {
+                                true ->
+                                    |t6b|::Tier6bRunResult {
+                                        native: failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, fn_count, profile),
+                                        plan: |t6b|::Tier6bPlanSummary {
+                                            prior_status: |t6b|::TIER6B_ERR_CAPACITY,
+                                            decision: |t6b|::TIER6B_DECISION_FULL_RECOMPILE,
+                                            ..
+                                        },
+                                        snapshot: |t6b|::Tier6bEncodeResult { status: |t6b|::TIER6B_ERR_CAPACITY, written_bytes: 0u64 }
+                                    },
+                                false -> {
+                                    let summarized: bool8 = |t6b|::tier6b_summarize_admitted_input(
+                                        @workspace.input_program,
+                                        @mutable incremental_workspace.tier6b.digest_enc,
+                                        @mutable incremental_workspace.summaries[..fn_count],
+                                        @mutable incremental_workspace.content_digests[..fn_count],
+                                        @mutable incremental_workspace.caller_dirty[..fn_count]
+                                    );
+                                    transition !summarized {
+                                        true ->
+                                            |t6b|::Tier6bRunResult {
+                                                native: failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, fn_count, profile),
+                                                plan: |t6b|::Tier6bPlanSummary {
+                                                    prior_status: |t6b|::TIER6B_ERR_CAPACITY,
+                                                    decision: |t6b|::TIER6B_DECISION_FULL_RECOMPILE,
+                                                    ..
+                                                },
+                                                snapshot: |t6b|::Tier6bEncodeResult { status: |t6b|::TIER6B_ERR_CAPACITY, written_bytes: 0u64 }
+                                            },
+                                        false -> {
+                                            let sel_digest: [u8; 32] = |t6b|::tier6b_compute_selections_digest(
+                                                @mutable incremental_workspace.tier6b.digest_enc,
+                                                profile,
+                                                request.saved.optimizations,
+                                                workspace.input_program.entry_machine_id,
+                                                @workspace.input_program.external_imports
+                                            );
+                                            |t6b|::tier6b_mark_direct_callers_dirty(
+                                                @workspace.input_program,
+                                                prior_bytes,
+                                                profile,
+                                                request.compiler_identity,
+                                                sel_digest,
+                                                @incremental_workspace.summaries[..fn_count],
+                                                @incremental_workspace.content_digests[..fn_count],
+                                                @mutable incremental_workspace.caller_dirty[..fn_count],
+                                                @mutable incremental_workspace.tier6b
+                                            );
+                                            |t6b|::tier6b_run_incremental(
+                                                @workspace.input_program,
+                                                profile,
+                                                request.saved.optimizations,
+                                                request.compiler_identity,
+                                                @incremental_workspace.summaries[..fn_count],
+                                                @incremental_workspace.content_digests[..fn_count],
+                                                @incremental_workspace.caller_dirty[..fn_count],
+                                                prior_bytes,
+                                                @mutable incremental_workspace.tier6b,
+                                                @mutable workspace.pipeline_workspace,
+                                                image_output,
+                                                snapshot_output
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

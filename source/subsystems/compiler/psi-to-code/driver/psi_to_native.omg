@@ -8,6 +8,7 @@ use {backend_wasm}/lowering/lower_activation.omg as wasm_act;
 use {backend_wasm}/wasm.omg as wasm_target;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
+use {canonical_native_pipeline}/tier6b_incremental_backend.omg as tier6b;
 use {native_driver_saved_psi_to_native}/synchronization.omg as driver_sync;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -174,4 +175,37 @@ public machine stage00_binding_target_supports_linux_syscall(
     target_profile: u8
 ) -> bool8 {
     |stage00_admit|::stage00_binding_target_supports_linux_syscall(target_profile)
+}
+
+// Compiles a saved PSIART v4 artifact through the Tier 6B incremental native
+// pipeline (`OMGNTV01` v1 + per-machine summaries), skipping unchanged machines.
+public machine compile_saved_psi_to_native_incremental(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    imports: |psiart_bridge|::ExternalImports,
+    compiler_identity: [u8; 32],
+    prior_bytes: @[u8],
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    incremental_workspace: @mutable |psiart_bridge|::IncrementalBridgeWorkspace,
+    image_output: @mutable [u8],
+    snapshot_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |tier6b|::Tier6bRunResult {
+    mutable saved: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request(selected_profile);
+    saved.load_limits = load_limits;
+    saved.imports = imports;
+    let request: |psiart_bridge|::IncrementalRequest = |psiart_bridge|::IncrementalRequest { saved: saved, compiler_identity: compiler_identity };
+    |psiart_bridge|::compile_saved_psi_incremental(
+        artifact_bytes,
+        request,
+        prior_bytes,
+        workspace,
+        incremental_workspace,
+        image_output,
+        snapshot_output,
+        ids,
+        scratch
+    )
 }
