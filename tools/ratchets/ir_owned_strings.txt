@@ -236,8 +236,8 @@
 1 source-rust/subsystems/compiler/psi/execution-inputs/scalar-applications/observations.rs
 1 source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/target_context.rs
 2 source-rust/subsystems/compiler/psi/execution-inputs/target-layouts/target_layouts.rs
-3 source-rust/subsystems/compiler/psi/execution/roots.rs
-3 source-rust/subsystems/compiler/psi/execution/task_activation.rs
+3 source-rust/subsystems/compiler/psi/execution/reach/roots.rs
+3 source-rust/subsystems/compiler/psi/execution/reach/task_activation.rs
 9 source-rust/subsystems/compiler/psi/identities/applications/src/callback_declarations.rs
 17 source-rust/subsystems/compiler/psi/identities/applications/src/conformance_identity.rs
 14 source-rust/subsystems/compiler/psi/identities/applications/src/const_value.rs
