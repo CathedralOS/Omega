@@ -1626,4 +1626,76 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn checked_arithmetic_operand_restoration_counts_direct_copies() {
+        use super::super::*;
+        use register_environment::baseline_target_register_environment;
+        use target::NativeTarget;
+
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+            let register_class = environment
+                .constraint(keys.materialize_i64)
+                .unwrap()
+                .operands[0]
+                .class;
+            let copy = |source, destination, id| {
+                rows.build_copy(
+                    VirtualRegisterId(source),
+                    VirtualRegisterId(destination),
+                    SelectedInstructionId(id),
+                    SelectedInstructionProvenance::default(),
+                )
+            };
+            let mut add = rows
+                .build_instruction(
+                    ENode::Add(EClassId(2), EClassId(3)),
+                    VirtualRegisterId(4),
+                    SelectedInstructionId(2),
+                    SelectedInstructionProvenance::default(),
+                    |child| Some(VirtualRegisterId(child.0)),
+                )
+                .unwrap();
+            add.kind = SelectedInstructionKind::ExactAddI64 {
+                obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                    [1; 32],
+                ),
+            };
+            let region = [copy(0, 2, 0), copy(1, 3, 1), add];
+            let mut temporary = Vec::new();
+            // Both operands of `ExactAddI64` simplify to external vregs (`v0`, `v1`),
+            // so `checked_operand_for_class` restores `v2` and `v3` via direct copies.
+            // Previously `total_new_insts` undercounted those two copies (`1` vs `3`),
+            // panicking `debug_assert_eq!(emitted.len(), total_new_insts)` in debug
+            // builds and mis-scoring the tie-breaker in release builds.
+            let proposal = optimize_pure_region(
+                &region,
+                None,
+                5,
+                &[1, 1, 1, 1, 1],
+                &[None; 5],
+                &[None; 5],
+                &[false; 5],
+                &rows,
+                &TargetCostModel::for_architecture(target.architecture),
+                register_class,
+                &mut 3,
+                &mut 5,
+                &mut temporary,
+                &mut RegionScratch::new(5),
+                #[cfg(feature = "dag-profile")]
+                None,
+                #[cfg(feature = "dag-bytes")]
+                None,
+            );
+            assert!(
+                proposal.is_none(),
+                "3-instruction checked add with two restored operands must not beat itself"
+            );
+        }
+    }
 }
