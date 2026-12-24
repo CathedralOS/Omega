@@ -6,6 +6,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "psiart_to_admitted_input" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations/optimization-unit" }));

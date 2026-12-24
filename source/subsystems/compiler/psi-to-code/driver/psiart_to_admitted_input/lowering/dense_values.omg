@@ -2,51 +2,62 @@
 // namespace. A zero wire ID is never a definition. The ABI numbers arguments
 // first, starting at one. Block IDs, places, cases and operation IDs are
 // different namespaces even when their integer encodings coincide.
+use {omega_arena}/direct_probe.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 
-data Binding [copy] {
-    wire: u64;
-    reg: u64;
-}
+// Power-of-two slot table sized so up to `MAX_ABSTRACT_OPERATIONS` distinct
+// wire ValueIds (including redundant literals) fit at <= 50% load factor.
+public const REGISTER_PROBE_SLOTS: u64 = 131072u64;
 
 data FieldRange [copy] {
     first: u64;
     count: u64;
 }
 
-data Registers {
+// Reusable per-program register compaction scratch. Resetting between
+// machines advances the `omega_arena/direct_probe` epoch in O(1) instead of
+// allocating and zeroing 786 KiB on every machine.
+public data Registers {
     inputs: [FieldRange; 64];
     written: u64;
-    // A saved program can name the same literal with a different ID
-    // at every operation. Only distinct definitions consume registers.
-    slots: [Binding; |ir|::MAX_ABSTRACT_OPERATIONS];
+    header: |direct_probe|::DirectProbeHeader;
+    slots: [|direct_probe|::DirectProbeSlotU64U32; REGISTER_PROBE_SLOTS];
     count: u64;
 }
 
-machine probe(
-    rows: @[Binding],
-    id: u64,
-    index: u64,
-    left: u64
-) -> u64
-    terminates by left {
-    transition {
-        index >= rows.length || left == 0 -> rows.length,
-        rows[index].wire == 0 || rows[index].wire == id -> index,
-        _ ->
-            probe(
-                rows,
-                id,
-                match index + 1 == rows.length {
-                    true -> 0,
-                    false -> index + 1
-                },
-                left - 1
-            )
+machine clear_inputs(
+    rows: @mutable [FieldRange],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
+        true -> {
+            rows[index] = FieldRange { .. };
+            clear_inputs(rows, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine reset_registers(
+    map: @mutable Registers,
+    initial_count: u64
+) {
+    clear_inputs(@mutable map.inputs[..], 0u64);
+    map.written = 0u64;
+    map.count = initial_count;
+    match map.header.slot_count != REGISTER_PROBE_SLOTS {
+        true -> {
+            map.header = |direct_probe|::DirectProbeHeader { slot_count: REGISTER_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+        },
+        false -> {
+            |direct_probe|::direct_probe_u64_u32_clear(@mutable map.header, @mutable map.slots[..]);
+        }
     }
 }
 
@@ -54,10 +65,10 @@ machine lookup(
     map: @Registers,
     id: u64
 ) -> u64 {
-    let index: u64 = probe(@map.slots[..], id, id % map.slots.length, map.slots.length);
-    match index < map.slots.length && map.slots[index].wire == id {
-        true -> map.slots[index].reg,
-        false -> 0
+    let found: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, @map.slots[..], id);
+    match found.found {
+        true -> found.value as u64,
+        false -> 0u64
     }
 }
 
@@ -66,26 +77,41 @@ machine bind(
     id: u64,
     previous: u64
 ) -> u64 {
-    let index: u64 = probe(@map.slots[..], id, id % map.slots.length, map.slots.length);
     let count: u64 = map.count;
-    transition index < map.slots.length && previous <= count && (previous != 0 || count < |ir|::MAX_ABSTRACT_VREGS - 1) {
-        false -> 0,
-        true -> {
-            transition id != 0 && map.slots[index].wire == 0 {
-                false -> 0,
-                true -> {
-                    let reg: u64 = match previous != 0 {
+    transition id == 0u64 || previous > count || (previous == 0u64 && count >= |ir|::MAX_ABSTRACT_VREGS - 1u64) {
+        true -> 0u64,
+        false -> {
+            let existing: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, @map.slots[..], id);
+            transition existing.found {
+                true -> 0u64,
+                false -> {
+                    let reg: u64 = match previous != 0u64 {
                         true -> previous,
-                        false -> count + 1
+                        false -> count + 1u64
                     };
-                    map.slots[index] = Binding { wire: id, reg: reg };
-                    match previous == 0 {
-                        true -> {
-                            map.count = reg;
-                        },
-                        false -> {}
-                    };
-                    reg
+                    transition reg > 4294967295u64 {
+                        true -> 0u64,
+                        false -> {
+                            let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
+                                @mutable map.header,
+                                @mutable map.slots[..],
+                                id,
+                                reg as u32
+                            );
+                            transition inserted.status != |direct_probe|::DIRECT_PROBE_OK || inserted.replaced {
+                                true -> 0u64,
+                                false -> {
+                                    match previous == 0u64 {
+                                        true -> {
+                                            map.count = reg;
+                                        },
+                                        false -> {}
+                                    };
+                                    reg
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -592,7 +618,8 @@ machine exits(
 // discard the batch. No partially translated program can enter admission.
 // Return the first free register for values introduced during admission.
 // Zero indicates a malformed or overflowing register map.
-public machine compact(
+public machine compact_with_registers(
+    map: @mutable Registers,
     blocks: @mutable |body|::ScalarBlocks,
     first: u64,
     count: u64,
@@ -604,20 +631,35 @@ public machine compact(
     args: @mutable [u64]
 ) -> u64 {
     // Incoming record fields have registers but no wire ValueIds.
-    mutable map: Registers = Registers { count: arity(@blocks.records, records), .. };
+    reset_registers(map, arity(@blocks.records, records));
     transition {
         map.count > |ir|::MAX_ABSTRACT_CALL_ARGS -> 0,
-        !record_parameters(@mutable map, @blocks.records, records.first as u64, records.count as u64, 0) -> 0,
-        first > blocks.rows.length || count > blocks.rows.length - first || !runtime_parameters(@mutable map, params, callable_parameter) -> 0,
+        !record_parameters(map, @blocks.records, records.first as u64, records.count as u64, 0) -> 0,
+        first > blocks.rows.length || count > blocks.rows.length - first || !runtime_parameters(map, params, callable_parameter) -> 0,
         _ -> {
-            mark_writes(@mutable map, @blocks.records, @ops[..], 0);
+            mark_writes(map, @blocks.records, @ops[..], 0);
             transition {
-                !block_parameters(@mutable map, blocks, first, count) -> 0,
-                !results(@mutable map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
-                !operands(@map, ops, args, first_argument, 0) || !exits(@map, blocks, first, count) -> 0,
+                !block_parameters(map, blocks, first, count) -> 0,
+                !results(map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
+                !operands(map, ops, args, first_argument, 0) || !exits(map, blocks, first, count) -> 0,
                 map.count >= |ir|::MAX_ABSTRACT_VREGS -> 0,
                 _ -> map.count + 1
             }
         }
     }
+}
+
+public machine compact(
+    blocks: @mutable |body|::ScalarBlocks,
+    first: u64,
+    count: u64,
+    records: |inputs|::Span,
+    callable_parameter: u64,
+    first_argument: u64,
+    params: @mutable [|body|::ScalarValue],
+    ops: @mutable [|body|::ScalarOperation],
+    args: @mutable [u64]
+) -> u64 {
+    mutable map: Registers;
+    compact_with_registers(@mutable map, blocks, first, count, records, callable_parameter, first_argument, params, ops, args)
 }

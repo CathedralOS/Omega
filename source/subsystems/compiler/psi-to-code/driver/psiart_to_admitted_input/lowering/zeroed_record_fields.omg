@@ -89,6 +89,124 @@ public data LocalFields {
     arrays: [ArrayHome; |sets|::CAPACITY];
 }
 
+// Clears only the active prefix touched by the previous machine so a single
+// hoisted `LocalFields` serves an entire program without zeroing ~360 KiB per
+// machine.
+public machine reset_for_machine(
+    locals: @mutable LocalFields,
+    prev_places: u64,
+    prev_registers: u64,
+    prev_incoming: u64,
+    layout: |body|::FieldLayout,
+    next_register: u64
+) {
+    let incoming_limit: u64 = match prev_incoming <= locals.incoming.length {
+        true -> prev_incoming,
+        false -> locals.incoming.length
+    };
+    let reg_limit: u64 = match prev_registers <= locals.known_zero_ext.length {
+        true -> prev_registers,
+        false -> locals.known_zero_ext.length
+    };
+    let place_limit: u64 = match prev_places <= locals.homes.length && prev_places <= locals.arrays.length {
+        true -> prev_places,
+        false -> locals.homes.length
+    };
+    let fields_len: u64 = locals.fields.length;
+    clear_incoming(@mutable locals.incoming[..], 0u64, incoming_limit);
+    clear_zero_ext(@mutable locals.known_zero_ext[..], 0u64, reg_limit);
+    match place_limit > 0u64 {
+        true -> {
+            clear_fields(@mutable locals.fields[..], 0u64, fields_len);
+            clear_homes(@mutable locals.homes[..], 0u64, place_limit);
+            clear_arrays(@mutable locals.arrays[..], 0u64, place_limit);
+        },
+        false -> {}
+    };
+    locals.layout = layout;
+    locals.next_register = next_register;
+
+    machine clear_incoming(
+        rows: @mutable [|body|::ScalarType],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= rows.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                rows[index] = |body|::ScalarType { .. };
+                clear_incoming(rows, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_zero_ext(
+        rows: @mutable [u8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= rows.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                rows[index] = 0u8;
+                clear_zero_ext(rows, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_fields(
+        rows: @mutable [FieldBytes],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= rows.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                rows[index] = FieldBytes { .. };
+                clear_fields(rows, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_homes(
+        rows: @mutable [RecordHome],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= rows.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                rows[index] = RecordHome { .. };
+                clear_homes(rows, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_arrays(
+        rows: @mutable [ArrayHome],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= rows.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                rows[index] = ArrayHome { .. };
+                clear_arrays(rows, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
 public data FieldStep [copy] {
     ok: bool8;
     next_dest: u64;

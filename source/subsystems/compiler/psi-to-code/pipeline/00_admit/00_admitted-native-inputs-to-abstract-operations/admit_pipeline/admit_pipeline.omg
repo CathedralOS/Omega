@@ -654,7 +654,7 @@ machine has_duplicate_machine_id(
     requires function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
     match strictly_increasing(input, 0u64, 0u64, function_limit) {
         true -> false,
-        false -> outer_loop(input, 0u64, function_limit)
+        false -> has_duplicate_machine_id_indexed(input, function_limit)
     }
 
     machine strictly_increasing(
@@ -677,26 +677,21 @@ machine has_duplicate_machine_id(
         }
     }
 
-    machine inner_loop(
+    // Cold O(F) duplicate check using `omega_arena/direct_probe` when machine
+    // IDs are not strictly sorted, avoiding the O(F^2) nested scan.
+    machine has_duplicate_machine_id_indexed(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
-        target_id: u64,
-        scan_index: u64,
         limit: u64
     ) -> bool8
-        requires scan_index <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-        terminates by limit - scan_index {
-        transition scan_index < limit {
-            false -> false,
-            true ->
-                match input.functions[scan_index].machine_id == target_id {
-                    true -> true,
-                    false -> inner_loop(input, target_id, scan_index + 1u64, limit)
-                }
-        }
+        requires limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
+        mutable index: BlockIndex;
+        index.header = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+        probe_loop(input, @mutable index, 0u64, limit)
     }
 
-    machine outer_loop(
+    machine probe_loop(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
+        index: @mutable BlockIndex,
         cursor: u64,
         limit: u64
     ) -> bool8
@@ -704,11 +699,18 @@ machine has_duplicate_machine_id(
         terminates by limit - cursor {
         transition cursor < limit {
             false -> false,
-            true ->
-                match inner_loop(input, input.functions[cursor].machine_id, cursor + 1u64, limit) {
+            true -> {
+                let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
+                    @mutable index.header,
+                    @mutable index.slots[..],
+                    input.functions[cursor].machine_id,
+                    (cursor + 1u64) as u32
+                );
+                transition inserted.status != |direct_probe|::DIRECT_PROBE_OK || inserted.replaced {
                     true -> true,
-                    false -> outer_loop(input, cursor + 1u64, limit)
+                    false -> probe_loop(input, index, cursor + 1u64, limit)
                 }
+            }
         }
     }
 }
@@ -1220,7 +1222,7 @@ machine lower_functions_indexed(
         && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-    mutable index: BlockIndex = zero_value::<BlockIndex>();
+    mutable index: BlockIndex;
     index.header = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
     lower_functions_with_index(input, @mutable index, scope_arch, function_cursor, function_limit, block_limit, operation_limit, out_program)
 }

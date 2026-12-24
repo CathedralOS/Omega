@@ -120,6 +120,41 @@ machine record_fields(
     }
 }
 
+machine clear_prefix(
+    rows: @mutable [|body|::ScalarType],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit && limit <= rows.length
+    terminates by limit - index {
+    transition index < limit {
+        true -> {
+            rows[index] = |body|::ScalarType { .. };
+            clear_prefix(rows, index + 1u64, limit)
+        },
+        false -> {}
+    }
+}
+
+public machine reset_and_index(
+    types: @mutable ValueTypeTable,
+    prev_limit: u64,
+    fields: @[|body|::ScalarType],
+    incoming: @[|body|::ScalarType],
+    params: @[|body|::ScalarValue],
+    block_rows: @[|body|::ScalarBlock],
+    block_params: @[|body|::ScalarValue],
+    ops: @[|body|::ScalarOperation]
+) -> bool8 {
+    let clamped: u64 = match prev_limit <= types.rows.length {
+        true -> prev_limit,
+        false -> types.rows.length
+    };
+    clear_prefix(@mutable types.rows[..], 0u64, clamped);
+    record_fields(types, incoming, 1, 0) && parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0)
+        && results(types, fields, ops, 0)
+}
+
 public machine index(
     types: @mutable ValueTypeTable,
     fields: @[|body|::ScalarType],
@@ -129,7 +164,5 @@ public machine index(
     block_params: @[|body|::ScalarValue],
     ops: @[|body|::ScalarOperation]
 ) -> bool8 {
-    $types = ValueTypeTable { .. };
-    record_fields(types, incoming, 1, 0) && parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0)
-        && results(types, fields, ops, 0)
+    reset_and_index(types, types.rows.length, fields, incoming, params, block_rows, block_params, ops)
 }
