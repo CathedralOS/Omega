@@ -1,8 +1,8 @@
 // If span.len <= rows.length - span.start, a cursor <= span.len gives
 // span.start + cursor <= rows.length. Equality is safe for addition.
 // Indexing requires a strict cursor bound and the same measured slice.
-use proofs/bounds/branch_bounds.omg as bounds;
-use proofs/bounds/record_limits.omg as limits;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/structural/record_limits.omg as limits;
 use engine/check_workspace.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;

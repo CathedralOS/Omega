@@ -1,8 +1,8 @@
 use engine/check_workspace.omg as flow;
 use invocations/entry_guards.omg as guards;
-use proofs/bounds/value_origins.omg;
-use proofs/bounds/projection_bounds.omg as pb;
-use proofs/bounds/branch_bounds.omg as branches;
+use proofs/bounds/ordering/value_origins.omg;
+use proofs/bounds/structural/projection_bounds.omg as pb;
+use proofs/bounds/arithmetic/branch_bounds.omg as branches;
 // A partial update may temporarily violate a data predicate. Keep the
 // outstanding stores until the same place is repaired or custody is handed
 // back. The lowered receiver chain already names every enclosing record.

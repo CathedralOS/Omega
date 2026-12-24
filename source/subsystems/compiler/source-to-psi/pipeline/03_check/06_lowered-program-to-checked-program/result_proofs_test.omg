@@ -1,5 +1,5 @@
-use proofs/bounds/value_origins.omg as origins;
-use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/ordering/value_origins.omg as origins;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use fixture_types.omg;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;

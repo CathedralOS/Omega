@@ -1,7 +1,7 @@
-use proofs/bounds/value_origins.omg;
+use proofs/bounds/ordering/value_origins.omg;
 // A guarded declaration covers only a matching dominating equality.
 // At a call, substitute each formal position with its actual SSA value.
-use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;

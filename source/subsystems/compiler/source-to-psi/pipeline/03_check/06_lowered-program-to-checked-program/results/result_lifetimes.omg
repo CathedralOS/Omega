@@ -4,7 +4,7 @@
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {lowered_program_names}/lowered_types.omg as types;
 use engine/check_workspace.omg;
-use proofs/bounds/value_origins.omg;
+use proofs/bounds/ordering/value_origins.omg;
 
 const WORKLIST_CAP: u64 = 256u64;
 

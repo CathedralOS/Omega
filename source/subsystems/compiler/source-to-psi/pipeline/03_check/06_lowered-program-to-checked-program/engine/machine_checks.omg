@@ -1,4 +1,4 @@
-use proofs/bounds/branch_bounds.omg;
+use proofs/bounds/arithmetic/branch_bounds.omg;
 use invocations/call_progress.omg;
 use borrows/waiting_guarantees.omg;
 use engine/deadlock_graph.omg;

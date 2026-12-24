@@ -3,7 +3,7 @@
 // construction. Fails closed whenever a polynomial does not reduce to exact
 // zero or an inequality / alignment modulo is not proved.
 
-use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
 use engine/check_workspace.omg as flow;
 use engine/layout_queries.omg;
 use {lowered_program_names}/lowered_program_ir.omg as ir;

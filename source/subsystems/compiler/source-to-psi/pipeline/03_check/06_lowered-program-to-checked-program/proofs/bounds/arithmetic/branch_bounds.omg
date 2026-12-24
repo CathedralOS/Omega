@@ -1,4 +1,4 @@
-use proofs/bounds/value_origins.omg;
+use proofs/bounds/ordering/value_origins.omg;
 use results/result_fields.omg;
 // A comparison constrains each of its operands on the chosen edge.
 // Derive the constraint from the checked SSA operands. Repeated reads can

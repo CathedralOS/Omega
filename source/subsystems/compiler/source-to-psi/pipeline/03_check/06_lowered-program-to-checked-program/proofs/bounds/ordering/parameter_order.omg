@@ -1,7 +1,7 @@
 // Order between parameters of one machine. A bit denotes a parameter
 // position, never a type or a local in some other machine. Propagate the
 // known upper bounds of one value along the machine's requires edges.
-use proofs/bounds/branch_bounds.omg as branches;
+use proofs/bounds/arithmetic/branch_bounds.omg as branches;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
 

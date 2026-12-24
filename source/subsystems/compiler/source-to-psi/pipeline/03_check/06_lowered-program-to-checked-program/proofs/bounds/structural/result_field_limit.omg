@@ -2,12 +2,12 @@
 // choose either the record constructor or the value of the field.
 // Inspect each incoming value before the join loses its branch facts.
 use results/result_fields.omg;
-use proofs/bounds/integer_bounds.omg as integers;
-use proofs/bounds/projection_bounds.omg as projection;
+use proofs/bounds/arithmetic/integer_bounds.omg as integers;
+use proofs/bounds/structural/projection_bounds.omg as projection;
 use invocations/call_preconditions.omg as preconditions;
-use proofs/bounds/branch_bounds.omg as bounds;
-use proofs/bounds/parameter_order.omg as order;
-use proofs/bounds/record_limits.omg as records;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/ordering/parameter_order.omg as order;
+use proofs/bounds/structural/record_limits.omg as records;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;

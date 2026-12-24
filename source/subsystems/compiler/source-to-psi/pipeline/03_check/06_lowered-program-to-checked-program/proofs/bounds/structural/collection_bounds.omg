@@ -1,10 +1,10 @@
-use proofs/bounds/difference_bounds.omg as difference;
+use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 // A window is a view into the original elements. Its start and exclusive
 // stop are counts. Prove both inequalities before deriving a new extent.
-use proofs/bounds/branch_bounds.omg as bounds;
-use proofs/bounds/projection_order.omg;
-use proofs/bounds/record_limits.omg as records;
-use proofs/bounds/projection_bounds.omg as projection;
+use proofs/bounds/arithmetic/branch_bounds.omg as bounds;
+use proofs/bounds/ordering/projection_order.omg;
+use proofs/bounds/structural/record_limits.omg as records;
+use proofs/bounds/structural/projection_bounds.omg as projection;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
