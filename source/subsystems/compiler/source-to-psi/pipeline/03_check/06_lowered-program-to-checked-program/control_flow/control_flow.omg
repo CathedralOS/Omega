@@ -13,6 +13,7 @@ use {stage06_joins_scope}/scope.omg as j_scope;
 use arrivals.omg as arr;
 use graph.omg as gr;
 use rankings.omg as rnk;
+use sync_termination.omg as sync_term;
 
 public machine joins_dom_dominates(
     outer_enter: u64,
@@ -127,4 +128,34 @@ public machine cf_admit_pure_callee(
 ) -> u8
     requires machine_count <= machines.length {
     |rnk|::admit_pure_callee(owner_machine, callee_id, machines, machine_count)
+}
+
+// Re-exports for `sync_termination` (LANG-08 synchronization-proved termination).
+public const SYNC_RETRY_CONTROL_FLOW: u8 = |sync_term|::SYNC_RETRY_CONTROL_FLOW;
+public const SYNC_RETRY_PARKED_WAIT: u8 = |sync_term|::SYNC_RETRY_PARKED_WAIT;
+public const SYNC_RETRY_CAS_CONTENTION: u8 = |sync_term|::SYNC_RETRY_CAS_CONTENTION;
+public const SYNC_OK: u8 = |sync_term|::SYNC_OK;
+public const SYNC_REFUSAL_NOT_CORE_PRIMITIVE: u8 = |sync_term|::SYNC_REFUSAL_NOT_CORE_PRIMITIVE;
+public const SYNC_REFUSAL_NOT_TERMINATING: u8 = |sync_term|::SYNC_REFUSAL_NOT_TERMINATING;
+public const SYNC_REFUSAL_MISSING_PROGRESS_PROFILE: u8 = |sync_term|::SYNC_REFUSAL_MISSING_PROGRESS_PROFILE;
+public const SYNC_REFUSAL_EDGE_OUTSIDE_CYCLE: u8 = |sync_term|::SYNC_REFUSAL_EDGE_OUTSIDE_CYCLE;
+public const SYNC_REFUSAL_UNVERIFIED_PARKED_WAIT: u8 = |sync_term|::SYNC_REFUSAL_UNVERIFIED_PARKED_WAIT;
+public const SYNC_REFUSAL_UNVERIFIED_CAS_CONTENTION: u8 = |sync_term|::SYNC_REFUSAL_UNVERIFIED_CAS_CONTENTION;
+public const SYNC_REFUSAL_WORD_MISMATCH: u8 = |sync_term|::SYNC_REFUSAL_WORD_MISMATCH;
+public const SYNC_REFUSAL_NO_WITNESS_EDGE: u8 = |sync_term|::SYNC_REFUSAL_NO_WITNESS_EDGE;
+public const SYNC_REFUSAL_UNGUARDED_CYCLE: u8 = |sync_term|::SYNC_REFUSAL_UNGUARDED_CYCLE;
+public const SYNC_REFUSAL_INVALID_EDGE_KIND: u8 = |sync_term|::SYNC_REFUSAL_INVALID_EDGE_KIND;
+public const SYNC_REFUSAL_CAPACITY: u8 = |sync_term|::SYNC_REFUSAL_CAPACITY;
+
+public data SyncRetryEdge = |sync_term|::SyncRetryEdge;
+public data SyncRetryCycleInput = |sync_term|::SyncRetryCycleInput;
+
+public machine cf_verify_sync_retry_cycle(
+    cycle: @|sync_term|::SyncRetryCycleInput,
+    blocks: @[u32],
+    edges: @[|sync_term|::SyncRetryEdge],
+    scratch_in_deg: @mutable [u64],
+    scratch_queue: @mutable [u64]
+) -> u8 {
+    |sync_term|::verify_sync_retry_cycle(cycle, blocks, edges, scratch_in_deg, scratch_queue)
 }

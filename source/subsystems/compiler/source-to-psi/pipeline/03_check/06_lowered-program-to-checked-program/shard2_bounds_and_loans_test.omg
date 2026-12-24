@@ -3,6 +3,7 @@ use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
+use {stage06_control_flow_check}/control_flow.omg as s6_cf;
 
 public trait Shard2BoundsAndLoansTests {
     machine run()
@@ -1851,4 +1852,287 @@ public machine test_transitive_branch_window_twins()
     build_transitive_branch_window_program(@mutable program, 2u8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+// LANG-08 synchronization-proved termination twins (positive + fail-closed negatives).
+public machine test_sync_termination_lang08_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    let blocks: [u32; 3] = [10u32, 20u32, 30u32];
+    mutable in_deg: [u64; 3];
+    mutable queue: [u64; 3];
+
+    let valid_input: |s6_cf|::SyncRetryCycleInput = |s6_cf|::SyncRetryCycleInput {
+        is_authentic_core_sync_machine: true,
+        is_terminating: true,
+        has_acquisition_progress_profile: true,
+        block_count: 3u64,
+        edge_count: 3u64
+    };
+    let parked_edges: [|s6_cf|::SyncRetryEdge; 3] = [
+        |s6_cf|::SyncRetryEdge {
+            source_block: 10u32,
+            target_block: 20u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 30u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 30u32,
+            target_block: 10u32,
+            kind: |s6_cf|::SYNC_RETRY_PARKED_WAIT,
+            observed_word: 7u32,
+            verified_parked_wait: true,
+            verified_cas_mismatch: false,
+            has_acquisition_progress: true
+        }
+    ];
+    let cas_edges: [|s6_cf|::SyncRetryEdge; 3] = [
+        |s6_cf|::SyncRetryEdge {
+            source_block: 10u32,
+            target_block: 20u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 30u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 30u32,
+            target_block: 10u32,
+            kind: |s6_cf|::SYNC_RETRY_CAS_CONTENTION,
+            observed_word: 7u32,
+            verified_parked_wait: false,
+            verified_cas_mismatch: true,
+            has_acquisition_progress: false
+        }
+    ];
+    // Positives: ParkedWait and CompareExchangeContention both discharge.
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @parked_edges[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_OK);
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @cas_edges[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_OK);
+
+    // Negative 1: non-core caller rejected.
+    let non_core: |s6_cf|::SyncRetryCycleInput = |s6_cf|::SyncRetryCycleInput {
+        is_authentic_core_sync_machine: false,
+        is_terminating: true,
+        has_acquisition_progress_profile: true,
+        block_count: 3u64,
+        edge_count: 3u64
+    };
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@non_core, @blocks[..], @parked_edges[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_NOT_CORE_PRIMITIVE);
+
+    // Negative 2: non-terminating contract rejected.
+    let non_term: |s6_cf|::SyncRetryCycleInput = |s6_cf|::SyncRetryCycleInput {
+        is_authentic_core_sync_machine: true,
+        is_terminating: false,
+        has_acquisition_progress_profile: true,
+        block_count: 3u64,
+        edge_count: 3u64
+    };
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@non_term, @blocks[..], @parked_edges[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_NOT_TERMINATING);
+
+    // Negative 3: missing acquisition progress profile rejected.
+    let no_prog: |s6_cf|::SyncRetryCycleInput = |s6_cf|::SyncRetryCycleInput {
+        is_authentic_core_sync_machine: true,
+        is_terminating: true,
+        has_acquisition_progress_profile: false,
+        block_count: 3u64,
+        edge_count: 3u64
+    };
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@no_prog, @blocks[..], @parked_edges[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_MISSING_PROGRESS_PROFILE);
+
+    // Negative 4: unguarded busy-spin (no witness edge) rejected.
+    let spin_edges: [|s6_cf|::SyncRetryEdge; 3] = [
+        |s6_cf|::SyncRetryEdge {
+            source_block: 10u32,
+            target_block: 20u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 30u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 30u32,
+            target_block: 10u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        }
+    ];
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @spin_edges[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_NO_WITNESS_EDGE);
+
+    // Negative 5: unguarded sub-cycle bypassing a verified ParkedWait edge rejected.
+    let bypass_input: |s6_cf|::SyncRetryCycleInput = |s6_cf|::SyncRetryCycleInput {
+        is_authentic_core_sync_machine: true,
+        is_terminating: true,
+        has_acquisition_progress_profile: true,
+        block_count: 3u64,
+        edge_count: 4u64
+    };
+    let bypass_edges: [|s6_cf|::SyncRetryEdge; 4] = [
+        |s6_cf|::SyncRetryEdge {
+            source_block: 10u32,
+            target_block: 20u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 10u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 30u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 30u32,
+            target_block: 10u32,
+            kind: |s6_cf|::SYNC_RETRY_PARKED_WAIT,
+            observed_word: 7u32,
+            verified_parked_wait: true,
+            verified_cas_mismatch: false,
+            has_acquisition_progress: true
+        }
+    ];
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@bypass_input, @blocks[..], @bypass_edges[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_UNGUARDED_CYCLE);
+
+    // Negative 6: mismatched atomic state word across witness edges rejected.
+    let mismatch_edges: [|s6_cf|::SyncRetryEdge; 3] = [
+        |s6_cf|::SyncRetryEdge {
+            source_block: 10u32,
+            target_block: 20u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 30u32,
+            kind: |s6_cf|::SYNC_RETRY_CAS_CONTENTION,
+            observed_word: 7u32,
+            verified_parked_wait: false,
+            verified_cas_mismatch: true,
+            has_acquisition_progress: false
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 30u32,
+            target_block: 10u32,
+            kind: |s6_cf|::SYNC_RETRY_PARKED_WAIT,
+            observed_word: 9u32,
+            verified_parked_wait: true,
+            verified_cas_mismatch: false,
+            has_acquisition_progress: true
+        }
+    ];
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @mismatch_edges[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_WORD_MISMATCH);
+
+    // Negative 7: ParkedWait missing acquisition progress premise rejected.
+    let unprog_wait: [|s6_cf|::SyncRetryEdge; 3] = [
+        |s6_cf|::SyncRetryEdge {
+            source_block: 10u32,
+            target_block: 20u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 30u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 30u32,
+            target_block: 10u32,
+            kind: |s6_cf|::SYNC_RETRY_PARKED_WAIT,
+            observed_word: 7u32,
+            verified_parked_wait: true,
+            verified_cas_mismatch: false,
+            has_acquisition_progress: false
+        }
+    ];
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @unprog_wait[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_UNVERIFIED_PARKED_WAIT);
+
+    // Negative 8: CAS retry missing verified Mismatched branch rejected.
+    let bad_cas: [|s6_cf|::SyncRetryEdge; 3] = [
+        |s6_cf|::SyncRetryEdge {
+            source_block: 10u32,
+            target_block: 20u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 30u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 30u32,
+            target_block: 10u32,
+            kind: |s6_cf|::SYNC_RETRY_CAS_CONTENTION,
+            observed_word: 7u32,
+            verified_parked_wait: false,
+            verified_cas_mismatch: false,
+            has_acquisition_progress: false
+        }
+    ];
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @bad_cas[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_UNVERIFIED_CAS_CONTENTION);
+
+    // Negative 9: unknown edge kind rejected fail-closed.
+    let bad_kind: [|s6_cf|::SyncRetryEdge; 3] = [
+        |s6_cf|::SyncRetryEdge {
+            source_block: 10u32,
+            target_block: 20u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 30u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge { source_block: 30u32, target_block: 10u32, kind: 99u8, .. }
+    ];
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @bad_kind[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_INVALID_EDGE_KIND);
+
+    // Negative 10: edge referencing a block outside the cycle rejected.
+    let outside: [|s6_cf|::SyncRetryEdge; 3] = [
+        |s6_cf|::SyncRetryEdge {
+            source_block: 10u32,
+            target_block: 99u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 20u32,
+            target_block: 30u32,
+            kind: |s6_cf|::SYNC_RETRY_CONTROL_FLOW,
+            ..
+        },
+        |s6_cf|::SyncRetryEdge {
+            source_block: 30u32,
+            target_block: 10u32,
+            kind: |s6_cf|::SYNC_RETRY_PARKED_WAIT,
+            observed_word: 7u32,
+            verified_parked_wait: true,
+            verified_cas_mismatch: false,
+            has_acquisition_progress: true
+        }
+    ];
+    require_ok(|s6_cf|::cf_verify_sync_retry_cycle(@valid_input, @blocks[..], @outside[..], @mutable in_deg[..], @mutable queue[..]) == |s6_cf|::SYNC_REFUSAL_EDGE_OUTSIDE_CYCLE);
 }
