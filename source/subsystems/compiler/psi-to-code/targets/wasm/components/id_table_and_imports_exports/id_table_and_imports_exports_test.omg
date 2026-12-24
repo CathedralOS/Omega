@@ -69,32 +69,66 @@ public machine test_flat_id_map_and_flat_set_operations()
     |wasm_mod|::flat_id_map_get(@map, 25u64, @mutable found, @mutable val);
     require_true(!found);
 
-    mutable set: |wasm_mod|::FlatSetTable;
-    |wasm_mod|::flat_set_reset(@mutable set);
-    require_true(|wasm_mod|::flat_set_insert(@mutable set, 5u64));
-    require_true(|wasm_mod|::flat_set_insert(@mutable set, 15u64));
-    require_true(!|wasm_mod|::flat_set_insert(@mutable set, 15u64));
-    require_true(|wasm_mod|::flat_set_insert(@mutable set, 10u64));
-    require_true(!|wasm_mod|::flat_set_insert(@mutable set, 10u64));
-    require_true(set.item_count == 3u64 && set.items[0u64] == 5u64 && set.items[1u64] == 10u64 && set.items[2u64] == 15u64);
+    mutable set_items: [u64; 8];
+    mutable set_count: u64 = 0u64;
+    require_true(|wasm_mod|::flat_set_insert_slice(@mutable set_items[..], @mutable set_count, 5u64));
+    require_true(|wasm_mod|::flat_set_insert_slice(@mutable set_items[..], @mutable set_count, 15u64));
+    require_true(!|wasm_mod|::flat_set_insert_slice(@mutable set_items[..], @mutable set_count, 15u64));
+    require_true(|wasm_mod|::flat_set_insert_slice(@mutable set_items[..], @mutable set_count, 10u64));
+    require_true(!|wasm_mod|::flat_set_insert_slice(@mutable set_items[..], @mutable set_count, 10u64));
+    require_true(set_count == 3u64 && set_items[0u64] == 5u64 && set_items[1u64] == 10u64 && set_items[2u64] == 15u64);
 }
 
 public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
     crashes? Trap {
-    mutable plan: |wasm_mod|::WasmImportPlanTable;
-    |wasm_mod|::import_plan_reset(@mutable plan);
+    mutable by_boundary: [|wasm_mod|::FlatIdEntry; 8];
+    mutable by_boundary_count: u64 = 0u64;
+    mutable by_module_name: [|wasm_mod|::WasmImportKeyEntry; 8];
+    mutable unique_import_count: u64 = 0u64;
+    mutable entry_func_indices: [u64; 8];
+    mutable entry_count: u64 = 0u64;
 
-    |wasm_mod|::import_plan_push(@mutable plan, 1u64, 500u64, 10u64);
-    |wasm_mod|::import_plan_push(@mutable plan, 2u64, 500u64, 10u64);
-    |wasm_mod|::import_plan_push(@mutable plan, 3u64, |wasm_mod|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID, |wasm_mod|::WASI_PROC_EXIT_NAME_ID);
+    require_true(|wasm_mod|::import_plan_push_slice(
+        @mutable by_boundary[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        1u64,
+        500u64,
+        10u64
+    ));
+    require_true(|wasm_mod|::import_plan_push_slice(
+        @mutable by_boundary[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        2u64,
+        500u64,
+        10u64
+    ));
+    require_true(|wasm_mod|::import_plan_push_slice(
+        @mutable by_boundary[..],
+        @mutable by_boundary_count,
+        @mutable by_module_name[..],
+        @mutable unique_import_count,
+        @mutable entry_func_indices[..],
+        @mutable entry_count,
+        3u64,
+        |wasm_mod|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID,
+        |wasm_mod|::WASI_PROC_EXIT_NAME_ID
+    ));
 
-    require_true(plan.unique_import_count == 2u64 && plan.entry_count == 3u64);
-    require_true(plan.entry_func_indices[0u64] == 0u64 && plan.entry_func_indices[1u64] == 0u64);
+    require_true(unique_import_count == 2u64 && entry_count == 3u64);
+    require_true(entry_func_indices[0u64] == 0u64 && entry_func_indices[1u64] == 0u64);
 
     mutable found_exit: bool8 = false;
     mutable exit_func: u64 = 0u64;
-    |wasm_mod|::import_plan_proc_exit_func(@plan, @mutable found_exit, @mutable exit_func);
+    |wasm_mod|::import_plan_proc_exit_func_slice(@by_module_name[0u64..unique_import_count], @mutable found_exit, @mutable exit_func);
     require_true(found_exit && exit_func == 1u64);
 
     let params: [|wasm_mod|::BoundaryParamSpec; 2] = [
@@ -107,29 +141,70 @@ public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
             scalar_val_type: |wasm_mod|::VAL_TYPE_I32
         }
     ];
-    mutable sig: |wasm_mod|::LoweredBoundarySignature;
-    |wasm_mod|::plan_boundary_func_signature(params[0u64..2u64], |wasm_mod|::RESULT_KIND_STRUCTURAL, |wasm_mod|::VAL_TYPE_I32, false, true, @mutable sig);
+    mutable sig_params: [u64; 16];
+    mutable sig: |wasm_mod|::LoweredBoundarySignatureHeader;
+    |wasm_mod|::plan_boundary_func_signature_slice(
+        params[0u64..2u64],
+        |wasm_mod|::RESULT_KIND_STRUCTURAL,
+        |wasm_mod|::VAL_TYPE_I32,
+        false,
+        true,
+        @mutable sig_params[..],
+        @mutable sig
+    );
     // wasm64: f64 param + i64 struct ptr + i64 sret ptr, no direct result
     require_true(sig.ok && sig.param_count == 3u64 && !sig.has_result);
-    require_true(sig.param_types[0u64] == |wasm_mod|::VAL_TYPE_F64 && sig.param_types[1u64] == |wasm_mod|::VAL_TYPE_I64 && sig.param_types[2u64] == |wasm_mod|::VAL_TYPE_I64);
+    require_true(sig_params[0u64] == |wasm_mod|::VAL_TYPE_F64 && sig_params[1u64] == |wasm_mod|::VAL_TYPE_I64 && sig_params[2u64] == |wasm_mod|::VAL_TYPE_I64);
 
     // Uninhabited structural result omits sret pointer parameter
-    |wasm_mod|::plan_boundary_func_signature(params[0u64..1u64], |wasm_mod|::RESULT_KIND_STRUCTURAL, |wasm_mod|::VAL_TYPE_I32, true, false, @mutable sig);
+    |wasm_mod|::plan_boundary_func_signature_slice(
+        params[0u64..1u64],
+        |wasm_mod|::RESULT_KIND_STRUCTURAL,
+        |wasm_mod|::VAL_TYPE_I32,
+        true,
+        false,
+        @mutable sig_params[..],
+        @mutable sig
+    );
     require_true(sig.ok && sig.param_count == 1u64 && !sig.has_result);
 
-    // Negative twins: unknown param_kind, unknown scalar val_type, unknown result_kind, and > 16 params with sret fail closed.
+    // Negative twins: unknown param_kind, unknown scalar val_type, unknown result_kind, and undersized output slice with sret fail closed.
     let bad_param_kind: [|wasm_mod|::BoundaryParamSpec; 1] = [|wasm_mod|::BoundaryParamSpec { param_kind: 9u64, scalar_val_type: |wasm_mod|::VAL_TYPE_I32 }];
-    |wasm_mod|::plan_boundary_func_signature(bad_param_kind[0u64..1u64], |wasm_mod|::RESULT_KIND_UNIT, |wasm_mod|::VAL_TYPE_I32, false, false, @mutable sig);
+    |wasm_mod|::plan_boundary_func_signature_slice(
+        bad_param_kind[0u64..1u64],
+        |wasm_mod|::RESULT_KIND_UNIT,
+        |wasm_mod|::VAL_TYPE_I32,
+        false,
+        false,
+        @mutable sig_params[..],
+        @mutable sig
+    );
     require_true(!sig.ok && sig.param_count == 0u64);
 
     let bad_param_val: [|wasm_mod|::BoundaryParamSpec; 1] = [|wasm_mod|::BoundaryParamSpec { param_kind: |wasm_mod|::PARAM_KIND_SCALAR, scalar_val_type: 99u64 }];
-    |wasm_mod|::plan_boundary_func_signature(bad_param_val[0u64..1u64], |wasm_mod|::RESULT_KIND_UNIT, |wasm_mod|::VAL_TYPE_I32, false, false, @mutable sig);
+    |wasm_mod|::plan_boundary_func_signature_slice(
+        bad_param_val[0u64..1u64],
+        |wasm_mod|::RESULT_KIND_UNIT,
+        |wasm_mod|::VAL_TYPE_I32,
+        false,
+        false,
+        @mutable sig_params[..],
+        @mutable sig
+    );
     require_true(!sig.ok);
 
-    |wasm_mod|::plan_boundary_func_signature(params[0u64..1u64], 99u64, |wasm_mod|::VAL_TYPE_I32, false, false, @mutable sig);
+    |wasm_mod|::plan_boundary_func_signature_slice(params[0u64..1u64], 99u64, |wasm_mod|::VAL_TYPE_I32, false, false, @mutable sig_params[..], @mutable sig);
     require_true(!sig.ok);
 
-    |wasm_mod|::plan_boundary_func_signature(params[0u64..1u64], |wasm_mod|::RESULT_KIND_SCALAR, 99u64, false, false, @mutable sig);
+    |wasm_mod|::plan_boundary_func_signature_slice(
+        params[0u64..1u64],
+        |wasm_mod|::RESULT_KIND_SCALAR,
+        99u64,
+        false,
+        false,
+        @mutable sig_params[..],
+        @mutable sig
+    );
     require_true(!sig.ok);
 
     let one_i32: |wasm_mod|::BoundaryParamSpec = |wasm_mod|::BoundaryParamSpec {
@@ -154,12 +229,13 @@ public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
         one_i32,
         one_i32
     ];
-    |wasm_mod|::plan_boundary_func_signature(
+    |wasm_mod|::plan_boundary_func_signature_slice(
         sixteen_params[0u64..16u64],
         |wasm_mod|::RESULT_KIND_STRUCTURAL,
         |wasm_mod|::VAL_TYPE_I32,
         false,
         false,
+        @mutable sig_params[..],
         @mutable sig
     );
     require_true(!sig.ok && sig.param_count == 0u64);

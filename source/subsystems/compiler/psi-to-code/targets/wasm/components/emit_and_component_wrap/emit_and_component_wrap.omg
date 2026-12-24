@@ -13,8 +13,6 @@ Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
 public const NULL_GUARD_END: u64 = 1024u64;
-public const MAX_MATERIALIZED_SLOTS: u64 = 16u64;
-public const MAX_WIT_RECORDS: u64 = 16u64;
 
 public const ENTRY_WRAPPER_NONE: u64 = 0u64;
 public const ENTRY_WRAPPER_COMPONENT_RUN: u64 = 1u64;
@@ -54,13 +52,6 @@ public data MaterializedEntryFrameSummary [copy] {
     frame_bytes: u64;
 }
 
-public data MaterializedEntryFrame [copy] {
-    ok: bool8;
-    slots: [MaterializedSlotRow; 16];
-    slot_count: u64;
-    frame_bytes: u64;
-}
-
 public data IndirectCallTablePlan [copy] {
     emitted: bool8;
     table_length: u64;
@@ -76,21 +67,9 @@ public data ComponentImportPartition [copy] {
     needs_shim_and_fixup_modules: bool8;
 }
 
-public data WitRecordNode [copy] {
-    record_id: u64;
-    dependency_count: u64;
-    dependency_ids: [u64; 4];
-}
-
 public data WitRecordTopoSummary [copy] {
     status: u64;
     emitted_count: u64;
-}
-
-public data WitRecordTopoResult [copy] {
-    status: u64;
-    emitted_count: u64;
-    emitted_order: [u64; 16];
 }
 
 public machine align_up_8(
@@ -310,37 +289,6 @@ public machine plan_materialized_entry_slots_into(
                         }
                     }
                 }
-        }
-    }
-}
-
-public machine plan_materialized_entry_slots(
-    struct_params: @[StructuralParamLayoutSpec],
-    trailing_addr_param_count: u64,
-    sret_size_bytes: u64,
-    output: @mutable MaterializedEntryFrame
-)
-    reaches none
-    requires trailing_addr_param_count <= 8u64
-    requires sret_size_bytes <= 1000000u64 {
-    match struct_params.length > MAX_MATERIALIZED_SLOTS {
-        true -> {
-            output.ok = false;
-            output.slot_count = 0u64;
-            output.frame_bytes = 0u64;
-        },
-        false -> {
-            mutable summary: MaterializedEntryFrameSummary;
-            plan_materialized_entry_slots_into(
-                struct_params,
-                trailing_addr_param_count,
-                sret_size_bytes,
-                @mutable output.slots[0u64..MAX_MATERIALIZED_SLOTS],
-                @mutable summary
-            );
-            output.ok = summary.ok;
-            output.slot_count = summary.slot_count;
-            output.frame_bytes = summary.frame_bytes;
         }
     }
 }
@@ -594,133 +542,6 @@ public machine toposort_wit_records_csr(
                         }
                     }
                 }
-        }
-    }
-}
-
-public machine toposort_wit_records(
-    records: @[WitRecordNode],
-    output: @mutable WitRecordTopoResult
-)
-    reaches none {
-    output.emitted_count = 0u64;
-    match records.length > MAX_WIT_RECORDS {
-        true -> {
-            output.status = TOPO_ERR_CAPACITY;
-        },
-        false ->
-            match validate_dep_counts(records, 0u64) {
-                false -> {
-                    output.status = TOPO_ERR_INVALID_DEPS;
-                },
-                true -> {
-                    let total_count: u64 = records.length;
-                    mutable record_ids: [u64; 16];
-                    mutable dep_starts: [u64; 16];
-                    mutable dep_counts: [u64; 16];
-                    mutable dep_ids: [u64; 64];
-                    mutable flat_dep_count: u64 = 0u64;
-                    flatten_records(
-                        records,
-                        0u64,
-                        @mutable record_ids[0u64..16u64],
-                        @mutable dep_starts[0u64..16u64],
-                        @mutable dep_counts[0u64..16u64],
-                        @mutable dep_ids[0u64..64u64],
-                        @mutable flat_dep_count
-                    );
-                    let dep_pool_used: u64 = match flat_dep_count <= 64u64 {
-                        true -> flat_dep_count,
-                        false -> 64u64
-                    };
-                    mutable summary: WitRecordTopoSummary;
-                    toposort_wit_records_csr(
-                        record_ids[0u64..total_count],
-                        dep_starts[0u64..total_count],
-                        dep_counts[0u64..total_count],
-                        dep_ids[0u64..dep_pool_used],
-                        @mutable output.emitted_order[0u64..MAX_WIT_RECORDS],
-                        @mutable summary
-                    );
-                    output.status = summary.status;
-                    output.emitted_count = summary.emitted_count;
-                }
-            }
-    };
-
-    machine validate_dep_counts(
-        rows: @[WitRecordNode],
-        record_index: u64
-    ) -> bool8
-        reaches none
-        requires record_index <= rows.length
-        terminates by rows.length - record_index {
-        match record_index < rows.length {
-            false -> true,
-            true ->
-                match rows[record_index].dependency_count <= 4u64 {
-                    false -> false,
-                    true -> validate_dep_counts(rows, record_index + 1u64)
-                }
-        }
-    }
-
-    machine copy_record_deps(
-        source_deps: @[u64],
-        dep_count: u64,
-        dep_index: u64,
-        dest_deps: @mutable [u64],
-        write_cursor_ref: @mutable u64
-    )
-        reaches none
-        requires dep_count <= source_deps.length
-        requires dep_index <= dep_count
-        terminates by dep_count - dep_index {
-        match dep_index < dep_count {
-            false -> {},
-            true -> {
-                let write_index: u64 = $write_cursor_ref;
-                match write_index < dest_deps.length {
-                    true -> {
-                        dest_deps[write_index] = source_deps[dep_index];
-                        $write_cursor_ref = write_index + 1u64;
-                    },
-                    false -> {}
-                };
-                copy_record_deps(source_deps, dep_count, dep_index + 1u64, dest_deps, write_cursor_ref)
-            }
-        }
-    }
-
-    machine flatten_records(
-        rows: @[WitRecordNode],
-        record_index: u64,
-        out_ids: @mutable [u64],
-        out_starts: @mutable [u64],
-        out_counts: @mutable [u64],
-        out_deps: @mutable [u64],
-        write_cursor_ref: @mutable u64
-    )
-        reaches none
-        requires rows.length <= out_ids.length
-        requires rows.length <= out_starts.length
-        requires rows.length <= out_counts.length
-        requires record_index <= rows.length
-        terminates by rows.length - record_index {
-        match record_index < rows.length {
-            false -> {},
-            true -> {
-                let row: WitRecordNode = rows[record_index];
-                let bounded_deps: u64 = match row.dependency_count <= 4u64 {
-                    true -> row.dependency_count,
-                    false -> 4u64
-                };
-                out_ids[record_index] = row.record_id;
-                out_starts[record_index] = $write_cursor_ref;
-                out_counts[record_index] = bounded_deps;
-                copy_record_deps(@row.dependency_ids[..], bounded_deps, 0u64, out_deps, write_cursor_ref);
-                flatten_records(rows, record_index + 1u64, out_ids, out_starts, out_counts, out_deps, write_cursor_ref)
-            }
         }
     }
 }
