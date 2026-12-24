@@ -265,7 +265,6 @@ public machine format_receiver_name(
                                         transition {
                                             after_label == 0u64 -> 0u64,
                                             count == 0u64 -> drain_fmt(resolved, typed, out_buf, after_label, actions, tys, popped, remaining - 1u64),
-                                            popped >= actions.length || popped >= tys.length -> 0u64,
                                             _ -> {
                                                 let after_open: u64 = append_bytes_buf(out_buf, after_label, "<");
                                                 transition after_open == 0u64 {
@@ -571,7 +570,6 @@ machine publish_one(
     transition {
         !has_called_selection(rows, typed, @work.boundaries[..], owner, receiver, 0u64) -> true,
         provider == 0 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
-        slot >= resolved.symbol_parent.length -> false,
         _ -> {
             mutable name_buf: [u8; 512];
             let name_len: u64 = format_receiver_name(resolved, typed, owner, receiver, @mutable name_buf[..]);
