@@ -53,33 +53,34 @@ machine rewrite_rules(
     }
 }
 
+public data VregTrack [copy] {
+    values: u64;
+    imm_def_imm: u64;
+    copy_of: u16;
+    imm_def_src: u16;
+    rr_def_lhs: u16;
+    rr_def_rhs: u16;
+    known: bool8;
+    clean_bits: u8;
+    signed_bits: u8;
+    has_copy_of: bool8;
+    has_imm_def: bool8;
+    imm_def_opcode: u8;
+    imm_def_shift: u8;
+    has_rr_def: bool8;
+    rr_def_opcode: u8;
+    is_dirty: bool8;
+}
+
 data ConstantTrackTable {
     rules: RewriteRules;
     initialized: bool8;
-    known: [bool8; MAX_REWRITE_VREGS];
-    values: [u64; MAX_REWRITE_VREGS];
-    clean_bits: [u8; MAX_REWRITE_VREGS];
-    signed_bits: [u8; MAX_REWRITE_VREGS];
-    has_copy_of: [bool8; MAX_REWRITE_VREGS];
-    copy_of: [u16; MAX_REWRITE_VREGS];
-    incoming: [|available|::ConstantFlags; |selected_ir|::MAX_SELECTED_BLOCKS];
     flags: |available|::ConstantFlags;
     has_live_mat_bool: bool8;
     live_mat_bool_vreg: u64;
     live_mat_bool_aux: u8;
-    has_imm_def: [bool8; MAX_REWRITE_VREGS];
-    imm_def_opcode: [u8; MAX_REWRITE_VREGS];
-    imm_def_src: [u16; MAX_REWRITE_VREGS];
-    imm_def_imm: [u64; MAX_REWRITE_VREGS];
-    imm_def_shift: [u8; MAX_REWRITE_VREGS];
-    has_rr_def: [bool8; MAX_REWRITE_VREGS];
-    rr_def_opcode: [u8; MAX_REWRITE_VREGS];
-    rr_def_lhs: [u16; MAX_REWRITE_VREGS];
-    rr_def_rhs: [u16; MAX_REWRITE_VREGS];
     block_values: |values|::Index;
-    dirty_vregs: [u16; MAX_REWRITE_VREGS];
     dirty_count: u64;
-    is_dirty: [bool8; MAX_REWRITE_VREGS];
     has_any_copy_alias: bool8;
     has_any_imm_def: bool8;
     has_any_alu_imm_def: bool8;
@@ -95,12 +96,15 @@ data ConstantTrackTable {
 
 machine mark_dirty_vreg(
     constants: @mutable ConstantTrackTable,
+    tracks: @mutable [VregTrack],
+    dirty_vregs: @mutable [u16],
     vreg: u64
-) {
-    match vreg < MAX_REWRITE_VREGS && !constants.is_dirty[vreg] && constants.dirty_count < MAX_REWRITE_VREGS {
+)
+    requires tracks.length == MAX_REWRITE_VREGS && dirty_vregs.length == MAX_REWRITE_VREGS {
+    match vreg < MAX_REWRITE_VREGS && !tracks[vreg].is_dirty && constants.dirty_count < MAX_REWRITE_VREGS {
         true -> {
-            constants.is_dirty[vreg] = true;
-            constants.dirty_vregs[constants.dirty_count] = vreg as u16;
+            tracks[vreg].is_dirty = true;
+            dirty_vregs[constants.dirty_count] = vreg as u16;
             constants.dirty_count = constants.dirty_count + 1u64;
         },
         false -> {}
@@ -108,25 +112,27 @@ machine mark_dirty_vreg(
 }
 
 machine init_constant_track(
-    constants: @mutable ConstantTrackTable
-) {
+    constants: @mutable ConstantTrackTable,
+    tracks: @mutable [VregTrack]
+)
+    requires tracks.length == MAX_REWRITE_VREGS {
     match constants.initialized {
         true -> {},
-        false -> init_loop(constants, 0u64)
+        false -> init_loop(tracks, 0u64)
     };
     constants.initialized = true;
 
     machine init_loop(
-        table: @mutable ConstantTrackTable,
+        rows: @mutable [VregTrack],
         vreg_index: u64
     )
-        requires vreg_index <= MAX_REWRITE_VREGS
+        requires rows.length == MAX_REWRITE_VREGS && vreg_index <= MAX_REWRITE_VREGS
         terminates by MAX_REWRITE_VREGS - vreg_index {
         transition vreg_index < MAX_REWRITE_VREGS {
             true -> {
-                table.clean_bits[vreg_index] = 64u8;
-                table.signed_bits[vreg_index] = 64u8;
-                init_loop(table, vreg_index + 1u64)
+                rows[vreg_index].clean_bits = 64u8;
+                rows[vreg_index].signed_bits = 64u8;
+                init_loop(rows, vreg_index + 1u64)
             },
             false -> {}
         }
@@ -145,27 +151,32 @@ data ImmReassocResult [copy] {
 // register names the values its sources held at that position. The fact lapses
 // once a source has a later definition, without visiting the facts it feeds.
 machine source_unchanged(
-    constants: @ConstantTrackTable,
+    bv_defined: @[u16],
     source: u64,
     result_vreg: u64
-) -> bool8 {
-    source < MAX_REWRITE_VREGS && result_vreg < MAX_REWRITE_VREGS && constants.block_values.defined[source] <= constants.block_values.defined[result_vreg]
+) -> bool8
+    requires bv_defined.length == MAX_REWRITE_VREGS {
+    source < MAX_REWRITE_VREGS && result_vreg < MAX_REWRITE_VREGS && bv_defined[source] <= bv_defined[result_vreg]
 }
 
 machine imm_def_live(
-    constants: @ConstantTrackTable,
+    tracks: @[VregTrack],
+    bv_defined: @[u16],
     vreg: u64
-) -> bool8 {
-    vreg < MAX_REWRITE_VREGS && constants.has_imm_def[vreg] && source_unchanged(constants, (constants.imm_def_src[vreg] as u64), vreg)
+) -> bool8
+    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS {
+    vreg < MAX_REWRITE_VREGS && tracks[vreg].has_imm_def && source_unchanged(bv_defined, (tracks[vreg].imm_def_src as u64), vreg)
 }
 
 machine rr_def_live(
-    constants: @ConstantTrackTable,
+    tracks: @[VregTrack],
+    bv_defined: @[u16],
     vreg: u64
-) -> bool8 {
-    vreg < MAX_REWRITE_VREGS && constants.has_rr_def[vreg] && source_unchanged(constants, (constants.rr_def_lhs[vreg] as u64), vreg) && source_unchanged(
-        constants,
-        (constants.rr_def_rhs[vreg] as u64),
+) -> bool8
+    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS {
+    vreg < MAX_REWRITE_VREGS && tracks[vreg].has_rr_def && source_unchanged(bv_defined, (tracks[vreg].rr_def_lhs as u64), vreg) && source_unchanged(
+        bv_defined,
+        (tracks[vreg].rr_def_rhs as u64),
         vreg
     )
 }
@@ -254,46 +265,53 @@ machine opcode_is_imm_def_trackable(
 }
 
 machine resolve_copy_alias(
-    constants: @ConstantTrackTable,
+    tracks: @[VregTrack],
+    bv_defined: @[u16],
     vreg: u64
-) -> u64 {
-    match vreg < MAX_REWRITE_VREGS && constants.has_copy_of[vreg] && source_unchanged(constants, (constants.copy_of[vreg] as u64), vreg) {
-        true -> (constants.copy_of[vreg] as u64),
+) -> u64
+    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS {
+    match vreg < MAX_REWRITE_VREGS && tracks[vreg].has_copy_of && source_unchanged(bv_defined, (tracks[vreg].copy_of as u64), vreg) {
+        true -> (tracks[vreg].copy_of as u64),
         false -> vreg
     }
 }
 
 machine invalidate_definition(
     constants: @mutable ConstantTrackTable,
+    tracks: @mutable [VregTrack],
+    dirty_vregs: @mutable [u16],
+    bv_expressions: @mutable [u16],
+    bv_accesses: @mutable [u16],
+    bv_defined: @mutable [u16],
     written: u64,
     cursor: u64
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires tracks.length == MAX_REWRITE_VREGS && dirty_vregs.length == MAX_REWRITE_VREGS && bv_expressions.length == MAX_REWRITE_VREGS && bv_accesses.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     match written < MAX_REWRITE_VREGS {
         true -> {
             match constants.has_any_copy_alias {
                 true -> {
-                    constants.has_copy_of[written] = false;
+                    tracks[written].has_copy_of = false;
                 },
                 false -> {}
             };
             match constants.has_any_imm_def {
                 true -> {
-                    constants.has_imm_def[written] = false;
+                    tracks[written].has_imm_def = false;
                 },
                 false -> {}
             };
             match constants.has_any_rr_def {
                 true -> {
-                    constants.has_rr_def[written] = false;
+                    tracks[written].has_rr_def = false;
                 },
                 false -> {}
             };
         },
         false -> {}
     };
-    mark_dirty_vreg(constants, written);
-    |values|::define(@mutable constants.block_values, written, cursor + 1)
+    mark_dirty_vreg(constants, tracks, dirty_vregs, written);
+    |values|::define(bv_expressions, bv_accesses, bv_defined, written, cursor + 1)
 }
 
 machine record_rewrite_refusal(
@@ -351,8 +369,14 @@ machine power_of_two_shift(
 }
 
 machine clear_constant_track(
-    constants: @mutable ConstantTrackTable
-) {
+    constants: @mutable ConstantTrackTable,
+    tracks: @mutable [VregTrack],
+    dirty_vregs: @[u16],
+    bv_expressions: @mutable [u16],
+    bv_accesses: @mutable [u16],
+    bv_defined: @mutable [u16]
+)
+    requires tracks.length == MAX_REWRITE_VREGS && dirty_vregs.length == MAX_REWRITE_VREGS && bv_expressions.length == MAX_REWRITE_VREGS && bv_accesses.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS {
     constants.block_values.barrier = 0u16;
     constants.block_values.has_any_expression = false;
 
@@ -368,35 +392,35 @@ machine clear_constant_track(
         true -> constants.dirty_count,
         false -> MAX_REWRITE_VREGS
     };
-    clear_loop(constants, 0u64, dirty_limit);
+    clear_loop(tracks, dirty_vregs, bv_expressions, bv_accesses, bv_defined, 0u64, dirty_limit);
     constants.dirty_count = 0u64;
 
     machine clear_loop(
-        table: @mutable ConstantTrackTable,
+        rows: @mutable [VregTrack],
+        dirty: @[u16],
+        exprs: @mutable [u16],
+        accs: @mutable [u16],
+        defs: @mutable [u16],
         dirty_cursor: u64,
         dirty_limit: u64
     )
-        requires dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
+        requires rows.length == MAX_REWRITE_VREGS && dirty.length == MAX_REWRITE_VREGS && exprs.length == MAX_REWRITE_VREGS && accs.length == MAX_REWRITE_VREGS && defs.length == MAX_REWRITE_VREGS && dirty_cursor <= dirty_limit && dirty_limit <= MAX_REWRITE_VREGS
         terminates by dirty_limit - dirty_cursor {
         transition dirty_cursor < dirty_limit {
             true -> {
-                let vreg_index: u64 = (table.dirty_vregs[dirty_cursor] as u64);
+                let vreg_index: u64 = dirty[dirty_cursor] as u64;
                 match vreg_index < MAX_REWRITE_VREGS {
                     true -> {
-                        table.known[vreg_index] = false;
-                        table.values[vreg_index] = 0u64;
-                        table.clean_bits[vreg_index] = 64u8;
-                        table.signed_bits[vreg_index] = 64u8;
-                        table.has_copy_of[vreg_index] = false;
-                        table.copy_of[vreg_index] = 0u16;
-                        table.has_imm_def[vreg_index] = false;
-                        table.has_rr_def[vreg_index] = false;
-                        |values|::define(@mutable table.block_values, vreg_index, 0);
-                        table.is_dirty[vreg_index] = false;
+                        rows[vreg_index] = VregTrack {
+                            clean_bits: 64u8,
+                            signed_bits: 64u8,
+                            ..
+                        };
+                        |values|::define(exprs, accs, defs, vreg_index, 0);
                     },
                     false -> {}
                 };
-                clear_loop(table, dirty_cursor + 1u64, dirty_limit)
+                clear_loop(rows, dirty, exprs, accs, defs, dirty_cursor + 1u64, dirty_limit)
             },
             false -> {}
         }

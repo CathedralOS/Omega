@@ -14,7 +14,7 @@ const PURE: u64 = REUSABLE | (1u64 << (|selected_ir|::SEL_OP_MOV_IMM64 as u64)) 
 const WITHOUT_LEFT_OPERAND: u64 = (1u64 << (|selected_ir|::SEL_OP_NOP as u64)) | (1u64 << (|selected_ir|::SEL_OP_MOV_IMM64 as u64)) | (1u64 << (|selected_ir|::SEL_OP_MAT_BOOL as u64));
 const READS_RIGHT_OPERAND: u64 = (1u64 << (|selected_ir|::SEL_OP_TRAPPING_INTEGER as u64)) | (1u64 << (|selected_ir|::SEL_OP_SATURATING_INTEGER as u64)) | (1u64 << (|selected_ir|::SEL_OP_ADD_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SUB_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_MNEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_DIV_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_REM_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_OR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_XOR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHL_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_U_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_S_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHIFTED_ALU_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_ALPHA_COMPARE_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_ALPHA_MIN_MAX as u64)) | (1u64 << (|selected_ir|::SEL_OP_TEST_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_STORE_MEM as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_ADD_SHIFTED as u64)) | (1u64 << (|selected_ir|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|selected_ir|::SEL_OP_CALL_EXTERNAL as u64)) | (1u64 << (|selected_ir|::SEL_OP_CSEL as u64)) | (1u64 << (|selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE as u64));
 
-data Definition [copy] {
+public data Definition [copy] {
     left: u16;
     right: u16;
     previous: u16;
@@ -24,12 +24,7 @@ data Definition [copy] {
 // Recycled across functions. The queued registers and definition rows name
 // every used and head entry that the last trace set.
 public data Uses {
-    used: [bool8; REGISTERS];
-    // One-based links. A new definition only links to an earlier row.
-    head: [u16; REGISTERS];
-    definitions: [Definition; INSTRUCTIONS];
     count: u64;
-    pending: [u16; REGISTERS];
     end: u64;
     invalid: bool8;
 }
@@ -77,51 +72,56 @@ machine removable_row(
 }
 
 machine reset_used(
-    trace: @mutable Uses,
+    u_used: @mutable [bool8],
+    u_pend: @[u16],
     remaining: u64
 )
-    requires remaining <= REGISTERS
+    requires u_used.length == REGISTERS && u_pend.length == REGISTERS && remaining <= REGISTERS
     terminates by remaining {
     transition remaining > 0 {
         false -> {},
         true -> {
-            let reg: u64 = trace.pending[remaining - 1] as u64;
+            let reg: u64 = u_pend[remaining - 1] as u64;
             match reg < REGISTERS {
                 true -> {
-                    trace.used[reg] = false;
+                    u_used[reg] = false;
                 },
                 false -> {}
             };
-            reset_used(trace, remaining - 1)
+            reset_used(u_used, u_pend, remaining - 1)
         }
     }
 }
 
 machine reset_heads(
-    trace: @mutable Uses,
+    u_head: @mutable [u16],
+    u_defs: @[Definition],
     remaining: u64
 )
-    requires remaining <= INSTRUCTIONS
+    requires u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && remaining <= INSTRUCTIONS
     terminates by remaining {
     transition remaining > 0 {
         false -> {},
         true -> {
-            let reg: u64 = trace.definitions[remaining - 1].register as u64;
+            let reg: u64 = u_defs[remaining - 1].register as u64;
             match reg < REGISTERS {
                 true -> {
-                    trace.head[reg] = 0u16;
+                    u_head[reg] = 0u16;
                 },
                 false -> {}
             };
-            reset_heads(trace, remaining - 1)
+            reset_heads(u_head, u_defs, remaining - 1)
         }
     }
 }
 
 machine mark(
     trace: @mutable Uses,
+    u_used: @mutable [bool8],
+    u_pend: @mutable [u16],
     reg: u64
-) {
+)
+    requires u_used.length == REGISTERS && u_pend.length == REGISTERS {
     transition reg < REGISTERS {
         false -> {
             trace.invalid = true;
@@ -129,10 +129,10 @@ machine mark(
         true -> {
             let end: u64 = trace.end;
             transition {
-                trace.used[reg] -> {},
+                u_used[reg] -> {},
                 end < REGISTERS -> {
-                    trace.used[reg] = true;
-                    trace.pending[end] = reg as u16;
+                    u_used[reg] = true;
+                    u_pend[end] = reg as u16;
                     trace.end = end + 1;
                 },
                 _ -> {
@@ -145,29 +145,34 @@ machine mark(
 
 machine mark_inputs(
     trace: @mutable Uses,
+    u_used: @mutable [bool8],
+    u_pend: @mutable [u16],
     inst: @|selected_ir|::SelectedInstructionEntry
-) {
+)
+    requires u_used.length == REGISTERS && u_pend.length == REGISTERS {
     match opcode_reads_left_operand(inst.opcode) {
-        true -> mark(trace, (inst.source_left_vreg as u64)),
+        true -> mark(trace, u_used, u_pend, (inst.source_left_vreg as u64)),
         false -> {}
     };
     match opcode_reads_right_operand(inst.opcode) {
-        true -> mark(trace, (inst.source_right_vreg as u64)),
+        true -> mark(trace, u_used, u_pend, (inst.source_right_vreg as u64)),
         false -> {}
     }
 }
 
 machine mark_call_arguments(
     trace: @mutable Uses,
+    u_used: @mutable [bool8],
+    u_pend: @mutable [u16],
     arguments: @[u64],
     i: u64
 )
-    requires i <= arguments.length
+    requires u_used.length == REGISTERS && u_pend.length == REGISTERS && i <= arguments.length
     terminates by arguments.length - i {
     transition i < arguments.length {
         true -> {
-            mark(trace, arguments[i]);
-            mark_call_arguments(trace, arguments, i + 1)
+            mark(trace, u_used, u_pend, arguments[i]);
+            mark_call_arguments(trace, u_used, u_pend, arguments, i + 1)
         },
         false -> {}
     }
@@ -176,10 +181,14 @@ machine mark_call_arguments(
 machine index_instructions(
     program: @|selected_ir|::SelectedInstructionProgram,
     trace: @mutable Uses,
+    u_used: @mutable [bool8],
+    u_head: @mutable [u16],
+    u_defs: @mutable [Definition],
+    u_pend: @mutable [u16],
     cursor: u64,
     end: u64
 )
-    requires cursor <= end && end <= INSTRUCTIONS
+    requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && cursor <= end && end <= INSTRUCTIONS
     terminates by end - cursor {
     transition cursor < end {
         false -> {},
@@ -189,13 +198,13 @@ machine index_instructions(
             let row: u64 = trace.count;
             match {
                 !removable_row(inst) -> {
-                    mark_inputs(trace, inst);
+                    mark_inputs(trace, u_used, u_pend, inst);
                     match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                         false -> {},
                         true -> {
                             let span: |selected_ir|::CallArgumentSpan = inst.arguments;
                             match |selected_ir|::contains_arguments(@program.arguments, span) {
-                                true -> mark_call_arguments(trace, @program.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0),
+                                true -> mark_call_arguments(trace, u_used, u_pend, @program.arguments.vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0),
                                 false -> {
                                     trace.invalid = true;
                                 }
@@ -204,7 +213,7 @@ machine index_instructions(
                     }
                 },
                 dst < REGISTERS && row < INSTRUCTIONS -> {
-                    let previous: u16 = trace.head[dst];
+                    let previous: u16 = u_head[dst];
                     let op: u8 = inst.opcode;
                     let reads_l: bool8 = opcode_reads_left_operand(op);
                     let reads_r: bool8 = opcode_reads_right_operand(op);
@@ -218,20 +227,20 @@ machine index_instructions(
                         (inst.source_right_vreg as u64) < REGISTERS -> inst.source_right_vreg as u16,
                         _ -> (REGISTERS + 1) as u16
                     };
-                    trace.definitions[row] = Definition {
+                    u_defs[row] = Definition {
                         left: left_op,
                         right: right_op,
                         previous: previous,
                         register: dst as u16
                     };
-                    trace.head[dst] = (row + 1) as u16;
+                    u_head[dst] = (row + 1) as u16;
                     trace.count = row + 1;
                 },
                 _ -> {
                     trace.invalid = true;
                 }
             };
-            index_instructions(program, trace, cursor + 1, end)
+            index_instructions(program, trace, u_used, u_head, u_defs, u_pend, cursor + 1, end)
         }
     }
 }
@@ -240,9 +249,13 @@ machine index_blocks(
     program: @|selected_ir|::SelectedInstructionProgram,
     block_cursor: u64,
     block_end: u64,
-    trace: @mutable Uses
+    trace: @mutable Uses,
+    u_used: @mutable [bool8],
+    u_head: @mutable [u16],
+    u_defs: @mutable [Definition],
+    u_pend: @mutable [u16]
 )
-    requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
     terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         false -> {},
@@ -255,23 +268,23 @@ machine index_blocks(
                     trace.invalid = true;
                 },
                 true -> {
-                    index_instructions(program, trace, start_pos, start_pos + inst_len);
+                    index_instructions(program, trace, u_used, u_head, u_defs, u_pend, start_pos, start_pos + inst_len);
                     let term: @|selected_ir|::SelectedTerminatorEntry = @program.terminators[block_cursor];
                     let term_reads_vreg: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
                         || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
                     match term.high_result_vreg > 0 {
                         true -> {
-                            mark(trace, term.high_result_vreg);
+                            mark(trace, u_used, u_pend, term.high_result_vreg);
                         },
                         false -> {}
                     };
                     match term_reads_vreg {
                         true -> {
-                            mark(trace, term.condition_vreg);
+                            mark(trace, u_used, u_pend, term.condition_vreg);
                         },
                         false -> {}
                     };
-                    index_blocks(program, block_cursor + 1u64, block_end, trace)
+                    index_blocks(program, block_cursor + 1u64, block_end, trace, u_used, u_head, u_defs, u_pend)
                 }
             }
         }
@@ -280,13 +293,17 @@ machine index_blocks(
 
 machine follow_definitions(
     trace: @mutable Uses,
+    u_used: @mutable [bool8],
+    u_defs: @[Definition],
+    u_pend: @mutable [u16],
     link: u64
 )
+    requires u_used.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS
     terminates by link {
     transition {
         link == 0 -> {},
         link <= INSTRUCTIONS -> {
-            let row: Definition = trace.definitions[link - 1];
+            let row: Definition = u_defs[link - 1];
             let left_op: u64 = row.left as u64;
             let right_op: u64 = row.right as u64;
             let previous: u64 = row.previous as u64;
@@ -296,14 +313,14 @@ machine follow_definitions(
                 },
                 true -> {
                     match left_op != REGISTERS {
-                        true -> mark(trace, left_op),
+                        true -> mark(trace, u_used, u_pend, left_op),
                         false -> {}
                     };
                     match right_op != REGISTERS {
-                        true -> mark(trace, right_op),
+                        true -> mark(trace, u_used, u_pend, right_op),
                         false -> {}
                     };
-                    follow_definitions(trace, previous)
+                    follow_definitions(trace, u_used, u_defs, u_pend, previous)
                 }
             }
         },
@@ -317,22 +334,26 @@ machine follow_definitions(
 // share a producer or a block feeds an earlier block.
 machine visit(
     trace: @mutable Uses,
+    u_used: @mutable [bool8],
+    u_head: @[u16],
+    u_defs: @[Definition],
+    u_pend: @mutable [u16],
     i: u64
 )
-    requires i <= REGISTERS
+    requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && i <= REGISTERS
     terminates by REGISTERS - i {
     transition i < REGISTERS && i < trace.end && !trace.invalid {
         false -> {},
         true -> {
-            let reg: u64 = trace.pending[i] as u64;
+            let reg: u64 = u_pend[i] as u64;
             transition reg < REGISTERS {
                 false -> {
                     trace.invalid = true;
                 },
                 true -> {
-                    let link: u64 = trace.head[reg] as u64;
-                    follow_definitions(trace, link);
-                    visit(trace, i + 1)
+                    let link: u64 = u_head[reg] as u64;
+                    follow_definitions(trace, u_used, u_defs, u_pend, link);
+                    visit(trace, u_used, u_head, u_defs, u_pend, i + 1)
                 }
             }
         }
@@ -343,21 +364,25 @@ public machine trace_uses(
     program: @|selected_ir|::SelectedInstructionProgram,
     first: u64,
     limit: u64,
-    trace: @mutable Uses
+    trace: @mutable Uses,
+    u_used: @mutable [bool8],
+    u_head: @mutable [u16],
+    u_defs: @mutable [Definition],
+    u_pend: @mutable [u16]
 ) -> bool8
-    requires first <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && first <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
     let queued: u64 = trace.end;
     let rows: u64 = trace.count;
     transition queued <= REGISTERS && rows <= INSTRUCTIONS {
         false -> false,
         true -> {
-            reset_used(trace, queued);
-            reset_heads(trace, rows);
+            reset_used(u_used, u_pend, queued);
+            reset_heads(u_head, u_defs, rows);
             trace.count = 0;
             trace.end = 0;
             trace.invalid = false;
-            index_blocks(program, first, limit, trace);
-            visit(trace, 0);
+            index_blocks(program, first, limit, trace, u_used, u_head, u_defs, u_pend);
+            visit(trace, u_used, u_head, u_defs, u_pend, 0);
             !trace.invalid
         }
     }

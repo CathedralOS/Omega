@@ -10,7 +10,7 @@ const FLAG_READERS: u64 = (1u64 << (|ir|::SEL_OP_MAT_BOOL as u64)) | (1u64 << (|
 const SCALAR_COMPARES: u64 = (1u64 << (|ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|ir|::SEL_OP_CMP_RI as u64)) | (1u64 << (|ir|::SEL_OP_CMP_ZERO as u64));
 const FLAG_CLOBBERS: u64 = SCALAR_COMPARES | (1u64 << (|ir|::SEL_OP_TEST_RR as u64)) | (1u64 << (|ir|::SEL_OP_TEST_RI as u64)) | (1u64 << (|ir|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|ir|::SEL_OP_CALL_EXTERNAL as u64));
 
-data Block [copy] {
+public data Block [copy] {
     first_predecessor: u64;
     live_out: bool8;
     passes_input: bool8;
@@ -18,11 +18,6 @@ data Block [copy] {
 
 // Recycled across functions. seed and link overwrite every row they later read.
 public data Flow {
-    blocks: [Block; BLOCKS];
-    // Successor slots are numbered 2 * source + arm. One-based reverse
-    // links point to strictly earlier slots, including on self edges.
-    previous: [u64; EDGES];
-    queue: [u32; BLOCKS];
     tail: u64;
 }
 
@@ -88,14 +83,15 @@ machine first_effect(
 
 machine demand(
     flow: @mutable Flow,
+    f_queue: @mutable [u32],
     local: u64
 ) -> bool8
-    requires local < BLOCKS {
+    requires f_queue.length == BLOCKS && local < BLOCKS {
     let tail: u64 = flow.tail;
     transition tail < BLOCKS {
         false -> false,
         true -> {
-            flow.queue[tail] = local as u32;
+            f_queue[tail] = local as u32;
             flow.tail = tail + 1;
             true
         }
@@ -107,9 +103,11 @@ machine seed(
     start: u64,
     count: u64,
     local: u64,
-    flow: @mutable Flow
+    flow: @mutable Flow,
+    f_blocks: @mutable [Block],
+    f_queue: @mutable [u32]
 ) -> bool8
-    requires start <= BLOCKS && count <= BLOCKS - start && local <= count
+    requires f_blocks.length == BLOCKS && f_queue.length == BLOCKS && start <= BLOCKS && count <= BLOCKS - start && local <= count
     terminates by count - local {
     transition local < count && local < BLOCKS && start + local < BLOCKS {
         false -> true,
@@ -123,14 +121,14 @@ machine seed(
                     let input: Input = first_effect(@program.instructions[first..first + len], 0);
                     let fused: bool8 = program.terminators[start + local].terminator_kind == |ir|::SEL_TERM_FUSED_CMP_BRANCH;
                     let forwarded: bool8 = input in Input::Forwarded;
-                    flow.blocks[local] = Block {
+                    f_blocks[local] = Block {
                         first_predecessor: 0,
                         live_out: fused,
                         passes_input: forwarded
                     };
                     transition {
-                        (input in Input::Read || (forwarded && fused)) && !demand(flow, local) -> false,
-                        _ -> seed(program, start, count, local + 1, flow)
+                        (input in Input::Read || (forwarded && fused)) && !demand(flow, f_queue, local) -> false,
+                        _ -> seed(program, start, count, local + 1, flow, f_blocks, f_queue)
                     }
                 }
             }
@@ -139,11 +137,13 @@ machine seed(
 }
 
 machine link(
-    flow: @mutable Flow,
+    f_blocks: @mutable [Block],
+    f_prev: @mutable [u64],
     targets: @[u32],
     count: u64,
     edge: u64
-) -> bool8 {
+) -> bool8
+    requires f_blocks.length == BLOCKS && f_prev.length == EDGES {
     transition {
         edge >= EDGES || edge >= targets.length -> false,
         _ -> {
@@ -151,8 +151,8 @@ machine link(
             transition to < count && to < BLOCKS {
                 false -> false,
                 true -> {
-                    flow.previous[edge] = flow.blocks[to].first_predecessor;
-                    flow.blocks[to].first_predecessor = edge + 1;
+                    f_prev[edge] = f_blocks[to].first_predecessor;
+                    f_blocks[to].first_predecessor = edge + 1;
                     true
                 }
             }
@@ -161,12 +161,13 @@ machine link(
 }
 
 machine reverse_edges(
-    flow: @mutable Flow,
+    f_blocks: @mutable [Block],
+    f_prev: @mutable [u64],
     spans: @[|reachability|::BlockSuccessorSpan],
     targets: @[u32],
     i: u64
 ) -> bool8
-    requires i <= spans.length && spans.length <= BLOCKS
+    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && i <= spans.length && spans.length <= BLOCKS
     terminates by spans.length - i {
     transition i < spans.length {
         false -> true,
@@ -174,9 +175,9 @@ machine reverse_edges(
             let arms: u32 = spans[i].successor_count;
             transition {
                 arms > 2 -> false,
-                arms >= 1 && !link(flow, targets, spans.length, 2 * i) -> false,
-                arms == 2 && !link(flow, targets, spans.length, 2 * i + 1) -> false,
-                _ -> reverse_edges(flow, spans, targets, i + 1)
+                arms >= 1 && !link(f_blocks, f_prev, targets, spans.length, 2 * i) -> false,
+                arms == 2 && !link(f_blocks, f_prev, targets, spans.length, 2 * i + 1) -> false,
+                _ -> reverse_edges(f_blocks, f_prev, spans, targets, i + 1)
             }
         }
     }
@@ -184,23 +185,27 @@ machine reverse_edges(
 
 machine propagate(
     flow: @mutable Flow,
+    f_blocks: @mutable [Block],
+    f_prev: @[u64],
+    f_queue: @mutable [u32],
     edge: u64
 ) -> bool8
+    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS
     terminates by edge {
     transition {
         edge == 0 -> true,
         edge > EDGES -> false,
         _ -> {
-            let previous: u64 = flow.previous[edge - 1];
+            let previous: u64 = f_prev[edge - 1];
             let from: u64 = (edge - 1) / 2;
             transition {
                 previous >= edge || from >= BLOCKS -> false,
                 _ -> {
-                    let block: Block = flow.blocks[from];
-                    flow.blocks[from].live_out = true;
+                    let block: Block = f_blocks[from];
+                    f_blocks[from].live_out = true;
                     transition {
-                        !block.live_out && block.passes_input && !demand(flow, from) -> false,
-                        _ -> propagate(flow, previous)
+                        !block.live_out && block.passes_input && !demand(flow, f_queue, from) -> false,
+                        _ -> propagate(flow, f_blocks, f_prev, f_queue, previous)
                     }
                 }
             }
@@ -210,22 +215,25 @@ machine propagate(
 
 machine solve(
     flow: @mutable Flow,
+    f_blocks: @mutable [Block],
+    f_prev: @[u64],
+    f_queue: @mutable [u32],
     head: u64
 ) -> bool8
-    requires head <= BLOCKS
+    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS && head <= BLOCKS
     terminates by BLOCKS - head {
     transition {
         head == flow.tail -> true,
         head >= BLOCKS -> false,
         _ -> {
-            let block: u64 = flow.queue[head] as u64;
+            let block: u64 = f_queue[head] as u64;
             transition {
                 block >= BLOCKS -> false,
                 _ -> {
-                    let first: u64 = flow.blocks[block].first_predecessor;
-                    transition propagate(flow, first) {
+                    let first: u64 = f_blocks[block].first_predecessor;
+                    transition propagate(flow, f_blocks, f_prev, f_queue, first) {
                         false -> false,
-                        true -> solve(flow, head + 1)
+                        true -> solve(flow, f_blocks, f_prev, f_queue, head + 1)
                     }
                 }
             }
@@ -289,14 +297,17 @@ public machine remove_dead(
     start: u64,
     spans: @[|reachability|::BlockSuccessorSpan],
     targets: @[u32],
-    flow: @mutable Flow
+    flow: @mutable Flow,
+    f_blocks: @mutable [Block],
+    f_prev: @mutable [u64],
+    f_queue: @mutable [u32]
 ) -> bool8
-    requires start <= BLOCKS && spans.length <= BLOCKS - start && spans.length <= BLOCKS {
+    requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS && start <= BLOCKS && spans.length <= BLOCKS - start && spans.length <= BLOCKS {
     flow.tail = 0;
     transition {
-        !seed(program, start, spans.length, 0, flow) -> false,
-        flow.tail > 0 && !reverse_edges(flow, spans, targets, 0) -> false,
-        flow.tail > 0 && !solve(flow, 0) -> false,
-        _ -> sweep_blocks(program, start, @flow.blocks[..spans.length], 0)
+        !seed(program, start, spans.length, 0, flow, f_blocks, f_queue) -> false,
+        flow.tail > 0 && !reverse_edges(f_blocks, f_prev, spans, targets, 0) -> false,
+        flow.tail > 0 && !solve(flow, f_blocks, f_prev, f_queue, 0) -> false,
+        _ -> sweep_blocks(program, start, @f_blocks[..spans.length], 0)
     }
 }

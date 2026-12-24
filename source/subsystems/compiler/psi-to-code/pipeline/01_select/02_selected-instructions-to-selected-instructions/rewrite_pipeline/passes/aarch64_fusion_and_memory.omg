@@ -9,24 +9,25 @@ use {native_selected_instructions}/shifted_alu.omg;
 machine cancel_double_not_cmp_rr_at(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     cursor: u64,
-    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16],
     simplify_scalar: bool8
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let cand: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
     let lhs_vreg: u64 = (cand.source_left_vreg as u64);
     let rhs_vreg: u64 = (cand.source_right_vreg as u64);
     match simplify_scalar && cand.opcode == |selected_ir|::SEL_OP_CMP_RR && cand.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && lhs_vreg < |ctrack|::MAX_REWRITE_VREGS
             && rhs_vreg < |ctrack|::MAX_REWRITE_VREGS {
         true -> {
-            let lhs_not: bool8 = |ctrack|::imm_def_live(constants, lhs_vreg) && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI
-                && constants.imm_def_imm[lhs_vreg] == |ctrack|::ALL_ONES_U64;
-            let rhs_not: bool8 = |ctrack|::imm_def_live(constants, rhs_vreg) && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI
-                && constants.imm_def_imm[rhs_vreg] == |ctrack|::ALL_ONES_U64;
+            let lhs_not: bool8 = |ctrack|::imm_def_live(tracks, bv_defined, lhs_vreg) && tracks[lhs_vreg].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI
+                && tracks[lhs_vreg].imm_def_imm == |ctrack|::ALL_ONES_U64;
+            let rhs_not: bool8 = |ctrack|::imm_def_live(tracks, bv_defined, rhs_vreg) && tracks[rhs_vreg].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI
+                && tracks[rhs_vreg].imm_def_imm == |ctrack|::ALL_ONES_U64;
             match lhs_not && rhs_not {
                 true -> {
-                    program.instructions[cursor].source_left_vreg = ((constants.imm_def_src[rhs_vreg] as u64)) as u16;
-                    program.instructions[cursor].source_right_vreg = ((constants.imm_def_src[lhs_vreg] as u64)) as u16;
+                    program.instructions[cursor].source_left_vreg = ((tracks[rhs_vreg].imm_def_src as u64)) as u16;
+                    program.instructions[cursor].source_right_vreg = ((tracks[lhs_vreg].imm_def_src as u64)) as u16;
                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                 },
                 false -> {}
@@ -38,13 +39,15 @@ machine cancel_double_not_cmp_rr_at(
 
 machine classify_csel_arm_variant(
     arm_vreg: u64,
-    constants: @|ctrack|::ConstantTrackTable
-) -> u8 {
-    match arm_vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, arm_vreg) {
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
+) -> u8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    match arm_vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, arm_vreg) {
         false -> |selected_ir|::SEL_CSEL_PLAIN,
         true -> {
-            let def_opc: u8 = constants.imm_def_opcode[arm_vreg];
-            let def_imm: u64 = constants.imm_def_imm[arm_vreg];
+            let def_opc: u8 = tracks[arm_vreg].imm_def_opcode;
+            let def_imm: u64 = tracks[arm_vreg].imm_def_imm;
             match {
                 def_opc == |selected_ir|::SEL_OP_NEG -> |selected_ir|::SEL_CSEL_NEG,
                 def_opc == |selected_ir|::SEL_OP_XOR_RI && def_imm == |ctrack|::ALL_ONES_U64 -> |selected_ir|::SEL_CSEL_INV,
@@ -57,12 +60,13 @@ machine classify_csel_arm_variant(
 
 machine classify_csel_const_variant(
     arm_vreg: u64,
-    constants: @|ctrack|::ConstantTrackTable
-) -> u8 {
-    match arm_vreg < |ctrack|::MAX_REWRITE_VREGS && constants.known[arm_vreg] {
+    tracks: @[|ctrack|::VregTrack]
+) -> u8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS {
+    match arm_vreg < |ctrack|::MAX_REWRITE_VREGS && tracks[arm_vreg].known {
         false -> |selected_ir|::SEL_CSEL_PLAIN,
         true ->
-            match constants.values[arm_vreg] {
+            match tracks[arm_vreg].values {
                 0u64 -> |selected_ir|::SEL_CSEL_ZERO,
                 1u64 -> |selected_ir|::SEL_CSEL_ONE,
                 18446744073709551615u64 -> |selected_ir|::SEL_CSEL_ALL_ONES,
@@ -73,13 +77,15 @@ machine classify_csel_const_variant(
 
 machine classify_arm64_ext_option(
     vreg: u64,
-    constants: @|ctrack|::ConstantTrackTable
-) -> u8 {
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
+) -> u8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
     // Returns 1..=7 as (option + 1) where option in {0=UXTB, 1=UXTH, 2=UXTW, 4=SXTB, 5=SXTH, 6=SXTW}; 0 = none.
-    match vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, vreg) {
+    match vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, vreg) {
         false -> 0u8,
         true ->
-            match constants.imm_def_opcode[vreg] {
+            match tracks[vreg].imm_def_opcode {
                 |selected_ir|::SEL_OP_ZEXT_U8 -> 1u8,
                 |selected_ir|::SEL_OP_ZEXT_U16 -> 2u8,
                 |selected_ir|::SEL_OP_ZEXT_U32 -> 3u8,
@@ -94,22 +100,23 @@ machine classify_arm64_ext_option(
 machine fuse_aarch64_shifted_alu_arm(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     cursor: u64,
-    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16],
     base_vreg: u64,
     shifted_vreg: u64,
     alu_aux: u8,
     shift_tag: u8
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires shifted_vreg < |ctrack|::MAX_REWRITE_VREGS
     requires shift_tag >= 1u8
     requires shift_tag <= 4u8
     requires alu_aux >= 1u8
     requires alu_aux <= 5u8 {
-    let inner_vreg: u64 = (constants.imm_def_src[shifted_vreg] as u64);
-    let shift_amt: u8 = constants.imm_def_shift[shifted_vreg] & 63u8;
+    let inner_vreg: u64 = (tracks[shifted_vreg].imm_def_src as u64);
+    let shift_amt: u8 = tracks[shifted_vreg].imm_def_shift & 63u8;
     let ext_opt: u8 = match (alu_aux == 1u8 || alu_aux == 2u8) && shift_tag == 1u8 && shift_amt <= 4u8 {
-        true -> classify_arm64_ext_option(inner_vreg, constants),
+        true -> classify_arm64_ext_option(inner_vreg, tracks, bv_defined),
         false -> 0u8
     };
     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
@@ -123,7 +130,7 @@ machine fuse_aarch64_shifted_alu_arm(
     match ext_opt != 0u8 && inner_vreg < |ctrack|::MAX_REWRITE_VREGS {
         true -> {
             let ext_bits: u8 = ((ext_opt - 1u8) & 7u8) << 3u8;
-            program.instructions[cursor].source_right_vreg = ((constants.imm_def_src[inner_vreg] as u64)) as u16;
+            program.instructions[cursor].source_right_vreg = ((tracks[inner_vreg].imm_def_src as u64)) as u16;
             program.instructions[cursor].auxiliary_kind = alu_aux + 8u8;
             program.instructions[cursor].shift_amount = ext_bits | (shift_amt & 7u8);
         },
@@ -140,9 +147,10 @@ machine fuse_aarch64_shifted_alu_arm(
 machine fuse_aarch64_extended_add_sub_at(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     cursor: u64,
-    constants: @|ctrack|::ConstantTrackTable
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let cand: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
     let is_add: bool8 = cand.opcode == |selected_ir|::SEL_OP_ADD_RR;
     let is_sub: bool8 = cand.opcode == |selected_ir|::SEL_OP_SUB_RR;
@@ -151,9 +159,9 @@ machine fuse_aarch64_extended_add_sub_at(
         true -> {
             let lhs_vreg: u64 = (cand.source_left_vreg as u64);
             let rhs_vreg: u64 = (cand.source_right_vreg as u64);
-            let rhs_ext: u8 = classify_arm64_ext_option(rhs_vreg, constants);
+            let rhs_ext: u8 = classify_arm64_ext_option(rhs_vreg, tracks, bv_defined);
             let lhs_ext: u8 = match is_add {
-                true -> classify_arm64_ext_option(lhs_vreg, constants),
+                true -> classify_arm64_ext_option(lhs_vreg, tracks, bv_defined),
                 false -> 0u8
             };
             let ext_aux: u8 = match is_add {
@@ -163,7 +171,7 @@ machine fuse_aarch64_extended_add_sub_at(
             match (rhs_ext != 0u8 && rhs_vreg < |ctrack|::MAX_REWRITE_VREGS) {
                 true -> {
                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
-                    program.instructions[cursor].source_right_vreg = ((constants.imm_def_src[rhs_vreg] as u64)) as u16;
+                    program.instructions[cursor].source_right_vreg = ((tracks[rhs_vreg].imm_def_src as u64)) as u16;
                     program.instructions[cursor].auxiliary_kind = ext_aux;
                     program.instructions[cursor].shift_amount = ((rhs_ext - 1u8) & 7u8) << 3u8;
                     program.instructions[cursor].immediate_value = 0u64;
@@ -174,7 +182,7 @@ machine fuse_aarch64_extended_add_sub_at(
                         true -> {
                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                             program.instructions[cursor].source_left_vreg = (rhs_vreg) as u16;
-                            program.instructions[cursor].source_right_vreg = ((constants.imm_def_src[lhs_vreg] as u64)) as u16;
+                            program.instructions[cursor].source_right_vreg = ((tracks[lhs_vreg].imm_def_src as u64)) as u16;
                             program.instructions[cursor].auxiliary_kind = 9u8;
                             program.instructions[cursor].shift_amount = ((lhs_ext - 1u8) & 7u8) << 3u8;
                             program.instructions[cursor].immediate_value = 0u64;
@@ -240,16 +248,17 @@ machine eval_cmp_rr_rhs_u64(
 machine fuse_aarch64_cmp_rr_at(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     cursor: u64,
-    constants: @|ctrack|::ConstantTrackTable
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let cand: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
     let rhs_vreg: u64 = (cand.source_right_vreg as u64);
     match cand.opcode == |selected_ir|::SEL_OP_CMP_RR && cand.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && rhs_vreg < |ctrack|::MAX_REWRITE_VREGS
-            && |ctrack|::imm_def_live(constants, rhs_vreg) {
+            && |ctrack|::imm_def_live(tracks, bv_defined, rhs_vreg) {
         false -> {},
         true -> {
-            let rhs_shift_tag: u8 = match constants.imm_def_opcode[rhs_vreg] {
+            let rhs_shift_tag: u8 = match tracks[rhs_vreg].imm_def_opcode {
                 |selected_ir|::SEL_OP_SHL_RI -> 1u8,
                 |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
                 |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
@@ -257,15 +266,15 @@ machine fuse_aarch64_cmp_rr_at(
             };
             match rhs_shift_tag != 0u8 {
                 true -> {
-                    let inner_vreg: u64 = (constants.imm_def_src[rhs_vreg] as u64);
-                    let shift_amt: u8 = constants.imm_def_shift[rhs_vreg] & 63u8;
+                    let inner_vreg: u64 = (tracks[rhs_vreg].imm_def_src as u64);
+                    let shift_amt: u8 = tracks[rhs_vreg].imm_def_shift & 63u8;
                     let ext_opt: u8 = match rhs_shift_tag == 1u8 && shift_amt <= 4u8 {
-                        true -> classify_arm64_ext_option(inner_vreg, constants),
+                        true -> classify_arm64_ext_option(inner_vreg, tracks, bv_defined),
                         false -> 0u8
                     };
                     match ext_opt != 0u8 && inner_vreg < |ctrack|::MAX_REWRITE_VREGS {
                         true -> {
-                            program.instructions[cursor].source_right_vreg = ((constants.imm_def_src[inner_vreg] as u64)) as u16;
+                            program.instructions[cursor].source_right_vreg = ((tracks[inner_vreg].imm_def_src as u64)) as u16;
                             program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_CMP_RR_EXTENDED;
                             program.instructions[cursor].shift_amount = (((ext_opt - 1u8) & 7u8) << 3u8) | (shift_amt & 7u8);
                         },
@@ -278,10 +287,10 @@ machine fuse_aarch64_cmp_rr_at(
                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                 },
                 false -> {
-                    let rhs_ext: u8 = classify_arm64_ext_option(rhs_vreg, constants);
+                    let rhs_ext: u8 = classify_arm64_ext_option(rhs_vreg, tracks, bv_defined);
                     match rhs_ext != 0u8 {
                         true -> {
-                            program.instructions[cursor].source_right_vreg = ((constants.imm_def_src[rhs_vreg] as u64)) as u16;
+                            program.instructions[cursor].source_right_vreg = ((tracks[rhs_vreg].imm_def_src as u64)) as u16;
                             program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_CMP_RR_EXTENDED;
                             program.instructions[cursor].shift_amount = ((rhs_ext - 1u8) & 7u8) << 3u8;
                             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
@@ -296,12 +305,14 @@ machine fuse_aarch64_cmp_rr_at(
 
 machine classify_arm64_logical_shift_tag(
     vreg: u64,
-    constants: @|ctrack|::ConstantTrackTable
-) -> u8 {
-    match vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, vreg) {
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
+) -> u8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    match vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, vreg) {
         false -> 0u8,
         true ->
-            match constants.imm_def_opcode[vreg] {
+            match tracks[vreg].imm_def_opcode {
                 |selected_ir|::SEL_OP_SHL_RI -> 1u8,
                 |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
                 |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
@@ -350,13 +361,14 @@ machine eval_test_rr_rhs_u64(
 machine fuse_aarch64_csel_at(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     cursor: u64,
-    constants: @|ctrack|::ConstantTrackTable
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
 )
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let csel_lhs: u64 = (program.instructions[cursor].source_left_vreg as u64);
     let csel_rhs: u64 = (program.instructions[cursor].source_right_vreg as u64);
-    let rhs_const_var: u8 = classify_csel_const_variant(csel_rhs, constants);
-    let lhs_const_var: u8 = classify_csel_const_variant(csel_lhs, constants);
+    let rhs_const_var: u8 = classify_csel_const_variant(csel_rhs, tracks);
+    let lhs_const_var: u8 = classify_csel_const_variant(csel_lhs, tracks);
     match {
         rhs_const_var != |selected_ir|::SEL_CSEL_PLAIN -> {
             program.instructions[cursor].source_right_vreg = (csel_lhs) as u16;
@@ -371,11 +383,11 @@ machine fuse_aarch64_csel_at(
             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
         },
         _ -> {
-            let rhs_variant: u8 = classify_csel_arm_variant(csel_rhs, constants);
-            let lhs_variant: u8 = classify_csel_arm_variant(csel_lhs, constants);
+            let rhs_variant: u8 = classify_csel_arm_variant(csel_rhs, tracks, bv_defined);
+            let lhs_variant: u8 = classify_csel_arm_variant(csel_lhs, tracks, bv_defined);
             match (rhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_rhs < |ctrack|::MAX_REWRITE_VREGS) {
                 true -> {
-                    program.instructions[cursor].source_right_vreg = ((constants.imm_def_src[csel_rhs] as u64)) as u16;
+                    program.instructions[cursor].source_right_vreg = ((tracks[csel_rhs].imm_def_src as u64)) as u16;
                     program.instructions[cursor].shift_amount = rhs_variant;
                     program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                 },
@@ -383,7 +395,7 @@ machine fuse_aarch64_csel_at(
                     match (lhs_variant != |selected_ir|::SEL_CSEL_PLAIN && csel_lhs < |ctrack|::MAX_REWRITE_VREGS) {
                         true -> {
                             program.instructions[cursor].source_left_vreg = (csel_rhs) as u16;
-                            program.instructions[cursor].source_right_vreg = ((constants.imm_def_src[csel_lhs] as u64)) as u16;
+                            program.instructions[cursor].source_right_vreg = ((tracks[csel_lhs].imm_def_src as u64)) as u16;
                             program.instructions[cursor].auxiliary_kind = |cfold|::invert_csel_cond_kind(program.instructions[cursor].auxiliary_kind);
                             program.instructions[cursor].shift_amount = lhs_variant;
                             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
@@ -396,17 +408,18 @@ machine fuse_aarch64_csel_at(
 }
 
 machine rewrite_call_arguments(
-    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16],
     arguments: @mutable [u64],
     i: u64
 )
-    requires i <= arguments.length
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && i <= arguments.length
     terminates by arguments.length - i {
     transition i < arguments.length {
         true -> {
             let original: u64 = arguments[i];
-            arguments[i] = |ctrack|::resolve_copy_alias(constants, original);
-            rewrite_call_arguments(constants, arguments, i + 1)
+            arguments[i] = |ctrack|::resolve_copy_alias(tracks, bv_defined, original);
+            rewrite_call_arguments(tracks, bv_defined, arguments, i + 1)
         },
         false -> {}
     }
@@ -418,9 +431,14 @@ machine rewrite_memory(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     arch: u8,
     cursor: u64,
-    constants: @mutable |ctrack|::ConstantTrackTable
+    constants: @mutable |ctrack|::ConstantTrackTable,
+    tracks: @mutable [|ctrack|::VregTrack],
+    dirty_vregs: @mutable [u16],
+    bv_accesses: @mutable [u16],
+    bv_defined: @[u16],
+    bv_previous: @mutable [u16]
 ) -> u32
-    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS && dirty_vregs.length == |ctrack|::MAX_REWRITE_VREGS && bv_accesses.length == |ctrack|::MAX_REWRITE_VREGS && bv_previous.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
     let is_store: bool8 = inst.opcode == |selected_ir|::SEL_OP_STORE_MEM;
     let direct_required: bool8 = inst.memory_direct_offset_required;
@@ -434,10 +452,10 @@ machine rewrite_memory(
     };
     let base: u64 = (inst.source_left_vreg as u64);
     let offset: u64 = inst.memory_offset as u64;
-    match constants.rules.addresses && base < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, base) {
+    match constants.rules.addresses && base < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, base) {
         true -> {
-            let op: u8 = constants.imm_def_opcode[base];
-            let imm: u64 = constants.imm_def_imm[base];
+            let op: u8 = tracks[base].imm_def_opcode;
+            let imm: u64 = tracks[base].imm_def_imm;
             let candidate: u64 = match {
                 op == |selected_ir|::SEL_OP_ADD_RI && imm <= 4294967295u64 -> offset + imm,
                 op == |selected_ir|::SEL_OP_SUB_RI && imm <= offset -> offset - imm,
@@ -445,7 +463,7 @@ machine rewrite_memory(
             };
             match candidate <= 4294967295u64 && |addr_mode|::offset_admitted(arch, candidate as u32, scale, form) {
                 true -> {
-                    program.instructions[cursor].source_left_vreg = ((constants.imm_def_src[base] as u64)) as u16;
+                    program.instructions[cursor].source_left_vreg = ((tracks[base].imm_def_src as u64)) as u16;
                     program.instructions[cursor].memory_offset = candidate as u32;
                 },
                 false -> {}
@@ -472,8 +490,8 @@ machine rewrite_memory(
             };
             match is_store {
                 true -> {
-                    |ctrack|::mark_dirty_vreg(constants, (program.instructions[cursor].source_left_vreg as u64));
-                    |values|::record_access_row(@mutable constants.block_values, @program.instructions[cursor], cursor);
+                    |ctrack|::mark_dirty_vreg(constants, tracks, dirty_vregs, (program.instructions[cursor].source_left_vreg as u64));
+                    |values|::record_access_row(@mutable constants.block_values, bv_accesses, bv_previous, @program.instructions[cursor], cursor);
                     constants.has_live_mat_bool = false;
                 },
                 false -> {}
@@ -488,16 +506,18 @@ machine rewrite_memory(
 // are live. invalidate_definition retires the entry on either write.
 machine fold_shift_count(
     inst: @mutable |selected_ir|::SelectedInstructionEntry,
-    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16],
     arch: u8
-) -> bool8 {
+) -> bool8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
     let count: u64 = (inst.source_right_vreg as u64);
     let op: u8 = inst.opcode;
     match {
         inst.writes_flags || count >= |ctrack|::MAX_REWRITE_VREGS -> false,
         op != |selected_ir|::SEL_OP_SHL_RR && op != |selected_ir|::SEL_OP_SHR_U_RR && op != |selected_ir|::SEL_OP_SHR_S_RR -> false,
-        constants.known[count] && constants.values[count] < 64 -> {
-            let amount: u64 = constants.values[count];
+        tracks[count].known && tracks[count].values < 64 -> {
+            let amount: u64 = tracks[count].values;
             inst.opcode = match {
                 amount == 0 -> |selected_ir|::SEL_OP_COPY_I64,
                 op == |selected_ir|::SEL_OP_SHL_RR -> |selected_ir|::SEL_OP_SHL_RI,
@@ -511,10 +531,10 @@ machine fold_shift_count(
         },
         arch != |selected_ir|::SEL_ARCH_AARCH64 && arch != |selected_ir|::SEL_ARCH_X86_64 -> false,
         inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING -> false,
-        !|ctrack|::imm_def_live(constants, count) || constants.imm_def_imm[count] != 63 || (constants.imm_def_src[count] as u64) >= |ctrack|::MAX_REWRITE_VREGS ->
+        !|ctrack|::imm_def_live(tracks, bv_defined, count) || tracks[count].imm_def_imm != 63 || (tracks[count].imm_def_src as u64) >= |ctrack|::MAX_REWRITE_VREGS ->
             false,
-        constants.imm_def_opcode[count] == |selected_ir|::SEL_OP_AND_RI || constants.imm_def_opcode[count] == |selected_ir|::SEL_OP_AND_MASK -> {
-            inst.source_right_vreg = ((constants.imm_def_src[count] as u64)) as u16;
+        tracks[count].imm_def_opcode == |selected_ir|::SEL_OP_AND_RI || tracks[count].imm_def_opcode == |selected_ir|::SEL_OP_AND_MASK -> {
+            inst.source_right_vreg = ((tracks[count].imm_def_src as u64)) as u16;
             true
         },
         _ -> false
@@ -539,8 +559,11 @@ public const CLEAN_ALU_RR_OPCODE_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_ADD
 
 machine is_clean_alu_rr_fast(
     inst: @|selected_ir|::SelectedInstructionEntry,
-    constants: @|ctrack|::ConstantTrackTable
-) -> bool8 {
+    constants: @|ctrack|::ConstantTrackTable,
+    tracks: @[|ctrack|::VregTrack],
+    bv_defined: @[u16]
+) -> bool8
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
     let op: u8 = inst.opcode;
     let is_alu: bool8 = op < 64u8 && ((CLEAN_ALU_RR_OPCODE_MASK >>(op as u64)) & 1u64) != 0u64;
     transition !is_alu || inst.writes_flags || inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING || constants.has_live_mat_bool {
@@ -550,20 +573,20 @@ machine is_clean_alu_rr_fast(
             let right: u64 = (inst.source_right_vreg as u64);
             match {
                 left == right -> false,
-                constants.has_any_alu_imm_def && ((left < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, left)) || (right < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, right))) ->
+                constants.has_any_alu_imm_def && ((left < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, left)) || (right < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, right))) ->
                     false,
-                constants.has_any_rr_def && ((left < |ctrack|::MAX_REWRITE_VREGS && constants.has_rr_def[left] && rr_pair_may_cancel(op, constants.rr_def_opcode[left]) && ((constants.rr_def_lhs[left] as u64) == right || (constants.rr_def_rhs[left] as u64) == right)) || (right < |ctrack|::MAX_REWRITE_VREGS && constants.has_rr_def[right] && rr_pair_may_cancel(op, constants.rr_def_opcode[right]) && ((constants.rr_def_lhs[right] as u64) == left || (constants.rr_def_rhs[right] as u64) == left))) ->
+                constants.has_any_rr_def && ((left < |ctrack|::MAX_REWRITE_VREGS && tracks[left].has_rr_def && rr_pair_may_cancel(op, tracks[left].rr_def_opcode) && ((tracks[left].rr_def_lhs as u64) == right || (tracks[left].rr_def_rhs as u64) == right)) || (right < |ctrack|::MAX_REWRITE_VREGS && tracks[right].has_rr_def && rr_pair_may_cancel(op, tracks[right].rr_def_opcode) && ((tracks[right].rr_def_lhs as u64) == left || (tracks[right].rr_def_rhs as u64) == left))) ->
                     false,
                 !constants.has_any_known -> true,
                 _ -> {
-                    let lk: bool8 = left < |ctrack|::MAX_REWRITE_VREGS && constants.known[left];
-                    let rk: bool8 = right < |ctrack|::MAX_REWRITE_VREGS && constants.known[right];
+                    let lk: bool8 = left < |ctrack|::MAX_REWRITE_VREGS && tracks[left].known;
+                    let rk: bool8 = right < |ctrack|::MAX_REWRITE_VREGS && tracks[right].known;
                     let lv: u64 = match left < |ctrack|::MAX_REWRITE_VREGS {
-                        true -> constants.values[left],
+                        true -> tracks[left].values,
                         false -> 0u64
                     };
                     let rv: u64 = match right < |ctrack|::MAX_REWRITE_VREGS {
-                        true -> constants.values[right],
+                        true -> tracks[right].values,
                         false -> 0u64
                     };
                     !(lk && rk) && !(lk && (lv == 0u64 || lv == |ctrack|::ALL_ONES_U64)) && !(rk && (rv == 0u64 || rv == |ctrack|::ALL_ONES_U64))
