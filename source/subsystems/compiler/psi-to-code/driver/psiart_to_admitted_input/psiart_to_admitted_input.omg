@@ -1594,18 +1594,54 @@ machine translate_machines(
     }
 }
 
-// Cold path keeping the 512 KiB tail-transfer `Plan` and 14 MiB fold buffer
-// completely off the stack frame for non-recursive programs.
-machine fold_recursive_groups(
+// Cold path keeping the 512 KiB tail-transfer `Plan` and full fold buffer
+// completely off the stack frame for non-recursive and small programs.
+machine fold_recursive_groups_large(
     program: @|scalar_inspection|::ScalarProgram,
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> bool8 {
     mutable plan: |tail_transfers|::Plan;
     plan.active = true;
-    transition !populate_plan(program, input_program, @mutable plan, 0u64, input_program.function_count) {
+    transition !populate_tail_plan_rows(program, input_program, @mutable plan.rows[..], 0u64, input_program.function_count) {
         true -> false,
         false -> |tail_transfers|::fold(input_program, @mutable plan)
     }
+}
+
+machine fold_recursive_groups(
+    program: @|scalar_inspection|::ScalarProgram,
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> bool8 {
+    transition input_program.function_count <= |tail_transfers|::SMALL_TAIL_FUNCTIONS && input_program.block_count <= |tail_transfers|::SMALL_TAIL_BLOCKS
+            && input_program.operation_count <= |tail_transfers|::SMALL_TAIL_OPERATIONS && input_program.arguments.count <= |tail_transfers|::SMALL_TAIL_ARGS
+            && input_program.bindings.count <= |tail_transfers|::SMALL_TAIL_BINDINGS && input_program.evidence_count <= |tail_transfers|::SMALL_TAIL_EVIDENCE {
+        true -> {
+            mutable small_rows: [|tail_transfers|::Member; |tail_transfers|::SMALL_TAIL_FUNCTIONS];
+            transition !populate_tail_plan_rows(program, input_program, @mutable small_rows[..], 0u64, input_program.function_count) {
+                true -> false,
+                false -> {
+                    let status: u8 = |tail_transfers|::fold_small(input_program, @mutable small_rows[..]);
+                    transition {
+                        status == |tail_transfers|::FOLD_OK -> true,
+                        status == |tail_transfers|::FOLD_INVALID -> false,
+                        _ -> fold_recursive_groups_large(program, input_program)
+                    }
+                }
+            }
+        },
+        false -> fold_recursive_groups_large(program, input_program)
+    }
+}
+
+machine populate_tail_plan_rows(
+    program: @|scalar_inspection|::ScalarProgram,
+    input_program: @|abstract_ir|::AdmittedNativeInputProgram,
+    rows: @mutable [|tail_transfers|::Member],
+    start: u64,
+    limit: u64
+) -> bool8
+    requires start <= limit {
+    populate_plan(program, input_program, rows, start, limit)
 
     machine max_u64(
         left: u64,
@@ -1706,7 +1742,7 @@ machine fold_recursive_groups(
     machine populate_plan(
         program: @|scalar_inspection|::ScalarProgram,
         input: @|abstract_ir|::AdmittedNativeInputProgram,
-        plan: @mutable |tail_transfers|::Plan,
+        plan_rows: @mutable [|tail_transfers|::Member],
         index: u64,
         limit: u64
     ) -> bool8
@@ -1715,7 +1751,7 @@ machine fold_recursive_groups(
         transition index >= limit {
             true -> true,
             false -> {
-                transition index >= program.machines.length || index >= input.functions.length || index >= plan.rows.length {
+                transition index >= program.machines.length || index >= input.functions.length || index >= plan_rows.length {
                     true -> false,
                     false -> {
                         let fn_row: |abstract_ir|::AdmittedFunctionInput = input.functions[index];
@@ -1725,15 +1761,15 @@ machine fold_recursive_groups(
                             true -> max_block_reg(input, fn_row.blocks_start, blocks_end, fn_row.parameter_types.count as u64),
                             false -> fn_row.parameter_types.count as u64
                         };
-                        plan.rows[index].group = match group_u64 <= 4294967295u64 {
+                        plan_rows[index].group = match group_u64 <= 4294967295u64 {
                             true -> group_u64 as u32,
                             false -> 0u32
                         };
-                        plan.rows[index].registers = match regs_u64 <= 4294967295u64 {
+                        plan_rows[index].registers = match regs_u64 <= 4294967295u64 {
                             true -> regs_u64 as u32,
                             false -> 0u32
                         };
-                        populate_plan(program, input, plan, index + 1u64, limit)
+                        populate_plan(program, input, plan_rows, index + 1u64, limit)
                     }
                 }
             }
