@@ -368,18 +368,6 @@ public machine evaluate_reach_union_with_occurrences(
     }
 }
 
-public machine evaluate_reach_union(
-    concrete_mask: u64,
-    dependencies: @[u64],
-    bindings: @[CallbackBinding],
-    called_mask: u64,
-    forwarded_mask: u64,
-    published_ceiling_mask: u64
-) -> ReachUnionResult {
-    let occurrences: [u64; 1] = [called_mask | forwarded_mask];
-    evaluate_reach_union_with_occurrences(concrete_mask, dependencies, bindings, @occurrences[..], published_ceiling_mask)
-}
-
 machine is_formal_value_loop(
     formals: @[u64],
     value_id: u64,
@@ -1025,32 +1013,4 @@ public machine validate_external_completion_machine_with_scratch(
                 param_heights
             )
     }
-}
-
-public machine validate_external_completion_machine(
-    required_kind: u64,
-    has_struct_params: bool8,
-    formals: @[u64],
-    blocks: @[BlockRow],
-    block_params: @[u64],
-    edges: @[IncomingEdgeRow],
-    edge_args: @[u64],
-    ext_args: @[u64]
-) -> u8 {
-    mutable frames: [TraceFrame; 64];
-    mutable param_marks: [u8; 64];
-    mutable param_heights: [u64; 64];
-    validate_external_completion_machine_with_scratch(
-        required_kind,
-        has_struct_params,
-        formals,
-        blocks,
-        block_params,
-        edges,
-        edge_args,
-        ext_args,
-        @mutable frames[..],
-        @mutable param_marks[..],
-        @mutable param_heights[..]
-    )
 }

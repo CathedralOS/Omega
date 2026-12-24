@@ -820,23 +820,6 @@ public machine received_value_with_scratch(
     }
 }
 
-public machine received_value(
-    formals: @[u32],
-    formals_len: u64,
-    blocks: @[ExtBlockRow],
-    blocks_len: u64,
-    block_params: @[u32],
-    edge_args: @[u32],
-    value_id: u32
-) -> ReceivedResult
-    requires formals_len <= formals.length
-    requires blocks_len <=
-    blocks.length {
-    mutable frames: [TraceFrame; 32];
-    mutable done: [TraceDoneEntry; 64];
-    received_value_with_scratch(formals, formals_len, blocks, blocks_len, block_params, edge_args, value_id, @mutable frames[..], @mutable done[..])
-}
-
 machine args_match_formals_step_with_scratch(
     formals: @[u32],
     formals_len: u64,
@@ -1016,36 +999,4 @@ public machine validate_external_completion_machine_with_scratch(
             }
         }
     }
-}
-
-// Mirrors `validate_machine` in `external_completions.rs`.
-public machine validate_external_completion_machine(
-    has_ext_requirement: bool8,
-    expected_kind: u8,
-    has_struct_params: bool8,
-    formals: @[u32],
-    formals_len: u64,
-    blocks: @[ExtBlockRow],
-    blocks_len: u64,
-    block_params: @[u32],
-    edge_args: @[u32]
-) -> u8
-    requires formals_len <= formals.length
-    requires blocks_len <=
-    blocks.length {
-    mutable frames: [TraceFrame; 32];
-    mutable done: [TraceDoneEntry; 64];
-    validate_external_completion_machine_with_scratch(
-        has_ext_requirement,
-        expected_kind,
-        has_struct_params,
-        formals,
-        formals_len,
-        blocks,
-        blocks_len,
-        block_params,
-        edge_args,
-        @mutable frames[..],
-        @mutable done[..]
-    )
 }

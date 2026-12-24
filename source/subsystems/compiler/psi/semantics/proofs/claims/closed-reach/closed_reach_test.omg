@@ -89,12 +89,14 @@ public machine test_telescope_rows_and_bindings()
 
     let bindings: [|cr|::CallbackBinding; 1] = [ok_binding];
     let deps: [u64; 1] = [0u64];
-    // Concrete=8, dep 0 adds 6 (total 14) with called_mask bit 0 set -> OK
-    let u_ok: |cr|::ReachUnionResult = |cr|::evaluate_reach_union(8u64, @deps[..], @bindings[..], 1u64, 0u64, 14u64);
+    let occ_present: [u64; 1] = [1u64];
+    let occ_empty: [u64; 1] = [0u64];
+    // Concrete=8, dep 0 adds 6 (total 14) with occurrence bit 0 set -> OK
+    let u_ok: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(8u64, @deps[..], @bindings[..], @occ_present[..], 14u64);
     require_true(u_ok.status == |cr|::CR_OK);
     require_true(u_ok.union_mask == 14u64);
     // Missing call/forwarded occurrence for structural dependency -> refused
-    let u_miss: |cr|::ReachUnionResult = |cr|::evaluate_reach_union(8u64, @deps[..], @bindings[..], 0u64, 0u64, 14u64);
+    let u_miss: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(8u64, @deps[..], @bindings[..], @occ_empty[..], 14u64);
     require_true(u_miss.status == |cr|::CR_MISSING_OCCURRENCE);
 }
 
@@ -140,7 +142,8 @@ public machine test_packed_binder_occurrences()
     require_true(outside.status == |cr|::CR_TELESCOPE_MISMATCH && outside.union_mask == 19u64);
     let mismatch: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(16u64, @dependencies[..], @bindings[..], @occurrences[..], 19u64);
     require_true(mismatch.status == |cr|::CR_UNION_MISMATCH && mismatch.union_mask == 31u64);
-    let mixed: |cr|::ReachUnionResult = |cr|::evaluate_reach_union(0u64, @dependencies[..2u64], @bindings[..], 1u64, 1u64 << 63u64, 3u64);
+    let mixed_occ: [u64; 1] = [1u64 | (1u64 << 63u64)];
+    let mixed: |cr|::ReachUnionResult = |cr|::evaluate_reach_union_with_occurrences(0u64, @dependencies[..2u64], @bindings[..], @mixed_occ[..], 3u64);
     require_true(mixed.status == |cr|::CR_OK && mixed.union_mask == 3u64)
 }
 
@@ -213,7 +216,10 @@ public machine test_external_completion_passthrough()
         }
     ];
 
-    require_true(|cr|::validate_external_completion_machine(
+    mutable frames: [|cr|::TraceFrame; 8];
+    mutable param_marks: [u8; 8];
+    mutable param_heights: [u64; 8];
+    require_true(|cr|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
@@ -221,10 +227,13 @@ public machine test_external_completion_passthrough()
         @block_params[..],
         @edges[..],
         @edge_args_ok[..],
-        @ext_args[..]
+        @ext_args[..],
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
     ) == |cr|::EXT_OK);
     // One branch substitutes computed value 99 -> ChangedArguments
-    require_true(|cr|::validate_external_completion_machine(
+    require_true(|cr|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
@@ -232,10 +241,13 @@ public machine test_external_completion_passthrough()
         @block_params[..],
         @edges[..],
         @edge_args_mutated[..],
-        @ext_args[..]
+        @ext_args[..],
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
     ) == |cr|::EXT_CHANGED_ARGS);
     // Wrong completion kind -> OtherKind
-    require_true(|cr|::validate_external_completion_machine(
+    require_true(|cr|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
@@ -243,10 +255,13 @@ public machine test_external_completion_passthrough()
         @block_params[..],
         @edges[..],
         @edge_args_ok[..],
-        @ext_args[..]
+        @ext_args[..],
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
     ) == |cr|::EXT_OTHER_KIND);
     // Structural parameters -> Unfollowed
-    require_true(|cr|::validate_external_completion_machine(
+    require_true(|cr|::validate_external_completion_machine_with_scratch(
         1u64,
         true,
         @formals[..],
@@ -254,7 +269,10 @@ public machine test_external_completion_passthrough()
         @block_params[..],
         @edges[..],
         @edge_args_ok[..],
-        @ext_args[..]
+        @ext_args[..],
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
     ) == |cr|::EXT_UNFOLLOWED);
 
     // Negative twin: unknown telescope parameter kind (99) is rejected even when both arrays carry it.
@@ -264,7 +282,7 @@ public machine test_external_completion_passthrough()
 
     // Negative twin: unknown incoming edge_kind (99) fails closed instead of passing as EDGE_FORWARD.
     let edges_unknown_kind: [|cr|::IncomingEdgeRow; 1] = [|cr|::IncomingEdgeRow { target_block: 1u64, edge_kind: 99u8, args_start: 0u64, args_len: 1u64 }];
-    require_true(|cr|::validate_external_completion_machine(
+    require_true(|cr|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
@@ -272,12 +290,15 @@ public machine test_external_completion_passthrough()
         @block_params[..],
         @edges_unknown_kind[..],
         @edge_args_ok[..],
-        @ext_args[..]
+        @ext_args[..],
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
     ) == |cr|::EXT_CHANGED_ARGS);
 
     // Negative twin: unknown terminator kind (99) fails closed as EXT_UNFOLLOWED.
     let blocks_unknown_term: [|cr|::BlockRow; 1] = [|cr|::BlockRow { id: 0u64, params_start: 0u64, params_len: 0u64, term_kind: 99u8, ext_kind: 1u64, ext_has_struct_args: false, ext_args_start: 0u64, ext_args_len: 1u64 }];
-    require_true(|cr|::validate_external_completion_machine(
+    require_true(|cr|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
@@ -285,7 +306,10 @@ public machine test_external_completion_passthrough()
         @block_params[..],
         @edges[..],
         @edge_args_ok[..],
-        @ext_args[..]
+        @ext_args[..],
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
     ) == |cr|::EXT_UNFOLLOWED);
 
     // Negative twin: wrapping ext_args_start fails closed instead of reading ext_args[0].
@@ -302,7 +326,7 @@ public machine test_external_completion_passthrough()
             ext_args_len: 1u64
         }
     ];
-    require_true(|cr|::validate_external_completion_machine(
+    require_true(|cr|::validate_external_completion_machine_with_scratch(
         1u64,
         false,
         @formals[..],
@@ -310,7 +334,10 @@ public machine test_external_completion_passthrough()
         @block_params[..],
         @edges[..],
         @edge_args_ok[..],
-        @ext_args[..]
+        @ext_args[..],
+        @mutable frames[..],
+        @mutable param_marks[..],
+        @mutable param_heights[..]
     ) == |cr|::EXT_CHANGED_ARGS);
 }
 

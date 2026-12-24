@@ -529,13 +529,3 @@ public machine trace_owned_origin_with_scratch(
         }
     }
 }
-
-public machine trace_owned_origin(
-    origins_non_empty: bool8,
-    links: @[ReachLink],
-    start_place: u64,
-    start_cut: u64
-) -> OwnedOriginResult {
-    mutable seen: [bool8; 16];
-    trace_owned_origin_with_scratch(origins_non_empty, links, 4u64, 4u64, start_place, start_cut, @mutable seen[..])
-}
