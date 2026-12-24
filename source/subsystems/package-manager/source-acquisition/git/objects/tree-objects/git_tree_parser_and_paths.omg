@@ -28,18 +28,6 @@ public const KIND_EXEC_FILE: u64 = 3u64;
 public const KIND_SYMLINK: u64 = 4u64;
 public const KIND_GITLINK: u64 = 5u64;
 
-public data GitPath32 [copy] {
-    bytes: [u8; 32];
-    len: u64;
-}
-
-public data GitEntryRow [copy] {
-    path: GitPath32;
-    kind: u64;
-    size: u64;
-    oid_tag: u64;
-}
-
 public data GitEntrySpanRow [copy] {
     path_offset: u64;
     path_len: u64;
@@ -56,47 +44,6 @@ public data TreeIngestResult [copy] {
     sort_calls: u64;
     header_vec_allocs: u64;
     empty_arc_allocs: u64;
-}
-
-public machine empty_git_path(
-) -> GitPath32 {
-    GitPath32 {
-        bytes: [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ],
-        len: 0u64
-    }
 }
 
 machine to_upper(
@@ -133,17 +80,6 @@ public machine is_dot_gitmodules_slice(
             seg[0u64] == 46u8 && to_upper(seg[1u64]) == 71u8 && to_upper(seg[2u64]) == 73u8 && to_upper(seg[3u64]) == 84u8 && to_upper(seg[4u64]) == 77u8
                 && to_upper(seg[5u64]) == 79u8 && to_upper(seg[6u64]) == 68u8 && to_upper(seg[7u64]) == 85u8 && to_upper(seg[8u64]) == 76u8 && to_upper(seg[9u64]) == 69u8
                 && to_upper(seg[10u64]) == 83u8,
-        false -> false
-    }
-}
-
-public machine is_dot_gitmodules(
-    src: @[u8; 32],
-    start: u64,
-    end: u64
-) -> bool8 {
-    transition (start <= end && end <= 32u64) {
-        true -> is_dot_gitmodules_slice(@src[start..end]),
         false -> false
     }
 }
@@ -302,17 +238,6 @@ public machine validate_portable_component_slice(
     }
 }
 
-public machine validate_portable_component(
-    src: @[u8; 32],
-    start: u64,
-    end: u64
-) -> u64 {
-    transition (start < end && end <= 32u64) {
-        true -> validate_portable_component_slice(@src[start..end]),
-        false -> ERR_TRAVERSAL_COMPONENT
-    }
-}
-
 machine has_byte_slice_loop(
     src: @[u8],
     needle: u8,
@@ -386,16 +311,6 @@ machine advance_cursor_slice(
     }
 }
 
-machine clamp32(
-    v: u64
-) -> u64
-    ensures result <= 32u64 {
-    transition (v <= 32u64) {
-        true -> v,
-        false -> 32u64
-    }
-}
-
 machine sort_calls_for(
     sorted: bool8,
     count: u64
@@ -414,25 +329,6 @@ machine blob_add_size(
     transition (whole_tree && kind != KIND_TREE) {
         true -> size,
         false -> 0u64
-    }
-}
-
-machine check_next_sorted(
-    rows: @[GitEntryRow; 16],
-    idx: u64,
-    sorted: bool8,
-    cur: GitPath32
-) -> bool8 {
-    transition (idx == 0u64) {
-        true -> true,
-        false -> {
-            transition (idx < 16u64) {
-                true -> {
-                    sorted && cmp_git_path(rows[idx - 1u64].path, cur) == 0u64
-                },
-                false -> false
-            }
-        }
     }
 }
 
@@ -505,16 +401,6 @@ public machine validate_git_path_slice(
     }
 }
 
-public machine validate_git_path(
-    path: GitPath32,
-    max_depth: u64
-) -> u64 {
-    transition (path.len == 0u64 || path.len > 32u64) {
-        true -> ERR_EMPTY_OR_EDGE_SLASH,
-        false -> validate_git_path_slice(@path.bytes[0u64..path.len], max_depth)
-    }
-}
-
 machine count_slashes_slice_loop(
     src: @[u8],
     idx: u64,
@@ -538,27 +424,6 @@ public machine count_slashes_slice(
     src: @[u8]
 ) -> u64 {
     count_slashes_slice_loop(src, 0u64, 0u64)
-}
-
-public machine count_slashes_loop(
-    src: @[u8; 32],
-    idx: u64,
-    end: u64,
-    acc: u64
-) -> u64
-    requires idx <= end
-    requires end <= 32u64 {
-    let added: u64 = count_slashes_slice(@src[idx..end]);
-    transition (acc >= 32u64) {
-        true -> acc,
-        false -> {
-            let room: u64 = 32u64 - acc;
-            transition (added <= room) {
-                true -> acc + added,
-                false -> 32u64
-            }
-        }
-    }
 }
 
 machine validate_symlink_slice_loop(
@@ -637,16 +502,6 @@ public machine validate_git_symlink_target_slice(
     }
 }
 
-public machine validate_git_symlink_target(
-    link: GitPath32,
-    target: GitPath32
-) -> u64 {
-    transition (link.len == 0u64 || link.len > 32u64 || target.len == 0u64 || target.len > 32u64) {
-        true -> ERR_EMPTY_OR_EDGE_SLASH,
-        false -> validate_git_symlink_target_slice(@link.bytes[0u64..link.len], @target.bytes[0u64..target.len])
-    }
-}
-
 machine cmp_git_path_slice_loop(
     a: @[u8],
     b: @[u8],
@@ -691,262 +546,7 @@ public machine cmp_git_path_slice(
     cmp_git_path_slice_loop(a, b, 0u64)
 }
 
-public machine cmp_git_path_loop(
-    a: @[u8; 32],
-    a_len: u64,
-    b: @[u8; 32],
-    b_len: u64,
-    idx: u64
-) -> u64
-    requires idx <= 32u64
-    reaches none {
-    let eff_a: u64 = clamp32(a_len);
-    let eff_b: u64 = clamp32(b_len);
-    transition (idx >= eff_a || idx >= eff_b) {
-        true -> {
-            transition (a_len < b_len) {
-                true -> 0u64,
-                false -> {
-                    transition (a_len == b_len) {
-                        true -> 1u64,
-                        false -> 2u64
-                    }
-                }
-            }
-        },
-        false -> {
-            let cmp: u64 = cmp_git_path_slice(@a[idx..eff_a], @b[idx..eff_b]);
-            transition (cmp == 1u64 && a_len != b_len) {
-                true -> {
-                    transition (a_len < b_len) {
-                        true -> 0u64,
-                        false -> 2u64
-                    }
-                },
-                false -> cmp
-            }
-        }
-    }
-}
-
-public machine cmp_git_path(
-    a: GitPath32,
-    b: GitPath32
-) -> u64
-    reaches none {
-    cmp_git_path_loop(@a.bytes, a.len, @b.bytes, b.len, 0u64)
-}
-
-machine has_prior_git_path(
-    rows: @[GitEntryRow; 16],
-    cur: u64,
-    limit: u64,
-    target: GitPath32
-) -> bool8
-    requires cur <= limit
-    requires limit <= 16u64
-    terminates by limit - cur {
-    transition cur == limit {
-        true -> false,
-        false -> {
-            transition cmp_git_path(rows[cur].path, target) == 1u64 {
-                true -> true,
-                false -> has_prior_git_path(rows, cur + 1u64, limit, target)
-            }
-        }
-    }
-}
-
-machine ingest_entries_loop(
-    rows: @[GitEntryRow; 16],
-    idx: u64,
-    count: u64,
-    max_entries: u64,
-    max_bytes: u64,
-    max_depth: u64,
-    whole_tree: bool8,
-    blob_bytes: u64,
-    sorted: bool8
-) -> TreeIngestResult
-    requires idx <= count
-    requires count <= 16u64
-    terminates by count - idx {
-    transition idx >= count {
-        true ->
-            TreeIngestResult {
-                err: GIT_OK,
-                entry_count: idx,
-                total_blob_bytes: blob_bytes,
-                already_sorted: sorted,
-                sort_calls: sort_calls_for(sorted, idx),
-                header_vec_allocs: 0u64,
-                empty_arc_allocs: 0u64
-            },
-        false -> {
-            let row: GitEntryRow = rows[idx];
-            transition (row.kind < KIND_TREE || row.kind > KIND_GITLINK) {
-                true ->
-                    TreeIngestResult {
-                        err: ERR_UNSUPPORTED_ENTRY,
-                        entry_count: idx,
-                        total_blob_bytes: blob_bytes,
-                        already_sorted: sorted,
-                        sort_calls: 0u64,
-                        header_vec_allocs: 0u64,
-                        empty_arc_allocs: 0u64
-                    },
-                false -> {
-                    transition (whole_tree && row.kind == KIND_GITLINK) {
-                        true ->
-                            TreeIngestResult {
-                                err: ERR_SUBMODULE_UNSUPPORTED,
-                                entry_count: idx,
-                                total_blob_bytes: blob_bytes,
-                                already_sorted: sorted,
-                                sort_calls: 0u64,
-                                header_vec_allocs: 0u64,
-                                empty_arc_allocs: 0u64
-                            },
-                        false -> {
-                            let perr: u64 = validate_git_path(row.path, max_depth);
-                            transition (perr != GIT_OK) {
-                                true ->
-                                    TreeIngestResult {
-                                        err: perr,
-                                        entry_count: idx,
-                                        total_blob_bytes: blob_bytes,
-                                        already_sorted: sorted,
-                                        sort_calls: 0u64,
-                                        header_vec_allocs: 0u64,
-                                        empty_arc_allocs: 0u64
-                                    },
-                                false -> {
-                                    transition (whole_tree && row.path.len <= 32u64 && has_dot_gitmodules_component_slice(@row.path.bytes[0u64..row.path.len])) {
-                                        true ->
-                                            TreeIngestResult {
-                                                err: ERR_SUBMODULE_UNSUPPORTED,
-                                                entry_count: idx,
-                                                total_blob_bytes: blob_bytes,
-                                                already_sorted: sorted,
-                                                sort_calls: 0u64,
-                                                header_vec_allocs: 0u64,
-                                                empty_arc_allocs: 0u64
-                                            },
-                                        false -> {
-                                            transition has_prior_git_path(rows, 0u64, idx, row.path) {
-                                                true ->
-                                                    TreeIngestResult {
-                                                        err: ERR_DUPLICATE_PATH,
-                                                        entry_count: idx,
-                                                        total_blob_bytes: blob_bytes,
-                                                        already_sorted: sorted,
-                                                        sort_calls: 0u64,
-                                                        header_vec_allocs: 0u64,
-                                                        empty_arc_allocs: 0u64
-                                                    },
-                                                false -> {
-                                                    transition (idx + 1u64 > max_entries) {
-                                                        true ->
-                                                            TreeIngestResult {
-                                                                err: ERR_TOO_MANY_FILES,
-                                                                entry_count: idx,
-                                                                total_blob_bytes: blob_bytes,
-                                                                already_sorted: sorted,
-                                                                sort_calls: 0u64,
-                                                                header_vec_allocs: 0u64,
-                                                                empty_arc_allocs: 0u64
-                                                            },
-                                                        false -> {
-                                                            let add_size: u64 = blob_add_size(whole_tree, row.kind, row.size);
-                                                            transition (add_size > max_bytes || blob_bytes > max_bytes - add_size) {
-                                                                true ->
-                                                                    TreeIngestResult {
-                                                                        err: ERR_TOO_MANY_BYTES,
-                                                                        entry_count: idx,
-                                                                        total_blob_bytes: blob_bytes,
-                                                                        already_sorted: sorted,
-                                                                        sort_calls: 0u64,
-                                                                        header_vec_allocs: 0u64,
-                                                                        empty_arc_allocs: 0u64
-                                                                    },
-                                                                false -> {
-                                                                    let next_sorted: bool8 = check_next_sorted(rows, idx, sorted, row.path);
-                                                                    ingest_entries_loop(
-                                                                        rows,
-                                                                        idx + 1u64,
-                                                                        count,
-                                                                        max_entries,
-                                                                        max_bytes,
-                                                                        max_depth,
-                                                                        whole_tree,
-                                                                        blob_bytes + add_size,
-                                                                        next_sorted
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine ingest_git_tree_entries(
-    rows: @[GitEntryRow; 16],
-    count: u64,
-    max_entries: u64,
-    max_bytes: u64,
-    max_depth: u64,
-    whole_tree: bool8
-) -> TreeIngestResult {
-    transition count > 16u64 {
-        true ->
-            TreeIngestResult {
-                err: ERR_TOO_MANY_FILES,
-                entry_count: 0u64,
-                total_blob_bytes: 0u64,
-                already_sorted: false,
-                sort_calls: 0u64,
-                header_vec_allocs: 0u64,
-                empty_arc_allocs: 0u64
-            },
-        false -> ingest_entries_loop(rows, 0u64, count, max_entries, max_bytes, max_depth, whole_tree, 0u64, true)
-    }
-}
-
-// 1:1 mirror of `tree.rs::UniqueByteSliceSet`: hash-prefiltered inline-16-to-open-addressed
-// uniqueness set over `GitPath32` entries.
 public const UNIQUE_PATH_INLINE_LIMIT: u64 = 16u64;
-public const UNIQUE_PATH_MAX_ENTRIES: u64 = 64u64;
-public const UNIQUE_PATH_SLOT_COUNT: u64 = 128u64;
-const UNIQUE_PATH_SLOT_MASK: u64 = 127u64;
-
-public data UniquePathEntry [copy] {
-    path_hash: u64;
-    path: GitPath32;
-}
-
-public data UniquePathSet [copy] {
-    entries: [UniquePathEntry; 64];
-    entry_count: u64;
-    use_slots: bool8;
-    slots: [u16; 128];
-}
-
-public machine unique_path_set_empty(
-) -> UniquePathSet
-    reaches none {
-    zero_value::<UniquePathSet>()
-}
 
 machine hash_git_path_slice_loop(
     bytes: @[u8],
@@ -971,204 +571,6 @@ public machine hash_git_path_slice(
     reaches none {
     let seed: u64 = 2166136261u64 ^ bytes.length;
     hash_git_path_slice_loop(bytes, 0u64, seed)
-}
-
-machine hash_git_path(
-    path: GitPath32
-) -> u64
-    reaches none {
-    let bounded_len: u64 = clamp32(path.len);
-    hash_git_path_slice(@path.bytes[0u64..bounded_len])
-}
-
-machine unique_path_linear_contains(
-    set: @UniquePathSet,
-    key_hash: u64,
-    path: GitPath32,
-    entry_index: u64,
-    limit: u64
-) -> bool8
-    requires limit <= UNIQUE_PATH_MAX_ENTRIES
-    requires entry_index <= limit
-    reaches none
-    terminates by limit - entry_index {
-    match entry_index == limit {
-        true -> false,
-        false -> {
-            let entry: UniquePathEntry = set.entries[entry_index];
-            match entry.path_hash == key_hash && cmp_git_path(entry.path, path) == 1u64 {
-                true -> true,
-                false -> unique_path_linear_contains(set, key_hash, path, entry_index + 1u64, limit)
-            }
-        }
-    }
-}
-
-machine unique_path_probe_contains(
-    set: @UniquePathSet,
-    entry_count: u64,
-    key_hash: u64,
-    path: GitPath32,
-    slot_position: u64,
-    probes_left: u64
-) -> bool8
-    requires entry_count <= UNIQUE_PATH_MAX_ENTRIES
-    requires slot_position < UNIQUE_PATH_SLOT_COUNT
-    reaches none
-    terminates by probes_left {
-    match probes_left == 0u64 {
-        true -> false,
-        false -> {
-            let encoded: u64 = set.slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> false,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index >= entry_count {
-                        true -> false,
-                        false -> {
-                            let entry: UniquePathEntry = set.entries[entry_index];
-                            match entry.path_hash == key_hash && cmp_git_path(entry.path, path) == 1u64 {
-                                true -> true,
-                                false ->
-                                    unique_path_probe_contains(
-                                        set,
-                                        entry_count,
-                                        key_hash,
-                                        path,
-                                        (slot_position + 1u64) & UNIQUE_PATH_SLOT_MASK,
-                                        probes_left - 1u64
-                                    )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine unique_path_contains_with_hash(
-    set: @UniquePathSet,
-    key_hash: u64,
-    path: GitPath32
-) -> bool8
-    reaches none {
-    match path.len > 32u64 || set.entry_count > UNIQUE_PATH_MAX_ENTRIES {
-        true -> false,
-        false ->
-            match set.use_slots {
-                false -> unique_path_linear_contains(set, key_hash, path, 0u64, set.entry_count),
-                true -> {
-                    let start_slot: u64 = key_hash & UNIQUE_PATH_SLOT_MASK;
-                    unique_path_probe_contains(set, set.entry_count, key_hash, path, start_slot, UNIQUE_PATH_SLOT_COUNT)
-                }
-            }
-    }
-}
-
-machine clear_u16_slots_loop(
-    set: @mutable UniquePathSet,
-    slot_index: u64
-)
-    requires slot_index <= UNIQUE_PATH_SLOT_COUNT
-    reaches none
-    terminates by UNIQUE_PATH_SLOT_COUNT - slot_index {
-    match slot_index >= UNIQUE_PATH_SLOT_COUNT {
-        true -> {},
-        false -> {
-            set.slots[slot_index] = 0u16;
-            clear_u16_slots_loop(set, slot_index + 1u64)
-        }
-    }
-}
-
-machine unique_path_place_slot(
-    set: @mutable UniquePathSet,
-    entry_index: u64,
-    slot_position: u64,
-    probes_left: u64
-) -> bool8
-    requires entry_index < UNIQUE_PATH_MAX_ENTRIES
-    requires slot_position < UNIQUE_PATH_SLOT_COUNT
-    reaches none
-    terminates by probes_left {
-    match probes_left == 0u64 {
-        true -> false,
-        false ->
-            match set.slots[slot_position] == 0u16 {
-                true -> {
-                    set.slots[slot_position] = (entry_index + 1u64) as u16;
-                    true
-                },
-                false -> unique_path_place_slot(set, entry_index, (slot_position + 1u64) & UNIQUE_PATH_SLOT_MASK, probes_left - 1u64)
-            }
-    }
-}
-
-machine unique_path_rehash_loop(
-    set: @mutable UniquePathSet,
-    entry_index: u64,
-    limit: u64
-)
-    requires limit <= UNIQUE_PATH_MAX_ENTRIES
-    requires entry_index <= limit
-    reaches none
-    terminates by limit - entry_index {
-    match entry_index == limit {
-        true -> {},
-        false -> {
-            let entry_hash: u64 = set.entries[entry_index].path_hash;
-            let start_slot: u64 = entry_hash & UNIQUE_PATH_SLOT_MASK;
-            let _placed: bool8 = unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT);
-            unique_path_rehash_loop(set, entry_index + 1u64, limit)
-        }
-    }
-}
-
-public machine unique_path_set_insert(
-    set: @mutable UniquePathSet,
-    path: GitPath32
-) -> bool8
-    reaches none {
-    match path.len > 32u64 || set.entry_count >= UNIQUE_PATH_MAX_ENTRIES {
-        true -> false,
-        false -> {
-            let key_hash: u64 = hash_git_path(path);
-            match unique_path_contains_with_hash(set, key_hash, path) {
-                true -> false,
-                false -> {
-                    let entry_index: u64 = set.entry_count;
-                    let next_count: u64 = entry_index + 1u64;
-                    set.entries[entry_index] = UniquePathEntry { path_hash: key_hash, path: path };
-                    match set.use_slots {
-                        true -> {
-                            let start_slot: u64 = key_hash & UNIQUE_PATH_SLOT_MASK;
-                            match unique_path_place_slot(set, entry_index, start_slot, UNIQUE_PATH_SLOT_COUNT) {
-                                false -> false,
-                                true -> {
-                                    set.entry_count = next_count;
-                                    true
-                                }
-                            }
-                        },
-                        false -> {
-                            set.entry_count = next_count;
-                            match next_count > UNIQUE_PATH_INLINE_LIMIT {
-                                true -> {
-                                    clear_u16_slots_loop(set, 0u64);
-                                    set.use_slots = true;
-                                    unique_path_rehash_loop(set, 0u64, next_count);
-                                },
-                                false -> {}
-                            };
-                            true
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 // Unbounded slice-backed uniqueness set over arbitrary caller-provided

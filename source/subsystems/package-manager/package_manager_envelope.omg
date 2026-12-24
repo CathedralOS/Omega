@@ -176,7 +176,6 @@ machine check_phase2_resolution_and_review(
 ) -> bool8 {
     let fetch20: |pm_sub_20|::BoundedFetchPlan = |pm_sub_20|::plan_bounded_git_fetch(1024u64);
     let comp_kinds21: [u64; 1] = [|pm_sub_21|::COMP_NORMAL];
-    let gp22: |pm_sub_22|::GitPath32 = |pm_sub_22|::empty_git_path();
     let sample_name: [u8; 4] = [109u8, 97u8, 105u8, 110u8];
     let topo26: |pm_sub_26|::TopologyOutcome = |pm_sub_26|::validate_snapshot_topology(false, false, false);
     mutable entries27: [|pm_sub_27|::CapturedEntry; 8];
@@ -212,19 +211,14 @@ machine check_phase2_resolution_and_review(
     let empty_digests32: [[u8; 32]; 0] = [];
     let d34: [u8; 32] = |pm_sub_68|::empty_digest();
     |pm_sub_18|::permits_new_acquisition(|pm_sub_18|::SEL_ORDINARY_FLOATING) && |pm_sub_19|::select_rev_parse_target(true, false) == |pm_sub_19|::TARGET_EXPECTED_COMMIT
-        && fetch20.status == |pm_sub_20|::STATUS_OK && |pm_sub_21|::check_git_destination_components_slice(@comp_kinds21[..]) && gp22.len == 0u64
-        && !|pm_sub_23|::catalog_entry_excluded_bytes(@sample_name[..]) && !|pm_sub_24|::is_root_control_file(@sample_name[..]) && |pm_sub_25|::validate_canonical_origin(
-        true,
-        false,
-        spec.origin_has_parent_dir
-    ) && topo26.status == |pm_sub_26|::TOPOLOGY_OK && sum27.valid && verdict28_ok && |pm_sub_29|::source_line_count(@sample_name[..]) == 1u64
-        && ord30.status == |pm_sub_30|::ORDER_ERR_INVALID_ROOT && res31.ok && |pm_sub_32|::count_sorted_package_union(
-        @empty_digests32[..],
-        @empty_digests32[..]
-    ) == 0u64 && |pm_sub_33|::derive_commitment(1u64, 2u64) != 0u64 && |pm_sub_34|::digest32_eq(@d34[..], @d34[..]) && |pm_sub_35|::verify_snapshot_directory_mode(
-        true,
-        |pm_sub_35|::CANONICAL_DIR_MODE
-    )
+        && fetch20.status == |pm_sub_20|::STATUS_OK && |pm_sub_21|::check_git_destination_components_slice(@comp_kinds21[..]) && |pm_sub_22|::validate_git_path_slice(
+        @sample_name[..],
+        4u64
+    ) == |pm_sub_22|::GIT_OK && !|pm_sub_23|::catalog_entry_excluded_bytes(@sample_name[..]) && !|pm_sub_24|::is_root_control_file(@sample_name[..])
+        && |pm_sub_25|::validate_canonical_origin(true, false, spec.origin_has_parent_dir) && topo26.status == |pm_sub_26|::TOPOLOGY_OK && sum27.valid
+        && verdict28_ok && |pm_sub_29|::source_line_count(@sample_name[..]) == 1u64 && ord30.status == |pm_sub_30|::ORDER_ERR_INVALID_ROOT && res31.ok
+        && |pm_sub_32|::count_sorted_package_union(@empty_digests32[..], @empty_digests32[..]) == 0u64 && |pm_sub_33|::derive_commitment(1u64, 2u64) != 0u64
+        && |pm_sub_34|::digest32_eq(@d34[..], @d34[..]) && |pm_sub_35|::verify_snapshot_directory_mode(true, |pm_sub_35|::CANONICAL_DIR_MODE)
 }
 
 // Phase 3 (18 subpackages, pm_sub_36..pm_sub_53): source acquisition, transaction primitives, workspace, candidate & closure/reconcile.
@@ -595,9 +589,9 @@ public machine verify_all_package_manager_submodules_wired(
     let id64: [u8; 64] = "0000000000000000000000000000000000000000000000000000000000000000";
     let enc_meta: |pm_w_smc|::EncodedMeta = |pm_w_smc|::encode_local_snapshot_metadata(1u64, 16u64, @id64);
     let ok_smc: bool8 = enc_meta.len > 4u64;
-    let git_rows: [|pm_sub_22|::GitEntryRow; 16] = zero_value::<[|pm_sub_22|::GitEntryRow; 16]>();
-    let git_prefix: |pm_sub_22|::GitPath32 = zero_value::<|pm_sub_22|::GitPath32>();
-    let proj_res: |pm_w_gtp|::ProjectionResult = |pm_w_gtp|::project_member_subtree(@git_rows, 0u64, git_prefix, 16u64, 8u64);
+    let git_pool: [u8; 0] = [];
+    let git_rows: [|pm_sub_22|::GitEntrySpanRow; 0] = [];
+    let proj_res: |pm_w_gtp|::ProjectionResult = |pm_w_gtp|::project_member_subtree_slice(@git_pool[..], @git_rows[..], @git_pool[..], 16u64, 8u64);
     let ok_gtp: bool8 = proj_res.err == 0u64 && proj_res.projected_count == 0u64;
     let https_src: [u8; 10] = [
         104u8, 116u8, 116u8, 112u8, 115u8, 58u8, 47u8, 47u8, 120u8, 47u8

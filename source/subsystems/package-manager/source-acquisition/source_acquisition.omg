@@ -103,14 +103,6 @@ public machine acq_git_entry_carries_blob(
     |git_obj_proj|::carries_blob(kind)
 }
 
-public machine acq_git_is_dot_gitmodules(
-    src: @[u8; 32],
-    start: u64,
-    end: u64
-) -> bool8 {
-    |git_tree_obj|::is_dot_gitmodules(src, start, end)
-}
-
 public machine acq_git_revision_valid(
     buf: @[u8; 64],
     len: u64,

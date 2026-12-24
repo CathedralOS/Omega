@@ -438,12 +438,8 @@ public machine test_wired_source_acquisition_subpackages()
     require_true(!|ae|::acq_git_entry_carries_blob(99u64));
 
     // 13. git/objects/tree-objects
-    let gm_buf: [u8; 32] = [
-        46u8, 103u8, 105u8, 116u8, 109u8, 111u8, 100u8, 117u8, 108u8, 101u8, 115u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
-        0u8, 0u8, 0u8, 0u8, 0u8, 0u8
-    ];
-    require_true(|ae|::acq_git_is_dot_gitmodules(@gm_buf, 0u64, 11u64));
-    require_true(!|ae|::acq_git_is_dot_gitmodules(@gm_buf, 0u64, 4u64));
+    require_true(|ae|::acq_git_is_dot_gitmodules_slice(".gitmodules"));
+    require_true(!|ae|::acq_git_is_dot_gitmodules_slice(".git"));
 
     // 14. git/request-and-command-policy
     require_true(|ae|::acq_git_revision_valid(@all_zero_ascii, 40u64, 64u64));
