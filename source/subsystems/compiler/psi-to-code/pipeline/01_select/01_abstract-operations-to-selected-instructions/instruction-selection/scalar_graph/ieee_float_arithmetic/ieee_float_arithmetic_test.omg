@@ -1,5 +1,4 @@
 use ieee_float_arithmetic.omg as ifa;
-use ieee_float_arithmetic_entrypoints.omg as ep;
 use ieee_float_lowering.omg as ifl;
 
 public trait IeeeFloatArithmeticTests {
@@ -366,7 +365,7 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
     queued[259u64] = true;
     mutable worklist: [u64; 260];
     worklist[0u64] = 999u64;
-    let visited: u64 = |ep|::ieee_float_propagate_barrier_to_block_entries_with_scratch(
+    let visited: u64 = |ifa|::propagate_barrier_to_block_entries_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @has_barrier[..],
@@ -378,7 +377,7 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
 
     // Negative twin: zero barriers clears dirty after_barrier and visits 0 blocks.
     has_barrier[0u64] = false;
-    let visited_none: u64 = |ep|::ieee_float_propagate_barrier_to_block_entries_with_scratch(
+    let visited_none: u64 = |ifa|::propagate_barrier_to_block_entries_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @has_barrier[..],
@@ -398,7 +397,7 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
     rev_offsets[0u64] = 77u64;
     mutable rev_cursors: [u64; 260];
     mutable rev_args: [u64; 259];
-    let fp_visited: u64 = |ep|::ieee_float_propagate_float64_fp_uses_with_scratch(
+    let fp_visited: u64 = |ifa|::propagate_float64_fp_uses_with_scratch(
         @edges[..],
         @mutable cands[..],
         @mutable fp_wl[..],
@@ -409,7 +408,7 @@ public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
     require_true(fp_visited == 260u64 && cands[0u64].has_fp_use && cands[128u64].has_fp_use && cands[259u64].has_fp_use);
 
     // Negative twin: empty binding edges returns 0 immediately.
-    let fp_empty: u64 = |ep|::ieee_float_propagate_float64_fp_uses_with_scratch(
+    let fp_empty: u64 = |ifa|::propagate_float64_fp_uses_with_scratch(
         @edges[0u64..0u64],
         @mutable cands[..],
         @mutable fp_wl[..],
@@ -820,12 +819,12 @@ public machine test_ieee_float_arithmetic_and_result_policy_lowering()
 public machine test_wired_ieee_float_arithmetic_entrypoints()
     satisfies IeeeFloatArithmeticTests::run
     crashes? Trap {
-    let x86_caps: |ifa|::FloatResidencyCaps = |ep|::ieee_float_target_residency_caps(|ifa|::ARCH_X86_64, |ifa|::FMT_ELF);
-    let other_caps: |ifa|::FloatResidencyCaps = |ep|::ieee_float_target_residency_caps(|ifa|::ARCH_OTHER, |ifa|::FMT_ELF);
+    let x86_caps: |ifa|::FloatResidencyCaps = |ifa|::target_float_residency_caps(|ifa|::ARCH_X86_64, |ifa|::FMT_ELF);
+    let other_caps: |ifa|::FloatResidencyCaps = |ifa|::target_float_residency_caps(|ifa|::ARCH_OTHER, |ifa|::FMT_ELF);
     require_true(x86_caps.max_pure_vec_live > 0u64);
     require_true(other_caps.max_pure_vec_live == 0u64);
-    require_true(|ep|::ieee_float_status_is_ok(|ifl|::FloatStatus::Ok));
-    require_true(!|ep|::ieee_float_status_is_ok(|ifl|::FloatStatus::ErrCustody));
+    require_true(|ifl|::float_status_is_ok(|ifl|::FloatStatus::Ok));
+    require_true(!|ifl|::float_status_is_ok(|ifl|::FloatStatus::ErrCustody));
 }
 
 machine fill_80_float_intervals(
@@ -873,7 +872,7 @@ public machine test_pack_intra_block_float_candidates_with_scratch_above_64_and_
     mutable selected: [u32; 80];
 
     // Positive twin (pressure_cap = 2): all 80 intervals fit, ending with 200 and 201.
-    let count_cap2: u64 = |ep|::ieee_float_pack_intra_block_with_scratch(
+    let count_cap2: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
         @intervals[..],
         300u64,
         2u64,
@@ -884,7 +883,7 @@ public machine test_pack_intra_block_float_candidates_with_scratch_above_64_and_
     require_true(count_cap2 == 80u64 && selected[78u64] == 200u32 && selected[79u64] == 201u32);
 
     // Pressure-cap negative twin (pressure_cap = 1): interval 79 (def 292) is rejected by overlap with 78 (def 290).
-    let count_cap1: u64 = |ep|::ieee_float_pack_intra_block_with_scratch(
+    let count_cap1: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
         @intervals[..],
         300u64,
         1u64,
@@ -895,7 +894,7 @@ public machine test_pack_intra_block_float_candidates_with_scratch_above_64_and_
     require_true(count_cap1 == 79u64 && selected[78u64] == 200u32);
 
     // Zero-budget twin returns 0.
-    let count_zero: u64 = |ep|::ieee_float_pack_intra_block_with_scratch(
+    let count_zero: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
         @intervals[..],
         300u64,
         0u64,
@@ -962,7 +961,7 @@ public machine test_pack_intra_block_float_candidates_heapsort_and_fast_paths()
     mutable selected_heap: [u32; 80];
     mutable selected_ref: [u32; 80];
 
-    let n_heap: u64 = |ep|::ieee_float_pack_intra_block_with_order(
+    let n_heap: u64 = |ifa|::pack_intra_block_float_candidates_with_order(
         @intervals[..],
         260u64,
         3u64,
@@ -970,7 +969,7 @@ public machine test_pack_intra_block_float_candidates_heapsort_and_fast_paths()
         @mutable pressure_heap[..],
         @mutable selected_heap[..]
     );
-    let n_ref: u64 = |ep|::ieee_float_pack_intra_block_with_scratch(
+    let n_ref: u64 = |ifa|::pack_intra_block_float_candidates_with_scratch(
         @intervals[..],
         260u64,
         3u64,
@@ -1014,7 +1013,7 @@ public machine test_pack_intra_block_float_candidates_heapsort_and_fast_paths()
     dirty_pressure[0u64] = 999u64;
     dirty_pressure[5u64] = 999u64;
     mutable small_selected: [u32; 4];
-    let n_fast: u64 = |ep|::ieee_float_pack_intra_block_with_order(
+    let n_fast: u64 = |ifa|::pack_intra_block_float_candidates_with_order(
         @small_intervals[..],
         10u64,
         4u64,
@@ -1026,7 +1025,7 @@ public machine test_pack_intra_block_float_candidates_heapsort_and_fast_paths()
     require_true(dirty_pressure[0u64] == 999u64 && dirty_pressure[5u64] == 999u64);
 
     // 3. Zero pressure_cap negative twin returns 0 immediately.
-    let n_zero: u64 = |ep|::ieee_float_pack_intra_block_with_order(
+    let n_zero: u64 = |ifa|::pack_intra_block_float_candidates_with_order(
         @intervals[..],
         260u64,
         0u64,

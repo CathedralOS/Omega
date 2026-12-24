@@ -1,3 +1,6 @@
+// Directory map: `local_slot_forwarding.omg` (entry: store-to-load forwarding & read-range CSR),
+// `dead_store_and_address_propagation.omg` (address derivation & dead-store elimination),
+// `local_slot_forwarding_test.omg`.
 /*
 local_slot_forwarding.omg:
 1:1 Omega port of the core local-slot store-to-load forwarding and dead-store

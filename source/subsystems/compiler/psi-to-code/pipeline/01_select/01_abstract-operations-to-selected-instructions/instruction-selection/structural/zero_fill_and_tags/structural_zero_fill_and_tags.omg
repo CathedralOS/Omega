@@ -1,3 +1,5 @@
+// Directory map: `structural_zero_fill_and_tags.omg` (entry: zero-fill, tag storage & indirect result planning),
+// `zero_fill_and_tags_lowering.omg` (zero-fill & tag lowering), `structural_zero_fill_and_tags_test.omg`.
 // 1:1 port of instruction-selection structural zero-fill, tag storage, case membership,
 // and indirect result ABI lowering
 // (`selection/structural/aggregates/{zero_fill,tag_storage,case_membership,scalar_case,indirect_results}.rs`).

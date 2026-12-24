@@ -1,3 +1,5 @@
+// Directory map: `wide_integer_storage_and_abi.omg` (entry: wide integer geometry, storage, ABI),
+// `wide_integer_lowering.omg` (wide integer call/operation lowering), `wide_integer_storage_and_abi_test.omg`.
 // 1:1 port of instruction-selection wide integer geometry, storage, and ABI transport
 // (`selection/scalar_graph/wide_integer/{storage.rs,abi.rs}` + `wide_integer.rs` geometry).
 // Fixed integers of width 65..=4096 bits live in 8-byte-aligned `ceil(W / 64) * 8`-byte

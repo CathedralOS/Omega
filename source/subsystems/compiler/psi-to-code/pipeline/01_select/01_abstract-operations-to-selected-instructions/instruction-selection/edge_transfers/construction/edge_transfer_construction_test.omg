@@ -1,6 +1,6 @@
 use edge_transfer_construction.omg as etc;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
-use edge_transfer_construction_entrypoints.omg as entry;
+use scalar_bindings.omg as sb;
 
 public trait EdgeTransferConstructionTests {
     machine run()
@@ -373,7 +373,7 @@ public machine test_acyclic_cfg_fast_path_and_exit_jump_chains()
 public machine test_wired_all_edge_transfer_construction_entrypoints()
     satisfies EdgeTransferConstructionTests::run
     crashes? Trap {
-    let inv: |etc|::ConditionalBranchKind = |entry|::edge_transfer_invert_branch_kind(|etc|::ConditionalBranchKind::NonZero);
+    let inv: |etc|::ConditionalBranchKind = |etc|::invert_branch_kind(|etc|::ConditionalBranchKind::NonZero);
     let is_zero: bool8 = match inv {
         |etc|::ConditionalBranchKind::Zero -> true,
         _ -> false
@@ -381,7 +381,7 @@ public machine test_wired_all_edge_transfer_construction_entrypoints()
     require_true(is_zero);
 
     mutable term: |ir|::AbstractTerminatorEntry;
-    let out: |ir|::AbstractTerminatorEntry = |entry|::edge_transfer_scalar_branch_targets(term, 0u64);
+    let out: |ir|::AbstractTerminatorEntry = |sb|::branch_targets(term, 0u64);
     require_true(out.terminator_kind == term.terminator_kind);
 }
 

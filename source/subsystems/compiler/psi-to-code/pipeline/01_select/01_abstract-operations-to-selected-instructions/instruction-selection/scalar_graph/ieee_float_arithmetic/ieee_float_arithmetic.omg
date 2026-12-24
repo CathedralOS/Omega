@@ -1,3 +1,5 @@
+// Directory map: `ieee_float_arithmetic.omg` (entry: IEEE-754 residency planner & shadow tracker),
+// `ieee_float_lowering.omg` (IEEE float lowering), `ieee_float_arithmetic_test.omg`.
 /*
 ieee_float_arithmetic.omg:
 1:1 Omega port of the scalar IEEE-754 float residency planner and live-register

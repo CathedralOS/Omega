@@ -1,3 +1,7 @@
+// Directory map: `reference_and_record_inputs.omg` (entry: record/field layout & slot inputs),
+// `reference_input.omg` (reference establishment access), `address_join_input.omg` (address joins),
+// `reference_and_record_inputs_test.omg`.
+
 public data FieldLayoutMode [copy] {
     case NaturalAligned;
     case AuthoredDirectOffset;

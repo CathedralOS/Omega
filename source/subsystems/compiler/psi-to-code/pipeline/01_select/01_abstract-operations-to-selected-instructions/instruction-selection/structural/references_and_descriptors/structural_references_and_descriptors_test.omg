@@ -1,4 +1,3 @@
-use references_and_descriptors_entrypoints.omg as ep;
 use references_and_descriptors_lowering.omg as rdl;
 use structural_references_and_descriptors.omg as refs;
 
@@ -638,8 +637,8 @@ public machine test_reference_and_descriptor_operands_lowering()
 public machine test_wired_references_and_descriptors_entrypoints()
     satisfies StructuralReferencesAndDescriptorsTests::run
     crashes? Trap {
-    let ext_ok: |refs|::IndexExtensionKind = |ep|::refs_classify_index_extension(false, 64u64, true);
-    let ext_bad: |refs|::IndexExtensionKind = |ep|::refs_classify_index_extension(false, 64u64, false);
+    let ext_ok: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 64u64, true);
+    let ext_bad: |refs|::IndexExtensionKind = |refs|::classify_index_extension(false, 64u64, false);
     assert_true(
         match ext_ok {
             |refs|::IndexExtensionKind::Identity64 -> true,
@@ -656,6 +655,6 @@ public machine test_wired_references_and_descriptors_entrypoints()
     st.offset_cache_len = 2u64;
     mutable insts: [|rdl|::RdEmittedInst; 1];
     mutable cache: [|rdl|::RdOffsetCacheEntry; 1];
-    let res: |rdl|::RdDisplacedResult = |ep|::refs_emit_displaced_pointer(@mutable st, @mutable insts[..], @mutable cache[..], 1u32, 0u32, 8u32, true);
+    let res: |rdl|::RdDisplacedResult = |rdl|::emit_displaced_pointer(@mutable st, @mutable insts[..], @mutable cache[..], 1u32, 0u32, 8u32, true);
     assert_true(res.status == |rdl|::RD_ERR_CAPACITY);
 }

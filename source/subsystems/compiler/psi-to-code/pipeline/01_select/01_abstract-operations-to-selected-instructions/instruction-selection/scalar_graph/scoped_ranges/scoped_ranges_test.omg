@@ -1,5 +1,4 @@
 use scoped_ranges.omg as sr;
-use scoped_ranges_entrypoints.omg as srep;
 use fact_transport.omg as ft;
 
 public trait ScopedRangesTests {
@@ -1098,19 +1097,19 @@ public machine test_scoped_ranges_entrypoints()
     satisfies ScopedRangesTests::run
     crashes? Trap {
     // fact_transport
-    require_true(|srep|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Boolean, 1u64));
-    require_true(|srep|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Integer, 16u64));
-    require_true(!|srep|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Integer, 64u64));
+    require_true(|ft|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Boolean, 1u64));
+    require_true(|ft|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Integer, 16u64));
+    require_true(!|ft|::is_narrow_or_boolean_entry_scalar(|ft|::ScalarTypeKind::Integer, 64u64));
 
     // scoped_ranges
     let a: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 2i64, max_value: 10i64 };
     let b: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 6i64, max_value: 20i64 };
-    let u: |sr|::ClosedInterval = |srep|::range_union(a, b);
+    let u: |sr|::ClosedInterval = |sr|::range_union(a, b);
     require_true(u.min_value == 2i64 && u.max_value == 20i64);
-    let hit: |sr|::OptionalInterval = |srep|::range_intersect(a, b);
+    let hit: |sr|::OptionalInterval = |sr|::range_intersect(a, b);
     require_true(hit.present && hit.interval.min_value == 6i64 && hit.interval.max_value == 10i64);
     let c: |sr|::ClosedInterval = |sr|::ClosedInterval { min_value: 30i64, max_value: 40i64 };
-    require_true(!|srep|::range_intersect(a, c).present);
+    require_true(!|sr|::range_intersect(a, c).present);
 }
 
 machine init_300_cfg_chain_loop(
@@ -1229,7 +1228,7 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     mutable rpo300: [u32; 300];
     mutable reach300: [bool8; 300];
     mutable loop_hdr300: [bool8; 300];
-    let rpo_len: u64 = |srep|::compute_cfg_rpo_and_loop_headers(
+    let rpo_len: u64 = |sr|::compute_cfg_rpo_and_loop_headers(
         @spans300[..],
         @pool300[..],
         0u32,
@@ -1275,7 +1274,7 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     mutable pred_edges79: [|ft|::SelectedIncomingEdge; 79];
     mutable single_defs160: [|ft|::SingleDefReg; 160];
 
-    let ok_res: |ft|::FactTransportResult = |srep|::project_function_selection_transport_into(
+    let ok_res: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
         @vregs160[..],
         @blocks80[..],
         @insts[..],
@@ -1311,7 +1310,7 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
         && ok_res.block_entry_count == 1u64 && block_entries_out[0u64].range.min_value == 10i64 && block_entries_out[0u64].range.max_value == 20i64);
 
     // Negative twin 1: undersized summaries scratch (128 < 160) fails closed.
-    let short_sum: |ft|::FactTransportResult = |srep|::project_function_selection_transport_into(
+    let short_sum: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
         @vregs160[..],
         @blocks80[..],
         @insts[..],
@@ -1346,7 +1345,7 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     require_true(!short_sum.has_selected_value_ranges && short_sum.register_range_count == 0u64);
 
     // Negative twin 2: undersized pred_edges scratch (64 < 79) fails closed.
-    let short_pred: |ft|::FactTransportResult = |srep|::project_function_selection_transport_into(
+    let short_pred: |ft|::FactTransportResult = |ft|::project_function_selection_transport_into(
         @vregs160[..],
         @blocks80[..],
         @insts[..],
@@ -1413,8 +1412,8 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     let n1: u64 = insert_32_scrambled_refinements(@mutable entries[..], 0u64, 0u64);
     require_true(n1 == 32u64);
     // Tighten entry 15 (mid) and entry 31 (tail fast path) and verify strictly sorted order.
-    let n2: u64 = |srep|::upsert_refinement(@mutable entries[..], n1, 15u32, |sr|::ClosedInterval { min_value: 5i64, max_value: 25i64 });
-    let n3: u64 = |srep|::upsert_refinement(@mutable entries[..], n2, 31u32, |sr|::ClosedInterval { min_value: 10i64, max_value: 20i64 });
+    let n2: u64 = |sr|::upsert_refinement(@mutable entries[..], n1, 15u32, |sr|::ClosedInterval { min_value: 5i64, max_value: 25i64 });
+    let n3: u64 = |sr|::upsert_refinement(@mutable entries[..], n2, 31u32, |sr|::ClosedInterval { min_value: 10i64, max_value: 20i64 });
     require_true(n3 == 32u64);
     require_true(verify_sorted_32_refinements(@entries[..], 0u64));
     require_true(entries[15u64].interval.min_value == 5i64 && entries[15u64].interval.max_value == 25i64);
@@ -1445,7 +1444,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     require_true(c_next.current_len == 0u64 && c_next.next_len == 32u64);
 
     // Advance pass: promotes all 32 even blocks into the binary min-heap.
-    let c_adv: |sr|::RpoWorklistCounts = |srep|::advance_rpo_worklist_pass(
+    let c_adv: |sr|::RpoWorklistCounts = |sr|::advance_rpo_worklist_pass(
         @mutable current_pass[..],
         @mutable in_current[..],
         @next_pass[..],
@@ -1465,7 +1464,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
         0u64,
         c_adv
     );
-    let c_dup: |sr|::RpoWorklistCounts = |srep|::schedule_rpo_worklist_block(
+    let c_dup: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
         2u64,
         0u64,
         @rpo_pos[..],
@@ -1476,7 +1475,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
         @mutable in_next[..],
         c_all
     );
-    let c_unreach: |sr|::RpoWorklistCounts = |srep|::schedule_rpo_worklist_block(
+    let c_unreach: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(
         64u64,
         0u64,
         @rpo_pos[..],
@@ -1504,7 +1503,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
             false -> count,
             true -> {
                 let vid: u32 = (((step * 11u64) + 7u64) % 32u64) as u32;
-                let next_count: u64 = |srep|::upsert_refinement(entries, count, vid, |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 });
+                let next_count: u64 = |sr|::upsert_refinement(entries, count, vid, |sr|::ClosedInterval { min_value: 0i64, max_value: 100i64 });
                 insert_32_scrambled_refinements(entries, next_count, step + 1u64)
             }
         }
@@ -1572,7 +1571,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
             false -> counts,
             true -> {
                 let blk: u64 = (((31u64 - k) * 9u64) % 32u64) * 2u64;
-                let updated: |sr|::RpoWorklistCounts = |srep|::schedule_rpo_worklist_block(blk, 63u64, rpo_pos, false, cur, in_cur, nxt, in_nxt, counts);
+                let updated: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(blk, 63u64, rpo_pos, false, cur, in_cur, nxt, in_nxt, counts);
                 push_32_even_to_next(rpo_pos, cur, in_cur, nxt, in_nxt, k + 1u64, updated)
             }
         }
@@ -1594,7 +1593,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
             false -> counts,
             true -> {
                 let blk: u64 = ((((31u64 - k) * 7u64) % 32u64) * 2u64) + 1u64;
-                let updated: |sr|::RpoWorklistCounts = |srep|::schedule_rpo_worklist_block(blk, 0u64, rpo_pos, true, cur, in_cur, nxt, in_nxt, counts);
+                let updated: |sr|::RpoWorklistCounts = |sr|::schedule_rpo_worklist_block(blk, 0u64, rpo_pos, true, cur, in_cur, nxt, in_nxt, counts);
                 push_32_odd_to_current(rpo_pos, cur, in_cur, nxt, in_nxt, k + 1u64, updated)
             }
         }
@@ -1610,11 +1609,11 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
         terminates by 64u64 - expected {
         transition expected < 64u64 {
             false -> {
-                let empty_pop: |sr|::RpoPopOutcome = |srep|::pop_min_rpo_worklist_block(cur, in_cur, cur_len);
+                let empty_pop: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(cur, in_cur, cur_len);
                 !empty_pop.present && cur_len == 0u64
             },
             true -> {
-                let popped: |sr|::RpoPopOutcome = |srep|::pop_min_rpo_worklist_block(cur, in_cur, cur_len);
+                let popped: |sr|::RpoPopOutcome = |sr|::pop_min_rpo_worklist_block(cur, in_cur, cur_len);
                 match popped.present && popped.rpo_pos == expected {
                     false -> false,
                     true -> drain_64_ascending(cur, in_cur, popped.current_len, expected + 1u64)

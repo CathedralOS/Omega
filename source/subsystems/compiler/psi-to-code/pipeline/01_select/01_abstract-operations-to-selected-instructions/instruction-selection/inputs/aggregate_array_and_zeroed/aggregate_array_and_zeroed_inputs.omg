@@ -1,3 +1,5 @@
+// Directory map: `aggregate_array_and_zeroed_inputs.omg` (entry: array/zeroed structural inputs),
+// `aggregate_result_input.omg` (indirect/owned argument placement), `aggregate_array_and_zeroed_inputs_test.omg`.
 // 1:1 port of instruction-selection aggregate array & zeroed structural input validation
 // (`selection/inputs/aggregates/{scalar_array_input.rs,structural_array_input.rs,zeroed_structural_input.rs}`).
 

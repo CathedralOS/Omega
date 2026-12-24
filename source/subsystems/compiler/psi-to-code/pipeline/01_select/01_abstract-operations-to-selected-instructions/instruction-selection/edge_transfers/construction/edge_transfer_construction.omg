@@ -1,3 +1,5 @@
+// Directory map: `edge_transfer_construction.omg` (entry: fallthrough, heat, branch inversion),
+// `scalar_bindings.omg` (scalar branch targets and edge bindings), `edge_transfer_construction_test.omg`.
 /*
 edge_transfer_construction.omg:
 1:1 Omega port of the core edge-transfer fallthrough analysis, static block
