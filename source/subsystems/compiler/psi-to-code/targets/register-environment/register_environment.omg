@@ -35,8 +35,6 @@ public const ENV_ERR_RESERVATIONS_INVALID: u8 = 5u8;
 public const ENV_ERR_UNSUPPORTED_ABI: u8 = 6u8;
 public const ENV_ERR_BUFFER_TOO_SMALL: u8 = 7u8;
 
-public const CAP_EXIT_SYSCALL_KEYS: u64 = 16u64;
-
 const I32_MAX_U32: u32 = 2147483647u32;
 const I32_MAX_U64: u64 = 2147483647u64;
 
@@ -65,8 +63,6 @@ public data TargetExitAbi [copy] {
     has_preservation: bool8;
     preservation_kind: u8;
     preservation_slot: u64;
-    system_call_keys: [u32; 16];
-    system_call_count: u64;
 }
 
 // Mirrors `frame_abi_preservation_convention(target: NativeTarget)`.
@@ -467,17 +463,6 @@ public machine target_exit_abi_allows_system_call_slice(
                     _ -> scan(keys, key, key_index + 1u64)
                 }
         }
-    }
-}
-
-// Mirrors `TargetExitAbi::allows_system_call`.
-public machine target_exit_abi_allows_system_call(
-    abi: @TargetExitAbi,
-    constraint_key: u32
-) -> bool8 {
-    match abi.system_call_count <= CAP_EXIT_SYSCALL_KEYS {
-        true -> target_exit_abi_allows_system_call_slice(@abi.system_call_keys[0u64..abi.system_call_count], constraint_key),
-        _ -> false
     }
 }
 

@@ -407,7 +407,8 @@ public machine lowered_verified_input(
     owned_param_types: @[u64],
     mat_result_types: @[u64],
     selection: NativeLoweringSelectionSpec,
-    bs_scratch: @mutable |bs|::BorrowedStorageScratch
+    result_types_buf: @mutable [u64],
+    roots_buf: @mutable [u64]
 ) -> VerifiedOptInputState {
     transition plan_psi_digest != artifact_psi_digest {
         true -> voi_err(VOI_ERR_PSI_MISMATCH),
@@ -416,14 +417,15 @@ public machine lowered_verified_input(
             transition cl_st != VOI_OK {
                 true -> voi_err(cl_st),
                 false -> {
-                    let bsum: |bs|::AdmittedBorrowedStorageSummary = |bs|::admit_borrowed_storage_from_plan(
+                    let bsum: |bs|::AdmittedBorrowedStorageSummary = |bs|::admit_borrowed_storage_from_plan_slice(
                         types,
                         boundaries,
                         boundary_params,
                         storage_fns,
                         owned_param_types,
                         mat_result_types,
-                        bs_scratch
+                        result_types_buf,
+                        roots_buf
                     );
                     transition bsum.status != |bs|::BS_OK {
                         true -> voi_err(VOI_ERR_BORROWED_STORAGE),
@@ -646,13 +648,15 @@ public machine private_entry_roots_wrapper(
     installed_helper_entries: @[u64],
     callbacks: @[|pe|::AdmittedCallbackEntrySpec],
     interrupt_entries: @[|pe|::AdmittedInterruptEntrySpec],
-    scratch: @mutable |pe|::PrivateEntriesScratch,
+    selected_ids_buf: @mutable [u64],
+    selected_indices_buf: @mutable [u64],
+    op_entries_buf: @mutable [u64],
     out_roots: @mutable [|pe|::CallableInvocationRootSlice],
     out_root_count: @mutable u64,
     out_flat_entries: @mutable [u64],
     out_flat_count: @mutable u64
 ) -> u8 {
-    |pe|::private_entry_roots_for_machines(
+    |pe|::private_entry_roots_for_machines_slice(
         machines,
         boundary_calls,
         requested_ids,
@@ -662,7 +666,9 @@ public machine private_entry_roots_wrapper(
         installed_helper_entries,
         callbacks,
         interrupt_entries,
-        scratch,
+        selected_ids_buf,
+        selected_indices_buf,
+        op_entries_buf,
         out_roots,
         out_root_count,
         out_flat_entries,

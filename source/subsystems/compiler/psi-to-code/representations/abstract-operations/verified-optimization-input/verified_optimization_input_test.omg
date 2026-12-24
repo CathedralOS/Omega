@@ -6,8 +6,11 @@ use verified_optimization_input.omg as voi;
 public data Trap [copy] {}
 
 public data VerifiedOptInputTestBufs {
-    bs_scratch: |bs|::BorrowedStorageScratch;
-    pe_scratch: |pe|::PrivateEntriesScratch;
+    bs_result_types: [u64; 64];
+    bs_roots: [u64; 128];
+    pe_selected_ids: [u64; 64];
+    pe_selected_indices: [u64; 64];
+    pe_op_entries: [u64; 64];
     out_roots: [|pe|::CallableInvocationRootSlice; 32];
     out_flat_entries: [u64; 64];
     sel_ids: [u64; 16];
@@ -119,7 +122,9 @@ public machine test_root_machine_selection_and_private_entry_roots(
         @helper_entries[..],
         @callbacks[..],
         @int_entries[..],
-        @mutable bufs.pe_scratch,
+        @mutable bufs.pe_selected_ids[..],
+        @mutable bufs.pe_selected_indices[..],
+        @mutable bufs.pe_op_entries[..],
         @mutable bufs.out_roots[..],
         @mutable root_count,
         @mutable bufs.out_flat_entries[..],
@@ -148,7 +153,9 @@ public machine test_root_machine_selection_and_private_entry_roots(
         @helper_entries[..],
         @callbacks[..],
         @int_entries[..],
-        @mutable bufs.pe_scratch,
+        @mutable bufs.pe_selected_ids[..],
+        @mutable bufs.pe_selected_indices[..],
+        @mutable bufs.pe_op_entries[..],
         @mutable bufs.out_roots[..],
         @mutable root_count,
         @mutable bufs.out_flat_entries[..],
@@ -199,14 +206,15 @@ public machine test_borrowed_storage_roots_and_replay(
     let owned_params: [u64; 1] = [3u64];
     let empty_u64: [u64; 0] = [];
 
-    let sum: |bs|::AdmittedBorrowedStorageSummary = |bs|::admit_borrowed_storage_from_plan(
+    let sum: |bs|::AdmittedBorrowedStorageSummary = |bs|::admit_borrowed_storage_from_plan_slice(
         @types[..],
         @boundaries[..],
         @bparams[..],
         @fns[..],
         @owned_params[..],
         @empty_u64[..],
-        @mutable bufs.bs_scratch
+        @mutable bufs.bs_result_types[..],
+        @mutable bufs.bs_roots[..]
     );
     require_true(sum.status == |bs|::BS_OK);
     // Roots: 1 (referent of result 2), 2 (result), 3 (backing owned param), 4 (opaque param).
@@ -215,14 +223,14 @@ public machine test_borrowed_storage_roots_and_replay(
     require_true(sum.sealed_layout_count == 3u64);
 
     // Replay on retained roots produces identical summary!
-    let replayed: |bs|::AdmittedBorrowedStorageSummary = |bs|::resolve_borrowed_storage(@types[..], @bufs.bs_scratch.roots[..], 4u64);
+    let replayed: |bs|::AdmittedBorrowedStorageSummary = |bs|::resolve_borrowed_storage(@types[..], @bufs.bs_roots[..], 4u64);
     require_true(replayed.status == |bs|::BS_OK);
     require_true(replayed.sealed_layout_count == sum.sealed_layout_count);
     require_true(replayed.sealed_digest == sum.sealed_digest);
 
     // Non-dense structural IDs refused.
     let bad_types: [|bs|::StructuralTypeEntry; 1] = [|bs|::StructuralTypeEntry { id: 5u64, shape_kind: |bs|::SHAPE_NON_REF, referent_type_id: 0u64, has_native_layout: true, layout_digest: 1u64 }];
-    let bad_rep: |bs|::AdmittedBorrowedStorageSummary = |bs|::resolve_borrowed_storage(@bad_types[..], @bufs.bs_scratch.roots[..], 1u64);
+    let bad_rep: |bs|::AdmittedBorrowedStorageSummary = |bs|::resolve_borrowed_storage(@bad_types[..], @bufs.bs_roots[..], 1u64);
     require_true(bad_rep.status == |bs|::BS_ERR_NON_DENSE);
 }
 
@@ -311,7 +319,8 @@ public machine test_cleanup_custody_lowered_input_and_emission_ownership(
         @empty_u64[..],
         @empty_u64[..],
         sel_ok,
-        @mutable bufs.bs_scratch
+        @mutable bufs.bs_result_types[..],
+        @mutable bufs.bs_roots[..]
     );
     require_true(state.status == |voi|::VOI_OK);
 

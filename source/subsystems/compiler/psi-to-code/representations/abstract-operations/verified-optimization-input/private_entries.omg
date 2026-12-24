@@ -56,12 +56,6 @@ public data CallableInvocationRootSlice [copy] {
     entries_len: u64;
 }
 
-public data PrivateEntriesScratch {
-    selected_ids: [u64; 64];
-    selected_indices: [u64; 64];
-    op_entries: [u64; 64];
-}
-
 machine contains_sorted_u64_loop(
     arr: @[u64],
     len: u64,
@@ -997,40 +991,4 @@ public machine private_entry_roots_for_machines_slice(
             }
         }
     }
-}
-
-public machine private_entry_roots_for_machines(
-    machines: @[ModuleMachineEntry],
-    boundary_calls: @[BoundaryCallOpSpec],
-    requested_machine_ids: @[u64],
-    workers: @[PreparedWorkerSpec],
-    admitted_helpers: @[AdmittedInterruptHelperSpec],
-    installed_helper_groups: @[InstalledHelperRootGroup],
-    installed_helper_entries: @[u64],
-    callbacks: @[AdmittedCallbackEntrySpec],
-    interrupt_entries: @[AdmittedInterruptEntrySpec],
-    scratch: @mutable PrivateEntriesScratch,
-    out_roots: @mutable [CallableInvocationRootSlice],
-    out_root_count: @mutable u64,
-    out_flat_entries: @mutable [u64],
-    out_flat_count: @mutable u64
-) -> u8 {
-    private_entry_roots_for_machines_slice(
-        machines,
-        boundary_calls,
-        requested_machine_ids,
-        workers,
-        admitted_helpers,
-        installed_helper_groups,
-        installed_helper_entries,
-        callbacks,
-        interrupt_entries,
-        @mutable scratch.selected_ids[..],
-        @mutable scratch.selected_indices[..],
-        @mutable scratch.op_entries[..],
-        out_roots,
-        out_root_count,
-        out_flat_entries,
-        out_flat_count
-    )
 }
