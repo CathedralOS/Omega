@@ -283,13 +283,6 @@ public machine project_acceptance_rows_in_slice(
     }
 }
 
-public machine project_acceptance_rows(
-    rows: @mutable [AcceptanceRow; 16],
-    count: u64
-) -> AcceptanceProjectSummary {
-    project_acceptance_rows_in_slice(@mutable rows[..], count)
-}
-
 machine check_native_bindings_slice_loop(
     bindings: @[NativeBindingRow],
     offset: u64,
@@ -366,11 +359,4 @@ public machine validate_policy_occurrence_in_slice(
             }
         }
     }
-}
-
-public machine validate_policy_occurrence(
-    occ: PolicyOccurrenceInfo,
-    native_bindings: @[NativeBindingRow; 16]
-) -> u64 {
-    validate_policy_occurrence_in_slice(occ, @native_bindings[..])
 }
