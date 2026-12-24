@@ -464,6 +464,7 @@ machine clear_tail(
         true -> {
             output.publication.first_member[index] = 0u32;
             output.publication.next_member[index] = 0u32;
+            output.publication.has_body[index] = false;
             output.sym_types[index] = 0;
             output.boundary_owner[index] = 0;
             output.variant_owner[index] = 0;

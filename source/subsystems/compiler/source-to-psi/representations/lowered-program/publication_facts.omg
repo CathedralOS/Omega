@@ -358,7 +358,7 @@ public data Publication {
     parameter_start: SparseU32MediumTable;
     parameter_count: [u32; MAX_SYMBOLS];
     lifetime_count: SparseU32MediumTable;
-    has_body: SparsePubU8Table;
+    has_body: [bool8; MAX_SYMBOLS];
     contract: [bool8; MAX_SYMBOLS];
     prefix: SparsePrefixTable;
     build_role: SparsePubU8Table;
@@ -892,7 +892,6 @@ public machine clear_publication_sparse_tables(
     clear_u32_small(@mutable facts.stored_view_owner);
     clear_u32_medium(@mutable facts.data_lifetime_count);
     clear_u32_medium(@mutable facts.machine_attached_data);
-    clear_u8(@mutable facts.has_body);
     clear_u8(@mutable facts.build_role);
     clear_u8(@mutable facts.protocol_id);
     clear_u8(@mutable facts.installed_core);
@@ -954,8 +953,8 @@ public machine publication_sparse_overflowed(
     facts: @Publication
 ) -> bool8 {
     facts.machine_origin.overflowed || facts.prefix.overflowed || facts.core_vocabulary.overflowed || facts.parameter_start.overflowed || facts.lifetime_count.overflowed
-        || facts.stored_view_owner.overflowed || facts.data_lifetime_count.overflowed || facts.machine_attached_data.overflowed || facts.has_body.overflowed
-        || facts.build_role.overflowed || facts.protocol_id.overflowed || facts.installed_core.overflowed || facts.build_prelude_data.overflowed
+        || facts.stored_view_owner.overflowed || facts.data_lifetime_count.overflowed || facts.machine_attached_data.overflowed || facts.build_role.overflowed
+        || facts.protocol_id.overflowed || facts.installed_core.overflowed || facts.build_prelude_data.overflowed
 }
 
 public machine pub_u32_table_at(
@@ -1428,7 +1427,10 @@ public machine has_body_at(
     facts: @Publication,
     slot: u64
 ) -> bool8 {
-    pub_u8_table_at(@facts.has_body.buckets[..], @facts.has_body.keys[..], @facts.has_body.values[..], facts.has_body.count, slot) != 0u8
+    transition slot < facts.has_body.length {
+        true -> facts.has_body[slot],
+        false -> false
+    }
 }
 
 public machine set_has_body(
@@ -1436,33 +1438,12 @@ public machine set_has_body(
     slot: u64,
     value: bool8
 ) -> bool8 {
-    let encoded: u8 = match value {
-        true -> 1u8,
-        false -> 0u8
-    };
-    let res: SparseIndexInsert = pub_u8_table_set(
-        @mutable facts.has_body.buckets[..],
-        @mutable facts.has_body.keys[..],
-        @mutable facts.has_body.entry_buckets[..],
-        @mutable facts.has_body.values[..],
-        facts.has_body.count,
-        slot,
-        encoded
-    );
-    match res.ok {
+    transition slot < facts.has_body.length {
         true -> {
-            match res.inserted && facts.has_body.count < MAX_SPARSE_PUB_U8 {
-                true -> {
-                    facts.has_body.count = facts.has_body.count + 1u64;
-                },
-                false -> {}
-            };
+            facts.has_body[slot] = value;
             true
         },
-        false -> {
-            facts.has_body.overflowed = true;
-            false
-        }
+        false -> false
     }
 }
 
