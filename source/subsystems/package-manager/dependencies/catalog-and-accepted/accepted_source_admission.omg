@@ -395,38 +395,6 @@ public machine admit_locked_source_request_in_slice(
     }
 }
 
-public machine admit_locked_source_request(
-    pkgs: @[LockedPackageRow; 16],
-    pkg_len: u64,
-    edges: @[LockedEdgeRow; 32],
-    edge_len: u64,
-    root_key: u64,
-    is_main_graph: bool8,
-    actual_key: u64,
-    actual_resolution: u64,
-    actual_nav: u64,
-    actual_proj_hash: u64,
-    purpose: u64,
-    ordinal: u64,
-    request_hash: u64
-) -> u64 {
-    admit_locked_source_request_in_slice(
-        @pkgs[..],
-        pkg_len,
-        @edges[..],
-        edge_len,
-        root_key,
-        is_main_graph,
-        actual_key,
-        actual_resolution,
-        actual_nav,
-        actual_proj_hash,
-        purpose,
-        ordinal,
-        request_hash
-    )
-}
-
 data OriginScan [copy] {
     has_match: bool8;
     distinct_owner: bool8;
@@ -599,40 +567,6 @@ public machine admit_locked_issued_source_request_in_slice(
     }
 }
 
-public machine admit_locked_issued_source_request(
-    pkgs: @[LockedPackageRow; 16],
-    pkg_len: u64,
-    edges: @[LockedEdgeRow; 32],
-    edge_len: u64,
-    cats: @[LockedCatalogRow; 16],
-    cat_len: u64,
-    root_key: u64,
-    allows_mutable_root: bool8,
-    origin_lineage: u64,
-    origin_nav: u64,
-    origin_resolution: u64,
-    purpose: u64,
-    ordinal: u64,
-    request_hash: u64
-) -> u64 {
-    admit_locked_issued_source_request_in_slice(
-        @pkgs[..],
-        pkg_len,
-        @edges[..],
-        edge_len,
-        @cats[..],
-        cat_len,
-        root_key,
-        allows_mutable_root,
-        origin_lineage,
-        origin_nav,
-        origin_resolution,
-        purpose,
-        ordinal,
-        request_hash
-    )
-}
-
 machine scan_build_activation_slice_loop(
     pkgs: @[LockedPackageRow],
     pkg_len: u64,
@@ -677,16 +611,6 @@ public machine admit_locked_build_activation_in_slice(
         true -> ADM_ERR_UNRECORDED_BUILD,
         false -> scan_build_activation_slice_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, 0u64, false)
     }
-}
-
-public machine admit_locked_build_activation(
-    pkgs: @[LockedPackageRow; 16],
-    pkg_len: u64,
-    origin_lineage: u64,
-    origin_nav: u64,
-    origin_resolution: u64
-) -> u64 {
-    admit_locked_build_activation_in_slice(@pkgs[..], pkg_len, origin_lineage, origin_nav, origin_resolution)
 }
 
 public const STORE_BASE_OK: u8 = 0u8;

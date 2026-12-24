@@ -247,7 +247,7 @@ machine check_phase3_acquisition_and_closure(
         bundle_purpose: |pm_sub_48|::PURPOSE_PRODUCT,
         expected_purpose: |pm_sub_48|::PURPOSE_PRODUCT
     };
-    mutable pkgs49: [|pm_sub_49|::LockedPackageRow; 16];
+    let pkgs49: [|pm_sub_49|::LockedPackageRow; 0] = [];
     let dig50: [u8; 32] = |pm_sub_50|::source_digest(@abs_path[..]);
     let ts51: |pm_sub_51|::TextSpan = |pm_sub_51|::empty_span();
     let empty_nodes53: [|pm_sub_53|::AcceptedNode; 0] = [];
@@ -258,8 +258,8 @@ machine check_phase3_acquisition_and_closure(
     ) && !|pm_sub_39|::is_network_source(@empty_bytes[..]) && j40.status != |pm_sub_40|::JOURNAL_OK && |pm_sub_41|::batch_count_for_leaves(1u64) == 1u64
         && |pm_sub_42|::verify_batch_request_attempt_budget(0u64) == |pm_sub_42|::STATUS_OK && |pm_sub_43|::validate_workspace_member_declaration_kind(spec.workspace_decl_kind)
         && pin44.ok && lim45.maximum_packages > 0u64 && |pm_sub_46|::admit_successor(false) && span47.shown_bytes == 8u64 && |pm_sub_48|::verify_dependency_handoff_custody(handoff48)
-        && |pm_sub_49|::admit_locked_build_activation(@pkgs49, 0u64, 0u64, 0u64, 0u64) != |pm_sub_49|::ADM_OK && (dig50[0u64] != 0u8 || dig50[1u64] != 0u8)
-        && ts51.len == 0u64 && |pm_sub_52|::is_full_git_commit_hex(@zeros64[0u64..40u64]) && !|pm_sub_53|::closure_has_cycle(
+        && |pm_sub_49|::admit_locked_build_activation_in_slice(@pkgs49[..], 0u64, 0u64, 0u64, 0u64) != |pm_sub_49|::ADM_OK && (dig50[0u64] != 0u8
+        || dig50[1u64] != 0u8) && ts51.len == 0u64 && |pm_sub_52|::is_full_git_commit_hex(@zeros64[0u64..40u64]) && !|pm_sub_53|::closure_has_cycle(
         @empty_nodes53[..],
         0u64,
         @empty_edges53[..],
@@ -507,9 +507,16 @@ public machine verify_all_package_manager_submodules_wired(
     enable_valid_walk: bool8
 ) -> bool8 {
     // 1. catalog_validation: empty observation projection succeeds with 0 projected entries.
-    let cat_obs: [|pm_w_cat|::ProjectedCatalogDependency; 16] = zero_value::<[|pm_w_cat|::ProjectedCatalogDependency; 16]>();
-    mutable cat_out: [|pm_w_cat|::ProjectedCatalogDependency; 16] = zero_value::<[|pm_w_cat|::ProjectedCatalogDependency; 16]>();
-    let cat_sum: |pm_w_cat|::CatalogProjectionSummary = |pm_w_cat|::project_catalog_dependencies(@cat_obs, 0u64, 16u64, @mutable cat_out);
+    let cat_obs: [|pm_w_cat|::ProjectedCatalogDependency; 0] = [];
+    mutable cat_staging: [|pm_w_cat|::ProjectedCatalogDependency; 0] = [];
+    mutable cat_out: [|pm_w_cat|::ProjectedCatalogDependency; 0] = [];
+    let cat_sum: |pm_w_cat|::CatalogProjectionSummary = |pm_w_cat|::project_catalog_dependencies_with_scratch(
+        @cat_obs[..],
+        0u64,
+        16u64,
+        @mutable cat_staging[..],
+        @mutable cat_out[..]
+    );
     let ok_cat: bool8 = cat_sum.status == 0u64 && cat_sum.projected_count == 0u64;
 
     // 2. subject_selection_encoding: encode absent optional alias succeeds cleanly.
