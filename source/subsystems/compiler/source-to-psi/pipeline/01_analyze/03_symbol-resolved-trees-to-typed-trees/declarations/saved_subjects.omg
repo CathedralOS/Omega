@@ -42,7 +42,7 @@ public machine subject_type(
                     transition matches(typed, subject, target) {
                         true -> subject,
                         false -> {
-                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, target, subject);
+                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_TYPE_MISMATCH, span.start as u64, span.end as u64, target, subject);
                             |types|::TYPE_NONE
                         }
                     }
@@ -56,7 +56,7 @@ public machine subject_type(
         span: |rel|::SyntaxSpan,
         typed: @mutable |types|::TypedSyntaxSideTable
     ) -> u32 {
-        |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+        |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
         |types|::TYPE_NONE
     }
 }

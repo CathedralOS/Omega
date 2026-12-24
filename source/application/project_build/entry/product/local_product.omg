@@ -311,7 +311,7 @@ machine check_bindings(
                     let signature: u32 = typed.sym_types[symbol - 1];
                     let parameter: u64 = product.machine_overloads[symbol - 1].parameters as u64;
                     let argument: u32 = sole_parameter(@typed.pool, signature);
-                    let page: u64 = product.machine_name_spans[symbol - 1].source_id;
+                    let page: u64 = product.machine_name_spans[symbol - 1].source_id as u64;
                     let mode: ParameterMode = match {
                         actual != 1 -> ParameterMode::Ordinary,
                         page >= parameters.length -> ParameterMode::Invalid,
@@ -882,10 +882,11 @@ machine duplicate(
             let c: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, "`; it cannot also bind `");
             let d: |wire|::WriteResult = |wire|::write_bytes(output, c.next_pos, other);
             let e: |wire|::WriteResult = |wire|::write_bytes(output, d.next_pos, "`");
-            match original.length > 0 && other.length > 0 && prefix != 0 && a.ok && b.ok && c.ok && d.ok && e.ok {
+            match original.length > 0 && other.length > 0 && prefix != 0 && a.ok && b.ok && c.ok && d.ok && e.ok && roots.rows[second].start <= 4294967295u64
+                    && roots.rows[second].end <= 4294967295u64 {
                 true -> {
-                    repeated.start = roots.rows[second].start;
-                    repeated.end = roots.rows[second].end;
+                    repeated.start = roots.rows[second].start as u32;
+                    repeated.end = roots.rows[second].end as u32;
                     e.next_pos
                 },
                 false -> 0

@@ -198,10 +198,11 @@ public machine test_import_packed_contracts()
 machine import_at(
     start: u64,
     end: u64
-) -> |imports|::UseItem {
+) -> |imports|::UseItem
+    requires start <= 4294967295u64 && end <= 4294967295u64 {
     mutable item: |imports|::UseItem;
-    item.alias.source_span.span.start = start;
-    item.alias.source_span.span.end = end;
+    item.alias.source_span.span.start = start as u32;
+    item.alias.source_span.span.end = end as u32;
     item
 }
 

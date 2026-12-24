@@ -98,7 +98,7 @@ public machine select(
                 call.span.start >= call.span.end || call.span.end >= row.declaration.operand.subject.written.start -> |deferred|::Selection::Refused,
                 row.declaration.operand.provider.name != 0 || row.declaration.operand.provider.applied || row.declaration.operand.provider.written.start != 0 || row.declaration.operand.provider.written.end != 0 ->
                     |deferred|::Selection::Refused,
-                _ -> |deferred|::select_operand(source, call.source_id, generation, items, members, path, output)
+                _ -> |deferred|::select_operand(source, call.source_id as u64, generation, items, members, path, output)
             }
         }
     }

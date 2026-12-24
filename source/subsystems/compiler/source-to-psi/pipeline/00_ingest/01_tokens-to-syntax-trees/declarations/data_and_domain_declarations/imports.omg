@@ -107,7 +107,10 @@ machine compare(
 machine alias_range(
     span: |page|::SyntaxSpan
 ) -> Alias {
-    Alias { start: span.start, length: span.end -| span.start }
+    Alias {
+        start: span.start as u64,
+        length: (span.end -| span.start) as u64
+    }
 }
 
 // Read aliases from the parsed import page. A new maximum cannot
@@ -223,8 +226,8 @@ machine syntax_span(
     span: |input|::SourceSpan
 ) -> |page|::SyntaxSourceSpan {
     |page|::SyntaxSourceSpan {
-        source_id: span.source_id as u64,
-        span: |page|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+        source_id: span.source_id as u32,
+        span: |page|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
     }
 }
 
@@ -436,8 +439,8 @@ machine spells(
     id: |ids|::Identifier,
     word: @[u8]
 ) -> bool8 {
-    let start: u64 = id.source_span.span.start;
-    let end: u64 = id.source_span.span.end;
+    let start: u64 = id.source_span.span.start as u64;
+    let end: u64 = id.source_span.span.end as u64;
     start < end && end <= source.length && |keywords|::lexeme_equals(@source[start..end], word)
 }
 
@@ -453,7 +456,7 @@ machine check_path(
     transition {
         first == 0 || item.components.start.generation != generation || count == 0 -> FileImportCheck::InvalidPage,
         first - 1 > members.length || count > members.length - (first - 1) -> FileImportCheck::InvalidPage,
-        explicit && !belongs_to_file(item.root, item.span.source_id, generation, source.length) -> FileImportCheck::InvalidPage,
+        explicit && !belongs_to_file(item.root, item.span.source_id as u64, generation, source.length) -> FileImportCheck::InvalidPage,
         _ -> {
             let path: @[|ids|::Identifier] = @members[first - 1..first - 1 + count];
             let root_matches: bool8 = !explicit || spells(source, item.root, |inline_assembly|::asm_packed_integer_contracts_root());
@@ -483,7 +486,7 @@ machine check_path(
                     true -> FileImportCheck::PackedContract { site: item.span },
                     false -> FileImportCheck::Valid
                 },
-            !belongs_to_file(path[index], item.span.source_id, generation, source.length) -> FileImportCheck::InvalidPage,
+            !belongs_to_file(path[index], item.span.source_id as u64, generation, source.length) -> FileImportCheck::InvalidPage,
             _ -> {
                 let same: bool8 = match !explicit && index == 0 {
                     true -> matches && spells(source, path[index], |inline_assembly|::asm_packed_integer_contracts_root()),

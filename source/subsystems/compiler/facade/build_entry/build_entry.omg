@@ -66,9 +66,9 @@ public machine select(
                                 symbol_id: slot + 1,
                                 source_is_selected: true,
                                 has_source_span: true,
-                                source_id: name.source_id,
-                                span_start: name.span.start,
-                                span_end: name.span.end
+                                source_id: name.source_id as u64,
+                                span_start: name.span.start as u64,
+                                span_end: name.span.end as u64
                             }
                         };
                         scan(resolved, typed, source_id, start, end, slot + 1, count, entry)

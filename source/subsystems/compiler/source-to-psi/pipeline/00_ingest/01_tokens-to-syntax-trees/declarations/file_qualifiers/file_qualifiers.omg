@@ -163,8 +163,8 @@ public machine close_declaration(
 )
     requires owner.start < owner.end {
     let count: u64 = uses.length;
-    let first: u64 = first_at_or_after(uses, region.start, 0, count);
-    assign(uses, first, region.end, owner, body)
+    let first: u64 = first_at_or_after(uses, region.start as u64, 0, count);
+    assign(uses, first, region.end as u64, owner, body)
 
     machine assign(
         uses: @mutable [Occurrence],
@@ -206,7 +206,7 @@ public machine has_unresolved_root_operand_in_range(
     uses: @[Occurrence],
     body: |rel|::SyntaxSpan
 ) -> bool8 {
-    scan(uses, first_at_or_after(uses, body.start, 0, uses.length), body.end)
+    scan(uses, first_at_or_after(uses, body.start as u64, 0, uses.length), body.end as u64)
 
     machine scan(
         uses: @[Occurrence],
@@ -234,8 +234,8 @@ public machine record_build_binder(
         false -> QualifierUse::RootOperand { schema: schema }
     };
     let count: u64 = uses.length;
-    let first: u64 = first_at_or_after(uses, body.start, 0, count);
-    bind(uses, first, body.end, role)
+    let first: u64 = first_at_or_after(uses, body.start as u64, 0, count);
+    bind(uses, first, body.end as u64, role)
 
     machine bind(
         uses: @mutable [Occurrence],

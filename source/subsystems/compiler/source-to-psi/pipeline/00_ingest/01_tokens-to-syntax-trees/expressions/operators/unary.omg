@@ -137,8 +137,8 @@ machine take(
         _ -> {
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                source_id: cursor.source_id as u64,
-                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                source_id: cursor.source_id as u32,
+                span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
             };
             let prefix: Prefix = match found.prefix_kind {
                 |classifier|::PREFIX_MOVE -> Prefix::Move,

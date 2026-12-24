@@ -55,7 +55,10 @@ machine try_uninvoked_application(
                         _ -> {
                             let next_extra: u32 = |values|::store_name_extra(table, name, members, selected);
                             table.nodes[index - 1] = |values|::ExpressionNode::Name { members: members, extra: next_extra };
-                            table.spans[index - 1].span.end = end;
+                            table.spans[index - 1].span.end = match end <= 4294967295u64 {
+                                true -> end as u32,
+                                false -> 0u32
+                            };
                             |st|::Step::Value {
                                 result: |st|::ExpressionResult::Parsed { handle: handle, rest: after },
                                 depth: depth
@@ -166,8 +169,8 @@ public machine chain_operand(
                                 _ -> |unary|::Prefix::Negate
                             };
                             let saved_location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: pf_sid as u64,
-                                span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+                                source_id: pf_sid as u32,
+                                span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
                             };
                             transition |unary|::apply_unary_prefix(source, table, saved_prefix_kind, saved_location, right) {
                                 |unary|::Applied::Refused { issue, site } -> |st|::refuse(|st|::ExpressionError::Unary { issue: issue }, site),
@@ -306,8 +309,8 @@ public machine chain_operand(
                                 infix.precedence >= next.infix.precedence -> {
                                     let node: |values|::ExpressionNode = |operators|::binary_node(left, infix, right);
                                     let op_span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                        source_id: source_id as u64,
-                                        span: |rel|::SyntaxSpan { start: span_start as u64, end: span_end as u64 }
+                                        source_id: source_id as u32,
+                                        span: |rel|::SyntaxSpan { start: span_start as u32, end: span_end as u32 }
                                     };
                                     |st|::Step::Value {
                                         result: |st|::insert(table, generation, op_span, node, rest),
@@ -762,8 +765,8 @@ machine finish_index(
             let indexed: |values|::TableIndexedExpression = |values|::TableIndexedExpression { collection: site.collection, index: index };
             let node: |values|::ExpressionNode = |values|::ExpressionNode::Indexed { expression: indexed };
             let operator_span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                source_id: site.source_id as u64,
-                span: |rel|::SyntaxSpan { start: site.span_start as u64, end: site.span_end as u64 }
+                source_id: site.source_id as u32,
+                span: |rel|::SyntaxSpan { start: site.span_start as u32, end: site.span_end as u32 }
             };
             |st|::Step::Value {
                 result: |st|::insert(table, site.collection.generation, operator_span, node, |input|::cursor_advance(stream, closing)),

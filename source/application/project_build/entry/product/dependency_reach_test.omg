@@ -261,17 +261,19 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
     machine span(
         start: u64,
         end: u64
-    ) -> |rel|::SyntaxSourceSpan {
+    ) -> |rel|::SyntaxSourceSpan
+        requires start <= 4294967295u64 && end <= 4294967295u64 {
         |rel|::SyntaxSourceSpan {
             source_id: 0,
-            span: |rel|::SyntaxSpan { start: start, end: end }
+            span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
         }
     }
 
     machine name(
         start: u64,
         end: u64
-    ) -> |ids|::Identifier {
+    ) -> |ids|::Identifier
+        requires start <= 4294967295u64 && end <= 4294967295u64 {
         |ids|::ident_source_backed(1, span(start, end))
     }
 }

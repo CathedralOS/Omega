@@ -49,10 +49,10 @@ machine fast_enter_constructor_leaf(
                 false -> |st|::FAST_LEAF_FALLBACK,
                 true -> {
                     let f_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: source_id as u64,
+                        source_id: source_id as u32,
                         span: |rel|::SyntaxSpan {
-                            start: stream.starts[first_tok] as u64,
-                            end: stream.starts[first_tok + 1u64] as u64
+                            start: stream.starts[first_tok] as u32,
+                            end: stream.starts[first_tok + 1u64] as u32
                         }
                     };
                     let f_id: |identifiers|::Identifier = |identifiers|::Identifier {
@@ -79,7 +79,7 @@ machine fast_enter_constructor_leaf(
                 false -> |st|::FAST_LEAF_FALLBACK,
                 true -> {
                     mutable full_loc: |rel|::SyntaxSourceSpan = name_id.source_span;
-                    full_loc.span.end = stream.starts[after_dd + 1u64] as u64;
+                    full_loc.span.end = stream.starts[after_dd + 1u64] as u32;
                     let built: |rel|::PageHandle = |constructors|::close_literal(literal_frame, table, generation, true, full_loc);
                     transition built.arena_index == 0u32 {
                         true -> |st|::FAST_LEAF_INCOMPLETE,
@@ -94,7 +94,7 @@ machine fast_enter_constructor_leaf(
         },
         first_code == |input|::PUNCT_RIGHT_BRACE && first_tok < limit -> {
             mutable full_loc: |rel|::SyntaxSourceSpan = name_id.source_span;
-            full_loc.span.end = stream.starts[first_tok + 1u64] as u64;
+            full_loc.span.end = stream.starts[first_tok + 1u64] as u32;
             let built: |rel|::PageHandle = |constructors|::close_literal(literal_frame, table, generation, false, full_loc);
             transition built.arena_index == 0u32 {
                 true -> |st|::FAST_LEAF_INCOMPLETE,
@@ -142,12 +142,12 @@ public machine fast_qualified_path_leaf(
                     let item_end: u64 = stream.starts[pos + 5u64] as u64;
                     table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
                         offset: tok_start_u32 as u64,
-                        alias: |rel|::SyntaxSpan { start: alias_start, end: alias_end }
+                        alias: |rel|::SyntaxSpan { start: alias_start as u32, end: alias_end as u32 }
                     };
                     table.qualifier_count = qual_slot + 1u64;
                     let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: source_id as u64,
-                        span: |rel|::SyntaxSpan { start: tok_start_u32 as u64, end: item_end }
+                        source_id: source_id as u32,
+                        span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: item_end as u32 }
                     };
                     let part: |identifiers|::Identifier = |identifiers|::Identifier {
                         kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
@@ -184,8 +184,8 @@ public machine fast_qualified_path_leaf(
                     let alias_end: u64 = stream.starts[pos + 2u64] as u64;
                     let item_end: u64 = stream.starts[pos + 5u64] as u64;
                     let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: source_id as u64,
-                        span: |rel|::SyntaxSpan { start: tok_start_u32 as u64, end: item_end }
+                        source_id: source_id as u32,
+                        span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: item_end as u32 }
                     };
                     let full_id: |identifiers|::Identifier = |identifiers|::Identifier {
                         kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
@@ -198,7 +198,7 @@ public machine fast_qualified_path_leaf(
                         true -> {
                             table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
                                 offset: tok_start_u32 as u64,
-                                alias: |rel|::SyntaxSpan { start: alias_start, end: alias_end }
+                                alias: |rel|::SyntaxSpan { start: alias_start as u32, end: alias_end as u32 }
                             };
                             table.qualifier_count = qual_slot + 1u64;
                             entered
@@ -231,20 +231,20 @@ public machine fast_qualified_path_leaf(
                             let sid: u64 = source_id as u64;
                             table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
                                 offset: tok_start_u32 as u64,
-                                alias: |rel|::SyntaxSpan { start: alias_start, end: alias_end }
+                                alias: |rel|::SyntaxSpan { start: alias_start as u32, end: alias_end as u32 }
                             };
                             table.qualifier_count = qual_slot + 1u64;
                             let head_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: sid,
-                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u64, end: foo_end }
+                                source_id: sid as u32,
+                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: foo_end as u32 }
                             };
                             let second_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: sid,
-                                span: |rel|::SyntaxSpan { start: bar_start, end: bar_end }
+                                source_id: sid as u32,
+                                span: |rel|::SyntaxSpan { start: bar_start as u32, end: bar_end as u32 }
                             };
                             let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: sid,
-                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u64, end: bar_end }
+                                source_id: sid as u32,
+                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: bar_end as u32 }
                             };
                             table.path_members[path_slot as u64] = |identifiers|::Identifier {
                                 kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
@@ -301,8 +301,8 @@ public machine fast_qualified_path_leaf(
                             let alias_end: u64 = stream.starts[pos + 2u64] as u64;
                             let bar_end: u64 = stream.starts[pos + 7u64] as u64;
                             let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: source_id as u64,
-                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u64, end: bar_end }
+                                source_id: source_id as u32,
+                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: bar_end as u32 }
                             };
                             let full_id: |identifiers|::Identifier = |identifiers|::Identifier {
                                 kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
@@ -315,7 +315,7 @@ public machine fast_qualified_path_leaf(
                                 true -> {
                                     table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
                                         offset: tok_start_u32 as u64,
-                                        alias: |rel|::SyntaxSpan { start: alias_start, end: alias_end }
+                                        alias: |rel|::SyntaxSpan { start: alias_start as u32, end: alias_end as u32 }
                                     };
                                     table.qualifier_count = qual_slot + 1u64;
                                     entered
@@ -366,10 +366,10 @@ public machine fast_struct_literal_leaf(
                                 },
                                 true -> {
                                     let f_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                        source_id: source_id as u64,
+                                        source_id: source_id as u32,
                                         span: |rel|::SyntaxSpan {
-                                            start: stream.starts[next_field] as u64,
-                                            end: stream.starts[next_field + 1u64] as u64
+                                            start: stream.starts[next_field] as u32,
+                                            end: stream.starts[next_field + 1u64] as u32
                                         }
                                     };
                                     let f_id: |identifiers|::Identifier = |identifiers|::Identifier {
@@ -397,7 +397,7 @@ public machine fast_struct_literal_leaf(
                                 },
                                 true -> {
                                     mutable full_loc: |rel|::SyntaxSourceSpan = literal_frame.constructor_name.source_span;
-                                    full_loc.span.end = stream.starts[after_dd + 1u64] as u64;
+                                    full_loc.span.end = stream.starts[after_dd + 1u64] as u32;
                                     let built: |rel|::PageHandle = |constructors|::close_literal(literal_frame, table, generation, true, full_loc);
                                     transition built.arena_index == 0u32 {
                                         true -> |st|::FAST_LEAF_INCOMPLETE,
@@ -412,7 +412,7 @@ public machine fast_struct_literal_leaf(
                         },
                         next_field_code == |input|::PUNCT_RIGHT_BRACE && next_field < limit -> {
                             mutable full_loc: |rel|::SyntaxSourceSpan = literal_frame.constructor_name.source_span;
-                            full_loc.span.end = stream.starts[next_field + 1u64] as u64;
+                            full_loc.span.end = stream.starts[next_field + 1u64] as u32;
                             let built: |rel|::PageHandle = |constructors|::close_literal(literal_frame, table, generation, false, full_loc);
                             transition built.arena_index == 0u32 {
                                 true -> |st|::FAST_LEAF_INCOMPLETE,
@@ -436,7 +436,7 @@ public machine fast_struct_literal_leaf(
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
                     mutable full_loc: |rel|::SyntaxSourceSpan = literal_frame.constructor_name.source_span;
-                    full_loc.span.end = stream.starts[pos + 1u64] as u64;
+                    full_loc.span.end = stream.starts[pos + 1u64] as u32;
                     let built: |rel|::PageHandle = |constructors|::close_literal(literal_frame, table, generation, false, full_loc);
                     transition built.arena_index == 0u32 {
                         true -> |st|::FAST_LEAF_INCOMPLETE,
@@ -500,8 +500,8 @@ public machine fast_match_start_arm_leaf(
                         },
                         true -> {
                             let pat_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: source_id as u64,
-                                span: |rel|::SyntaxSpan { start: pat_start, end: pat_end }
+                                source_id: source_id as u32,
+                                span: |rel|::SyntaxSpan { start: pat_start as u32, end: pat_end as u32 }
                             };
                             table.nodes[expr_slot] = |values|::ExpressionNode::Boolean {
                                 value: arm_code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE
@@ -586,8 +586,8 @@ public machine fast_match_close_leaf(
                                         }
                                     };
                                     table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                                        source_id: source_id as u64,
-                                        span: |rel|::SyntaxSpan { start: open_start, end: close_end }
+                                        source_id: source_id as u32,
+                                        span: |rel|::SyntaxSpan { start: open_start as u32, end: close_end as u32 }
                                     };
                                     table.count = expr_slot + 1u64;
                                     stack.fast_handle = |rel|::PageHandle {
@@ -657,8 +657,8 @@ public machine fast_plain_identifier_leaf(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
     pos: u64,
-    start_offset: u64,
-    end_offset: u64,
+    start_offset: u32,
+    end_offset: u32,
     depth: u64
 ) -> u8
     requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
@@ -675,7 +675,7 @@ public machine fast_plain_identifier_leaf(
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: source_id as u64,
+                        source_id: source_id as u32,
                         span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
                     };
                     let member: |identifiers|::Identifier = |identifiers|::Identifier {
@@ -708,7 +708,7 @@ public machine fast_plain_identifier_leaf(
             fast_two_segment_ident_leaf(stream, limit, source_id, generation, table, stack, pos, start_offset, end_offset, depth),
         next_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth) -> {
             let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                source_id: source_id as u64,
+                source_id: source_id as u32,
                 span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
             };
             let name_id: |identifiers|::Identifier = |identifiers|::Identifier {
@@ -731,8 +731,8 @@ machine fast_two_segment_ident_leaf(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
     pos: u64,
-    start_offset: u64,
-    end_offset: u64,
+    start_offset: u32,
+    end_offset: u32,
     depth: u64
 ) -> u8
     requires pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && pos + 2u64 < limit {
@@ -752,16 +752,16 @@ machine fast_two_segment_ident_leaf(
                     let bar_end: u64 = stream.starts[pos + 3u64] as u64;
                     let sid: u64 = source_id as u64;
                     let first_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: sid,
+                        source_id: sid as u32,
                         span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
                     };
                     let second_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: sid,
-                        span: |rel|::SyntaxSpan { start: bar_start, end: bar_end }
+                        source_id: sid as u32,
+                        span: |rel|::SyntaxSpan { start: bar_start as u32, end: bar_end as u32 }
                     };
                     let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: sid,
-                        span: |rel|::SyntaxSpan { start: start_offset, end: bar_end }
+                        source_id: sid as u32,
+                        span: |rel|::SyntaxSpan { start: start_offset, end: bar_end as u32 }
                     };
                     table.path_members[path_slot as u64] = |identifiers|::Identifier {
                         kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
@@ -812,8 +812,8 @@ machine fast_two_segment_ident_leaf(
         tail_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth) -> {
             let bar_end: u64 = stream.starts[pos + 3u64] as u64;
             let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                source_id: source_id as u64,
-                span: |rel|::SyntaxSpan { start: start_offset, end: bar_end }
+                source_id: source_id as u32,
+                span: |rel|::SyntaxSpan { start: start_offset, end: bar_end as u32 }
             };
             let full_id: |identifiers|::Identifier = |identifiers|::Identifier {
                 kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
@@ -867,8 +867,8 @@ public machine fast_integer_operand_leaf(
                 !has_suffix && digit_count > 0u64 && digit_end == end_offset -> {
                     let val: u64 = |st|::fast_scan_decimal(source, start_offset, digit_end, 0u64);
                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: source_id as u64,
-                        span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
+                        source_id: source_id as u32,
+                        span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
                     };
                     let int_slot: u32 = |values|::store_integer(
                         table,
@@ -883,7 +883,7 @@ public machine fast_integer_operand_leaf(
                                 domain: |domain|::ARITH_EXACT
                             }
                         },
-                        |rel|::SyntaxSpan { start: start_offset, end: digit_end },
+                        |rel|::SyntaxSpan { start: tok_start_u32, end: digit_end as u32 },
                         end_offset
                     );
                     transition int_slot == 4294967295u32 {
@@ -908,8 +908,8 @@ public machine fast_integer_operand_leaf(
                         true -> {
                             let val: u64 = |st|::fast_scan_decimal(source, start_offset, digit_end, 0u64);
                             let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: source_id as u64,
-                                span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
+                                source_id: source_id as u32,
+                                span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
                             };
                             let int_slot: u32 = |values|::store_integer(
                                 table,
@@ -921,7 +921,7 @@ public machine fast_integer_operand_leaf(
                                     has_landing: true,
                                     landing: |numbers|::IntegerLanding { landed_type: common_carrier, domain: |domain|::ARITH_EXACT }
                                 },
-                                |rel|::SyntaxSpan { start: start_offset, end: digit_end },
+                                |rel|::SyntaxSpan { start: tok_start_u32, end: digit_end as u32 },
                                 end_offset
                             );
                             transition int_slot == 4294967295u32 {
@@ -991,8 +991,8 @@ machine fast_integer_general_leaf(
                         false -> {
                             table.nodes[expr_slot] = |values|::ExpressionNode::Integer { slot: int_slot };
                             table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                                source_id: source_id as u64,
-                                span: |rel|::SyntaxSpan { start: start_offset, end: end_offset }
+                                source_id: source_id as u32,
+                                span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
                             };
                             table.count = expr_slot + 1u64;
                             stack.fast_handle = |rel|::PageHandle {
@@ -1102,8 +1102,8 @@ public machine fast_member_leaf(
                     let m_end: u64 = stream.starts[member_pos + 1u64] as u64;
                     let sid: u64 = source_id as u64;
                     let member_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                        source_id: sid,
-                        span: |rel|::SyntaxSpan { start: m_start, end: m_end }
+                        source_id: sid as u32,
+                        span: |rel|::SyntaxSpan { start: m_start as u32, end: m_end as u32 }
                     };
                     let member_id: |identifiers|::Identifier = |identifiers|::Identifier {
                         kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
@@ -1116,8 +1116,8 @@ public machine fast_member_leaf(
                         |values|::TableMemberExpression {
                             receiver: handle,
                             access_source_span: |rel|::SyntaxSourceSpan {
-                                source_id: sid,
-                                span: |rel|::SyntaxSpan { start: dot_start, end: m_end }
+                                source_id: sid as u32,
+                                span: |rel|::SyntaxSpan { start: dot_start as u32, end: m_end as u32 }
                             },
                             member: member_id,
                             ..
@@ -1246,8 +1246,8 @@ public machine fast_cast_leaf(
                         true -> {
                             let sid: u64 = source_id as u64;
                             let type_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: sid,
-                                span: |rel|::SyntaxSpan { start: t_start, end: t_end }
+                                source_id: sid as u32,
+                                span: |rel|::SyntaxSpan { start: t_start as u32, end: t_end as u32 }
                             };
                             types.names[name_slot] = |identifiers|::Identifier {
                                 kind: |identifiers|::IDENT_KIND_SOURCE_BACKED,
@@ -1290,10 +1290,10 @@ public machine fast_cast_leaf(
                                 false -> {
                                     table.nodes[expr_slot] = |values|::ExpressionNode::Cast { slot: cast_slot };
                                     table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                                        source_id: sid,
+                                        source_id: sid as u32,
                                         span: |rel|::SyntaxSpan {
-                                            start: stream.starts[pos] as u64,
-                                            end: stream.starts[pos + 1u64] as u64
+                                            start: stream.starts[pos] as u32,
+                                            end: stream.starts[pos + 1u64] as u32
                                         }
                                     };
                                     table.count = expr_slot + 1u64;

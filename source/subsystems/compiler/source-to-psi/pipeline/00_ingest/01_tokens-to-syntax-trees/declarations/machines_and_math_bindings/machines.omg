@@ -340,7 +340,7 @@ machine parse_body(
                     mutable item: |declarations|::Machine = declaration;
                     item.statements = handles;
                     let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
-                    finish(stream, start, rest, item, |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 })
+                    finish(stream, start, rest, item, |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 })
                 },
                 |body|::Result::Refused { issue, site } -> MachineResult::Statement { issue: issue, site: site },
                 |body|::Result::Incomplete -> MachineResult::Incomplete
@@ -362,8 +362,8 @@ machine finish(
     mutable item: |declarations|::Machine = declaration;
     item.bodyless = body_span.start == body_span.end;
     item.span = |spans|::SyntaxSourceSpan {
-        source_id: span.source_id as u64,
-        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+        source_id: span.source_id as u32,
+        span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
     };
     MachineResult::Parsed { declaration: item, body_span: body_span, rest: rest }
 }

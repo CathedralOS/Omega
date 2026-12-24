@@ -424,9 +424,9 @@ machine type_aliases(
                                         true -> {
                                             work.pages[work.page] = true;
                                             work.waiting = work.waiting +| 1;
-                                            work.source_id = definition.name.source_span.source_id;
-                                            work.start = definition.name.source_span.span.start;
-                                            work.end = definition.name.source_span.span.end;
+                                            work.source_id = definition.name.source_span.source_id as u64;
+                                            work.start = definition.name.source_span.span.start as u64;
+                                            work.end = definition.name.source_span.span.end as u64;
                                             typed.refusal = prior;
                                         },
                                         false -> {}

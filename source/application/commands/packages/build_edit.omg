@@ -148,12 +148,19 @@ machine append_identifier(
     arena: @|ids|::IdentifierTextArena,
     ident: |ids|::Identifier
 ) -> |projection|::TextSpan {
-    let start: u64 = ident.source_span.span.start;
-    let end: u64 = ident.source_span.span.end;
+    let start: u64 = ident.source_span.span.start as u64;
+    let end: u64 = ident.source_span.span.end as u64;
+    let owned_start: u64 = ident.owned_start as u64;
+    let owned_len: u64 = ident.owned_len as u64;
     transition {
         ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> pool_append(target, @source[start..end]),
-        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && ident.owned_start <= arena.owned_len && ident.owned_len <= arena.owned_len - ident.owned_start ->
-            pool_append(target, @arena.owned_bytes[ident.owned_start..ident.owned_start + ident.owned_len]),
+        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && owned_start <= arena.owned_len && owned_len <= arena.owned_len - owned_start -> {
+            let owned_end: u64 = owned_start + owned_len;
+            transition owned_start <= owned_end && owned_end <= arena.owned_bytes.length {
+                true -> pool_append(target, @arena.owned_bytes[owned_start..owned_end]),
+                false -> pool_append(target, @"" [..])
+            }
+        },
         _ -> pool_append(target, @"" [..])
     }
 }
@@ -304,10 +311,10 @@ machine translate_all_exprs_loop(
             let expr: |values|::ExpressionNode = parsed.roots.tables.expressions.nodes[expr_index];
             let expr_span: |rel|::SyntaxSpan = parsed.roots.tables.expressions.spans[expr_index].span;
             let span_length: u64 = match expr_span.end >= expr_span.start {
-                true -> expr_span.end - expr_span.start,
+                true -> (expr_span.end - expr_span.start) as u64,
                 false -> 0u64
             };
-            target.expr_source_spans[expr_index] = |views|::FieldSpan { offset: expr_span.start, length: span_length };
+            target.expr_source_spans[expr_index] = |views|::FieldSpan { offset: expr_span.start as u64, length: span_length };
             mutable node: |projection|::ExprNode = |projection|::empty_expr();
             match expr {
                 |values|::ExpressionNode::Name { members, extra } -> {

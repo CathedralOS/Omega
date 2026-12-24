@@ -3601,8 +3601,8 @@ machine report_entry_shape(
 ) -> bool8
     reaches |process|::StandardError {
     let problem: |local|::ArityMismatch = product.mismatch;
-    let first: u64 = problem.name.start;
-    let end: u64 = problem.name.end;
+    let first: u64 = problem.name.start as u64;
+    let end: u64 = problem.name.end as u64;
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.diagnostic);
     let source: |custody|::TextSpan = captured.source;
     let path: |custody|::TextSpan = captured.path;
@@ -4457,7 +4457,7 @@ machine finish_application<'stage, 'library>(
                 diagnosed -> {},
                 end > 0 && end <= message.length -> {
                     source_error(command, "", "", "", "", @message[..end]);
-                    report_binding_position(display_path, inputs, repeated.start, repeated.end);
+                    report_binding_position(display_path, inputs, repeated.start as u64, repeated.end as u64);
                 },
                 _ -> source_error(command, "", display_path, "", ": ", "no unique checked entry contract for the selected target")
             };

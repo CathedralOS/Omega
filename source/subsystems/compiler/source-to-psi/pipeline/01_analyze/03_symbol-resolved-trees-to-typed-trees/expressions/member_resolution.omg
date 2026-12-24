@@ -21,12 +21,12 @@ machine is_collection_length(
     member: |ids|::Identifier
 ) -> bool8 {
     let span: |rel|::SyntaxSpan = member.source_span.span;
-    let start: u64 = member.owned_start;
-    let length: u64 = member.owned_len;
+    let start: u64 = member.owned_start as u64;
+    let length: u64 = member.owned_len as u64;
     transition {
         member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-            matches(|spelling_pool|::spelling(source, span.start, span.end)),
-        member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
+            matches(|spelling_pool|::spelling(source, span.start as u64, span.end as u64)),
+        member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start && start + length <= arena.owned_bytes.length ->
             matches(@arena.owned_bytes[start..start + length]),
         _ -> false
     }
@@ -72,12 +72,12 @@ machine atomic_member(
     member: |ids|::Identifier
 ) -> |atomic_ops|::AtomicCellMember {
     let span: |rel|::SyntaxSpan = member.source_span.span;
-    let start: u64 = member.owned_start;
-    let length: u64 = member.owned_len;
+    let start: u64 = member.owned_start as u64;
+    let length: u64 = member.owned_len as u64;
     transition {
         member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-            |atomic_ops|::cell_member_from_name(|spelling_pool|::spelling(source, span.start, span.end)),
-        member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
+            |atomic_ops|::cell_member_from_name(|spelling_pool|::spelling(source, span.start as u64, span.end as u64)),
+        member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start && start + length <= arena.owned_bytes.length ->
             |atomic_ops|::cell_member_from_name(@arena.owned_bytes[start..start + length]),
         _ -> |atomic_ops|::AtomicCellMember { found: false, .. }
     }
@@ -160,12 +160,12 @@ machine builtin_special_name_type(
         true -> {
             let ident: |ids|::Identifier = tables.expressions.path_members[idx - 1u64];
             let span: |rel|::SyntaxSpan = ident.source_span.span;
-            let start: u64 = ident.owned_start;
-            let length: u64 = ident.owned_len;
+            let start: u64 = ident.owned_start as u64;
+            let length: u64 = ident.owned_len as u64;
             transition {
                 ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-                    classify_special(|spelling_pool|::spelling(source, span.start, span.end)),
-                ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.expressions.path_text.owned_len && tables.expressions.path_text.owned_len <= tables.expressions.path_text.owned_bytes.length && length <= tables.expressions.path_text.owned_len - start ->
+                    classify_special(|spelling_pool|::spelling(source, span.start as u64, span.end as u64)),
+                ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.expressions.path_text.owned_len && tables.expressions.path_text.owned_len <= tables.expressions.path_text.owned_bytes.length && length <= tables.expressions.path_text.owned_len - start && start + length <= tables.expressions.path_text.owned_bytes.length ->
                     classify_special(@tables.expressions.path_text.owned_bytes[start..start + length]),
                 _ -> |tside|::TYPE_NONE
             }

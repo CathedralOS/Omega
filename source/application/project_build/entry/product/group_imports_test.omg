@@ -30,10 +30,11 @@ machine check(
 machine span(
     begin: u64,
     end: u64
-) -> |syntax|::SyntaxSourceSpan {
+) -> |syntax|::SyntaxSourceSpan
+    requires begin <= 4294967295u64 && end <= 4294967295u64 {
     |syntax|::SyntaxSourceSpan {
         source_id: 0,
-        span: |syntax|::SyntaxSpan { start: begin, end: end }
+        span: |syntax|::SyntaxSpan { start: begin as u32, end: end as u32 }
     }
 }
 

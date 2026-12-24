@@ -56,8 +56,9 @@ machine name(
     generation: u32,
     start: u64,
     end: u64
-) -> |ids|::Identifier {
-    |ids|::ident_source_backed(generation, |syntax|::SyntaxSourceSpan { source_id: 4, span: |syntax|::SyntaxSpan { start: start, end: end } })
+) -> |ids|::Identifier
+    requires start <= 4294967295u64 && end <= 4294967295u64 {
+    |ids|::ident_source_backed(generation, |syntax|::SyntaxSourceSpan { source_id: 4, span: |syntax|::SyntaxSpan { start: start as u32, end: end as u32 } })
 }
 
 machine select(

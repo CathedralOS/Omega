@@ -69,24 +69,26 @@ public machine retain(
                         false -> right
                     };
                     match (left == INVALID || right == INVALID || result == INVALID || (left == 0 && right == 0) || result != left) {
-    true -> {},
-    false -> match (shift_owner != owner) {
-    true -> {},
-    false -> match (distinct_shift_binders(@typed.pool, signature)) {
-    true -> {
-                            typed.policy_operators[index - 1] = |side|::PolicyOperator {
-                                owner: owner,
-                                right_owner: right,
-                                spelling: spelling.op,
-                                left: left != 0,
-                                right: right != 0
-                            };
-                            |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
-                        },
-    false -> {}
-}
-}
-};
+                        true -> {},
+                        false ->
+                            match (shift_owner != owner) {
+                                true -> {},
+                                false ->
+                                    match (distinct_shift_binders(@typed.pool, signature)) {
+                                        true -> {
+                                            typed.policy_operators[index - 1] = |side|::PolicyOperator {
+                                                owner: owner,
+                                                right_owner: right,
+                                                spelling: spelling.op,
+                                                left: left != 0,
+                                                right: right != 0
+                                            };
+                                            |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
+                                        },
+                                        false -> {}
+                                    }
+                            }
+                    };
                 },
                 _ -> {
                     let returns_bool: bool8 = comparison(spelling.op);
@@ -95,21 +97,22 @@ public machine retain(
                         false -> owner
                     };
                     match (result != expected || (left != owner && right != owner) || (left != 0 && left != owner) || (right != 0 && right != owner)) {
-    true -> {},
-    false -> match (same_binder(@typed.pool, signature, returns_bool)) {
-    true -> {
-                            typed.policy_operators[index - 1] = |side|::PolicyOperator {
-                                owner: owner,
-                                right_owner: 0,
-                                spelling: spelling.op,
-                                left: left != 0,
-                                right: right != 0
-                            };
-                            |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
-                        },
-    false -> {}
-}
-};
+                        true -> {},
+                        false ->
+                            match (same_binder(@typed.pool, signature, returns_bool)) {
+                                true -> {
+                                    typed.policy_operators[index - 1] = |side|::PolicyOperator {
+                                        owner: owner,
+                                        right_owner: 0,
+                                        spelling: spelling.op,
+                                        left: left != 0,
+                                        right: right != 0
+                                    };
+                                    |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
+                                },
+                                false -> {}
+                            }
+                    };
                 }
             }
         }
@@ -183,7 +186,10 @@ machine qualification(
                                     match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
                                         false -> INVALID,
                                         true -> {
-                                            let id: u32 = |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, span.start, span.end));
+                                            let id: u32 = |symbols|::lookup_name_id(
+                                                @resolved.names,
+                                                |spelling_pool|::spelling(source, span.start as u64, span.end as u64)
+                                            );
                                             let domain: u32 = |symbols|::find_child_by_name_and_kind(
                                                 resolved,
                                                 resolved.active_module,
@@ -431,7 +437,7 @@ public machine select_local(
         _ -> {
             let pattern: LocalPattern = LocalPattern {
                 spelling: op,
-                source_id: span.source_id,
+                source_id: span.source_id as u64,
                 left: left,
                 right: right,
                 left_domain: left_domain,
@@ -442,15 +448,15 @@ public machine select_local(
             let index: u64 = target as u64;
             match {
                 target == 0 -> {
-                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_TYPE_MISMATCH, span.span.start, span.span.end, left, right);
+                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_TYPE_MISMATCH, span.span.start as u64, span.span.end as u64, left, right);
                     0
                 },
                 target == INVALID -> {
-                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS, span.span.start, span.span.end, left, right);
+                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS, span.span.start as u64, span.span.end as u64, left, right);
                     0
                 },
                 index > typed.sym_types.length || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length -> {
-                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_INVALID_HANDLE, span.span.start, span.span.end, target, 0);
+                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_INVALID_HANDLE, span.span.start as u64, span.span.end as u64, target, 0);
                     0
                 },
                 _ -> {

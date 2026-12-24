@@ -58,11 +58,11 @@ machine add(
     let id: u32 = |symbols|::intern_name(@mutable product.names, name);
     let end: u64 = start +| name.length;
     let symbol: u32 = |symbols|::insert_symbol_raw(product, kind, parent, id, true, 0, start, end);
-    check(symbol != 0 && index < rows.length);
+    check(symbol != 0 && index < rows.length && start <= 4294967295u64 && end <= 4294967295u64);
     rows[index].symbol = symbol;
     rows[index].name.source_id = 4;
-    rows[index].name.span.start = start;
-    rows[index].name.span.end = end;
+    rows[index].name.span.start = start as u32;
+    rows[index].name.span.end = end as u32;
     symbol
 }
 

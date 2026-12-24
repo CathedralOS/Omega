@@ -40,50 +40,54 @@ machine check_pattern(
                     let actual: u32 = |destinations|::case_destination_type(tables, resolved, value, subject, typed);
                     let slot: u64 = |saved_subjects|::slot(value, 0);
                     match (value.generation != original.generation || slot >= tables.expressions.count || slot >= typed.expr_types.length) {
-    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
-    false -> match (terminal && !|tside|::types_compatible(@typed.pool, subject, actual)) {
-    true -> {
-                            // A transition compares a saved value. Unlike a match
-                            // destination this can compare distinct fixed widths.
-                            let equality: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
-                                left: original,
-                                right: value,
-                                operator: |exprs|::BinaryOperator::Equal,
-                                policy: |numeric|::ARITH_EXACT,
-                                ..
-                            };
-                            _ = |ops|::comparison(
-                                tables,
-                                resolved,
-                                parameters,
-                                subject,
-                                actual,
-                                equality,
-                                false,
-                                false,
-                                |queries|::expr_span_start(tables, value),
-                                |queries|::expr_span_end(tables, value),
-                                typed
-                            );
-                        },
-    false -> match (!|tside|::types_compatible(@typed.pool, subject, actual)) {
-    true -> |tside|::record_refusal(
-                                typed,
-                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                |queries|::expr_span_start(tables, value),
-                                |queries|::expr_span_end(tables, value),
-                                subject,
-                                actual
-                            ),
-    false -> match (slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT)) {
-    true -> {
-                            typed.expr_types[slot] = subject;
-                        },
-    false -> {}
-}
-}
-}
-};
+                        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
+                        false ->
+                            match (terminal && !|tside|::types_compatible(@typed.pool, subject, actual)) {
+                                true -> {
+                                    // A transition compares a saved value. Unlike a match
+                                    // destination this can compare distinct fixed widths.
+                                    let equality: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+                                        left: original,
+                                        right: value,
+                                        operator: |exprs|::BinaryOperator::Equal,
+                                        policy: |numeric|::ARITH_EXACT,
+                                        ..
+                                    };
+                                    _ = |ops|::comparison(
+                                        tables,
+                                        resolved,
+                                        parameters,
+                                        subject,
+                                        actual,
+                                        equality,
+                                        false,
+                                        false,
+                                        |queries|::expr_span_start(tables, value),
+                                        |queries|::expr_span_end(tables, value),
+                                        typed
+                                    );
+                                },
+                                false ->
+                                    match (!|tside|::types_compatible(@typed.pool, subject, actual)) {
+                                        true ->
+                                            |tside|::record_refusal(
+                                                typed,
+                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                                |queries|::expr_span_start(tables, value),
+                                                |queries|::expr_span_end(tables, value),
+                                                subject,
+                                                actual
+                                            ),
+                                        false ->
+                                            match (slot < typed.expr_types.length && (actual == |tside|::TYPE_UNTYPED_INT || actual == |tside|::TYPE_UNTYPED_FLOAT)) {
+                                                true -> {
+                                                    typed.expr_types[slot] = subject;
+                                                },
+                                                false -> {}
+                                            }
+                                    }
+                            }
+                    };
                 },
                 |exprs|::MatchPattern::Destructure { pattern } -> {
                     match pattern.subject_binding.arena_index == 0 {
@@ -91,8 +95,8 @@ machine check_pattern(
                         false -> {}
                     };
                 },
-    |exprs|::MatchPattern::Wildcard -> {}
-};
+                |exprs|::MatchPattern::Wildcard -> {}
+            };
         }
     }
 }
@@ -119,12 +123,12 @@ machine check_destructure(
     let limit: u64 = resolved.symbol_count as u64;
     transition {
         subject != expected || !|saved_subjects|::matches(typed, subject, owner) ->
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, expected, subject),
-        limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start as u64, span.end as u64, expected, subject),
+        limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
         _ -> {
             |tside|::begin_field_selection(@mutable typed.selected_fields);
             select(source, @tables.expressions, resolved, pattern.fields, owner, 0, typed);
-            |records|::check_field_coverage(resolved, owner, pattern.has_rest, span.start, span.end, 0, limit, typed)
+            |records|::check_field_coverage(resolved, owner, pattern.has_rest, span.start as u64, span.end as u64, 0, limit, typed)
         }
     }
 
@@ -151,7 +155,7 @@ machine check_destructure(
                         let site: |rel|::SyntaxSpan = field.member.source_span.span;
                         match |tside|::select_field_once(@mutable typed.selected_fields, symbol) {
                             true -> {},
-                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, site.start, site.end, owner, name)
+                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, site.start as u64, site.end as u64, owner, name)
                         };
                     },
                     false -> {}

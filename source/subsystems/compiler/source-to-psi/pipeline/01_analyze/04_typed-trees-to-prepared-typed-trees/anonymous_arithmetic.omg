@@ -137,7 +137,7 @@ machine publish_result(
                 true -> page.spans[at - 1].span,
                 false -> |rel|::SyntaxSpan { .. }
             };
-            |prep|::record_refusal(prepared, result, span.start, span.end, 0);
+            |prep|::record_refusal(prepared, result, span.start as u64, span.end as u64, 0);
         },
         false -> {}
     };

@@ -93,7 +93,7 @@ machine capture(
 ) -> |spans|::PageHandle {
     mutable bytes: [u8; 40];
     let prefix: u64 = |src|::append_bytes(@mutable bytes[..], 0, "__pattern_subject#");
-    let length: u64 = |src|::append_u64_decimal(@mutable bytes[..], prefix, span.span.start);
+    let length: u64 = |src|::append_u64_decimal(@mutable bytes[..], prefix, span.span.start as u64);
     let slot: u32 = table.expressions.path_count;
     transition length <= bytes.length && slot < 4294967295u32 && (slot as u64) < table.expressions.path_members.length {
         false -> |spans|::PageHandle { .. },
@@ -148,9 +148,9 @@ machine projections(
                     let read: |spans|::PageHandle = |values|::insert_member(@mutable table.expressions, subject.generation, span, member);
                     read.arena_index != 0 && local(@mutable table.statements, |flow|::TableLocalData { name: binding, initial_value: read,.. })
                 },
-    |values|::MatchFieldAction::Waive -> true,
-    |values|::MatchFieldAction::Equal -> true
-};
+                |values|::MatchFieldAction::Waive -> true,
+                |values|::MatchFieldAction::Equal -> true
+            };
             transition ok {
                 true -> projections(table, subject, index + 1, end),
                 false -> false

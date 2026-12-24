@@ -623,7 +623,7 @@ machine resolve_cast_domain_symbol(
                     match leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length {
                         false -> |rside|::SYMBOL_NONE,
                         true -> {
-                            let leaf_id: u32 = |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, span.start, span.end));
+                            let leaf_id: u32 = |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, span.start as u64, span.end as u64));
                             let scope: u32 = match local_array_domain(name, @typed.pool, carrier_ty) {
                                 true -> resolved.active_module,
                                 false -> |rside|::SYMBOL_NONE

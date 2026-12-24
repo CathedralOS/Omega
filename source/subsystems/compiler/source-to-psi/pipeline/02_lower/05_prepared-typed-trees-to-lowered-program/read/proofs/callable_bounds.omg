@@ -35,7 +35,7 @@ public machine retain(
         reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > resolved.type_syms.length -> {},
         _ ->
             match tables.type_references.nodes[reference - 1] {
-    |references|::TypeReferenceNode::Callable { signature } -> {
+                |references|::TypeReferenceNode::Callable { signature } -> {
                     let scope: u64 = resolved.type_syms[reference - 1] as u64;
                     let scope_slot: u64 = scope -| 1;
                     let index: u64 = signature.arena_index as u64;
@@ -54,18 +54,18 @@ public machine retain(
                         false -> {}
                     };
                 },
-    |references|::TypeReferenceNode::Unit -> {},
-    |references|::TypeReferenceNode::Constrained { .. } -> {},
-    |references|::TypeReferenceNode::Named { .. } -> {},
-    |references|::TypeReferenceNode::StaticSelection { .. } -> {},
-    |references|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
-    |references|::TypeReferenceNode::SomeOpening { .. } -> {},
-    |references|::TypeReferenceNode::Generic { .. } -> {},
-    |references|::TypeReferenceNode::Reference { .. } -> {},
-    |references|::TypeReferenceNode::Slice { .. } -> {},
-    |references|::TypeReferenceNode::ConstExpression { .. } -> {},
-    |references|::TypeReferenceNode::FixedArray { .. } -> {}
-}
+                |references|::TypeReferenceNode::Unit -> {},
+                |references|::TypeReferenceNode::Constrained { .. } -> {},
+                |references|::TypeReferenceNode::Named { .. } -> {},
+                |references|::TypeReferenceNode::StaticSelection { .. } -> {},
+                |references|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
+                |references|::TypeReferenceNode::SomeOpening { .. } -> {},
+                |references|::TypeReferenceNode::Generic { .. } -> {},
+                |references|::TypeReferenceNode::Reference { .. } -> {},
+                |references|::TypeReferenceNode::Slice { .. } -> {},
+                |references|::TypeReferenceNode::ConstExpression { .. } -> {},
+                |references|::TypeReferenceNode::FixedArray { .. } -> {}
+            }
     }
 }
 
@@ -133,8 +133,8 @@ machine matches(
     name: |names|::Identifier,
     expected: @[u8]
 ) -> bool8 {
-    let start: u64 = name.source_span.span.start;
-    let end: u64 = name.source_span.span.end;
+    let start: u64 = name.source_span.span.start as u64;
+    let end: u64 = name.source_span.span.end as u64;
     name.kind == |names|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length && |spelling|::policy_bytes_eq(
         |spelling_pool|::spelling(source, start, end),
         expected
@@ -157,8 +157,8 @@ public machine bound(
             let subject: u64 = |expressions|::expression_slot(@tables.expressions, expression.left, generation);
             let endpoint: u64 = |expressions|::expression_slot(@tables.expressions, expression.right, generation);
             let strict: bool8 = expression.operator in |expressions|::BinaryOperator::Less;
-            let start: u64 = formal.source_span.span.start;
-            let end: u64 = formal.source_span.span.end;
+            let start: u64 = formal.source_span.span.start as u64;
+            let end: u64 = formal.source_span.span.end as u64;
             transition {
                 width == 0 || width > 64 || expression.negation || (!strict && !(expression.operator in |expressions|::BinaryOperator::LessOrEqual)) ->
                     |ir|::CallableBound::Absent,

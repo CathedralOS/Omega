@@ -38,23 +38,25 @@ public machine display_identifier(
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
                     let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
                     let location: |spans|::SyntaxSourceSpan = table.spans[slot - 1];
-                    mutable spelling: Spelling = Spelling { location: location, matched: location.span.start, .. };
+                    mutable spelling: Spelling = Spelling { location: location, matched: location.span.start as u64, .. };
                     let base: u64 = arena.owned_len;
+                    let loc_start: u64 = location.span.start as u64;
+                    let loc_end: u64 = location.span.end as u64;
                     transition {
-                        location.span.start >= location.span.end || location.span.end > source.length -> |ids|::ident_missing(),
+                        loc_start >= loc_end || loc_end > source.length -> |ids|::ident_missing(),
                         !write_item(source, table, arena, @mutable spelling, root) || !write_path_parts(source, table, arena, @mutable spelling, 2 * (table.static_count as u64) + 2) -> {
                             arena.owned_len = base;
                             |ids|::ident_missing()
                         },
-                        !spelling.owned && spelling.matched == location.span.end -> |ids|::ident_source_backed(handle.generation, location),
-                        !spelling.owned && location.span.start <= spelling.matched && spelling.matched <= source.length ->
-                            |ids|::ident_new_owned(arena, @source[location.span.start..spelling.matched], location),
-                        spelling.owned && arena.owned_len > base ->
+                        !spelling.owned && spelling.matched == loc_end -> |ids|::ident_source_backed(handle.generation, location),
+                        !spelling.owned && loc_start <= spelling.matched && spelling.matched <= source.length ->
+                            |ids|::ident_new_owned(arena, @source[loc_start..spelling.matched], location),
+                        spelling.owned && arena.owned_len > base && arena.owned_len <= |ids|::IDENT_TEXT_CAP ->
                             |ids|::Identifier {
                                 kind: |ids|::IDENT_KIND_OWNED,
                                 source_span: location,
-                                owned_start: base,
-                                owned_len: arena.owned_len - base,
+                                owned_start: base as u16,
+                                owned_len: (arena.owned_len - base) as u16,
                                 ..
                             },
                         _ -> |ids|::ident_missing()
@@ -72,14 +74,14 @@ machine append(
     spelling: @mutable Spelling,
     fragment: @[u8]
 ) -> bool8 {
-    let start: u64 = spelling.location.span.start;
-    let end: u64 = spelling.location.span.end;
+    let start: u64 = spelling.location.span.start as u64;
+    let end: u64 = spelling.location.span.end as u64;
     let position: u64 = spelling.matched;
     transition {
         spelling.owned -> |ids|::ident_new_owned(arena, fragment, spelling.location).kind == |ids|::IDENT_KIND_OWNED,
         start > position || position > end || end > source.length -> false,
-        fragment.length <= end - position && matches(@source[position..end], fragment, 0) -> {
-            spelling.matched = position + fragment.length;
+        fragment.length <= end - position && end <= 4294967295u64 && matches(@source[position..end], fragment, 0) -> {
+            spelling.matched = position +| fragment.length;
             true
         },
         _ -> {
@@ -111,12 +113,14 @@ machine write_identifier(
     identifier: |ids|::Identifier
 ) -> bool8 {
     let location: |spans|::SyntaxSpan = identifier.source_span.span;
-    let start: u64 = identifier.owned_start;
-    let length: u64 = identifier.owned_len;
+    let loc_start: u64 = location.start as u64;
+    let loc_end: u64 = location.end as u64;
+    let start: u64 = identifier.owned_start as u64;
+    let length: u64 = identifier.owned_len as u64;
     transition {
-        identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && location.start < location.end && location.end <= source.length ->
-            append(source, arena, spelling, @source[location.start..location.end]),
-        identifier.kind == |ids|::IDENT_KIND_OWNED && start <= table.path_text.owned_len && table.path_text.owned_len <= table.path_text.owned_bytes.length && length <= table.path_text.owned_len - start ->
+        identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && loc_start < loc_end && loc_end <= source.length ->
+            append(source, arena, spelling, @source[loc_start..loc_end]),
+        identifier.kind == |ids|::IDENT_KIND_OWNED && start <= table.path_text.owned_len && table.path_text.owned_len <= table.path_text.owned_bytes.length && length <= table.path_text.owned_len - start && start + length <= table.path_text.owned_bytes.length ->
             append(source, arena, spelling, @table.path_text.owned_bytes[start..start + length]),
         _ -> false
     }

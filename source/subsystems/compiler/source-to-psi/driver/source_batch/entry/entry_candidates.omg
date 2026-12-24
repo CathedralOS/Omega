@@ -215,7 +215,7 @@ machine index_traits(
                             output[count] = |contracts|::BoundaryTraitCandidate {
                                 symbol_id: symbol,
                                 is_boundary: declaration.is_boundary,
-                                source_id: declaration.name.source_span.source_id,
+                                source_id: declaration.name.source_span.source_id as u64,
                                 has_top_level_parent: symbols.symbol_parent[symbol - 1] == |resolve|::ROOT_SYMBOL,
                                 declaration_path_id: symbols.symbol_name[symbol - 1] as u64
                             };

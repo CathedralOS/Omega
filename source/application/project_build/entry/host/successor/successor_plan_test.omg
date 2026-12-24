@@ -586,8 +586,9 @@ public machine test_successor_uses_the_normalized_dependency_alias_for_each_impo
     machine name(
         start: u64,
         end: u64
-    ) -> |ids|::Identifier {
-        |ids|::ident_source_backed(6, |rel|::SyntaxSourceSpan { source_id: 5, span: |rel|::SyntaxSpan { start: start, end: end } })
+    ) -> |ids|::Identifier
+        requires start <= 4294967295u64 && end <= 4294967295u64 {
+        |ids|::ident_source_backed(6, |rel|::SyntaxSourceSpan { source_id: 5, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } })
     }
 }
 
@@ -901,15 +902,17 @@ machine request(
     end: u64,
     ordinal: u64,
     imports: @mutable |authored|::EntryImports
-) -> bool8 {
+) -> bool8
+    requires length <= 4294967288u64 && end <= 4294967295u64 {
     let part: [|ids|::Identifier; 1] = [name(7 +| length, end)];
     |authored|::request(source, 25, 26, name(5, 5 +| length), @part[..], ordinal, imports)
 
     machine name(
         start: u64,
         end: u64
-    ) -> |ids|::Identifier {
-        |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start, end: end } })
+    ) -> |ids|::Identifier
+        requires start <= 4294967295u64 && end <= 4294967295u64 {
+        |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } })
     }
 }
 
@@ -1261,14 +1264,15 @@ machine capture_time_import(
 ) -> bool8 {
     let src: @[u8] = "use {system}/time/time_host.omg;";
     let members: [|ids|::Identifier; 2] = [name(13, 17), name(18, 27)];
-    let items: [|imports|::Row; 1] = [|imports|::declared(name(5, 11), 0, 2, 1, members[1], |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: src.length } })];
+    let items: [|imports|::Row; 1] = [|imports|::declared(name(5, 11), 0, 2, 1, members[1], |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: src.length as u32 } })];
     |services|::capture(src, @items[..], @members[..], table, 0)
 
     machine name(
         start: u64,
         end: u64
-    ) -> |ids|::Identifier {
-        |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
+    ) -> |ids|::Identifier
+        requires start <= 4294967295u64 && end <= 4294967295u64 {
+        |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } })
     }
 }
 

@@ -5278,11 +5278,11 @@ public machine test_const_integer128_folds_and_refuses_overflow()
         ..
     };
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer {
-        slot: |exprs|::store_integer(@mutable tables.expressions, lit_value, |rel|::SyntaxSpan { start: 0u64, end: 24u64 }, 24u64)
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_value, |rel|::SyntaxSpan { start: 0u32, end: 24u32 }, 24u64)
     };
     typed.expr_types[0] = wide_ty;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer {
-        slot: |exprs|::store_integer(@mutable tables.expressions, lit_value, |rel|::SyntaxSpan { start: 24u64, end: 63u64 }, 63u64)
+        slot: |exprs|::store_integer(@mutable tables.expressions, lit_value, |rel|::SyntaxSpan { start: 24u32, end: 63u32 }, 63u64)
     };
     typed.expr_types[1] = wide_ty;
     tables.expressions.count = 2u64;

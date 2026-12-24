@@ -353,8 +353,8 @@ machine parse_fact_list(
             let end: u32 = page.fact_count;
             let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                source_id: span.source_id as u64,
-                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                source_id: span.source_id as u32,
+                span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
             };
             transition {
                 remaining == 0 || end <= index || !record_spans(page, location, index as u64, end as u64) -> Result::Incomplete,
@@ -443,8 +443,8 @@ machine parse_outcome_group_rows(
                     let row_end: u32 = page.fact_count;
                     let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, row_start, rest);
                     let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                        source_id: span.source_id as u64,
-                        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                        source_id: span.source_id as u32,
+                        span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                     };
                     let after_code: u8 = |input|::cursor_code(stream, rest);
                     transition {

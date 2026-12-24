@@ -29,7 +29,7 @@ public machine retain(
             let result: bool8 = declaration.return_type.arena_index == 0 || render(source, roots, declaration.return_type, pool);
             let end: u64 = pool.used;
             transition {
-                !result || first > pool.parameters.length || count > pool.parameters.length - first || !parameters(source, roots, pool, at, count) -> {
+                !result || first > pool.parameters.length || count > pool.parameters.length - first || start > 4294967295u64 || end > 4294967295u64 || !parameters(source, roots, pool, at, count) -> {
                     // An unsupported declaration only matters when selected.
                     pool.count = first;
                     pool.used = start;
@@ -46,7 +46,7 @@ public machine retain(
                         first: first as u32,
                         count: declaration.parameters.count,
                         terminates_guarantee: declaration.terminates_guarantee,
-                        result: |rel|::SyntaxSpan { start: start, end: end }
+                        result: |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
                     };
                     match ((slot + 1u64) as u32) > pool.methods_dirty_end {
                         true -> {
@@ -75,9 +75,15 @@ machine parameters(
         at == 0 || at >(roots.parameters.used as u64) || at > roots.parameters.items.length || index >= pool.parameters.length -> false,
         !render(source, roots, roots.parameters.items[at - 1].type_reference, pool) -> false,
         _ -> {
-            pool.parameters[index] = |rel|::SyntaxSpan { start: start, end: pool.used };
-            pool.count = index + 1;
-            parameters(source, roots, pool, at + 1, remaining - 1)
+            let used_end: u64 = pool.used;
+            transition start <= 4294967295u64 && used_end <= 4294967295u64 {
+                false -> false,
+                true -> {
+                    pool.parameters[index] = |rel|::SyntaxSpan { start: start as u32, end: used_end as u32 };
+                    pool.count = index + 1;
+                    parameters(source, roots, pool, at + 1, remaining - 1)
+                }
+            }
         }
     }
 }
@@ -313,7 +319,7 @@ machine literal(
                     let spelling_end: u64 = entry.spelling_end;
                     integer(pool, value) && (!value.has_landing || (value.landing.domain == |arithmetic|::ARITH_EXACT && suffix(
                         source,
-                        digits.end,
+                        digits.end as u64,
                         spelling_end,
                         pool
                     )))

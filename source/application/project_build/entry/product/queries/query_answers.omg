@@ -131,8 +131,8 @@ machine checked(
 ) -> Declaration {
     let entry: Declaration = row(rows, id, rows.length, Declaration { .. });
     let index: u64 = (id as u64) -| 1;
-    let start: u64 = entry.name.span.start;
-    let end: u64 = entry.name.span.end;
+    let start: u64 = entry.name.span.start as u64;
+    let end: u64 = entry.name.span.end as u64;
     transition {
         entry.symbol == 0 || id > product.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Declaration { .. },
         entry.name.source_id != file.source_id.index || start >= end || end > source.length -> Declaration { .. },
@@ -283,8 +283,8 @@ machine construct(
                 output,
                 text(source_pool, file.source),
                 |records|::ByteSpan {
-                    start: subject.name.span.start,
-                    len: subject.name.span.end -| subject.name.span.start
+                    start: subject.name.span.start as u64,
+                    len: (subject.name.span.end -| subject.name.span.start) as u64
                 }
             )
     };

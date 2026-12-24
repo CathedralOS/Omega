@@ -424,18 +424,24 @@ machine check_predicate_call(
 ) -> bool8 {
     let callee_slot: u64 = slot_of(callee);
     transition (callee_slot >= resolved.type_parameters.length || callee_slot >= resolved.data_lifetime_count.length) {
-    true -> false,
-    false -> { transition (call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement)) {
-    true -> false,
-    false -> { transition (resolved.data_lifetime_count[callee_slot] != 0 || call.machine_arguments.count != resolved.type_parameters[callee_slot].count) {
-    true -> false,
-    false -> { transition (!check_call_args(tables, resolved, owner, callee, call.arguments, 0u32, typed)) {
-    true -> false,
-    false -> true
-} }
-} }
-} }
-}
+        true -> false,
+        false -> {
+            transition (call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement)) {
+                true -> false,
+                false -> {
+                    transition (resolved.data_lifetime_count[callee_slot] != 0 || call.machine_arguments.count != resolved.type_parameters[callee_slot].count) {
+                        true -> false,
+                        false -> {
+                            transition (!check_call_args(tables, resolved, owner, callee, call.arguments, 0u32, typed)) {
+                                true -> false,
+                                false -> true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     machine check_call_args(
         tables: @|trees|::SyntaxTreeTables,
@@ -874,16 +880,16 @@ public machine check_identity_term(
     ) -> u32 {
         transition identifier.kind {
             |ids|::IDENT_KIND_SOURCE_BACKED -> {
-                let start: u64 = identifier.source_span.span.start;
-                let end: u64 = identifier.source_span.span.end;
+                let start: u64 = identifier.source_span.span.start as u64;
+                let end: u64 = identifier.source_span.span.end as u64;
                 transition start <= end && end <= source.length {
                     true -> |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end)),
                     false -> 0u32
                 }
             },
             |ids|::IDENT_KIND_OWNED -> {
-                let start: u64 = identifier.owned_start;
-                let length: u64 = identifier.owned_len;
+                let start: u64 = identifier.owned_start as u64;
+                let length: u64 = identifier.owned_len as u64;
                 transition start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
                     true -> |symbols|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
                     false -> 0u32

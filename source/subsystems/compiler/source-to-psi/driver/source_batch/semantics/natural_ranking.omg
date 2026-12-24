@@ -21,26 +21,35 @@ public machine check_supply(
 ) {
     let index: u64 = symbol as u64;
     transition (!declaration.bodyless || declaration.boundary || declaration.satisfies_clause.arena_index != 0 || declaration.path.count != 2) {
-    true -> {},
-    false -> { transition (|side|::is_ok(resolved) && index > 0 && index <= resolved.symbol_name.length) {
-    true -> {
-            let name: u64 = resolved.symbol_name[index - 1] as u64;
-            let row: |catalog|::RankingViewCatalogRow = lookup(@resolved.names, name);
-            match {
-                !row.valid -> {},
-                installed && valid_header(source, roots, declaration, row.subject_count) -> {
-                    |side|::mark_cold(resolved, |side|::COLD_NATURAL_RANKING_VIEW, index - 1);
-                    resolved.natural_ranking_view[index - 1] = row.view_id;
+        true -> {},
+        false -> {
+            transition (|side|::is_ok(resolved) && index > 0 && index <= resolved.symbol_name.length) {
+                true -> {
+                    let name: u64 = resolved.symbol_name[index - 1] as u64;
+                    let row: |catalog|::RankingViewCatalogRow = lookup(@resolved.names, name);
+                    match {
+                        !row.valid -> {},
+                        installed && valid_header(source, roots, declaration, row.subject_count) -> {
+                            |side|::mark_cold(resolved, |side|::COLD_NATURAL_RANKING_VIEW, index - 1);
+                            resolved.natural_ranking_view[index - 1] = row.view_id;
+                        },
+                        _ -> {
+                            let span: |rel|::SyntaxSpan = resolved.machine_name_spans[index - 1].span;
+                            |side|::record_refusal(
+                                resolved,
+                                |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION,
+                                span.start as u64,
+                                span.end as u64,
+                                0,
+                                symbol
+                            );
+                        }
+                    };
                 },
-                _ -> {
-                    let span: |rel|::SyntaxSpan = resolved.machine_name_spans[index - 1].span;
-                    |side|::record_refusal(resolved, |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION, span.start, span.end, 0, symbol);
-                }
-            };
-        },
-    false -> {}
-} }
-}
+                false -> {}
+            }
+        }
+    }
 }
 
 // Indexing has already joined the path components, dropping trivia.
@@ -132,8 +141,8 @@ machine named_u64(
             name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
             first > 0 && first <= table.used && first <= table.names.length -> {
                 let ident: |ids|::Identifier = table.names[first - 1];
-                let start: u64 = ident.source_span.span.start;
-                let end: u64 = ident.source_span.span.end;
+                let start: u64 = ident.source_span.span.start as u64;
+                let end: u64 = ident.source_span.span.end as u64;
                 transition ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
                     true -> |keywords|::lexeme_equals(@source[start..end], "u64"),
                     false -> false

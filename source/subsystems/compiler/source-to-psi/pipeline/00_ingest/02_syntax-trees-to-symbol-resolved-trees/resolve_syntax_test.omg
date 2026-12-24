@@ -40,7 +40,10 @@ machine make_ident(
     start: u64,
     end: u64
 ) -> |ids|::Identifier {
-    |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: start, end: end } })
+    match start <= 4294967295u64 && end <= 4294967295u64 {
+        true -> |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u32, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } }),
+        false -> |ids|::ident_missing()
+    }
 }
 
 machine make_handle(
@@ -724,7 +727,7 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
     parameters.used = 1u32;
     mutable members: [|ids|::Identifier; 4];
     members[0] = make_ident(0u64, 3u64);
-    members[0].source_span.source_id = 4294967305u64;
+    members[0].source_span.source_id = 4294967295u32;
 
     // Type 0: u64
     tables.type_references.names[0] = make_ident(8u64, 11u64);
@@ -808,7 +811,7 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
     match add_sym > 0 && (add_sym as u64) <= |resolver|::MAX_SYMBOLS {
         true -> {
             let name: |rel|::SyntaxSourceSpan = resolved.machine_name_spans[(add_sym - 1u32) as u64];
-            require_ok(name.source_id == 4294967305u64 && name.span.start == 0 && name.span.end == 3);
+            require_ok(name.source_id == 4294967295u64 && name.span.start == 0 && name.span.end == 3);
         },
         false -> {
             crash Trap;

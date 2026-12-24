@@ -91,10 +91,10 @@ machine type_argument_fields(
                         false -> {}
                     };
                 },
-    |exprs|::StaticMachineArgument::Name -> {},
-    |exprs|::StaticMachineArgument::TypeReference -> {},
-    |exprs|::StaticMachineArgument::ConstLiteral -> {}
-};
+                |exprs|::StaticMachineArgument::Name -> {},
+                |exprs|::StaticMachineArgument::TypeReference -> {},
+                |exprs|::StaticMachineArgument::ConstLiteral -> {}
+            };
             type_argument_fields(source, tables, resolved, typed, arguments, remaining - 1)
         }
     }
@@ -212,12 +212,14 @@ machine needs_constructor_inference(
     let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
     let index: u64 = owner as u64;
     transition (index == 0 || index > resolved.type_parameters.length || |tside|::type_kind(@typed.pool, receiver) != |tside|::TY_KIND_DATA) {
-    true -> false,
-    false -> { transition (resolved.generic_binders[index - 1].plain_types) {
-    true -> false,
-    false -> true
-} }
-}
+        true -> false,
+        false -> {
+            transition (resolved.generic_binders[index - 1].plain_types) {
+                true -> false,
+                false -> true
+            }
+        }
+    }
 }
 
 machine check_struct_literal_fields(
@@ -298,8 +300,8 @@ machine check_struct_literal_fields_plain_small(
                         |tside|::record_refusal(
                             typed,
                             |tside|::TYPE_REFUSAL_UNKNOWN_FIELD,
-                            field_init.name.source_span.span.start,
-                            field_init.name.source_span.span.end,
+                            field_init.name.source_span.span.start as u64,
+                            field_init.name.source_span.span.end as u64,
                             0u32,
                             0u32
                         ),
@@ -377,8 +379,8 @@ machine check_struct_literal_fields_full(
                         |tside|::record_refusal(
                             typed,
                             |tside|::TYPE_REFUSAL_UNKNOWN_FIELD,
-                            field_init.name.source_span.span.start,
-                            field_init.name.source_span.span.end,
+                            field_init.name.source_span.span.start as u64,
+                            field_init.name.source_span.span.end as u64,
                             0u32,
                             0u32
                         ),

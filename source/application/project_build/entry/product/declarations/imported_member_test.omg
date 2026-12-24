@@ -46,11 +46,11 @@ machine declare(
     crashes? Trap {
     let id: u32 = |symbols|::intern_name(@mutable product.names, name);
     let symbol: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MACHINE, parent, id, false, 0, 8, 8 +| name.length);
-    check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS);
+    check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS && source <= 4294967295u64 && (8 +| name.length) <= 4294967295u64);
     let i: u64 = (symbol - 1) as u64;
-    product.machine_name_spans[i].source_id = source;
+    product.machine_name_spans[i].source_id = source as u32;
     product.machine_name_spans[i].span.start = 8;
-    product.machine_name_spans[i].span.end = 8 +| name.length;
+    product.machine_name_spans[i].span.end = (8 +| name.length) as u32;
     product.machine_overloads[i].free = true;
     symbol
 }

@@ -96,7 +96,7 @@ machine expr_span_start(
     expr_slot: u64
 ) -> u64
     requires expr_slot < tables.expressions.spans.length {
-    tables.expressions.spans[expr_slot].span.start
+    tables.expressions.spans[expr_slot].span.start as u64
 }
 
 machine expr_span_end(
@@ -104,7 +104,7 @@ machine expr_span_end(
     expr_slot: u64
 ) -> u64
     requires expr_slot < tables.expressions.spans.length {
-    tables.expressions.spans[expr_slot].span.end
+    tables.expressions.spans[expr_slot].span.end as u64
 }
 
 public data ConstDeclEntry [copy] {
@@ -475,7 +475,13 @@ machine validate_generic_machine_template(
     };
     match |copy_val|::ranking_witness_custody_matches(custody_check) {
         false ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_TEMPLATE_INVALID, declaration.span.span.start, declaration.span.span.end, machine_symbol),
+            |pside|::record_refusal(
+                prepared,
+                |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
+                declaration.span.span.start as u64,
+                declaration.span.span.end as u64,
+                machine_symbol
+            ),
         true -> {}
     };
     prepared.metrics.template_checks_count = increment_u32_saturating(prepared.metrics.template_checks_count);
@@ -738,8 +744,8 @@ machine validate_nested_child_binders(
                                 |pside|::record_refusal(
                                     prepared,
                                     |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
-                                    nested_decl.span.span.start,
-                                    nested_decl.span.span.end,
+                                    nested_decl.span.span.start as u64,
+                                    nested_decl.span.span.end as u64,
                                     nested_symbol
                                 ),
                             true -> {}
@@ -934,8 +940,8 @@ public machine prepare_machine_spec(
                     |pside|::record_refusal(
                         prepared,
                         |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
-                        declaration.span.span.start,
-                        declaration.span.span.end,
+                        declaration.span.span.start as u64,
+                        declaration.span.span.end as u64,
                         machine_sym
                     ),
                 false -> {
@@ -977,8 +983,8 @@ public machine prepare_machine_spec(
                                             |pside|::record_refusal(
                                                 prepared,
                                                 |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
-                                                declaration.span.span.start,
-                                                declaration.span.span.end,
+                                                declaration.span.span.start as u64,
+                                                declaration.span.span.end as u64,
                                                 machine_sym
                                             )
                                     };
@@ -1036,8 +1042,8 @@ public machine prepare_machine_spec(
                         |pside|::record_refusal(
                             prepared,
                             |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
-                            declaration.span.span.start,
-                            declaration.span.span.end,
+                            declaration.span.span.start as u64,
+                            declaration.span.span.end as u64,
                             machine_sym
                         )
                 };
@@ -3424,7 +3430,7 @@ machine prepare_call_expression(
                     let needs_close: bool8 = |static_args|::enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && (receiver != |tside|::TYPE_NONE
                         || supplied_boundary_generics > 0u32);
                     match (!needs_close) {
-    true -> {
+                        true -> {
                             match receiver == |tside|::TYPE_NONE || |tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) {
                                 true -> {
                                     prepared.calls[expr_slot].target = |pside|::CallTarget::Boundary { application: application };
@@ -3432,11 +3438,12 @@ machine prepare_call_expression(
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, callee_sym)
                             };
                         },
-    false -> match (!|pside|::append_open_call(prepared, caller, expr_slot as u32, |pside|::OpenTarget::Boundary { application: application })) {
-    true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, span_start, span_end, callee_sym),
-    false -> {}
-}
-};
+                        false ->
+                            match (!|pside|::append_open_call(prepared, caller, expr_slot as u32, |pside|::OpenTarget::Boundary { application: application })) {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, span_start, span_end, callee_sym),
+                                false -> {}
+                            }
+                    };
                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                 }
             }
@@ -4316,34 +4323,47 @@ machine finish_prep_expr(
                                         true -> |pside|::const_none(),
                                         false -> |pside|::get_expr_const(prepared, expression.value.arena_index)
                                     };
-                                    match ((adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts && (!needs_proof || !valid_indexed_entry(tables, resolved, typed, prepared, domain, $expression))) || (require_const && needs_proof)) {
-    true -> |pside|::record_refusal(
+                                    match ((adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts && (!needs_proof || !valid_indexed_entry(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            domain,
+                                            $expression
+                                        ))) || (require_const && needs_proof)) {
+                                        true ->
+                                            |pside|::record_refusal(
                                                 prepared,
                                                 |pside|::PREP_REFUSAL_DOMAIN_APPLICATION,
                                                 expr_span_start(tables, expr_slot),
                                                 expr_span_end(tables, expr_slot),
                                                 typed.membership_domains[expr_slot]
                                             ),
-    false -> match (require_const && expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.domain == |numeric|::ARITH_EXACT && integer_overflows(typed, typed.expr_types[expr_slot], cast_val)) {
-    true -> |pside|::record_refusal(
-                                                prepared,
-                                                |pside|::PREP_REFUSAL_CONST_OVERFLOW,
-                                                expr_span_start(tables, expr_slot),
-                                                expr_span_end(tables, expr_slot),
-                                                work.destination_symbol
-                                            ),
-    false -> match (cast_val.kind == |pside|::CONST_NONE && require_const) {
-    true -> |pside|::record_refusal(
-                                                prepared,
-                                                |pside|::PREP_REFUSAL_NON_CONST_EXPR,
-                                                expr_span_start(tables, expr_slot),
-                                                expr_span_end(tables, expr_slot),
-                                                0u32
-                                            ),
-    false -> {}
-}
-}
-};
+                                        false ->
+                                            match (require_const && expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.domain == |numeric|::ARITH_EXACT
+                                                    && integer_overflows(typed, typed.expr_types[expr_slot], cast_val)) {
+                                                true ->
+                                                    |pside|::record_refusal(
+                                                        prepared,
+                                                        |pside|::PREP_REFUSAL_CONST_OVERFLOW,
+                                                        expr_span_start(tables, expr_slot),
+                                                        expr_span_end(tables, expr_slot),
+                                                        work.destination_symbol
+                                                    ),
+                                                false ->
+                                                    match (cast_val.kind == |pside|::CONST_NONE && require_const) {
+                                                        true ->
+                                                            |pside|::record_refusal(
+                                                                prepared,
+                                                                |pside|::PREP_REFUSAL_NON_CONST_EXPR,
+                                                                expr_span_start(tables, expr_slot),
+                                                                expr_span_end(tables, expr_slot),
+                                                                0u32
+                                                            ),
+                                                        false -> {}
+                                                    }
+                                            }
+                                    };
                                     match require_const && !needs_proof && cast_val.kind == |pside|::CONST_DEFERRED_CALL {
                                         true ->
                                             |pside|::ConstValue {
@@ -4560,7 +4580,7 @@ machine eval_integer128_const(
         false -> |pside|::const_none(),
         true -> {
             let decoded128: |numbers|::Integer128 = match digits.start < digits.end && digits.end <= tables.spellings.length {
-                true -> |numbers|::integer128(value, |spelling_pool|::spelling(@tables.spellings, digits.start, digits.end)),
+                true -> |numbers|::integer128(value, |spelling_pool|::spelling(@tables.spellings, digits.start as u64, digits.end as u64)),
                 false -> |numbers|::Integer128::Invalid
             };
             match decoded128 {
@@ -4716,8 +4736,8 @@ machine push_patterns(
                                 false -> {}
                             };
                         },
-    |exprs|::MatchPattern::Wildcard -> {}
-};
+                        |exprs|::MatchPattern::Wildcard -> {}
+                    };
                     push_patterns(tables, resolved, terminal, patterns, remaining - 1, prepared)
                 }
             }
@@ -4751,9 +4771,9 @@ public machine prepare_measure(
             let body: |rel|::PageHandleSpan = declaration.body;
             transition {
                 resolved.symbol_kind[owner - 1] != |rside|::KIND_MEASURE || body.start.generation != generation || body.start.arena_index == 0 || body.count == 0 ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, location.start, location.end, symbol),
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, location.start as u64, location.end as u64, symbol),
                 !selected_measure(resolved, typed, symbol, 0) || |tside|::type_kind(@typed.pool, result_type) != |tside|::TY_KIND_INT || (!declaration.lexicographic && body.count != 1) ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE, location.start, location.end, symbol),
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE, location.start as u64, location.end as u64, symbol),
                 _ -> {
                     prepare_terms(tables, resolved, typed, symbol, result_type, declaration.lexicographic, body, 0, prepared);
                     match |pside|::is_ok(prepared) {
@@ -4898,23 +4918,23 @@ machine expand_rank_input(
                     );
                 },
                 |exprs|::ExpressionNode::Unary { expression } -> push_work(WORK_RANK_INPUT, expression.operand, false, prepared),
-    |exprs|::ExpressionNode::ZeroValue -> {},
-    |exprs|::ExpressionNode::TypeExpression -> {},
-    |exprs|::ExpressionNode::Match -> {},
-    |exprs|::ExpressionNode::SavedSubject -> {},
-    |exprs|::ExpressionNode::Block -> {},
-    |exprs|::ExpressionNode::Float -> {},
-    |exprs|::ExpressionNode::String -> {},
-    |exprs|::ExpressionNode::Name -> {},
-    |exprs|::ExpressionNode::Call -> {},
-    |exprs|::ExpressionNode::StructLiteral -> {},
-    |exprs|::ExpressionNode::Member -> {},
-    |exprs|::ExpressionNode::Boolean -> {},
-    |exprs|::ExpressionNode::ArrayLiteral -> {},
-    |exprs|::ExpressionNode::Indexed -> {},
-    |exprs|::ExpressionNode::Membership -> {},
-    |exprs|::ExpressionNode::Borrow -> {}
-};
+                |exprs|::ExpressionNode::ZeroValue -> {},
+                |exprs|::ExpressionNode::TypeExpression -> {},
+                |exprs|::ExpressionNode::Match -> {},
+                |exprs|::ExpressionNode::SavedSubject -> {},
+                |exprs|::ExpressionNode::Block -> {},
+                |exprs|::ExpressionNode::Float -> {},
+                |exprs|::ExpressionNode::String -> {},
+                |exprs|::ExpressionNode::Name -> {},
+                |exprs|::ExpressionNode::Call -> {},
+                |exprs|::ExpressionNode::StructLiteral -> {},
+                |exprs|::ExpressionNode::Member -> {},
+                |exprs|::ExpressionNode::Boolean -> {},
+                |exprs|::ExpressionNode::ArrayLiteral -> {},
+                |exprs|::ExpressionNode::Indexed -> {},
+                |exprs|::ExpressionNode::Membership -> {},
+                |exprs|::ExpressionNode::Borrow -> {}
+            };
         }
     }
 }
@@ -4955,25 +4975,25 @@ machine push_static_const_expressions(
                             true -> {
                                 match tables.type_references.nodes[(type_reference.arena_index - 1u32) as u64] {
                                     |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> push_work(WORK_EXPR_EXPAND, expression, false, prepared),
-    |type_nodes|::TypeReferenceNode::Unit -> {},
-    |type_nodes|::TypeReferenceNode::Callable -> {},
-    |type_nodes|::TypeReferenceNode::Constrained -> {},
-    |type_nodes|::TypeReferenceNode::Named -> {},
-    |type_nodes|::TypeReferenceNode::StaticSelection -> {},
-    |type_nodes|::TypeReferenceNode::ConstructorCarrier -> {},
-    |type_nodes|::TypeReferenceNode::SomeOpening -> {},
-    |type_nodes|::TypeReferenceNode::Generic -> {},
-    |type_nodes|::TypeReferenceNode::Reference -> {},
-    |type_nodes|::TypeReferenceNode::Slice -> {},
-    |type_nodes|::TypeReferenceNode::FixedArray -> {}
-}
+                                    |type_nodes|::TypeReferenceNode::Unit -> {},
+                                    |type_nodes|::TypeReferenceNode::Callable -> {},
+                                    |type_nodes|::TypeReferenceNode::Constrained -> {},
+                                    |type_nodes|::TypeReferenceNode::Named -> {},
+                                    |type_nodes|::TypeReferenceNode::StaticSelection -> {},
+                                    |type_nodes|::TypeReferenceNode::ConstructorCarrier -> {},
+                                    |type_nodes|::TypeReferenceNode::SomeOpening -> {},
+                                    |type_nodes|::TypeReferenceNode::Generic -> {},
+                                    |type_nodes|::TypeReferenceNode::Reference -> {},
+                                    |type_nodes|::TypeReferenceNode::Slice -> {},
+                                    |type_nodes|::TypeReferenceNode::FixedArray -> {}
+                                }
                             },
                             false -> {}
                         },
-    |exprs|::StaticMachineArgument::Name -> {},
-    |exprs|::StaticMachineArgument::EvidenceProjection -> {},
-    |exprs|::StaticMachineArgument::ConstLiteral -> {}
-};
+                    |exprs|::StaticMachineArgument::Name -> {},
+                    |exprs|::StaticMachineArgument::EvidenceProjection -> {},
+                    |exprs|::StaticMachineArgument::ConstLiteral -> {}
+                };
                 push_loop(tables, base_slot, offset, prepared)
             }
         }
@@ -5011,7 +5031,7 @@ machine expand_selection(
     };
     let span: |rel|::SyntaxSpan = tables.expressions.spans[expr_slot].span;
     match selected < typed.selection_count && selected < typed.selections.length {
-        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span.start, span.end, 0),
+        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span.start as u64, span.end as u64, 0),
         true -> {
             let selection: |tside|::BuildSelection = typed.selections[selected];
             let target: u32 = typed.call_targets[expr_slot];
@@ -5024,7 +5044,7 @@ machine expand_selection(
             };
             match current && commit > 0 && commit <= typed.boundary_count && commit <= typed.boundary_applications.length && typed.boundary_applications[commit - 1].symbol == target
                     && target != 0 && permits_call_wait(typed, caller, target, call.operational_acknowledgement, true) {
-                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, span.start, span.end, selection.commit),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, selection.commit),
                 true ->
                     match selection.receiver {
                         |tside|::SelectionReceiver::Description { .. } -> {},
@@ -5289,7 +5309,7 @@ machine push_fast_body_expr_status(
                                         true -> {
                                             let sym_slot: u64 = (sym_id - 1u32) as u64;
                                             match ((prepared.sym_dirty & |pside|::SYM_DIRTY_CONST_EVAL_STATE) != 0u32 && prepared.const_eval_state[sym_slot] == |pside|::CONST_STATE_IN_PROGRESS) {
-    true -> {
+                                                true -> {
                                                     |pside|::record_refusal(
                                                         prepared,
                                                         |pside|::PREP_REFUSAL_CONST_CYCLE,
@@ -5299,14 +5319,15 @@ machine push_fast_body_expr_status(
                                                     );
                                                     0u8
                                                 },
-    false -> match ((prepared.sym_dirty & |pside|::SYM_DIRTY_CONST) != 0u32 && prepared.sym_const[sym_slot].kind != |pside|::CONST_NONE) {
-    true -> {
-                                                    prepared.expr_const[expr_slot] = prepared.sym_const[sym_slot];
-                                                    1u8
-                                                },
-    false -> 0u8
-}
-}
+                                                false ->
+                                                    match ((prepared.sym_dirty & |pside|::SYM_DIRTY_CONST) != 0u32 && prepared.sym_const[sym_slot].kind != |pside|::CONST_NONE) {
+                                                        true -> {
+                                                            prepared.expr_const[expr_slot] = prepared.sym_const[sym_slot];
+                                                            1u8
+                                                        },
+                                                        false -> 0u8
+                                                    }
+                                            }
                                         }
                                     }
                                 }
@@ -5628,24 +5649,41 @@ machine expand_stmt_work_item(
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
                     match tables.statements.statements[stmt_slot] {
-    |flow|::StatementNode::LocalData { slot as local_slot } -> match ((local_slot as u64) < tables.statements.local_data.length) { true -> push_fast_body_expr(tables, resolved, tables.statements.local_data[local_slot as u64].initial_value, prepared), false -> {} },
-    |flow|::StatementNode::Assignment { slot as assign_slot } -> match ((assign_slot as u64) < tables.statements.assignments.length) { true -> {
-                            let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
-                            push_fast_body_expr(tables, resolved, value.value, prepared);
-                            push_fast_body_expr(tables, resolved, value.target, prepared);
-                        }, false -> {} },
-    |flow|::StatementNode::Call { value } -> push_fast_body_expr(tables, resolved, value.expression, prepared),
-    |flow|::StatementNode::Expression { expression } -> push_fast_body_expr(tables, resolved, expression, prepared),
-    |flow|::StatementNode::ProofOutputBindingStatement { slot as pob_slot } -> match ((pob_slot as u64) < tables.statements.proof_output_bindings.length) { true -> push_fast_body_expr(tables, resolved, tables.statements.proof_output_bindings[pob_slot as u64].call, prepared), false -> {} },
-    |flow|::StatementNode::Dispatch { handle } -> push_dispatch(@tables.statements.dispatches, handle, prepared),
-    |flow|::StatementNode::Transition { slot as trans_slot } -> match ((trans_slot as u64) < tables.statements.transitions.length) { true -> push_exit(
-                                @tables.statements,
-                                tables.statements.transitions[trans_slot as u64].guard,
-                                tables.statements.transitions[trans_slot as u64].target,
-                                prepared
-                            ), false -> {} },
-    |flow|::StatementNode::AuthoredAssembly { .. } -> {}
-};
+                        |flow|::StatementNode::LocalData { slot as local_slot } ->
+                            match ((local_slot as u64) < tables.statements.local_data.length) {
+                                true -> push_fast_body_expr(tables, resolved, tables.statements.local_data[local_slot as u64].initial_value, prepared),
+                                false -> {}
+                            },
+                        |flow|::StatementNode::Assignment { slot as assign_slot } ->
+                            match ((assign_slot as u64) < tables.statements.assignments.length) {
+                                true -> {
+                                    let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
+                                    push_fast_body_expr(tables, resolved, value.value, prepared);
+                                    push_fast_body_expr(tables, resolved, value.target, prepared);
+                                },
+                                false -> {}
+                            },
+                        |flow|::StatementNode::Call { value } -> push_fast_body_expr(tables, resolved, value.expression, prepared),
+                        |flow|::StatementNode::Expression { expression } -> push_fast_body_expr(tables, resolved, expression, prepared),
+                        |flow|::StatementNode::ProofOutputBindingStatement { slot as pob_slot } ->
+                            match ((pob_slot as u64) < tables.statements.proof_output_bindings.length) {
+                                true -> push_fast_body_expr(tables, resolved, tables.statements.proof_output_bindings[pob_slot as u64].call, prepared),
+                                false -> {}
+                            },
+                        |flow|::StatementNode::Dispatch { handle } -> push_dispatch(@tables.statements.dispatches, handle, prepared),
+                        |flow|::StatementNode::Transition { slot as trans_slot } ->
+                            match ((trans_slot as u64) < tables.statements.transitions.length) {
+                                true ->
+                                    push_exit(
+                                        @tables.statements,
+                                        tables.statements.transitions[trans_slot as u64].guard,
+                                        tables.statements.transitions[trans_slot as u64].target,
+                                        prepared
+                                    ),
+                                false -> {}
+                            },
+                        |flow|::StatementNode::AuthoredAssembly { .. } -> {}
+                    };
                 }
             };
         }
@@ -5898,16 +5936,17 @@ public machine prepare_const_projection_substitution(
                     true -> {
                         let row: |const_sub|::ExprNodeRow = expressions[expr_index];
                         match (row.kind == |const_sub|::EXPR_KIND_INTEGER) {
-    true -> {
+                            true -> {
                                 prepared.expr_const[expr_index] = |pside|::const_uint(row.integer_value);
                             },
-    false -> match (row.kind == |const_sub|::EXPR_KIND_BOOLEAN) {
-    true -> {
-                                prepared.expr_const[expr_index] = |pside|::const_bool(row.bool_value);
-                            },
-    false -> {}
-}
-};
+                            false ->
+                                match (row.kind == |const_sub|::EXPR_KIND_BOOLEAN) {
+                                    true -> {
+                                        prepared.expr_const[expr_index] = |pside|::const_bool(row.bool_value);
+                                    },
+                                    false -> {}
+                                }
+                        };
                     },
                     false -> {}
                 };
@@ -6009,8 +6048,8 @@ public machine prepare_generic_specialization(
                     |pside|::record_refusal(
                         prepared,
                         |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH,
-                        declaration.span.span.start,
-                        declaration.span.span.end,
+                        declaration.span.span.start as u64,
+                        declaration.span.span.end as u64,
                         template_symbol
                     );
                     |pside|::SPEC_NONE
@@ -6019,8 +6058,8 @@ public machine prepare_generic_specialization(
                     |pside|::record_refusal(
                         prepared,
                         |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
-                        declaration.span.span.start,
-                        declaration.span.span.end,
+                        declaration.span.span.start as u64,
+                        declaration.span.span.end as u64,
                         template_symbol
                     );
                     |pside|::SPEC_NONE
@@ -6029,8 +6068,8 @@ public machine prepare_generic_specialization(
                     |pside|::record_refusal(
                         prepared,
                         |pside|::PREP_REFUSAL_INVALID_HANDLE,
-                        declaration.span.span.start,
-                        declaration.span.span.end,
+                        declaration.span.span.start as u64,
+                        declaration.span.span.end as u64,
                         template_symbol
                     );
                     |pside|::SPEC_NONE
@@ -6042,8 +6081,8 @@ public machine prepare_generic_specialization(
                             |pside|::record_refusal(
                                 prepared,
                                 |pside|::PREP_REFUSAL_INVALID_HANDLE,
-                                declaration.span.span.start,
-                                declaration.span.span.end,
+                                declaration.span.span.start as u64,
+                                declaration.span.span.end as u64,
                                 template_symbol
                             );
                             |pside|::SPEC_NONE
@@ -6057,8 +6096,8 @@ public machine prepare_generic_specialization(
                                 0u64,
                                 expected_count,
                                 type_arguments,
-                                declaration.span.span.start,
-                                declaration.span.span.end
+                                declaration.span.span.start as u64,
+                                declaration.span.span.end as u64
                             );
                             match |pside|::is_ok(prepared) {
                                 false -> |pside|::SPEC_NONE,
@@ -7899,20 +7938,22 @@ machine expand_name_expr(
                         true -> {
                             let sym_slot: u64 = (sym_id - 1u32) as u64;
                             match ((prepared.sym_dirty & |pside|::SYM_DIRTY_CONST_EVAL_STATE) != 0u32 && prepared.const_eval_state[sym_slot] == |pside|::CONST_STATE_IN_PROGRESS) {
-    true -> |pside|::record_refusal(
+                                true ->
+                                    |pside|::record_refusal(
                                         prepared,
                                         |pside|::PREP_REFUSAL_CONST_CYCLE,
                                         expr_span_start(tables, expr_slot),
                                         expr_span_end(tables, expr_slot),
                                         sym_id
                                     ),
-    false -> match ((prepared.sym_dirty & |pside|::SYM_DIRTY_CONST) != 0u32 && prepared.sym_const[sym_slot].kind != |pside|::CONST_NONE) {
-    true -> {
-                                    prepared.expr_const[expr_slot] = prepared.sym_const[sym_slot];
-                                },
-    false -> {}
-}
-};
+                                false ->
+                                    match ((prepared.sym_dirty & |pside|::SYM_DIRTY_CONST) != 0u32 && prepared.sym_const[sym_slot].kind != |pside|::CONST_NONE) {
+                                        true -> {
+                                            prepared.expr_const[expr_slot] = prepared.sym_const[sym_slot];
+                                        },
+                                        false -> {}
+                                    }
+                            };
                         }
                     };
                 }

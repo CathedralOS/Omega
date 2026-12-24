@@ -231,13 +231,18 @@ machine resolve_operand_in_roots(
                                 begin >= end || end > source.length -> false,
                                 _ -> {
                                     let suffix: @[u8] = |deferred|::member(written, @source[begin..end]);
-                                    let operand_start: u64 = operand.written.start;
-                                    let operand_end: u64 = operand.written.end;
+                                    let operand_start: u64 = operand.written.start as u64;
+                                    let operand_end: u64 = operand.written.end as u64;
+                                    let written_len: u64 = written.length;
                                     transition {
-                                        suffix.length == 0 || operand_start > operand_end || operand_end > source.length || written.length > operand_end - operand_start ->
+                                        suffix.length == 0 || operand_start > operand_end || operand_end > source.length || written_len > operand_end - operand_start ->
                                             false,
                                         _ -> {
-                                            let arg_slice: @[u8] = @source[operand_start + written.length..operand_end];
+                                            let arg_start: u64 = operand_start +| written_len;
+                                            let arg_slice: @[u8] = match arg_start <= operand_end && operand_end <= source.length {
+                                                true -> @source[arg_start..operand_end],
+                                                false -> @"" [..]
+                                            };
                                             mutable first_arg: u32 = 0u32;
                                             mutable arg_count: u32 = 0u32;
                                             let args_ok: bool8 = match arg_slice.length == 0u64 {
@@ -814,7 +819,7 @@ machine capture_providers(
                         _ -> {
                             mutable subject: Operand;
                             mutable provider: Operand;
-                            let source_id: u64 = row.request.source_span.source_id;
+                            let source_id: u64 = row.request.source_span.source_id as u64;
                             transition resolve_operand_path(
                                     inputs,
                                     input_slabs,
@@ -913,7 +918,7 @@ machine capture_natives(
                                 true -> false,
                                 false -> {
                                     mutable declaration: Operand;
-                                    let source_id: u64 = row.declaration.operand.source_span.source_id;
+                                    let source_id: u64 = row.declaration.operand.source_span.source_id as u64;
                                     transition !resolve_operand_path(
                                             inputs,
                                             input_slabs,

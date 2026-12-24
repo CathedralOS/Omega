@@ -259,8 +259,8 @@ public machine test_relocation_and_identifier_paths(
     require_true(path.kind == |id|::IDENT_KIND_SOURCE_BACKED && path.source_gen == catalog.source_gen);
     require_true(path.source_span.span.start == 0u64 && path.source_span.span.end == 22u64);
     require_true(buffers.arena.owned_len == 0u64);
-    let first_byte: u64 = path.source_span.span.start;
-    let end_byte: u64 = path.source_span.span.end;
+    let first_byte: u64 = path.source_span.span.start as u64;
+    let end_byte: u64 = path.source_span.span.end as u64;
     match first_byte <= end_byte && end_byte <= authored.length {
         true -> require_true(text_matches(@authored[first_byte..end_byte], "catalog::Batch::encode", 0u64)),
         false -> require_true(false)
@@ -357,7 +357,7 @@ public machine test_only_exact_paths_reuse_source(
     let renamed: [|id|::Identifier; 2] = [members[0], replacement];
     let joined: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @renamed[..]);
     require_true(joined.kind == |id|::IDENT_KIND_OWNED && joined.owned_len == 9);
-    let start: u64 = joined.owned_start;
+    let start: u64 = joined.owned_start as u64;
     require_true(start <= |id|::IDENT_TEXT_CAP - 9 && text_matches(@bufs.arena.owned_bytes[start..start + 9], "root::two", 0));
 
     bufs.arena.owned_len = |id|::IDENT_TEXT_CAP;
@@ -371,7 +371,10 @@ machine source_member(
     start: u64,
     end: u64
 ) -> |id|::Identifier {
-    |id|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 1u64, span: |rel|::SyntaxSpan { start: start, end: end } })
+    match start <= 4294967295u64 && end <= 4294967295u64 {
+        true -> |id|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 1u32, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } }),
+        false -> |id|::ident_missing()
+    }
 }
 
 machine text_matches(
@@ -413,8 +416,8 @@ public machine test_selected_path_across_arguments(
 
     let unpublished: |id|::Identifier = |id|::Identifier {
         kind: |id|::IDENT_KIND_OWNED,
-        owned_start: 48u64,
-        owned_len: 1u64,
+        owned_start: 48u16,
+        owned_len: 1u16,
         ..
     };
     let invalid: [|id|::Identifier; 2] = [selected, unpublished];

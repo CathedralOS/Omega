@@ -111,10 +111,10 @@ public machine check(
                             false -> {}
                         };
                     },
-    |exprs|::StaticMachineArgument::TypeReference -> {},
-    |exprs|::StaticMachineArgument::EvidenceProjection -> {},
-    |exprs|::StaticMachineArgument::ConstLiteral -> {}
-};
+                    |exprs|::StaticMachineArgument::TypeReference -> {},
+                    |exprs|::StaticMachineArgument::EvidenceProjection -> {},
+                    |exprs|::StaticMachineArgument::ConstLiteral -> {}
+                };
                 visit(bytes, tables, resolved, owner, formals, arguments, start, end, remaining - 1, typed)
             }
         }
@@ -301,8 +301,8 @@ machine field(
     owner: u32,
     item: |exprs|::TableStructLiteralField
 ) -> u32 {
-    let start: u64 = item.name.source_span.span.start;
-    let end: u64 = item.name.source_span.span.end;
+    let start: u64 = item.name.source_span.span.start as u64;
+    let end: u64 = item.name.source_span.span.end as u64;
     transition item.qualifier.kind == |ids|::IDENT_KIND_MISSING && item.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= bytes.length {
         false -> 0,
         true ->

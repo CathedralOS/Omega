@@ -66,16 +66,16 @@ machine collect(
                 |parser|::Root::Machine { declaration } -> {
                     let symbol: u32 = |symbols|::find_child_by_decl_and_kind(@checked.resolved, |symbols|::ROOT_SYMBOL, index as u32, |symbols|::KIND_MACHINE);
                     let id: u64 = symbol as u64;
-                    let start: u64 = declaration.span.span.start;
-                    let end: u64 = declaration.span.span.end;
+                    let start: u64 = declaration.span.span.start as u64;
+                    let end: u64 = declaration.span.span.end as u64;
                     transition {
                         id == 0 || id > |symbols|::MAX_SYMBOLS || id > checked.resolved.symbol_count as u64 -> false,
                         declaration.bodyless || declaration.boundary || declaration.nested_machines.count != 0 || declaration.path.count != 1 -> false,
                         declaration.span.source_id != 0 || start < previous || start >= end || end > source.length -> false,
                         _ -> {
                             let slot: u64 = id - 1;
-                            let first: u64 = checked.resolved.machine_name_spans[slot].span.start;
-                            let last: u64 = checked.resolved.machine_name_spans[slot].span.end;
+                            let first: u64 = checked.resolved.machine_name_spans[slot].span.start as u64;
+                            let last: u64 = checked.resolved.machine_name_spans[slot].span.end as u64;
                             transition {
                                 !checked.resolved.machine_overloads[slot].free || checked.resolved.machine_overloads[slot].group != 0 -> false,
                                 checked.resolved.machine_attached_data[slot] != 0 || checked.resolved.symbol_is_public[slot] != declaration.is_public -> false,
@@ -140,8 +140,8 @@ machine follow(
         index >= checked.parsed.roots.tables.expressions.spans.length || index >= checked.resolved.expr_syms.length || index >= checked.typed.call_targets.length ->
             false,
         _ -> {
-            let start: u64 = checked.parsed.roots.tables.expressions.spans[index].span.start;
-            let end: u64 = checked.parsed.roots.tables.expressions.spans[index].span.end;
+            let start: u64 = checked.parsed.roots.tables.expressions.spans[index].span.start as u64;
+            let end: u64 = checked.parsed.roots.tables.expressions.spans[index].span.end as u64;
             transition {
                 checked.parsed.roots.tables.expressions.spans[index].source_id != 0 || start > end -> false,
                 start < owner.start || start >= owner.end -> follow(checked, owner, graph, index + 1, limit),

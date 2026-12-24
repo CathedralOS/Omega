@@ -34,15 +34,15 @@ public machine route(
         local: local,
         root_start: match local {
             true -> 0,
-            false -> row.root.source_span.span.start
+            false -> row.root.source_span.span.start as u64
         },
         root_end: match local {
             true -> 0,
-            false -> row.root.source_span.span.end
+            false -> row.root.source_span.span.end as u64
         },
-        alias_start: row.alias.source_span.span.start,
-        alias_end: row.alias.source_span.span.end,
-        declaration_start: row.span.span.start,
+        alias_start: row.alias.source_span.span.start as u64,
+        alias_end: row.alias.source_span.span.end as u64,
+        declaration_start: row.span.span.start as u64,
         qualified: row.qualifiers.count != 0
     }
 }

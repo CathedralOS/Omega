@@ -119,8 +119,15 @@ public machine source_range(
     let end: u64 = sp.span_end as u64;
     transition sp.kind == FLOAT_KIND_SOURCE_BACKED && entry.generation != 0 && start < end && end <= (entry.text_len as u64) && base <= slab_len
             && end <= slab_len - base {
-        true -> |spans|::SyntaxSpan { start: base + start, end: base + end },
-        false -> |spans|::SyntaxSpan { start: 0, end: 0 }
+        true -> {
+            let abs_start: u64 = base + start;
+            let abs_end: u64 = base + end;
+            match abs_start <= 4294967295u64 && abs_end <= 4294967295u64 {
+                true -> |spans|::SyntaxSpan { start: abs_start as u32, end: abs_end as u32 },
+                false -> |spans|::SyntaxSpan { start: 0u32, end: 0u32 }
+            }
+        },
+        false -> |spans|::SyntaxSpan { start: 0u32, end: 0u32 }
     }
 }
 
@@ -296,7 +303,7 @@ public machine negated_in_file(
                     transition {
                         source[start] == 45 && spelling.span_start < spelling.span_end ->
                             float_spelling_source_backed(spelling.source_handle, id, spelling.span_start + 1u32, spelling.span_end),
-                        location.span.end == start && location.span.start < start && source[location.span.start] == 45 ->
+                        location.span.end == start && (location.span.start as u64) < start && (location.span.start as u64) < source.length && source[location.span.start as u64] == 45 ->
                             float_spelling_source_backed(spelling.source_handle, id, left, spelling.span_end),
                         _ -> negate_text(@source[start..end], id, left, right)
                     }
@@ -404,7 +411,7 @@ public machine pooled_landing(
     match spelling.kind == FLOAT_KIND_SOURCE_BACKED {
         true -> {
             let span: |spans|::SyntaxSpan = source_range(spelling, owner, pool.length);
-            text_landing(|strings|::spelling(pool, span.start, span.end))
+            text_landing(|strings|::spelling(pool, span.start as u64, span.end as u64))
         },
         false -> landing(spelling, owner, "")
     }

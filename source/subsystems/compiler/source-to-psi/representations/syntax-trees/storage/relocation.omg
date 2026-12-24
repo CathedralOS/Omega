@@ -28,12 +28,12 @@ public machine page_handle_span(
 }
 
 public data SyntaxSpan [copy] {
-    start: u64;
-    end: u64;
+    start: u32;
+    end: u32;
 }
 
 public data SyntaxSourceSpan [copy] {
-    source_id: u64;
+    source_id: u32;
     span: SyntaxSpan;
 }
 
@@ -91,8 +91,9 @@ public machine relocate_source_span(
     source_span: SyntaxSourceSpan,
     relocation: PageRelocation
 ) -> SyntaxSourceSpan {
-    SyntaxSourceSpan {
-        source_id: relocate_source_id(source_span.source_id, relocation),
-        span: source_span.span
+    let relocated_id: u64 = relocate_source_id(source_span.source_id as u64, relocation);
+    match relocated_id <= 4294967295u64 {
+        true -> SyntaxSourceSpan { source_id: relocated_id as u32, span: source_span.span },
+        false -> source_span
     }
 }

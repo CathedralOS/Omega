@@ -787,8 +787,8 @@ public machine selected_compilation_result(
                     false -> BuildLocation::Unknown,
                     true -> {
                         BuildLocation::File {
-                            source_id: workspace.resolved.machine_name_spans[slot].source_id,
-                            start: workspace.resolved.machine_name_spans[slot].span.start
+                            source_id: workspace.resolved.machine_name_spans[slot].source_id as u64,
+                            start: workspace.resolved.machine_name_spans[slot].span.start as u64
                         }
                     }
                 }

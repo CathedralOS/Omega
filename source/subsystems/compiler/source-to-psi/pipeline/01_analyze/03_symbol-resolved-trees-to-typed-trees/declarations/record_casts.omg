@@ -253,7 +253,7 @@ machine domain_handle(
                 true ->
                     select(
                         resolved,
-                        |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, span.start, span.end)),
+                        |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, span.start as u64, span.end as u64)),
                         carrier,
                         reference.arguments.count,
                         typed,

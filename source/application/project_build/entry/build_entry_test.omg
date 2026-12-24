@@ -27,12 +27,13 @@ machine require_true(
 machine make_source_ident(
     start_pos: u64,
     end_pos: u64
-) -> |ids|::Identifier {
+) -> |ids|::Identifier
+    requires start_pos <= 4294967295u64 && end_pos <= 4294967295u64 {
     |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |reloc|::SyntaxSourceSpan {
-            source_id: 4294967301u64,
-            span: |reloc|::SyntaxSpan { start: start_pos, end: end_pos },
+            source_id: 4294967295u32,
+            span: |reloc|::SyntaxSpan { start: start_pos as u32, end: end_pos as u32 },
             ..
         },
         ..
@@ -65,7 +66,7 @@ public machine test_build_source_is_selected_before_product_configuration()
     |entry|::record_machine(source, @tables, @members[..], declaration, @mutable roots);
     let stage: |planner|::SelectedStage = |planner|::select_stage(roots, "build.omg", "linux_x86_64", request);
     require_true(stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root && !stage.default_main_slot.exists);
-    require_true(stage.authored_entry.source_id == 4294967301u64 && stage.authored_entry.span_start == 8 && stage.authored_entry.span_end == 13);
+    require_true(stage.authored_entry.source_id == 4294967295u64 && stage.authored_entry.span_start == 8 && stage.authored_entry.span_end == 13);
     require_true(stage.build_prelude.inject && !stage.build_prelude.has_alias_for);
     |entry|::record_data(source, @tables, make_source_ident(24, 33), @mutable roots);
     let shadowed: |planner|::SelectedStage = |planner|::select_stage(roots, "build.omg", "linux_x86_64", request);
@@ -206,6 +207,7 @@ public machine test_profile_suffix_is_checked_only_in_an_authored_build()
 machine reject_suffix(
     source: @[u8]
 )
+    requires source.length <= 4294967295u64
     crashes? Trap {
     let members: [|ids|::Identifier; 2] = [make_source_ident(0, 5), make_source_ident(6, source.length)];
     mutable names: [|profiles|::Name; 2];
@@ -260,7 +262,7 @@ public machine test_named_profile_selects_the_full_declaration_before_planning()
     require_true(!|profiles|::select(source, @names[..2], "build_profile_ci", @mutable roots));
     require_true(roots.authored_entry.span_start == 18 && roots.authored_entry.span_end == 23);
     require_true(|profiles|::select(source, @names[..2], "ci", @mutable roots));
-    require_true(roots.free_build_machine_count == 1 && roots.authored_entry.source_id == 4294967301u64);
+    require_true(roots.free_build_machine_count == 1 && roots.authored_entry.source_id == 4294967295u64);
     require_true(roots.authored_entry.span_start == 24 && roots.authored_entry.span_end == 40);
     require_true(|profiles|::select(source, @names[..2], "Zed", @mutable roots));
     require_true(roots.authored_entry.span_start == 0 && roots.authored_entry.span_end == 17);
@@ -284,9 +286,9 @@ machine record_profile(
             let name: |ids|::Identifier = members[slot - 1];
             name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && |profiles|::record(
                 source,
-                name.source_span.source_id,
-                name.source_span.span.start,
-                name.source_span.span.end,
+                name.source_span.source_id as u64,
+                name.source_span.span.start as u64,
+                name.source_span.span.end as u64,
                 names,
                 catalog
             )

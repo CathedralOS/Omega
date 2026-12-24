@@ -990,8 +990,8 @@ machine index_vocabulary(
 ) {
     match origin {
         PageOrigin::Bundled { source_id, file } -> {
-            let start: u64 = name.source_span.span.start;
-            let end: u64 = name.source_span.span.end;
+            let start: u64 = name.source_span.span.start as u64;
+            let end: u64 = name.source_span.span.end as u64;
             let id: u64 = symbol as u64;
             match id > 0 && id <= resolved.core_vocabulary.length && name.source_span.source_id == source_id && start < end && end <= source.length {
                 true -> {
@@ -1951,8 +1951,8 @@ machine resolve_exact(
             false -> 0u32,
             true -> {
                 let alias: |syntax_ids|::Identifier = roots.imports[at].alias;
-                let start: u64 = alias.source_span.span.start;
-                let end: u64 = alias.source_span.span.end;
+                let start: u64 = alias.source_span.span.start as u64;
+                let end: u64 = alias.source_span.span.end as u64;
                 transition alias.source_span.source_id == row.importer_source_id && start < end && end <= source.length {
                     false -> 0u32,
                     true -> |rside|::intern_name(@mutable resolved.names, @source[start..end])
@@ -2802,8 +2802,8 @@ machine bind_page_imports(
                                 }
                             },
                             false -> {
-                                let start: u64 = root.source_span.span.start;
-                                let end: u64 = root.source_span.span.end;
+                                let start: u64 = root.source_span.span.start as u64;
+                                let end: u64 = root.source_span.span.end as u64;
                                 transition start >= end || end > source.length {
                                     true -> PathMatch::Missing,
                                     false -> {
@@ -2888,8 +2888,8 @@ machine bind_page_imports(
             true -> true,
             false -> {
                 let comp: |syntax_ids|::Identifier = comps[remaining - 1];
-                let cs: u64 = comp.source_span.span.start;
-                let ce: u64 = comp.source_span.span.end;
+                let cs: u64 = comp.source_span.span.start as u64;
+                let ce: u64 = comp.source_span.span.end as u64;
                 transition cs < ce && ce <= source.length {
                     false -> false,
                     true -> {
@@ -2941,8 +2941,8 @@ machine bind_page_imports(
         ident: |syntax_ids|::Identifier,
         expected: @[u8]
     ) -> bool8 {
-        let s: u64 = ident.source_span.span.start;
-        let e: u64 = ident.source_span.span.end;
+        let s: u64 = ident.source_span.span.start as u64;
+        let e: u64 = ident.source_span.span.end as u64;
         transition s < e && e <= source.length {
             false -> false,
             true -> bytes_equal(@source[s..e], expected, 0)

@@ -650,7 +650,13 @@ machine field_name(
     start: u64
 ) -> |identifiers|::Identifier
     requires start < 100u64 {
-    |identifiers|::ident_source_backed(3u32, |rel|::SyntaxSourceSpan { source_id: 23u64, span: |rel|::SyntaxSpan { start: start, end: start + 1u64 } })
+    |identifiers|::ident_source_backed(
+        3u32,
+        |rel|::SyntaxSourceSpan {
+            source_id: 23u32,
+            span: |rel|::SyntaxSpan { start: start as u32, end: (start + 1u64) as u32 }
+        }
+    )
 }
 
 machine fields(

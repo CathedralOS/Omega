@@ -94,8 +94,8 @@ machine positional_name(
     name: |identifiers|::Identifier,
     position: u64
 ) -> |identifiers|::Identifier {
-    let start: u64 = name.source_span.span.start;
-    let end: u64 = name.source_span.span.end;
+    let start: u64 = name.source_span.span.start as u64;
+    let end: u64 = name.source_span.span.end as u64;
     mutable suffix: [u8; 21];
     suffix[0] = 35u8;
     let length: u64 = |source_text|::append_u64_decimal(@mutable suffix[..], 1, position);

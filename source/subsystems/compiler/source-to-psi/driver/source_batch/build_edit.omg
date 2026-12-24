@@ -84,12 +84,19 @@ machine identifier_equals(
     ident: |ids|::Identifier,
     expected: @[u8]
 ) -> bool8 {
-    let start: u64 = ident.source_span.span.start;
-    let end: u64 = ident.source_span.span.end;
+    let start: u64 = ident.source_span.span.start as u64;
+    let end: u64 = ident.source_span.span.end as u64;
+    let owned_start: u64 = ident.owned_start as u64;
+    let owned_len: u64 = ident.owned_len as u64;
     transition {
         ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> |keywords|::lexeme_equals(@source[start..end], expected),
-        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && ident.owned_start <= arena.owned_len && ident.owned_len <= arena.owned_len - ident.owned_start ->
-            |keywords|::lexeme_equals(@arena.owned_bytes[ident.owned_start..ident.owned_start + ident.owned_len], expected),
+        ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && owned_start <= arena.owned_len && owned_len <= arena.owned_len - owned_start -> {
+            let owned_end: u64 = owned_start + owned_len;
+            transition owned_start <= owned_end && owned_end <= arena.owned_bytes.length {
+                true -> |keywords|::lexeme_equals(@arena.owned_bytes[owned_start..owned_end], expected),
+                false -> false
+            }
+        },
         _ -> false
     }
 }
@@ -288,7 +295,7 @@ machine first_control_boundary_loop(
                                 true ->
                                     BoundaryLookup {
                                         found: true,
-                                        offset: parsed.roots.tables.statements.dispatches.items[dslot - 1u64].source_span.span.start
+                                        offset: parsed.roots.tables.statements.dispatches.items[dslot - 1u64].source_span.span.start as u64
                                     },
                                 false -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
                             }
@@ -296,7 +303,7 @@ machine first_control_boundary_loop(
                         |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < parsed.roots.tables.statements.transitions.length ->
                             BoundaryLookup {
                                 found: true,
-                                offset: parsed.roots.tables.statements.transitions[stmt_slot as u64].source_span.span.start
+                                offset: parsed.roots.tables.statements.transitions[stmt_slot as u64].source_span.span.start as u64
                             },
                         _ -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
                     }
@@ -406,8 +413,8 @@ public machine discover_build_layout(
                                         0u64,
                                         0u64,
                                         false,
-                                        name_span.start,
-                                        name_span.end
+                                        name_span.start as u64,
+                                        name_span.end as u64
                                     );
                                     transition !machine_tok.found || machine_tok.index >= token_len {
                                         true -> LayoutDiscovery::NonCanonicalSignature,
@@ -497,7 +504,7 @@ public machine discover_build_layout(
                                                                         true ->
                                                                             BoundaryLookup {
                                                                                 found: true,
-                                                                                offset: parsed.roots.tables.nested_machines.items[nested_first - 1u64].span.span.start
+                                                                                offset: parsed.roots.tables.nested_machines.items[nested_first - 1u64].span.span.start as u64
                                                                             },
                                                                         false -> BoundaryLookup { found: false, offset: 0u64 }
                                                                     }

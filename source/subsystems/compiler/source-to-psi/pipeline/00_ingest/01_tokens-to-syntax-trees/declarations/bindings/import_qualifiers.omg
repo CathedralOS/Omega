@@ -54,7 +54,7 @@ public machine close_declaration(
     transition {
         first.types > end || end > tables.type_references.nodes.length || used > tables.type_references.constraints.length || owner.start >= owner.end -> false,
         first.expressions > recorded || recorded > tables.expressions.qualifiers.length -> false,
-        !record_qualifier(pending, head, owner.start) -> false,
+        !record_qualifier(pending, head, owner.start as u64) -> false,
         first.type_qualifiers != tables.type_references.qualified_count && !collect(pending, @tables.type_references.nodes[first.types..end], @tables.type_references.constraints[0..used], 0) ->
             false,
         first.expressions != recorded && !record_expressions(pending, @tables.expressions.qualifiers[first.expressions..recorded], 0) -> false,
@@ -112,16 +112,16 @@ public machine close_declaration(
                             false -> false
                         }
                     },
-    |types|::TypeReferenceNode::Unit -> true,
-    |types|::TypeReferenceNode::Callable -> true,
-    |types|::TypeReferenceNode::StaticSelection -> true,
-    |types|::TypeReferenceNode::ConstructorCarrier -> true,
-    |types|::TypeReferenceNode::SomeOpening -> true,
-    |types|::TypeReferenceNode::Reference -> true,
-    |types|::TypeReferenceNode::Slice -> true,
-    |types|::TypeReferenceNode::ConstExpression -> true,
-    |types|::TypeReferenceNode::FixedArray -> true
-};
+                    |types|::TypeReferenceNode::Unit -> true,
+                    |types|::TypeReferenceNode::Callable -> true,
+                    |types|::TypeReferenceNode::StaticSelection -> true,
+                    |types|::TypeReferenceNode::ConstructorCarrier -> true,
+                    |types|::TypeReferenceNode::SomeOpening -> true,
+                    |types|::TypeReferenceNode::Reference -> true,
+                    |types|::TypeReferenceNode::Slice -> true,
+                    |types|::TypeReferenceNode::ConstExpression -> true,
+                    |types|::TypeReferenceNode::FixedArray -> true
+                };
                 transition accepted {
                     true -> collect(pending, nodes, domains, index + 1),
                     false -> false
@@ -203,7 +203,7 @@ machine group(
             let first: u64 = output.used;
             transition {
                 alias.start >= alias.end || alias.end > source.length -> false,
-                !append_matches(source, @source[alias.start..alias.end], alias.end - alias.start, source[alias.start], source[alias.end - 1u64], items, members, rows, output, 0) ->
+                !append_matches(source, @source[alias.start..alias.end], (alias.end - alias.start) as u64, source[alias.start], source[alias.end - 1u32], items, members, rows, output, 0) ->
                     false,
                 _ -> {
                     let end: u64 = output.used;
@@ -240,8 +240,8 @@ machine append_matches(
     transition index == rows.length {
         true -> true,
         false -> {
-            let start: u64 = rows[index].alias.start;
-            let end: u64 = rows[index].alias.end;
+            let start: u64 = rows[index].alias.start as u64;
+            let end: u64 = rows[index].alias.end as u64;
             let slot: u64 = output.used;
             transition {
                 start >= end || end > source.length -> false,

@@ -108,7 +108,10 @@ machine make_ident(
     start: u64,
     end: u64
 ) -> |ids|::Identifier {
-    |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: start, end: end } })
+    match start <= 4294967295u64 && end <= 4294967295u64 {
+        true -> |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u32, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } }),
+        false -> |ids|::ident_missing()
+    }
 }
 
 machine make_handle(
@@ -3607,8 +3610,8 @@ public machine test_record_destination_admits_bounded_type_parameter_data_case()
     let value_ident: |ids|::Identifier = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 0u64, end: 5u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 0u32, end: 5u32 }
         },
         ..
     };
@@ -3762,8 +3765,8 @@ public machine test_builtin_function_call_return_types_code_layout_and_address_o
     let flag_ident: |ids|::Identifier = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 39u64, end: 43u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 39u32, end: 43u32 }
         },
         ..
     };
@@ -3951,16 +3954,16 @@ public machine test_layout_storage_projection_carrier_init_and_accessor_coercion
     let payload_ident: |ids|::Identifier = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 0u64, end: 7u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 0u32, end: 7u32 }
         },
         ..
     };
     let env_ident: |ids|::Identifier = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 8u64, end: 15u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 8u32, end: 15u32 }
         },
         ..
     };
@@ -4552,12 +4555,12 @@ public machine test_record_cast_set_is_checked_before_publishing_symbols()
     // Names[0] = "DomA" (0..4), Names[1] = "DomB" (5..9)
     tables.type_references.names[0] = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-        source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0u64, end: 4u64 }, .. },
+        source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 0u32, end: 4u32 }, .. },
         ..
     };
     tables.type_references.names[1] = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-        source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 5u64, end: 9u64 }, .. },
+        source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 5u32, end: 9u32 }, .. },
         ..
     };
     tables.type_references.used = 2u64;
@@ -4704,16 +4707,16 @@ public machine test_nested_unspecialized_const_generic_constructor_infers_string
     let inner_ident: |ids|::Identifier = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 0u64, end: 5u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 0u32, end: 5u32 }
         },
         ..
     };
     let name_ident: |ids|::Identifier = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 5u64, end: 9u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 5u32, end: 9u32 }
         },
         ..
     };

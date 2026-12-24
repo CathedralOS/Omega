@@ -242,11 +242,11 @@ machine intern_type_binder(
             let span: |rel|::SyntaxSpan = identifier.source_span.span;
             transition {
                 start >= end || end > resolved.names.bytes.length -> {
-                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
                     0
                 },
                 |builtin|::atom_is_builtin_type_spelling(@resolved.names.bytes[start..end]) -> {
-                    record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start, span.end, 0, 0);
+                    record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start as u64, span.end as u64, 0, 0);
                     0
                 },
                 _ -> name
@@ -302,9 +302,9 @@ machine bind_opened_witness(
             let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, scope, name_id, KIND_GENERIC_PARAM);
             let span: |rel|::SyntaxSpan = name.source_span.span;
             transition prior == SYMBOL_NONE {
-                true -> insert_symbol_raw(resolved, KIND_GENERIC_PARAM, scope, name_id, false, |rside|::NO_ROOT_DECLARATION, span.start, span.end),
+                true -> insert_symbol_raw(resolved, KIND_GENERIC_PARAM, scope, name_id, false, |rside|::NO_ROOT_DECLARATION, span.start as u64, span.end as u64),
                 false -> {
-                    record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start, span.end, prior, SYMBOL_NONE);
+                    record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start as u64, span.end as u64, prior, SYMBOL_NONE);
                     SYMBOL_NONE
                 }
             }
@@ -328,14 +328,14 @@ machine bind_runtime_name(
             let span: |rel|::SyntaxSpan = name.source_span.span;
             transition prior == SYMBOL_NONE {
                 true -> {
-                    _ = insert_symbol_raw(resolved, kind, scope, name_id, false, index, span.start, span.end);
+                    _ = insert_symbol_raw(resolved, kind, scope, name_id, false, index, span.start as u64, span.end as u64);
                 },
                 false -> {
                     let reason: u8 = match kind == KIND_PARAMETER {
                         true -> REFUSAL_DUPLICATE_PARAMETER,
                         false -> REFUSAL_BINDING_NAME_CONFLICT
                     };
-                    record_refusal(resolved, reason, span.start, span.end, prior, SYMBOL_NONE)
+                    record_refusal(resolved, reason, span.start as u64, span.end as u64, prior, SYMBOL_NONE)
                 }
             }
         },
@@ -755,8 +755,8 @@ machine index_generic_parameters(
                             NS_TYPE | NS_VALUE,
                             false,
                             (start_slot + offset) as u32,
-                            param.name.source_span.span.start,
-                            param.name.source_span.span.end
+                            param.name.source_span.span.start as u64,
+                            param.name.source_span.span.end as u64
                         );
                         match binder != 0 && (binder as u64) <= resolved.multiplicity.length {
                             true -> {
@@ -777,8 +777,8 @@ machine index_generic_parameters(
                                                 record_refusal(
                                                     resolved,
                                                     REFUSAL_CAPACITY,
-                                                    param.name.source_span.span.start,
-                                                    param.name.source_span.span.end,
+                                                    param.name.source_span.span.start as u64,
+                                                    param.name.source_span.span.end as u64,
                                                     0u32,
                                                     0u32
                                                 )
@@ -824,9 +824,9 @@ machine index_field(
         true -> {
             let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, scope.parent, name, KIND_FIELD);
             match prior == SYMBOL_NONE {
-                false -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, prior, SYMBOL_NONE),
+                false -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start as u64, span.end as u64, prior, SYMBOL_NONE),
                 true -> {
-                    let symbol: u32 = insert_symbol_raw(resolved, KIND_FIELD, scope.parent, name, true, slot, span.start, span.end);
+                    let symbol: u32 = insert_symbol_raw(resolved, KIND_FIELD, scope.parent, name, true, slot, span.start as u64, span.end as u64);
                     match symbol > 0 && (symbol as u64) <= resolved.stored_view_owner.length {
                         true -> {
                             |rside|::mark_cold(resolved, |rside|::COLD_ERASED_FIELD, (symbol - 1) as u64);
@@ -910,8 +910,8 @@ public machine index_data_definition(
                 NS_TYPE,
                 definition.is_public,
                 decl_index,
-                definition.name.source_span.span.start,
-                definition.name.source_span.span.end
+                definition.name.source_span.span.start as u64,
+                definition.name.source_span.span.end as u64
             );
             transition data_sym != SYMBOL_NONE && is_ok(resolved) {
                 false -> SYMBOL_NONE,
@@ -999,8 +999,8 @@ public machine index_data_definition(
                                     NS_VALUE,
                                     true,
                                     (start_slot + offset) as u32,
-                                    name.source_span.span.start,
-                                    name.source_span.span.end
+                                    name.source_span.span.start as u64,
+                                    name.source_span.span.end as u64
                                 );
                                 // An attached domain may precede its data declaration.
                                 match data_sym > 0 && (data_sym as u64) <= MAX_SYMBOLS {
@@ -1011,8 +1011,8 @@ public machine index_data_definition(
                                                 record_refusal(
                                                     resolved,
                                                     REFUSAL_DUPLICATE_MEMBER,
-                                                    name.source_span.span.start,
-                                                    name.source_span.span.end,
+                                                    name.source_span.span.start as u64,
+                                                    name.source_span.span.end as u64,
                                                     prior,
                                                     variant
                                                 ),
@@ -1075,8 +1075,8 @@ public machine index_data_definition(
                             NS_TYPE,
                             true,
                             inline_data,
-                            definition.name.source_span.span.start,
-                            definition.name.source_span.span.end
+                            definition.name.source_span.span.start as u64,
+                            definition.name.source_span.span.end as u64
                         );
                         transition inline_sym != SYMBOL_NONE && is_ok(resolved) {
                             false -> {},
@@ -1149,8 +1149,8 @@ public machine index_data_definition(
                                     NS_VALUE,
                                     true,
                                     (start_slot + offset) as u32,
-                                    name.source_span.span.start,
-                                    name.source_span.span.end
+                                    name.source_span.span.start as u64,
+                                    name.source_span.span.end as u64
                                 );
                                 match variant != SYMBOL_NONE && payload.count > 0 && is_ok(resolved) {
                                     true ->
@@ -1199,8 +1199,8 @@ public machine index_type_alias(
                 NS_TYPE,
                 definition.is_public,
                 decl_index,
-                definition.name.source_span.span.start,
-                definition.name.source_span.span.end
+                definition.name.source_span.span.start as u64,
+                definition.name.source_span.span.end as u64
             );
             transition alias_sym != SYMBOL_NONE && is_ok(resolved) {
                 false -> SYMBOL_NONE,
@@ -1240,9 +1240,9 @@ machine index_predicate_subject(
         true -> {
             let subject: u32 = intern_name(@mutable resolved.names, "self");
             match subject == 0 {
-                true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
+                true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start as u64, span.end as u64, SYMBOL_NONE, SYMBOL_NONE),
                 false -> {
-                    _ = insert_unique_symbol(resolved, KIND_PARAMETER, owner, subject, NS_VALUE, false, 0, span.start, span.end);
+                    _ = insert_unique_symbol(resolved, KIND_PARAMETER, owner, subject, NS_VALUE, false, 0, span.start as u64, span.end as u64);
                 }
             };
         },
@@ -1280,15 +1280,16 @@ public machine index_domain_declaration(
                 NS_DOMAIN,
                 declaration.is_public,
                 decl_index,
-                span.start,
-                span.end
+                span.start as u64,
+                span.end as u64
             );
             transition sym != SYMBOL_NONE && is_ok(resolved) {
                 false -> SYMBOL_NONE,
                 true -> {
                     let slot: u64 = resolved.domain_count;
                     match {
-                        slot >= resolved.domains.length -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
+                        slot >= resolved.domains.length ->
+                            record_refusal(resolved, REFUSAL_CAPACITY, span.start as u64, span.end as u64, SYMBOL_NONE, SYMBOL_NONE),
                         span.start < span.end && span.end <= source.length -> {
                             let leaf: u32 = intern_name(@mutable resolved.names, @source[span.start..span.end]);
                             let owner: |declarations|::ImportedMember = match declaration.carrier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
@@ -1310,15 +1311,15 @@ public machine index_domain_declaration(
                             let data_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner.file.scope, owner.name, |rside|::KIND_DATA);
                             let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, leaf, KIND_VARIANT);
                             match (leaf == 0) {
-                                true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
+                                true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start as u64, span.end as u64, SYMBOL_NONE, SYMBOL_NONE),
                                 false ->
                                     match (prior != SYMBOL_NONE) {
-                                        true -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, prior, sym),
+                                        true -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start as u64, span.end as u64, prior, sym),
                                         false -> {}
                                     }
                             };
                         },
-                        _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE)
+                        _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, SYMBOL_NONE, SYMBOL_NONE)
                     };
                     index_generic_parameters(source, tables, declaration.generics, sym, resolved);
                     index_predicate_subject(resolved, sym, span);
@@ -1353,11 +1354,11 @@ machine index_mathematical_owner(
     transition {
         !is_ok(resolved) || name == 0 -> SYMBOL_NONE,
         !valid_span(types, tables.generics.type_count, tables.generics.types.length) -> {
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
             SYMBOL_NONE
         },
         _ -> {
-            let owner: u32 = insert_symbol_raw(resolved, kind, parent, name, is_public, decl_index, span.start, span.end);
+            let owner: u32 = insert_symbol_raw(resolved, kind, parent, name, is_public, decl_index, span.start as u64, span.end as u64);
             match owner != SYMBOL_NONE {
                 true -> index_generic_parameters(source, tables, |decl|::GenericParameters { type_parameters: types,.. }, owner, resolved),
                 false -> {}
@@ -1413,11 +1414,11 @@ public machine index_measure(
                 let result: bool8 = declaration.return_type.arena_index != 0;
                 transition {
                     !|auxiliary|::validate_measure_definition(declaration.lexicographic, subject, result) -> {
-                        record_refusal(resolved, |rside|::REFUSAL_INVALID_COMPUTED_MEASURE, leaf.start, leaf.end, 0, 0);
+                        record_refusal(resolved, |rside|::REFUSAL_INVALID_COMPUTED_MEASURE, leaf.start as u64, leaf.end as u64, 0, 0);
                         SYMBOL_NONE
                     },
                     (declaration.lexicographic && (subject || result)) || (!declaration.lexicographic && (declaration.body.count != 1 || declaration.parameter.generation != generation || declaration.return_type.generation != generation)) || (declaration.body.count != 0 && declaration.body.start.generation != generation) || !valid_span(declaration.body, tables.expressions.handle_count, tables.expressions.expression_handles.length) -> {
-                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.start, leaf.end, 0, 0);
+                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.start as u64, leaf.end as u64, 0, 0);
                         SYMBOL_NONE
                     },
                     _ -> {
@@ -1425,9 +1426,19 @@ public machine index_measure(
                         let parent: u32 = resolved.active_module;
                         transition id != 0 {
                             true ->
-                                insert_unique_symbol(resolved, |rside|::KIND_MEASURE, parent, id, |rside|::NS_MEASURE, false, decl_index, leaf.start, leaf.end),
+                                insert_unique_symbol(
+                                    resolved,
+                                    |rside|::KIND_MEASURE,
+                                    parent,
+                                    id,
+                                    |rside|::NS_MEASURE,
+                                    false,
+                                    decl_index,
+                                    leaf.start as u64,
+                                    leaf.end as u64
+                                ),
                             false -> {
-                                record_refusal(resolved, REFUSAL_CAPACITY, leaf.start, leaf.end, 0, 0);
+                                record_refusal(resolved, REFUSAL_CAPACITY, leaf.start as u64, leaf.end as u64, 0, 0);
                                 SYMBOL_NONE
                             }
                         }
@@ -1512,7 +1523,7 @@ public machine index_mathematical_definition(
     transition valid_span(params, tables.mathematics.used.parameters, tables.mathematics.parameters.length) {
         false -> {
             let span: |rel|::SyntaxSpan = definition.name.source_span.span;
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
             SYMBOL_NONE
         },
         true -> {
@@ -1558,7 +1569,7 @@ public machine index_mathematical_definition(
                 let at: |rel|::SyntaxSpan = identifier.source_span.span;
                 match name != 0 && is_ok(resolved) {
                     true -> {
-                        _ = insert_symbol_raw(resolved, KIND_PARAMETER, owner, name, false, i, at.start, at.end);
+                        _ = insert_symbol_raw(resolved, KIND_PARAMETER, owner, name, false, i, at.start as u64, at.end as u64);
                     },
                     false -> {}
                 };
@@ -1613,7 +1624,7 @@ public machine resolve_mathematical_definition(
         transition {
             !is_ok(resolved) -> {},
             i < definition.parameters.count && (slot >= tables.mathematics.parameters.length || slot >= tables.mathematics.used.parameters as u64) ->
-                record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
             _ -> {
                 let h: |rel|::PageHandle = match i < definition.parameters.count && slot < tables.mathematics.parameters.length {
                     true -> tables.mathematics.parameters[slot].annotation,
@@ -1622,14 +1633,14 @@ public machine resolve_mathematical_definition(
                 let at: u64 = h.arena_index as u64;
                 transition {
                     at == 0 || at > tables.mathematics.types.length || h.arena_index > tables.mathematics.used.types ->
-                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
                     _ -> {
                         let node: |math|::TypeNode = tables.mathematics.types[at - 1];
                         match node {
                             |math|::TypeNode::Ordinary { reference } -> {
                                 _ = resolve_type_reference(source, tables, signatures, params, reference, owner, resolved);
                             },
-                            _ -> record_refusal(resolved, |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, owner, 0)
+                            _ -> record_refusal(resolved, |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS, span.start as u64, span.end as u64, owner, 0)
                         };
                         transition {
                             !is_ok(resolved) -> {},
@@ -1640,7 +1651,7 @@ public machine resolve_mathematical_definition(
                                     |math|::Body::Definition { term } -> {
                                         _ = resolve_expression(source, tables, signatures, params, term, owner, resolved);
                                     },
-                                    _ -> record_refusal(resolved, |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, owner, 0)
+                                    _ -> record_refusal(resolved, |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS, span.start as u64, span.end as u64, owner, 0)
                                 };
                             }
                         }
@@ -1676,8 +1687,8 @@ public machine index_const_declaration(
                 NS_VALUE,
                 declaration.is_public,
                 decl_index,
-                declaration.name.source_span.span.start,
-                declaration.name.source_span.span.end
+                declaration.name.source_span.span.start as u64,
+                declaration.name.source_span.span.end as u64
             )
     }
 }
@@ -1705,8 +1716,8 @@ public machine index_conformance(
                 |rside|::NS_CONFORMANCE,
                 declaration.is_public,
                 decl_index,
-                alias.source_span.span.start,
-                alias.source_span.span.end
+                alias.source_span.span.start as u64,
+                alias.source_span.span.end as u64
             );
             match owner != SYMBOL_NONE {
                 true -> {
@@ -1734,7 +1745,7 @@ public machine index_requirement_selection(
     let span: |rel|::SyntaxSpan = requirement.source_span.span;
     match name != 0 && is_ok(resolved) {
         true -> {
-            _ = insert_symbol_raw(resolved, |rside|::KIND_REQUIREMENT_SELECTION, owner, name, false, slot, span.start, span.end);
+            _ = insert_symbol_raw(resolved, |rside|::KIND_REQUIREMENT_SELECTION, owner, name, false, slot, span.start as u64, span.end as u64);
         },
         false -> {}
     }
@@ -1785,8 +1796,8 @@ public machine index_trait_declaration(
                 NS_TYPE,
                 declaration.is_public,
                 decl_index,
-                declaration.name.source_span.span.start,
-                declaration.name.source_span.span.end
+                declaration.name.source_span.span.start as u64,
+                declaration.name.source_span.span.end as u64
             );
             transition trait_sym != SYMBOL_NONE && is_ok(resolved) {
                 false -> SYMBOL_NONE,
@@ -1860,8 +1871,8 @@ public machine index_capability_declaration(
                 NS_TYPE,
                 true,
                 decl_index,
-                declaration.name.source_span.span.start,
-                declaration.name.source_span.span.end
+                declaration.name.source_span.span.start as u64,
+                declaration.name.source_span.span.end as u64
             )
     }
 }
@@ -1954,7 +1965,7 @@ machine machine_path(
                     match name.kind == |ids|::IDENT_KIND_MISSING {
                         true -> {
                             let leaf: |ids|::Identifier = machine_leaf_identifier(path, members);
-                            record_refusal(resolved, REFUSAL_CAPACITY, leaf.source_span.span.start, leaf.source_span.span.end, 0, 0);
+                            record_refusal(resolved, REFUSAL_CAPACITY, leaf.source_span.span.start as u64, leaf.source_span.span.end as u64, 0, 0);
                         },
                         false -> {}
                     };
@@ -2004,7 +2015,7 @@ public machine resolve_machine_attachment(
                     match |origins|::is_data_owned_machine_refused(data_sym != SYMBOL_NONE, true, !declaration.bodyless, toolchain, defaults) {
                         true -> {
                             let span: |rel|::SyntaxSpan = resolved.machine_name_spans[index - 1].span;
-                            record_refusal(resolved, |rside|::REFUSAL_DATA_OWNED_MACHINE, span.start, span.end, data_sym, symbol);
+                            record_refusal(resolved, |rside|::REFUSAL_DATA_OWNED_MACHINE, span.start as u64, span.end as u64, data_sym, symbol);
                         },
                         false -> {}
                     };
@@ -2059,7 +2070,14 @@ machine index_single_machine(
             };
             let machine_sym: u32 = match {
                 prior != SYMBOL_NONE && !peer -> {
-                    record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, name.source_span.span.start, name.source_span.span.end, prior, SYMBOL_NONE);
+                    record_refusal(
+                        resolved,
+                        REFUSAL_DUPLICATE_DECLARATION,
+                        name.source_span.span.start as u64,
+                        name.source_span.span.end as u64,
+                        prior,
+                        SYMBOL_NONE
+                    );
                     SYMBOL_NONE
                 },
                 _ ->
@@ -2070,8 +2088,8 @@ machine index_single_machine(
                         name_id,
                         declaration.is_public,
                         decl_index,
-                        name.source_span.span.start,
-                        name.source_span.span.end
+                        name.source_span.span.start as u64,
+                        name.source_span.span.end as u64
                     )
             };
             transition machine_sym != SYMBOL_NONE && is_ok(resolved) {
@@ -2289,11 +2307,11 @@ machine resolve_static_type(
                                 resolved,
                                 scope,
                                 id,
-                                head.source_span.source_id,
+                                head.source_span.source_id as u64,
                                 |declarations|::PathRole::StaticType
                             );
-                            let start: u64 = head.source_span.span.start;
-                            let end: u64 = head.source_span.span.end;
+                            let start: u64 = head.source_span.span.start as u64;
+                            let end: u64 = head.source_span.span.end as u64;
                             match {
                                 symbol == SYMBOL_NONE || (symbol as u64) > MAX_SYMBOLS -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, start, end, 0, 0),
                                 path.count != 1 || (application.member.arena_index != 0 && (!constructor || !plain_case(@tables.expressions, application.member, handle.generation))) || resolved.type_parameters[(symbol - 1) as u64].count != args.count ->
@@ -2676,7 +2694,7 @@ machine resolve_callback_relation(
     transition {
         receiver == 0 || !|rside|::name_equals(@resolved.names, target, "ensures") -> false,
         receiver > tables.expressions.count || receiver > tables.expressions.nodes.length || receiver > MAX_EXPR_SYMS || call.receiver.generation != generation -> {
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
             true
         },
         _ ->
@@ -2685,16 +2703,16 @@ machine resolve_callback_relation(
                     let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
                     let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                     let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
-                    let binder: u32 = candidate(resolved, scope, name.source_span.source_id, id).symbol;
+                    let binder: u32 = candidate(resolved, scope, name.source_span.source_id as u64, id).symbol;
                     transition {
                         members.count != 1 || |exprs|::has_application(application) || application.member.arena_index != 0 -> false,
                         binder == 0 || (binder as u64) > MAX_SYMBOLS || resolved.symbol_kind[(binder - 1) as u64] != KIND_GENERIC_PARAM -> false,
                         !machine_parameter(tables, resolved, (binder - 1) as u64) || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 -> {
-                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, binder, 0);
+                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, binder, 0);
                             true
                         },
                         callee == 0 || callee > tables.expressions.count || callee > MAX_EXPR_SYMS || call.callee.generation != generation -> {
-                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, binder, 0);
+                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, binder, 0);
                             true
                         },
                         _ -> {
@@ -2774,11 +2792,17 @@ machine resolve_imported_proof_call(
         span.start >= span.end || span.end > source.length || source[span.start] != 124u8 -> false,
         _ -> {
             let name: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
-            let fixed: u32 = |declarations|::resolve_named_path(resolved, scope, name, call.target.source_span.source_id, |declarations|::PathRole::ProofCall);
+            let fixed: u32 = |declarations|::resolve_named_path(
+                resolved,
+                scope,
+                name,
+                call.target.source_span.source_id as u64,
+                |declarations|::PathRole::ProofCall
+            );
             transition {
                 fixed == SYMBOL_NONE -> false,
                 at == 0 || at > tables.expressions.count || at > MAX_EXPR_SYMS || call.callee.generation != generation || (call.machine_arguments.count != 0 && call.machine_arguments.start.generation != generation) -> {
-                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
                     true
                 },
                 _ -> {
@@ -2821,7 +2845,7 @@ machine resolve_description(
             // A file-qualified head occupies one path member. Its unique
             // machine has no overload group, so use the declaration itself.
             let id: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
-            let target: u32 = candidate(resolved, scope, call.target.source_span.source_id, id).symbol;
+            let target: u32 = candidate(resolved, scope, call.target.source_span.source_id as u64, id).symbol;
             transition {
                 target == SYMBOL_NONE || target > resolved.symbol_count || (target as u64) > MAX_SYMBOLS -> false,
                 resolved.symbol_kind[(target -1) as u64] != |rside|::KIND_MACHINE || |rside|::overloaded(resolved, target) -> false,
@@ -2841,7 +2865,7 @@ machine resolve_description(
                     };
                     transition {
                         !identity.found || identity.vocab.tag != |vocabulary|::CV_REFLECTION || operation == 0 -> false,
-                        !product_path(source, tables, tables.expressions.expression_handles[arg - 1], generation, call.target.source_span.source_id, resolved) ->
+                        !product_path(source, tables, tables.expressions.expression_handles[arg - 1], generation, call.target.source_span.source_id as u64, resolved) ->
                             false,
                         _ -> {
                             resolved.expr_syms[at - 1] = target;
@@ -3025,7 +3049,7 @@ machine resolve_namespace_call(
                                     let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[span.start..span.end]);
                                     match {
                                         !op.found || |build_ops|::build_op_uses_tests_facet(op.op) || !|build_ops|::build_op_has_designated_operands(op.op) ->
-                                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
+                                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, 0, 0),
                                         _ -> {
                                             // Designated calls have implicit helper edges even
                                             // though their targets are absent from the syntax.
@@ -3043,7 +3067,7 @@ machine resolve_namespace_call(
                                         }
                                     };
                                 },
-                                _ -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0)
+                                _ -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, 0, 0)
                             };
                             true
                         }
@@ -3093,9 +3117,10 @@ machine resolve_requirement_call(
                     let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
                     let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                     let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
-                    let selected_val: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
+                    let selected_val: Candidate = candidate(resolved, scope, name.source_span.source_id as u64, id);
                     let conf_sym: u32 = match selected_val.symbol == SYMBOL_NONE {
-                        true -> |declarations|::resolve_named_path(resolved, scope, id, name.source_span.source_id, |declarations|::PathRole::Conformance),
+                        true ->
+                            |declarations|::resolve_named_path(resolved, scope, id, name.source_span.source_id as u64, |declarations|::PathRole::Conformance),
                         false -> SYMBOL_NONE
                     };
                     let selected: Candidate = match conf_sym != SYMBOL_NONE {
@@ -3136,7 +3161,7 @@ machine resolve_requirement_call(
                             };
                             let span: |rel|::SyntaxSpan = call.target.source_span.span;
                             match member == SYMBOL_NONE {
-                                true -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
+                                true -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, 0, 0),
                                 false -> {
                                     record_call(resolved, slot, Candidate { symbol: member,.. }, call.arguments.count);
                                     resolved.expr_syms[receiver - 1] = selected.symbol;
@@ -3218,7 +3243,7 @@ machine resolve_applied_requirement(
     let span: |rel|::SyntaxSpan = call.target.source_span.span;
     transition {
         reference.generation != call.receiver.generation || at == 0 || at > tables.type_references.count || at > tables.type_references.nodes.length || at > MAX_TYPE_SYMS ->
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
         _ ->
             match tables.type_references.nodes[at - 1] {
                 |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
@@ -3234,13 +3259,13 @@ machine resolve_applied_requirement(
                     transition {
                         !is_ok(resolved) -> {},
                         id == 0 || id > MAX_SYMBOLS || id >(resolved.symbol_count as u64) ->
-                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, owner, 0),
+                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, owner, 0),
                         resolved.symbol_kind[id - 1] != |rside|::KIND_CONFORMANCE && (resolved.symbol_kind[id - 1] != |rside|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[id - 1]) ->
-                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, owner, 0),
+                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, owner, 0),
                         start == 0 || arguments.start.generation != reference.generation || used > tables.type_references.arguments.length || base > used || count > used - base ->
-                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
                         base_name.path.count != 1 || lifetime_arguments.count != 0 || resolved.generic_binders[id - 1].lifetimes != 0 || (resolved.symbol_kind[id - 1] == |rside|::KIND_TRAIT && !resolved.generic_binders[id - 1].plain_types) || count == 0 || resolved.type_parameters[id - 1].count != arguments.count ->
-                            record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, owner, 0),
+                            record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start as u64, span.end as u64, owner, 0),
                         _ -> {
                             let leaf: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
                             let member: u32 = match resolved.symbol_kind[id - 1] == |rside|::KIND_CONFORMANCE {
@@ -3256,9 +3281,9 @@ machine resolve_applied_requirement(
                             let target: u64 = member as u64;
                             transition {
                                 target == 0 || target > MAX_SYMBOLS || |rside|::overloaded(resolved, member) ->
-                                    record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
+                                    record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, 0, 0),
                                 resolved.type_parameters[target -1].count != call.machine_arguments.count || resolved.generic_binders[target -1].lifetimes != 0 ->
-                                    record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, member, 0),
+                                    record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start as u64, span.end as u64, member, 0),
                                 _ -> {
                                     resolved.type_syms[at - 1] = owner;
                                     resolved.expr_syms[receiver - 1] = owner;
@@ -3272,7 +3297,7 @@ machine resolve_applied_requirement(
                                             };
                                             match call.machine_arguments.start.generation == reference.generation {
                                                 true -> enqueue_rows(stack, call.machine_arguments, tables.expressions.static_count, work, scope, resolved),
-                                                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, member, 0)
+                                                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, member, 0)
                                             };
                                         },
                                         false -> {}
@@ -3282,7 +3307,7 @@ machine resolve_applied_requirement(
                         }
                     }
                 },
-                _ -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, 0, 0)
+                _ -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start as u64, span.end as u64, 0, 0)
             }
     }
 }
@@ -3367,8 +3392,8 @@ machine resolve_call_types(
                     record_refusal(
                         resolved,
                         |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
-                        call.target.source_span.span.start,
-                        call.target.source_span.span.end,
+                        call.target.source_span.span.start as u64,
+                        call.target.source_span.span.end as u64,
                         group,
                         0
                     ),
@@ -3421,8 +3446,8 @@ machine direct_call_group(
         requires index > 0 {
         let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
         let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
-        let start: u64 = name.source_span.span.start;
-        let end: u64 = name.source_span.span.end;
+        let start: u64 = name.source_span.span.start as u64;
+        let end: u64 = name.source_span.span.end as u64;
         match application.member.arena_index == 0 && !|exprs|::has_application(application) && start < end && end <= source.length {
             false -> Candidate { .. },
             true -> {
@@ -3432,7 +3457,7 @@ machine direct_call_group(
                 let id: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, name, !qualified, resolved);
                 // Lexical lookup walks newest first. Every member
                 // points back to the first declaration of its group.
-                let selected: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
+                let selected: Candidate = candidate(resolved, scope, name.source_span.source_id as u64, id);
                 let member: u32 = selected.symbol;
                 transition {
                     qualified && (member == 0 || (member as u64) > MAX_SYMBOLS || resolved.symbol_kind[(member - 1) as u64] != |rside|::KIND_MACHINE) ->
@@ -3493,7 +3518,7 @@ machine direct_call_group(
                         transition first == last {
                             true -> first,
                             false -> {
-                                record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start, span.end, first, last);
+                                record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start as u64, span.end as u64, first, last);
                                 SYMBOL_NONE
                             }
                         }
@@ -3521,7 +3546,7 @@ machine resolve_name_expression(
             transition member_index > 0 && member_index <= tables.expressions.static_arguments.length && member_index <= (tables.expressions.static_count as u64)
                     && application.member.generation == generation {
                 false -> {
-                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, name.source_span.span.start, name.source_span.span.end, 0u32, 0u32);
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, name.source_span.span.start as u64, name.source_span.span.end as u64, 0u32, 0u32);
                     SYMBOL_NONE
                 },
                 true ->
@@ -3530,7 +3555,14 @@ machine resolve_name_expression(
                             let first: u64 = path.start.arena_index as u64;
                             transition path.count == 1u32 && first > 0 && first <= tables.expressions.path_members.length {
                                 false -> {
-                                    record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, name.source_span.span.start, name.source_span.span.end, 0u32, 0u32);
+                                    record_refusal(
+                                        resolved,
+                                        REFUSAL_UNDECLARED_IDENTIFIER,
+                                        name.source_span.span.start as u64,
+                                        name.source_span.span.end as u64,
+                                        0u32,
+                                        0u32
+                                    );
                                     SYMBOL_NONE
                                 },
                                 true -> {
@@ -3547,7 +3579,7 @@ machine resolve_name_expression(
                                                 false,
                                                 resolved
                                             );
-                                            let start: u64 = name.source_span.span.start;
+                                            let start: u64 = name.source_span.span.start as u64;
                                             let found: u32 = match {
                                                 head_name == 0 || !is_ok(resolved) -> SYMBOL_NONE,
                                                 start < source.length && source[start] == 124u8 -> {
@@ -3555,7 +3587,7 @@ machine resolve_name_expression(
                                                         resolved,
                                                         scope_symbol,
                                                         head_name,
-                                                        name.source_span.source_id,
+                                                        name.source_span.source_id as u64,
                                                         |declarations|::PathRole::StaticType
                                                     );
                                                     |declarations|::membership_variant(resolved, head, leaf, |rside|::MAX_WALK_DEPTH)
@@ -3570,8 +3602,8 @@ machine resolve_name_expression(
                                                             record_refusal(
                                                                 resolved,
                                                                 REFUSAL_UNDECLARED_IDENTIFIER,
-                                                                member_ident.source_span.span.start,
-                                                                member_ident.source_span.span.end,
+                                                                member_ident.source_span.span.start as u64,
+                                                                member_ident.source_span.span.end as u64,
                                                                 0u32,
                                                                 0u32
                                                             ),
@@ -3586,7 +3618,14 @@ machine resolve_name_expression(
                             }
                         },
                         _ -> {
-                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, name.source_span.span.start, name.source_span.span.end, 0u32, 0u32);
+                            record_refusal(
+                                resolved,
+                                REFUSAL_UNDECLARED_IDENTIFIER,
+                                name.source_span.span.start as u64,
+                                name.source_span.span.end as u64,
+                                0u32,
+                                0u32
+                            );
                             SYMBOL_NONE
                         }
                     }
@@ -3597,7 +3636,7 @@ machine resolve_name_expression(
             let count: u64 = members.count as u64;
             transition start_slot < tables.expressions.path_members.length && count <= tables.expressions.path_members.length - start_slot {
                 false -> {
-                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, name.source_span.span.start, name.source_span.span.end, 0u32, 0u32);
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, name.source_span.span.start as u64, name.source_span.span.end as u64, 0u32, 0u32);
                     SYMBOL_NONE
                 },
                 true -> {
@@ -3608,7 +3647,7 @@ machine resolve_name_expression(
                         count < 2 -> SYMBOL_NONE,
                         _ -> |declarations|::identifier_name(source, @tables.expressions.path_text, name, false, resolved)
                     };
-                    let selected: u32 = candidate(resolved, scope_symbol, name.source_span.source_id, full).symbol;
+                    let selected: u32 = candidate(resolved, scope_symbol, name.source_span.source_id as u64, full).symbol;
                     let exact: bool8 = match selected > 0 && (selected as u64) <= MAX_SYMBOLS {
                         false -> false,
                         true -> {
@@ -3618,7 +3657,7 @@ machine resolve_name_expression(
                     };
                     transition {
                         exact && |rside|::overloaded(resolved, selected) -> {
-                            record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, name.source_span.span.start, name.source_span.span.end, selected, 0);
+                            record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, name.source_span.span.start as u64, name.source_span.span.end as u64, selected, 0);
                             SYMBOL_NONE
                         },
                         exact -> selected,
@@ -3628,7 +3667,7 @@ machine resolve_name_expression(
                             transition head_name == 0u32 || !is_ok(resolved) {
                                 true -> SYMBOL_NONE,
                                 false -> {
-                                    let start: u64 = name.source_span.span.start;
+                                    let start: u64 = name.source_span.span.start as u64;
                                     let next: u64 = start_slot + 1;
                                     let variant: u32 = match {
                                         count != 2 || next >= tables.expressions.path_members.length || (start < source.length && source[start] == 124u8) ->
@@ -3641,7 +3680,14 @@ machine resolve_name_expression(
                                     };
                                     transition {
                                         |rside|::overloaded(resolved, variant) -> {
-                                            record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, name.source_span.span.start, name.source_span.span.end, variant, 0);
+                                            record_refusal(
+                                                resolved,
+                                                REFUSAL_AMBIGUOUS_NAME,
+                                                name.source_span.span.start as u64,
+                                                name.source_span.span.end as u64,
+                                                variant,
+                                                0
+                                            );
                                             SYMBOL_NONE
                                         },
                                         variant != SYMBOL_NONE -> variant,
@@ -3771,18 +3817,18 @@ machine resolve_name_expression(
             false -> SYMBOL_NONE
         };
         let head: u32 = match field == SYMBOL_NONE {
-            true -> candidate(resolved, scope, at.source_id, name).symbol,
+            true -> candidate(resolved, scope, at.source_id as u64, name).symbol,
             false -> field
         };
         transition {
             |rside|::overloaded(resolved, head) -> {
-                record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start, span.end, head, 0);
+                record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start as u64, span.end as u64, head, 0);
                 SYMBOL_NONE
             },
             // typing_queries/unbound_calls.rs defers record field paths and
             // builtin view names to the ranking checker.
             head == SYMBOL_NONE && !lexicographic -> {
-                record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0);
+                record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, 0, 0);
                 SYMBOL_NONE
             },
             _ -> head
@@ -3835,8 +3881,8 @@ machine resolve_name_expression(
                                 record_refusal(
                                     resolved,
                                     REFUSAL_UNDECLARED_IDENTIFIER,
-                                    member_ident.source_span.span.start,
-                                    member_ident.source_span.span.end,
+                                    member_ident.source_span.span.start as u64,
+                                    member_ident.source_span.span.end as u64,
                                     current_symbol,
                                     0u32
                                 );
@@ -4340,8 +4386,8 @@ machine process_match_arm(
                 0u32,
                 false,
                 arm_slot as u32,
-                arm.source_span.span.start,
-                arm.source_span.span.end
+                arm.source_span.span.start as u64,
+                arm.source_span.span.end as u64
             );
             push_work(stack, WORK_EXPR, arm.value, arm_scope, resolved);
             push_work(stack, WORK_EXPR, arm.guard, arm_scope, resolved);
@@ -4461,8 +4507,8 @@ machine process_dispatch_arm(
                 0u32,
                 false,
                 arm_slot as u32,
-                arm.source_span.span.start,
-                arm.source_span.span.end
+                arm.source_span.span.start as u64,
+                arm.source_span.span.end as u64
             );
             enqueue_transition_target(tables, arm.target, arm_scope, stack, resolved);
             match arm.guard {
@@ -4709,7 +4755,8 @@ machine resolve_statement_call(
             };
             transition binding {
                 |root_bindings|::Binding::Ordinary -> push_work(stack, WORK_EXPR, statement.expression, scope, resolved),
-                |root_bindings|::Binding::Invalid { span } -> record_refusal(resolved, |rside|::REFUSAL_INVALID_ROOT_BINDING, span.start, span.end, 0, 0),
+                |root_bindings|::Binding::Invalid { span } ->
+                    record_refusal(resolved, |rside|::REFUSAL_INVALID_ROOT_BINDING, span.start as u64, span.end as u64, 0, 0),
                 |root_bindings|::Binding::Selected { builder, implementation, path, description } -> {
                     // A bare implementation name denotes a Product path unless
                     // the running Build binds it as a value.
@@ -4976,8 +5023,8 @@ machine drain_worklist(
                                             0u32,
                                             false,
                                             (at - 1) as u32,
-                                            item.span.span.start,
-                                            item.span.span.end
+                                            item.span.span.start as u64,
+                                            item.span.span.end as u64
                                         );
                                         match scope != SYMBOL_NONE {
                                             true -> {
@@ -5105,7 +5152,7 @@ machine drain_worklist(
                                                     resolved,
                                                     scope_symbol,
                                                     name_id,
-                                                    name.source_span.source_id,
+                                                    name.source_span.source_id as u64,
                                                     |declarations|::PathRole::ArrayExtent
                                                 );
                                                 match found == SYMBOL_NONE {
@@ -5113,8 +5160,8 @@ machine drain_worklist(
                                                         record_refusal(
                                                             resolved,
                                                             REFUSAL_UNDECLARED_IDENTIFIER,
-                                                            name.source_span.span.start,
-                                                            name.source_span.span.end,
+                                                            name.source_span.span.start as u64,
+                                                            name.source_span.span.end as u64,
                                                             0u32,
                                                             0u32
                                                         ),
@@ -5153,8 +5200,8 @@ machine drain_worklist(
                                         record_refusal(
                                             resolved,
                                             |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
-                                            name.source_span.span.start,
-                                            name.source_span.span.end,
+                                            name.source_span.span.start as u64,
+                                            name.source_span.span.end as u64,
                                             0,
                                             0
                                         )
@@ -5324,7 +5371,7 @@ machine drain_worklist(
                                 let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                                 // An imported value pattern can name a constant or a case.
                                 // Destructuring always requires a constructor.
-                                let start: u64 = name.source_span.span.start;
+                                let start: u64 = name.source_span.span.start as u64;
                                 let imported: bool8 = (role == WORK_PATTERN_HEAD || role == WORK_VALUE_PATTERN) && start < name.source_span.span.end
                                     && start < source.length && source[start] == 124u8;
                                 let owner: u32 = stack.postcondition_owner;
@@ -5342,7 +5389,7 @@ machine drain_worklist(
                                     false -> false,
                                     true -> {
                                         let key: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
-                                        let visible: u32 = candidate(resolved, owner, name.source_span.source_id, key).symbol;
+                                        let visible: u32 = candidate(resolved, owner, name.source_span.source_id as u64, key).symbol;
                                         let shadow: bool8 = visible > 0 && (visible as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(visible - 1) as u64] == KIND_PARAMETER
                                             && resolved.symbol_parent[(visible - 1) as u64] == owner;
                                         !shadow && |rside|::name_equals(@resolved.names, key, "result")
@@ -5378,7 +5425,7 @@ machine drain_worklist(
                                             resolved,
                                             scope_symbol,
                                             id,
-                                            name.source_span.source_id,
+                                            name.source_span.source_id as u64,
                                             match role == WORK_VALUE_PATTERN {
                                                 true -> |declarations|::PathRole::ValuePattern,
                                                 false -> |declarations|::PathRole::Constructor
@@ -5389,8 +5436,8 @@ machine drain_worklist(
                                                 record_refusal(
                                                     resolved,
                                                     REFUSAL_UNDECLARED_IDENTIFIER,
-                                                    name.source_span.span.start,
-                                                    name.source_span.span.end,
+                                                    name.source_span.span.start as u64,
+                                                    name.source_span.span.end as u64,
                                                     0,
                                                     0
                                                 ),
@@ -5502,7 +5549,7 @@ machine drain_worklist(
                                         match !is_string_base && found_domain == SYMBOL_NONE && resolved.has_file_selection && expression.semantic_domain.name.qualifier.kind != |ids|::IDENT_KIND_MISSING {
                                             true -> {
                                                 let qual_span: |rel|::SyntaxSpan = expression.semantic_domain.name.qualifier.source_span.span;
-                                                record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, qual_span.start, qual_span.end, 0u32, 0u32);
+                                                record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, qual_span.start as u64, qual_span.end as u64, 0u32, 0u32);
                                             },
                                             false -> {}
                                         };
@@ -5559,7 +5606,7 @@ machine drain_worklist(
                                             resolved,
                                             scope_symbol,
                                             name_id,
-                                            value.constructor_name.source_span.source_id,
+                                            value.constructor_name.source_span.source_id as u64,
                                             |declarations|::PathRole::Constructor
                                         );
                                         match found == SYMBOL_NONE {
@@ -5567,8 +5614,8 @@ machine drain_worklist(
                                                 record_refusal(
                                                     resolved,
                                                     REFUSAL_UNDECLARED_TYPE,
-                                                    value.constructor_name.source_span.span.start,
-                                                    value.constructor_name.source_span.span.end,
+                                                    value.constructor_name.source_span.span.start as u64,
+                                                    value.constructor_name.source_span.span.end as u64,
                                                     0u32,
                                                     0u32
                                                 ),
@@ -5843,8 +5890,8 @@ public machine resolve_data_types_with_stack(
                             record_refusal(
                                 resolved,
                                 |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
-                                definition.name.source_span.span.start,
-                                definition.name.source_span.span.end,
+                                definition.name.source_span.span.start as u64,
+                                definition.name.source_span.span.end as u64,
                                 data_sym,
                                 SYMBOL_NONE
                             )
@@ -6214,7 +6261,7 @@ machine bind_trait_reference(
     transition reference.generation == tables.text.sources[0].generation && at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length
             && at <= MAX_TYPE_SYMS {
         false -> {
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0);
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0);
             SYMBOL_NONE
         },
         true -> {
@@ -6242,7 +6289,7 @@ machine bind_trait_reference(
                     |declarations|::resolve_static_name(source, tables, base_name, module_scope, NS_TYPE, resolved)
                 },
                 _ -> {
-                    record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start, span.end, owner, 0);
+                    record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, owner, 0);
                     SYMBOL_NONE
                 }
             };
@@ -6251,9 +6298,9 @@ machine bind_trait_reference(
                 !is_ok(resolved) -> {},
                 index == 0 && !resolved.has_file_selection -> {},
                 index == 0 || index > MAX_SYMBOLS || resolved.symbol_kind[index - 1] != |rside|::KIND_TRAIT ->
-                    record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start, span.end, target, owner),
+                    record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, target, owner),
                 resolved.type_parameters[index - 1].count != args.count ->
-                    record_refusal(resolved, |rside|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH, span.start, span.end, target, owner),
+                    record_refusal(resolved, |rside|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH, span.start as u64, span.end as u64, target, owner),
                 _ -> {
                     resolved.type_syms[at - 1] = target;
                 }
@@ -6301,7 +6348,7 @@ machine resolve_access_policy(
                             let span: |rel|::SyntaxSpan = last.source_span.span;
                             let name: u32 = intern_identifier(source, @expressions.path_text, last, resolved);
                             let head_start: u64 = match first > 0 && first - 1 < expressions.path_members.length {
-                                true -> expressions.path_members[first - 1].source_span.span.start,
+                                true -> expressions.path_members[first - 1].source_span.span.start as u64,
                                 false -> source.length
                             };
                             let is_module_qualified: bool8 = path.count == 2 && head_start < source.length && source[head_start] == 124u8;
@@ -6314,7 +6361,7 @@ machine resolve_access_policy(
                                         resolved,
                                         resolved.active_module,
                                         name,
-                                        last.source_span.source_id,
+                                        last.source_span.source_id as u64,
                                         |declarations|::PathRole::Conformance
                                     ),
                                 false -> SYMBOL_NONE
@@ -6322,15 +6369,15 @@ machine resolve_access_policy(
                             let selected: u32 = match direct_selected == SYMBOL_NONE && path.count == 1 && span.start < span.end && span.end <= source.length
                                     && source[span.start] == 124u8 {
                                 true -> {
-                                    let leaf_start: u64 = find_module_leaf(source, span.start + 1, span.end);
+                                    let leaf_start: u64 = find_module_leaf(source, (span.start + 1) as u64, span.end as u64);
                                     match leaf_start < span.end {
                                         true -> {
-                                            let leaf_name: u32 = |rside|::intern_name(@mutable resolved.names, @source[leaf_start..span.end]);
+                                            let leaf_name: u32 = |rside|::intern_name(@mutable resolved.names, @source[leaf_start..span.end as u64]);
                                             |declarations|::resolve_named_path(
                                                 resolved,
                                                 resolved.active_module,
                                                 leaf_name,
-                                                last.source_span.source_id,
+                                                last.source_span.source_id as u64,
                                                 |declarations|::PathRole::Conformance
                                             )
                                         },
@@ -6340,7 +6387,7 @@ machine resolve_access_policy(
                                 false -> direct_selected
                             };
                             match selected == SYMBOL_NONE {
-                                true -> record_refusal(resolved, |rside|::REFUSAL_INVALID_DOMAIN_ACCESS_POLICY, span.start, span.end, owner, 0),
+                                true -> record_refusal(resolved, |rside|::REFUSAL_INVALID_DOMAIN_ACCESS_POLICY, span.start as u64, span.end as u64, owner, 0),
                                 false -> {
                                     resolved.static_syms[id - 1] = selected;
                                 }
@@ -6404,7 +6451,7 @@ public machine resolve_boundary_parents(
             bind_parents(source, tables, declaration, owner, first, start.arena_index as u64, declaration.parents.count, @mutable stack, resolved);
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
         },
-        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, declaration.span.span.start, declaration.span.span.end, owner, 0)
+        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, declaration.span.span.start as u64, declaration.span.span.end as u64, owner, 0)
     }
 
     machine bind_parents(
@@ -6423,7 +6470,7 @@ public machine resolve_boundary_parents(
         transition {
             remaining == 0 || !is_ok(resolved) -> {},
             index == 0 || index > tables.type_references.arguments.length || index > tables.type_references.argument_count ->
-                record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
             _ -> {
                 let reference: |rel|::PageHandle = tables.type_references.arguments[index - 1];
                 let parent: u32 = bind_trait_reference(source, tables, reference, TraitUse::Declaration, span, owner, stack, resolved);
@@ -6434,11 +6481,12 @@ public machine resolve_boundary_parents(
                 match {
                     !is_ok(resolved) -> {},
                     symbol == 0 || symbol > resolved.symbol_is_boundary_trait.length ->
-                        record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start, span.end, parent, owner),
+                        record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, parent, owner),
                     !resolved.symbol_is_boundary_trait[symbol - 1] -> {},
-                    node == 0 || node > tables.type_references.nodes.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                    node == 0 || node > tables.type_references.nodes.length ->
+                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
                     !valid_service_application(tables.type_references.nodes[node - 1], applied) ->
-                        record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, parent, owner),
+                        record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start as u64, span.end as u64, parent, owner),
                     declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> {},
                     applied ->
                         match owner != 0 && (owner as u64) <= resolved.has_applied_boundary_parent.length {
@@ -6446,10 +6494,10 @@ public machine resolve_boundary_parents(
                                 |rside|::mark_cold(resolved, |rside|::COLD_APPLIED_BOUNDARY_PARENT, (owner - 1) as u64);
                                 resolved.has_applied_boundary_parent[(owner - 1) as u64] = true;
                             },
-                            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0)
+                            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0)
                         },
                     already_bound(@resolved.boundary_parents[..], first, next, parent) -> {},
-                    next >= resolved.boundary_parents.length -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, parent, owner),
+                    next >= resolved.boundary_parents.length -> record_refusal(resolved, REFUSAL_CAPACITY, span.start as u64, span.end as u64, parent, owner),
                     _ -> {
                         resolved.boundary_parents[next] = |rside|::BoundaryParent { child: owner, parent: parent };
                         resolved.boundary_parent_count = next + 1;
@@ -6556,8 +6604,8 @@ public machine resolve_domain_declaration(
             record_refusal(
                 resolved,
                 REFUSAL_INVALID_HANDLE,
-                declaration.name.source_span.span.start,
-                declaration.name.source_span.span.end,
+                declaration.name.source_span.span.start as u64,
+                declaration.name.source_span.span.end as u64,
                 SYMBOL_NONE,
                 SYMBOL_NONE
             ),
@@ -6714,7 +6762,7 @@ public machine resolve_const_body(
             match owner != SYMBOL_NONE && variant != SYMBOL_NONE {
                 true -> {
                     let span: |rel|::SyntaxSpan = declaration.name.source_span.span;
-                    record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, variant, owner);
+                    record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start as u64, span.end as u64, variant, owner);
                 },
                 false -> {}
             };
@@ -6769,7 +6817,7 @@ public machine resolve_machine_header_with_stack(
                 true -> {
                     let name: u32 = intern_identifier(source, @tables.type_references.generated_names, binding.requirement, resolved);
                     match |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_STATE) == SYMBOL_NONE {
-                        true -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, owner, machine_sym),
+                        true -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, owner, machine_sym),
                         false -> {}
                     };
                 },
@@ -6881,7 +6929,7 @@ machine bind_service_reaches(
     transition {
         count == 0 || !is_ok(resolved) -> {},
         first == 0 || first > tables.type_references.arguments.length || first > tables.type_references.argument_count ->
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
         _ -> {
             let reference: |rel|::PageHandle = tables.type_references.arguments[first - 1];
             let target: u32 = bind_trait_reference(source, tables, reference, role, span, owner, stack, resolved);
@@ -6890,13 +6938,14 @@ machine bind_service_reaches(
             transition {
                 !is_ok(resolved) -> {},
                 id == 0 || id > resolved.symbol_is_boundary_trait.length || !resolved.symbol_is_boundary_trait[id - 1] ->
-                    record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start, span.end, target, owner),
-                at == 0 || at > tables.type_references.nodes.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                    record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, target, owner),
+                at == 0 || at > tables.type_references.nodes.length ->
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
                 _ -> {
                     let generic: bool8 = resolved.type_parameters[id - 1].count != 0 || resolved.generic_binders[id - 1].lifetimes != 0;
                     transition valid_service_application(tables.type_references.nodes[at - 1], generic) {
                         true -> bind_service_reaches(source, role, tables, first + 1, count - 1, span, owner, stack, resolved),
-                        false -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, target, owner)
+                        false -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start as u64, span.end as u64, target, owner)
                     }
                 }
             }
@@ -6925,13 +6974,13 @@ machine bind_invocations(
     transition {
         offset == members.count || !is_ok(resolved) -> {},
         members.start.generation != tables.text.sources[0].generation || first == 0 || index >= used || index >= tables.type_references.arguments.length ->
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
         _ -> {
             let reference: |rel|::PageHandle = tables.type_references.arguments[index];
             let at: u64 = reference.arena_index as u64;
             transition {
                 reference.generation != members.start.generation || at == 0 || at > MAX_TYPE_SYMS || at > tables.type_references.count || at > tables.type_references.nodes.length ->
-                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
                 _ -> {
                     let name: u32 = |declarations|::simple_type_name(source, tables, reference, resolved);
                     let parameter: u32 = find_direct_child_in_namespace(resolved, owner, name, NS_VALUE);
@@ -6940,7 +6989,7 @@ machine bind_invocations(
                         id == 0 || id > MAX_SYMBOLS || resolved.symbol_kind[id - 1] != KIND_PARAMETER ->
                             bind_service_reaches(source, TraitUse::Invocation, tables, index + 1, 1, span, owner, stack, resolved),
                         tables.type_references.nodes[at - 1] in |types|::TypeReferenceNode::Generic ->
-                            record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, parameter, owner),
+                            record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start as u64, span.end as u64, parameter, owner),
                         _ -> {
                             resolved.type_syms[at - 1] = parameter;
                         }
@@ -7154,7 +7203,14 @@ machine resolve_body_after_header_with_stack(
                                         drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, stack, fuel - 1u64, resolved)
                                     },
                                     false ->
-                                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.source_span.span.start, leaf.source_span.span.end, 0u32, 0u32)
+                                        record_refusal(
+                                            resolved,
+                                            REFUSAL_INVALID_HANDLE,
+                                            leaf.source_span.span.start as u64,
+                                            leaf.source_span.span.end as u64,
+                                            0u32,
+                                            0u32
+                                        )
                                 }
                             },
                             false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)

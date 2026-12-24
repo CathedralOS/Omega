@@ -700,7 +700,7 @@ public machine test_lower_diamond_match_policy_and_field_writes()
                 receiver: make_handle(6u64),
                 member: |ids|::Identifier {
                     kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-                    source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 13u64, end: 14u64 }, .. },
+                    source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 13u32, end: 14u32 }, .. },
                     ..
                 },
                 ..
@@ -921,7 +921,7 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
                 receiver: make_handle(0u64),
                 member: |ids|::Identifier {
                     kind: |ids|::IDENT_KIND_SOURCE_BACKED,
-                    source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 6u64, end: 7u64 }, .. },
+                    source_span: |rel|::SyntaxSourceSpan { span: |rel|::SyntaxSpan { start: 6u32, end: 7u32 }, .. },
                     ..
                 },
                 ..
@@ -2336,13 +2336,13 @@ public machine test_numeric_policy_propagation_and_removal_cast()
     tables.type_references.names[0] = |ids|::ident_source_backed(
         1u32,
         |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 15u64, end: 25u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 15u32, end: 25u32 }
         }
     );
     let sat_domain: |references|::DomainConstraint = |references|::DomainConstraint {
         name: |references|::StaticName {
-            qualifier: |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 0u64, end: 14u64 } }),
+            qualifier: |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u32, span: |rel|::SyntaxSpan { start: 0u32, end: 14u32 } }),
             path: make_span(0u64, 1u64),
             ..
         },
@@ -2786,8 +2786,8 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
         )
     };
     tables.expressions.spans[0] = |rel|::SyntaxSourceSpan {
-        source_id: 0u64,
-        span: |rel|::SyntaxSpan { start: 0u64, end: 7u64 }
+        source_id: 0u32,
+        span: |rel|::SyntaxSpan { start: 0u32, end: 7u32 }
     };
     typed.expr_types[0] = |tside|::TYPE_F32;
 
@@ -2801,8 +2801,8 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
         slot: |exprs|::store_float(@mutable tables.expressions, |fspell|::float_spelling_owned(@neg_two, 4u64, 0u32, 0u32, 0u32))
     };
     tables.expressions.spans[1] = |rel|::SyntaxSourceSpan {
-        source_id: 0u64,
-        span: |rel|::SyntaxSpan { start: 0u64, end: 4u64 }
+        source_id: 0u32,
+        span: |rel|::SyntaxSpan { start: 0u32, end: 4u32 }
     };
     typed.expr_types[1] = |tside|::TYPE_F64;
 
@@ -3020,16 +3020,16 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     tables.expressions.path_members[0] = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 0u64, end: 7u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 0u32, end: 7u32 }
         },
         ..
     };
     tables.expressions.path_members[1] = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 12u64, end: 23u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 12u32, end: 23u32 }
         },
         ..
     };
@@ -3106,8 +3106,8 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
                 member: |ids|::Identifier {
                     kind: |ids|::IDENT_KIND_SOURCE_BACKED,
                     source_span: |rel|::SyntaxSourceSpan {
-                        source_id: 0u64,
-                        span: |rel|::SyntaxSpan { start: 7u64, end: 12u64 }
+                        source_id: 0u32,
+                        span: |rel|::SyntaxSpan { start: 7u32, end: 12u32 }
                     },
                     ..
                 },
@@ -4015,7 +4015,7 @@ public machine test_unqualified_size_of_and_aliased_machine_value_twins()
         members: |rel|::PageHandleSpan { .. },
         extra: |exprs|::store_name_extra(
             @mutable tables.expressions,
-            |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 5u64, end: 12u64 } }),
+            |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u32, span: |rel|::SyntaxSpan { start: 5u32, end: 12u32 } }),
             |rel|::PageHandleSpan { .. },
             |exprs|::StaticSymbolApplication { .. }
         )
@@ -4036,7 +4036,7 @@ public machine test_unqualified_size_of_and_aliased_machine_value_twins()
         members: |rel|::PageHandleSpan { .. },
         extra: |exprs|::store_name_extra(
             @mutable tables.expressions,
-            |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 13u64, end: 20u64 } }),
+            |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u32, span: |rel|::SyntaxSpan { start: 13u32, end: 20u32 } }),
             |rel|::PageHandleSpan { .. },
             |exprs|::StaticSymbolApplication { .. }
         )
@@ -4152,7 +4152,7 @@ public machine test_const_generic_param_value_lowering_twins()
                 members: |rel|::PageHandleSpan { .. },
                 extra: |exprs|::store_name_extra(
                     @mutable tables.expressions,
-                    |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 9u64, end: 17u64 } }),
+                    |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u32, span: |rel|::SyntaxSpan { start: 9u32, end: 17u32 } }),
                     |rel|::PageHandleSpan { .. },
                     |exprs|::StaticSymbolApplication { .. }
                 )
@@ -4892,8 +4892,11 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
         |ids|::Identifier {
             kind: |ids|::IDENT_KIND_SOURCE_BACKED,
             source_span: |rel|::SyntaxSourceSpan {
-                source_id: 0u64,
-                span: |rel|::SyntaxSpan { start: start, end: end }
+                source_id: 0u32,
+                span: match start <= 4294967295u64 && end <= 4294967295u64 {
+                    true -> |rel|::SyntaxSpan { start: start as u32, end: end as u32 },
+                    false -> |rel|::SyntaxSpan { start: 0u32, end: 0u32 }
+                }
             },
             ..
         }
@@ -5017,16 +5020,16 @@ public machine test_builtin_atomic_ordering_and_record_pattern_marker()
     let global_ident: |ids|::Identifier = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 0u64, end: 11u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 0u32, end: 11u32 }
         },
         ..
     };
     let unknown_ident: |ids|::Identifier = |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |rel|::SyntaxSourceSpan {
-            source_id: 0u64,
-            span: |rel|::SyntaxSpan { start: 12u64, end: 24u64 }
+            source_id: 0u32,
+            span: |rel|::SyntaxSpan { start: 12u32, end: 24u32 }
         },
         ..
     };
@@ -7399,8 +7402,11 @@ public machine test_generic_field_write_substitutes_rhs_type()
         |ids|::Identifier {
             kind: |ids|::IDENT_KIND_SOURCE_BACKED,
             source_span: |rel|::SyntaxSourceSpan {
-                source_id: 0u64,
-                span: |rel|::SyntaxSpan { start: start, end: end }
+                source_id: 0u32,
+                span: match start <= 4294967295u64 && end <= 4294967295u64 {
+                    true -> |rel|::SyntaxSpan { start: start as u32, end: end as u32 },
+                    false -> |rel|::SyntaxSpan { start: 0u32, end: 0u32 }
+                }
             },
             ..
         }

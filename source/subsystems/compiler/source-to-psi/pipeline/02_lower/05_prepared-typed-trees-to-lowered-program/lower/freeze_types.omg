@@ -591,13 +591,16 @@ machine installed_core(
 machine extent(
     span: |location|::SyntaxSpan
 ) -> |publication|::Range {
-    |publication|::Range { start: span.start, end: span.end }
+    |publication|::Range { start: span.start as u64, end: span.end as u64 }
 }
 
 machine origin(
     source: |location|::SyntaxSourceSpan
 ) -> |publication|::Origin {
-    |publication|::Origin { source_id: source.source_id, span: extent(source.span) }
+    |publication|::Origin {
+        source_id: source.source_id as u64,
+        span: extent(source.span)
+    }
 }
 
 machine operand(

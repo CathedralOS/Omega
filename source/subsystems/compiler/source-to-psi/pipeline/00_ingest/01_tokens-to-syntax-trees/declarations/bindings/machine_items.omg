@@ -149,8 +149,8 @@ machine parse_prefix(
                         false -> Result::Incomplete,
                         true -> {
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan {
-                                start: match declaration.file_qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
-                                    true -> declaration.qualifier_offset,
+                                start: match declaration.file_qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && declaration.qualifier_offset <= 4294967295u64 {
+                                    true -> declaration.qualifier_offset as u32,
                                     false -> members[used as u64].source_span.span.start
                                 },
                                 end: members[last].source_span.span.end
@@ -214,7 +214,7 @@ machine close_body(
     cursor: |input|::ParserCursor,
     item: @mutable |declarations|::Machine
 ) -> |input|::ParserCursor {
-    item.span.span.end = |tokens|::stream_span(stream, (cursor.pos as u64)).end as u64;
+    item.span.span.end = |tokens|::stream_span(stream, (cursor.pos as u64)).end as u32;
     |input|::cursor_advance(stream, cursor)
 }
 

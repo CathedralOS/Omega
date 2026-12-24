@@ -31,8 +31,8 @@ public machine text(
     source: @[u8],
     id: |ids|::Identifier
 ) -> @[u8] {
-    let start: u64 = id.source_span.span.start;
-    let end: u64 = id.source_span.span.end;
+    let start: u64 = id.source_span.span.start as u64;
+    let end: u64 = id.source_span.span.end as u64;
     transition id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
         true -> @source[start..end],
         false -> @source[..0]

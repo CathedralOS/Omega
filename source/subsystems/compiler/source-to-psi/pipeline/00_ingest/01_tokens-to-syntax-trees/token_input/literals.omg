@@ -183,13 +183,15 @@ public machine parse_integer_literal(
                             domain: |arithmetic|::ARITH_EXACT
                         }
                     };
-                    IntegerResult::Taken {
-                        value: literal,
-                        digits: |rel|::SyntaxSpan {
-                            start: span.start as u64,
-                            end: (span.start as u64) + digit_count
-                        },
-                        rest: rest
+                    let digit_end: u64 = (span.start as u64) + digit_count;
+                    transition digit_end <= 4294967295u64 {
+                        false -> IntegerResult::Invalid,
+                        true ->
+                            IntegerResult::Taken {
+                                value: literal,
+                                digits: |rel|::SyntaxSpan { start: span.start as u32, end: digit_end as u32 },
+                                rest: rest
+                            }
                     }
                 },
                 digit_count > 0u64 && kind.has_suffix && digit_count < spelling.length && spelling[digit_count] != 95u8 && !(spelling[digit_count] >= 48u8 && spelling[digit_count] <= 57u8) -> {
@@ -215,13 +217,15 @@ public machine parse_integer_literal(
                                     domain: |arithmetic|::ARITH_EXACT
                                 }
                             };
-                            IntegerResult::Taken {
-                                value: literal,
-                                digits: |rel|::SyntaxSpan {
-                                    start: span.start as u64,
-                                    end: (span.start as u64) + digit_count
-                                },
-                                rest: rest
+                            let digit_end: u64 = (span.start as u64) + digit_count;
+                            transition digit_end <= 4294967295u64 {
+                                false -> IntegerResult::Invalid,
+                                true ->
+                                    IntegerResult::Taken {
+                                        value: literal,
+                                        digits: |rel|::SyntaxSpan { start: span.start as u32, end: digit_end as u32 },
+                                        rest: rest
+                                    }
                             }
                         }
                     }
@@ -268,8 +272,11 @@ machine parse_integer_literal_general(
                 false -> {
                     let parsed: |numbers|::IntegerDigits = |numbers|::int_lit_digits(false, radix, @body[..end]);
                     transition {
-                        !parsed.ok || end > 4294967295u64 -> IntegerResult::Invalid,
+                        !parsed.ok || end > 4294967295u64 || (span.start as u64) + prefix > 4294967295u64 || end > 4294967295u64 - ((span.start as u64) + prefix) ->
+                            IntegerResult::Invalid,
                         _ -> {
+                            let digit_start: u64 = (span.start as u64) + prefix;
+                            let digit_end: u64 = digit_start + end;
                             let value: |numbers|::IntegerLiteral = match kind.has_suffix {
                                 true ->
                                     |numbers|::int_lit_with_landing(
@@ -280,10 +287,7 @@ machine parse_integer_literal_general(
                             };
                             IntegerResult::Taken {
                                 value: value,
-                                digits: |rel|::SyntaxSpan {
-                                    start: (span.start as u64) + prefix,
-                                    end: (span.start as u64) + prefix + end
-                                },
+                                digits: |rel|::SyntaxSpan { start: digit_start as u32, end: digit_end as u32 },
                                 rest: rest
                             }
                         }

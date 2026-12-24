@@ -100,10 +100,10 @@ public machine publish(
             let location: |rel|::SyntaxSourceSpan = match test.form {
                 Form::Expression ->
                     |rel|::SyntaxSourceSpan {
-                        source_id: first.source_id as u64,
+                        source_id: first.source_id as u32,
                         span: |rel|::SyntaxSpan {
-                            start: |tokens|::stream_span(stream, (first.pos as u64)).start as u64,
-                            end: |tokens|::stream_span(stream, end - 1).end as u64
+                            start: |tokens|::stream_span(stream, (first.pos as u64)).start as u32,
+                            end: |tokens|::stream_span(stream, end - 1).end as u32
                         }
                     },
                 _ -> |rel|::SyntaxSourceSpan { .. }

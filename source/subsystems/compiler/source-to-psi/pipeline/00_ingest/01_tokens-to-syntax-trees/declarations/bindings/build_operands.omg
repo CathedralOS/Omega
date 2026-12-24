@@ -19,15 +19,19 @@ public machine mark(
     // full scan only if the candidate list overflowed.
     let cand_count: u64 = table.mark_call_count as u64;
     transition (cand_count == 0u64) {
-    true -> {},
-    false -> { transition (cand_count <= |values|::MARK_CALL_CAPACITY && table.count <= table.nodes.length) {
-    true -> visit_candidates(source, table, rows, cand_count),
-    false -> { transition ((table.static_count > 0 || table.has_description_call) && table.count <= table.nodes.length) {
-    true -> visit(source, table, rows, table.count),
-    false -> {}
-} }
-} }
-}
+        true -> {},
+        false -> {
+            transition (cand_count <= |values|::MARK_CALL_CAPACITY && table.count <= table.nodes.length) {
+                true -> visit_candidates(source, table, rows, cand_count),
+                false -> {
+                    transition ((table.static_count > 0 || table.has_description_call) && table.count <= table.nodes.length) {
+                        true -> visit(source, table, rows, table.count),
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
 
     machine visit_candidates(
         source: @[u8],
@@ -48,27 +52,27 @@ public machine mark(
                                     true -> mark_call(source, table, table.call_expressions[slot as u64], rows),
                                     false -> {}
                                 },
-    |values|::ExpressionNode::ZeroValue -> {},
-    |values|::ExpressionNode::TypeExpression -> {},
-    |values|::ExpressionNode::Match -> {},
-    |values|::ExpressionNode::SavedSubject -> {},
-    |values|::ExpressionNode::Block -> {},
-    |values|::ExpressionNode::Float -> {},
-    |values|::ExpressionNode::Integer -> {},
-    |values|::ExpressionNode::String -> {},
-    |values|::ExpressionNode::Name -> {},
-    |values|::ExpressionNode::StructLiteral -> {},
-    |values|::ExpressionNode::Member -> {},
-    |values|::ExpressionNode::Boolean -> {},
-    |values|::ExpressionNode::ArrayLiteral -> {},
-    |values|::ExpressionNode::Indexed -> {},
-    |values|::ExpressionNode::Range -> {},
-    |values|::ExpressionNode::Membership -> {},
-    |values|::ExpressionNode::Cast -> {},
-    |values|::ExpressionNode::Borrow -> {},
-    |values|::ExpressionNode::Unary -> {},
-    |values|::ExpressionNode::Binary -> {}
-},
+                            |values|::ExpressionNode::ZeroValue -> {},
+                            |values|::ExpressionNode::TypeExpression -> {},
+                            |values|::ExpressionNode::Match -> {},
+                            |values|::ExpressionNode::SavedSubject -> {},
+                            |values|::ExpressionNode::Block -> {},
+                            |values|::ExpressionNode::Float -> {},
+                            |values|::ExpressionNode::Integer -> {},
+                            |values|::ExpressionNode::String -> {},
+                            |values|::ExpressionNode::Name -> {},
+                            |values|::ExpressionNode::StructLiteral -> {},
+                            |values|::ExpressionNode::Member -> {},
+                            |values|::ExpressionNode::Boolean -> {},
+                            |values|::ExpressionNode::ArrayLiteral -> {},
+                            |values|::ExpressionNode::Indexed -> {},
+                            |values|::ExpressionNode::Range -> {},
+                            |values|::ExpressionNode::Membership -> {},
+                            |values|::ExpressionNode::Cast -> {},
+                            |values|::ExpressionNode::Borrow -> {},
+                            |values|::ExpressionNode::Unary -> {},
+                            |values|::ExpressionNode::Binary -> {}
+                        },
                     false -> {}
                 };
                 visit_candidates(source, table, rows, remaining - 1u64)
@@ -94,27 +98,27 @@ public machine mark(
                             true -> mark_call(source, table, table.call_expressions[slot as u64], rows),
                             false -> {}
                         },
-    |values|::ExpressionNode::ZeroValue -> {},
-    |values|::ExpressionNode::TypeExpression -> {},
-    |values|::ExpressionNode::Match -> {},
-    |values|::ExpressionNode::SavedSubject -> {},
-    |values|::ExpressionNode::Block -> {},
-    |values|::ExpressionNode::Float -> {},
-    |values|::ExpressionNode::Integer -> {},
-    |values|::ExpressionNode::String -> {},
-    |values|::ExpressionNode::Name -> {},
-    |values|::ExpressionNode::StructLiteral -> {},
-    |values|::ExpressionNode::Member -> {},
-    |values|::ExpressionNode::Boolean -> {},
-    |values|::ExpressionNode::ArrayLiteral -> {},
-    |values|::ExpressionNode::Indexed -> {},
-    |values|::ExpressionNode::Range -> {},
-    |values|::ExpressionNode::Membership -> {},
-    |values|::ExpressionNode::Cast -> {},
-    |values|::ExpressionNode::Borrow -> {},
-    |values|::ExpressionNode::Unary -> {},
-    |values|::ExpressionNode::Binary -> {}
-};
+                    |values|::ExpressionNode::ZeroValue -> {},
+                    |values|::ExpressionNode::TypeExpression -> {},
+                    |values|::ExpressionNode::Match -> {},
+                    |values|::ExpressionNode::SavedSubject -> {},
+                    |values|::ExpressionNode::Block -> {},
+                    |values|::ExpressionNode::Float -> {},
+                    |values|::ExpressionNode::Integer -> {},
+                    |values|::ExpressionNode::String -> {},
+                    |values|::ExpressionNode::Name -> {},
+                    |values|::ExpressionNode::StructLiteral -> {},
+                    |values|::ExpressionNode::Member -> {},
+                    |values|::ExpressionNode::Boolean -> {},
+                    |values|::ExpressionNode::ArrayLiteral -> {},
+                    |values|::ExpressionNode::Indexed -> {},
+                    |values|::ExpressionNode::Range -> {},
+                    |values|::ExpressionNode::Membership -> {},
+                    |values|::ExpressionNode::Cast -> {},
+                    |values|::ExpressionNode::Borrow -> {},
+                    |values|::ExpressionNode::Unary -> {},
+                    |values|::ExpressionNode::Binary -> {}
+                };
                 visit(source, table, rows, remaining - 1)
             },
             false -> {}
@@ -155,7 +159,7 @@ machine mark_call(
                 _ -> false
             };
             match operation.found && receiver {
-                true -> arguments(operation.op, @table.static_argument_ends[first - 1..first - 1 + count], rows, span.end, 0),
+                true -> arguments(operation.op, @table.static_argument_ends[first - 1..first - 1 + count], rows, span.end as u64, 0),
                 false -> {}
             };
         }
@@ -201,11 +205,11 @@ machine mark_description(
     rows: @mutable [|uses|::Occurrence]
 ) {
     let slot: u64 = call.arguments.start.arena_index as u64;
-    let api: |rel|::SyntaxSpan = |uses|::alias_at(rows, call.target.source_span.span.start);
+    let api: |rel|::SyntaxSpan = |uses|::alias_at(rows, call.target.source_span.span.start as u64);
     transition {
         api.start >= api.end || api.end > source.length -> {},
         slot == 0 || slot >(table.handle_count as u64) || slot > table.expression_handles.length -> {},
-        !description_member(source, @table.path_text, call.target, api.end - api.start) -> {},
+        !description_member(source, @table.path_text, call.target, (api.end - api.start) as u64) -> {},
         _ -> {
             let index: u64 = table.expression_handles[slot - 1].arena_index as u64;
             let offset: u64 = index -| 1;
@@ -216,29 +220,29 @@ machine mark_description(
                     match table.nodes[offset] {
                         |values|::ExpressionNode::Name { .. } -> {
                             let span: |rel|::SyntaxSpan = table.spans[offset].span;
-                            |uses|::mark_range(rows, span.start, span.end, |uses|::QualifierUse::Description { api: api });
+                            |uses|::mark_range(rows, span.start as u64, span.end as u64, |uses|::QualifierUse::Description { api: api });
                         },
-    |values|::ExpressionNode::ZeroValue -> {},
-    |values|::ExpressionNode::TypeExpression -> {},
-    |values|::ExpressionNode::Match -> {},
-    |values|::ExpressionNode::SavedSubject -> {},
-    |values|::ExpressionNode::Block -> {},
-    |values|::ExpressionNode::Float -> {},
-    |values|::ExpressionNode::Integer -> {},
-    |values|::ExpressionNode::String -> {},
-    |values|::ExpressionNode::Call -> {},
-    |values|::ExpressionNode::StructLiteral -> {},
-    |values|::ExpressionNode::Member -> {},
-    |values|::ExpressionNode::Boolean -> {},
-    |values|::ExpressionNode::ArrayLiteral -> {},
-    |values|::ExpressionNode::Indexed -> {},
-    |values|::ExpressionNode::Range -> {},
-    |values|::ExpressionNode::Membership -> {},
-    |values|::ExpressionNode::Cast -> {},
-    |values|::ExpressionNode::Borrow -> {},
-    |values|::ExpressionNode::Unary -> {},
-    |values|::ExpressionNode::Binary -> {}
-};
+                        |values|::ExpressionNode::ZeroValue -> {},
+                        |values|::ExpressionNode::TypeExpression -> {},
+                        |values|::ExpressionNode::Match -> {},
+                        |values|::ExpressionNode::SavedSubject -> {},
+                        |values|::ExpressionNode::Block -> {},
+                        |values|::ExpressionNode::Float -> {},
+                        |values|::ExpressionNode::Integer -> {},
+                        |values|::ExpressionNode::String -> {},
+                        |values|::ExpressionNode::Call -> {},
+                        |values|::ExpressionNode::StructLiteral -> {},
+                        |values|::ExpressionNode::Member -> {},
+                        |values|::ExpressionNode::Boolean -> {},
+                        |values|::ExpressionNode::ArrayLiteral -> {},
+                        |values|::ExpressionNode::Indexed -> {},
+                        |values|::ExpressionNode::Range -> {},
+                        |values|::ExpressionNode::Membership -> {},
+                        |values|::ExpressionNode::Cast -> {},
+                        |values|::ExpressionNode::Borrow -> {},
+                        |values|::ExpressionNode::Unary -> {},
+                        |values|::ExpressionNode::Binary -> {}
+                    };
                 }
             }
         }
@@ -254,12 +258,18 @@ machine description_member(
     alias_length: u64
 ) -> bool8 {
     let span: |rel|::SyntaxSpan = target.source_span.span;
-    let start: u64 = target.owned_start;
+    let start: u64 = target.owned_start as u64;
+    let owned_len: u64 = target.owned_len as u64;
     transition {
         target.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
             matches(@source[span.start..span.end], alias_length),
-        target.kind == |ids|::IDENT_KIND_OWNED && start <= text.owned_len && text.owned_len <= text.owned_bytes.length && target.owned_len <= text.owned_len - start ->
-            matches(@text.owned_bytes[start..start + target.owned_len], alias_length),
+        target.kind == |ids|::IDENT_KIND_OWNED && start <= text.owned_len && text.owned_len <= text.owned_bytes.length && owned_len <= text.owned_len - start -> {
+            let end: u64 = start + owned_len;
+            transition start <= end && end <= text.owned_bytes.length {
+                true -> matches(@text.owned_bytes[start..end], alias_length),
+                false -> false
+            }
+        },
         _ -> false
     }
 

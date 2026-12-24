@@ -49,7 +49,7 @@ machine mismatch(
     typed: @mutable |types|::TypedSyntaxSideTable,
     site: |ids|::Identifier
 ) {
-    |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, site.source_span.span.start, site.source_span.span.end, 0, 0)
+    |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, site.source_span.span.start as u64, site.source_span.span.end as u64, 0, 0)
 }
 
 public machine check(
@@ -76,18 +76,18 @@ public machine check(
                         _ -> mismatch(typed, application.alias)
                     }
                 },
-    |refs|::TypeReferenceNode::Unit -> {},
-    |refs|::TypeReferenceNode::Callable { .. } -> {},
-    |refs|::TypeReferenceNode::Constrained { .. } -> {},
-    |refs|::TypeReferenceNode::Named { .. } -> {},
-    |refs|::TypeReferenceNode::StaticSelection { .. } -> {},
-    |refs|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
-    |refs|::TypeReferenceNode::SomeOpening { .. } -> {},
-    |refs|::TypeReferenceNode::Reference { .. } -> {},
-    |refs|::TypeReferenceNode::Slice { .. } -> {},
-    |refs|::TypeReferenceNode::ConstExpression { .. } -> {},
-    |refs|::TypeReferenceNode::FixedArray { .. } -> {}
-}
+                |refs|::TypeReferenceNode::Unit -> {},
+                |refs|::TypeReferenceNode::Callable { .. } -> {},
+                |refs|::TypeReferenceNode::Constrained { .. } -> {},
+                |refs|::TypeReferenceNode::Named { .. } -> {},
+                |refs|::TypeReferenceNode::StaticSelection { .. } -> {},
+                |refs|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
+                |refs|::TypeReferenceNode::SomeOpening { .. } -> {},
+                |refs|::TypeReferenceNode::Reference { .. } -> {},
+                |refs|::TypeReferenceNode::Slice { .. } -> {},
+                |refs|::TypeReferenceNode::ConstExpression { .. } -> {},
+                |refs|::TypeReferenceNode::FixedArray { .. } -> {}
+            }
         }
     }
 }
@@ -244,8 +244,8 @@ machine name_id(
     table: @|symbols|::ResolvedSyntaxSideTable,
     name: |ids|::Identifier
 ) -> u32 {
-    let start: u64 = name.source_span.span.start;
-    let end: u64 = name.source_span.span.end;
+    let start: u64 = name.source_span.span.start as u64;
+    let end: u64 = name.source_span.span.end as u64;
     match start < end && end <= source.length {
         true -> |symbols|::lookup_name_id(@table.names, @source[start..end]),
         false -> 0
@@ -580,18 +580,19 @@ machine ceilings(
                 false -> 0
             };
             match (clause.path.count != 0 && |symbols|::find_child_by_name_and_kind(table, operation.owner, key, |symbols|::KIND_STATE) == 0) {
-    true -> mismatch(typed, operation.name),
-    false -> match (clause.path.count == 0 || operation.key == key) {
-    true -> {
-                    let limit: Effects = Effects {
-                        blocks: clause.block_modality,
-                        suspends: clause.suspend_modality
-                    };
-                    check_axes(@roots.clauses, clause.clauses, operation, actual, limit, clause.clauses.count, typed)
-                },
-    false -> {}
-}
-};
+                true -> mismatch(typed, operation.name),
+                false ->
+                    match (clause.path.count == 0 || operation.key == key) {
+                        true -> {
+                            let limit: Effects = Effects {
+                                blocks: clause.block_modality,
+                                suspends: clause.suspend_modality
+                            };
+                            check_axes(@roots.clauses, clause.clauses, operation, actual, limit, clause.clauses.count, typed)
+                        },
+                        false -> {}
+                    }
+            };
             ceilings(source, roots, table, refinements, operation, actual, remaining - 1, typed)
         }
     }
@@ -625,7 +626,7 @@ machine check_axes(
             transition violation == |types|::TYPE_REFUSAL_NONE {
                 true -> check_axes(page, clauses, operation, actual, limit, remaining - 1, typed),
                 false -> {
-                    |types|::record_refusal(typed, violation, operation.name.source_span.span.start, operation.name.source_span.span.end, 0, 0);
+                    |types|::record_refusal(typed, violation, operation.name.source_span.span.start as u64, operation.name.source_span.span.end as u64, 0, 0);
                     typed.refusal.requirement_symbol = operation.symbol;
                 }
             }

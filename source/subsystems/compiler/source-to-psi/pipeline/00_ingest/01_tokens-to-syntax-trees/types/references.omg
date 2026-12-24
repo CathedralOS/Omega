@@ -1447,17 +1447,17 @@ machine try_parse_contiguous_qualified_type(
                 _ -> {
                     let sid: u64 = cursor.source_id as u64;
                     let qual_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                        source_id: sid,
+                        source_id: sid as u32,
                         span: |spans|::SyntaxSpan {
-                            start: stream.starts[start_pos + 1u64] as u64,
-                            end: stream.starts[start_pos + 2u64] as u64
+                            start: stream.starts[start_pos + 1u64] as u32,
+                            end: stream.starts[start_pos + 2u64] as u32
                         }
                     };
                     let name_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                        source_id: sid,
+                        source_id: sid as u32,
                         span: |spans|::SyntaxSpan {
-                            start: stream.starts[start_pos + 4u64] as u64,
-                            end: stream.starts[start_pos + 5u64] as u64
+                            start: stream.starts[start_pos + 4u64] as u32,
+                            end: stream.starts[start_pos + 5u64] as u32
                         }
                     };
                     table.names[name_slot] = |ids|::ident_source_backed(generation, name_loc);
@@ -1509,8 +1509,8 @@ machine try_parse_simple_plain_type(
                     simple_type_miss(),
                 _ -> {
                     let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                        source_id: cursor.source_id as u64,
-                        span: |spans|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                        source_id: cursor.source_id as u32,
+                        span: |spans|::SyntaxSpan { start: token_span.start as u32, end: token_span.end as u32 }
                     };
                     table.names[name_slot] = |ids|::ident_source_backed(generation, location);
                     table.used = name_slot + 1u64;
@@ -1584,8 +1584,8 @@ machine try_parse_simple_named_type_general(
                             simple_type_miss(),
                         _ -> {
                             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                                source_id: name_cursor.source_id as u64,
-                                span: |spans|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                                source_id: name_cursor.source_id as u32,
+                                span: |spans|::SyntaxSpan { start: token_span.start as u32, end: token_span.end as u32 }
                             };
                             table.names[name_slot] = |ids|::ident_source_backed(generation, location);
                             table.used = name_slot + 1u64;

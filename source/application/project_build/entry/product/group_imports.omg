@@ -164,11 +164,11 @@ machine append(
                         Role::Requirement -> requirement,
                         Role::Fixture -> adapter
                     };
-                    let ordinal: u64 = |deferred|::operand_import(source, call.source_id, generation, items, members, path);
+                    let ordinal: u64 = |deferred|::operand_import(source, call.source_id as u64, generation, items, members, path);
                     let slot: u64 = output.count;
                     ordinal < items.length && slot < output.edges.length && |deferred|::request(
                         source,
-                        call.source_id,
+                        call.source_id as u64,
                         generation,
                         items[ordinal],
                         members,

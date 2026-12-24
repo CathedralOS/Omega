@@ -70,7 +70,7 @@ public machine initializer_shown_type(
                     transition {
                         !entry.value.has_landing -> Result::Anonymous,
                         entry.digits.end < end && end <= source.length ->
-                            named(@mutable tables.type_references, value.generation, region, @source[entry.digits.end..end]),
+                            named(@mutable tables.type_references, value.generation, region, @source[entry.digits.end as u64..end]),
                         _ -> Result::Incomplete
                     }
                 },
@@ -143,8 +143,8 @@ machine named(
         false -> Result::Incomplete,
         true -> {
             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                source_id: region.source_id as u64,
-                span: |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 }
+                source_id: region.source_id as u32,
+                span: |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 }
             };
             let member: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.generated_names, text, location);
             transition member.kind == |ids|::IDENT_KIND_OWNED {

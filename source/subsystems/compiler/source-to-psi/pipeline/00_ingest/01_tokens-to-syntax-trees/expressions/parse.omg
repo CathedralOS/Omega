@@ -249,7 +249,7 @@ machine fast_operand(
             };
             match depth < stack.starts.length {
                 true -> {
-                    stack.starts[depth] = tok_start_u32 as u64;
+                    stack.starts[depth] = tok_start_u32;
                 },
                 false -> {}
             };
@@ -274,7 +274,7 @@ machine fast_operand(
                     };
                     let id_status: u8 = match maybe_unary_word {
                         true -> |fop|::fast_unary_word_leaf(source, stream, limit, stack, pos, depth),
-                        false -> |fop|::fast_plain_identifier_leaf(stream, limit, source_id, generation, table, stack, pos, start_offset, end_offset, depth)
+                        false -> |fop|::fast_plain_identifier_leaf(stream, limit, source_id, generation, table, stack, pos, tok_start_u32, tok_end_u32, depth)
                     };
                     transition {
                         id_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
@@ -406,8 +406,8 @@ machine fast_operand(
                         true -> {
                             table.nodes[expr_slot] = |values|::ExpressionNode::Boolean { value: code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE };
                             table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                                source_id: source_id as u64,
-                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u64, end: tok_end_u32 as u64 }
+                                source_id: source_id as u32,
+                                span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: tok_end_u32 as u32 }
                             };
                             table.count = expr_slot + 1u64;
                             let handle: |rel|::PageHandle = |rel|::PageHandle {
@@ -530,8 +530,8 @@ machine fast_operand(
                                 true -> {
                                     table.nodes[expr_slot] = |values|::ExpressionNode::String { byte_start: byte_start, byte_end: byte_end };
                                     table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                                        source_id: source_id as u64,
-                                        span: |rel|::SyntaxSpan { start: tok_start_u32 as u64, end: tok_end_u32 as u64 }
+                                        source_id: source_id as u32,
+                                        span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: tok_end_u32 as u32 }
                                     };
                                     table.count = expr_slot + 1u64;
                                     let handle: |rel|::PageHandle = |rel|::PageHandle {
@@ -717,10 +717,10 @@ machine fast_value(
                         },
                         first_code == |input|::PUNCT_RIGHT_PAREN && depth < stack.starts.length && first_arg < limit -> {
                             let call_location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
-                                source_id: source_id as u64,
+                                source_id: source_id as u32,
                                 span: |rel|::SyntaxSpan {
                                     start: stack.starts[depth],
-                                    end: stream.starts[first_arg + 1u64] as u64
+                                    end: stream.starts[first_arg + 1u64]
                                 }
                             };
                             let built: |rel|::PageHandle = |st|::fast_emit_plain_call(source, table, handle, |rel|::PageHandleSpan { .. }, call_location);
@@ -1294,7 +1294,7 @@ public machine advance(
             let depth: u64 = operand_depth;
             match depth < stack.starts.length {
                 true -> {
-                    stack.starts[depth] = |tokens|::stream_span(stream, (cursor.pos as u64)).start as u64;
+                    stack.starts[depth] = |tokens|::stream_span(stream, (cursor.pos as u64)).start as u32;
                 },
                 false -> {}
             };
@@ -1465,8 +1465,8 @@ public machine resume_match_fast(
                                                 value: |values|::TableMatchExpression { subjects: m_frame.subjects, arms: rows }
                                             };
                                             table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
-                                                source_id: rest.source_id as u64,
-                                                span: |rel|::SyntaxSpan { start: open_start, end: close_end }
+                                                source_id: rest.source_id as u32,
+                                                span: |rel|::SyntaxSpan { start: open_start as u32, end: close_end as u32 }
                                             };
                                             table.count = expr_slot + 1u64;
                                             let match_handle: |rel|::PageHandle = |rel|::PageHandle {

@@ -25,7 +25,7 @@ public machine head(
             let id: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
             transition {
                 id == 0 -> empty,
-                name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> |symbols|::ImplementationHead { name: id, source_id: leaf.source_span.source_id, .. },
+                name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> |symbols|::ImplementationHead { name: id, source_id: leaf.source_span.source_id as u64, .. },
                 name.qualifier.source_span.source_id != leaf.source_span.source_id -> empty,
                 _ -> {
                     let qualifier: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, name.qualifier, true, resolved);
@@ -33,7 +33,7 @@ public machine head(
                         true -> |symbols|::ImplementationHead {
                                 name: id,
                                 qualifier: qualifier,
-                                source_id: leaf.source_span.source_id,
+                                source_id: leaf.source_span.source_id as u64,
                                 ..
                             },
                         false -> empty
@@ -229,7 +229,7 @@ public machine argument(
                         },
                         _ -> {
                             let span: |spans|::SyntaxSpan = argument_span(tables, name.path.start);
-                            |symbols|::record_refusal(resolved, |symbols|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, required, selected);
+                            |symbols|::record_refusal(resolved, |symbols|::REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, required, selected);
                             true
                         }
                     }

@@ -456,8 +456,8 @@ machine scan_without_services(
                                                 binding: label.binding,
                                                 facts: rows,
                                                 keyword: |spans|::SyntaxSourceSpan {
-                                                    source_id: cursor.source_id as u64,
-                                                    span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                                                    source_id: cursor.source_id as u32,
+                                                    span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                                                 }
                                             };
                                             page.used = index + 1u32;
@@ -634,8 +634,8 @@ machine scan(
                                                 binding: label.binding,
                                                 facts: rows,
                                                 keyword: |spans|::SyntaxSourceSpan {
-                                                    source_id: cursor.source_id as u64,
-                                                    span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                                                    source_id: cursor.source_id as u32,
+                                                    span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                                                 }
                                             };
                                             page.used = index + 1u32;
@@ -999,8 +999,8 @@ machine parse_delegated_binders(
                         binding: member,
                         facts: |spans|::PageHandleSpan { .. },
                         keyword: |spans|::SyntaxSourceSpan {
-                            source_id: keyword_cursor.source_id as u64,
-                            span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+                            source_id: keyword_cursor.source_id as u32,
+                            span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                         }
                     };
                     let next_index: u32 = index + 1u32;
@@ -1048,8 +1048,8 @@ machine parse_delegation_args(
                     let start_tok: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                     page.facts[slot] = |syntax|::ProofFact::Expression { value: handle };
                     page.fact_spans[slot] = |spans|::SyntaxSourceSpan {
-                        source_id: cursor.source_id as u64,
-                        span: |spans|::SyntaxSpan { start: start_tok.start as u64, end: start_tok.end as u64 }
+                        source_id: cursor.source_id as u32,
+                        span: |spans|::SyntaxSpan { start: start_tok.start as u32, end: start_tok.end as u32 }
                     };
                     page.fact_count = page.fact_count + 1u32;
                     let next_code: u8 = |input|::cursor_code(stream, rest);
@@ -1150,8 +1150,8 @@ machine take_crash(
                                                 binding: member,
                                                 facts: rows,
                                                 keyword: |spans|::SyntaxSourceSpan {
-                                                    source_id: keyword_cursor.source_id as u64,
-                                                    span: |spans|::SyntaxSpan { start: kw_span.start as u64, end: kw_span.end as u64 }
+                                                    source_id: keyword_cursor.source_id as u32,
+                                                    span: |spans|::SyntaxSpan { start: kw_span.start as u32, end: kw_span.end as u32 }
                                                 }
                                             };
                                             let next_index: u32 = index + 1u32;
