@@ -569,6 +569,90 @@ impl<'a> DescriptorAnalysis<'a> {
         self.dataflow.storage_origins(machine, state, location)
     }
 
+    /// Return the sorted set of caller local/parameter roots reachable from any
+    /// structural argument of the direct call at `position`. Returns `None`
+    /// (fail-closed) if any argument lacks a resolved location or carries an
+    /// unresolved/opaque origin that could alias an arbitrary local.
+    pub(crate) fn direct_call_exposed_roots(
+        &mut self,
+        identity: MachineId,
+        position: DescriptorPosition,
+    ) -> Option<Vec<PlaceId>> {
+        fn collect_call_origin(origin: &DescriptorCallOrigin, exposed: &mut Vec<PlaceId>) -> bool {
+            match origin {
+                DescriptorCallOrigin::Argument { source, .. } => {
+                    exposed.push(*source);
+                    true
+                }
+                DescriptorCallOrigin::Empty
+                | DescriptorCallOrigin::Literal { .. }
+                | DescriptorCallOrigin::AccessFormation { .. } => true,
+                DescriptorCallOrigin::NativeAddress { .. }
+                | DescriptorCallOrigin::Invocation { .. } => false,
+            }
+        }
+        self.dataflow.prepare_states(identity)?;
+        let machine = self.dataflow.machine(identity)?;
+        let call = machine.direct_call(position)?;
+        let state = self
+            .dataflow
+            .snapshots
+            .get(&identity)?
+            .ready()?
+            .state_at(&position)?;
+        let mut exposed = Vec::new();
+        for argument in &call.arguments {
+            let location = argument.as_ref()?;
+            exposed.push(location.root);
+            if let Some(origins) = self.dataflow.read(machine, state, location) {
+                for origin in origins.iter() {
+                    match origin {
+                        Origin::Storage(target) | Origin::Incoming(target) => {
+                            exposed.push(target.root);
+                        }
+                        Origin::IncomingContents(query, _) => {
+                            exposed.push(query.root);
+                        }
+                        Origin::Backing(call_origin) => {
+                            if !collect_call_origin(call_origin, &mut exposed) {
+                                return None;
+                            }
+                        }
+                        Origin::Provider(_) => {}
+                        Origin::CapturedStorage(resolution) => match resolution {
+                            StorageResolution::Unique(target)
+                            | StorageResolution::OpaqueLocation(target, _) => {
+                                exposed.push(target.root);
+                            }
+                            StorageResolution::CapturedEntry { location, entry } => {
+                                exposed.push(location.root);
+                                exposed.push(entry.root);
+                            }
+                            StorageResolution::Projected(call_origin)
+                            | StorageResolution::OpaqueProjection(call_origin, _) => {
+                                if !collect_call_origin(call_origin, &mut exposed) {
+                                    return None;
+                                }
+                            }
+                            StorageResolution::Alternatives(origins)
+                            | StorageResolution::OpaqueAlternatives(origins, _) => {
+                                for call_origin in origins {
+                                    if !collect_call_origin(call_origin, &mut exposed) {
+                                        return None;
+                                    }
+                                }
+                            }
+                        },
+                        Origin::ProducedContents(_) | Origin::OwnerBacking(_) => return None,
+                    }
+                }
+            }
+        }
+        exposed.sort_unstable();
+        exposed.dedup();
+        Some(exposed)
+    }
+
     /// A write matters even if the old value is restored before return.
     /// Read the operation's actual invalidations and transfers at its
     /// pre-operation cut, rather than comparing final descriptor values.

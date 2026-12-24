@@ -1461,60 +1461,7 @@ impl TerminalExecution<'_> {
                     .insert(result.place, element_view)?;
             }
             SlicePlan::StructuralElement { element, stride } => {
-                let byte_length = count.checked_mul(stride).ok_or(malformed())?;
-                let end = base.checked_add(byte_length).ok_or(malformed())?;
-                let has_cells_in_range = count > 0
-                    && self
-                        .core_residents
-                        .cells
-                        .iter()
-                        .any(|cell| cell.address >= base && cell.address < end);
-                if has_cells_in_range {
-                    let count_usize = usize::try_from(count).map_err(|_| malformed())?;
-                    let mut values = Vec::with_capacity(count_usize);
-                    for index in 0..count {
-                        let cell_addr = base
-                            .checked_add(index.checked_mul(stride).ok_or(malformed())?)
-                            .ok_or(malformed())?;
-                        let Some(cell) = self.core_residents.get_cell(cell_addr) else {
-                            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                                "core resident borrow_slice found partial structural cell range",
-                            ));
-                        };
-                        let CoreResidentPayload::Structural {
-                            value,
-                            structural_type,
-                        } = &cell.payload
-                        else {
-                            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                                "core resident borrow_slice expected structural cell payload",
-                            ));
-                        };
-                        if *structural_type != element {
-                            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                                "core resident borrow_slice cell type mismatch",
-                            ));
-                        }
-                        values.push(Ok(value.clone()));
-                    }
-                    let sequence = Arc::new(
-                        crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
-                            count_usize,
-                            values,
-                            self.account.as_ref(),
-                        )?,
-                    );
-                    self.local_structural_identities
-                        .commit_cursor(identity_cursor);
-                    let element_view = ElementView::provider_elements(
-                        super::windowed_sequence::PlainElementSequence::from_sequence(sequence),
-                        descriptor_value.clone(),
-                        access,
-                        owner_place,
-                    );
-                    self.element_view_values
-                        .insert(result.place, element_view)?;
-                } else if count == 0 {
+                if count == 0 {
                     self.local_structural_identities
                         .commit_cursor(identity_cursor);
                     let element_view = ElementView::provider_elements(
@@ -1526,56 +1473,103 @@ impl TerminalExecution<'_> {
                     self.element_view_values
                         .insert(result.place, element_view)?;
                 } else {
+                    let byte_length = count.checked_mul(stride).ok_or(malformed())?;
                     let count_usize = usize::try_from(count).map_err(|_| malformed())?;
                     let stride_usize = usize::try_from(stride).map_err(|_| malformed())?;
                     let byte_length_usize =
                         usize::try_from(byte_length).map_err(|_| malformed())?;
-                    let (allocation, offset) =
-                        self.ensure_core_backing_region(base, byte_length)?;
-                    let mut staged_cells: Vec<(u64, TerminalStructuralValue, ConstructorStorage)> =
+                    let mut values: Vec<Result<TerminalStructuralValue, TerminalInterpretError>> =
                         Vec::with_capacity(count_usize);
-                    {
-                        let provider_bytes = self
-                            .provider_storage
-                            .allocations
-                            .get(allocation)
-                            .bytes()
+                    let mut missing_indices: Vec<(usize, u64)> = Vec::new();
+                    for element_index in 0..count_usize {
+                        let cell_addr = base
+                            .checked_add(
+                                u64::try_from(element_index)
+                                    .map_err(|_| malformed())?
+                                    .checked_mul(stride)
+                                    .ok_or(malformed())?,
+                            )
                             .ok_or(malformed())?;
-                        let guard = provider_bytes
-                            .read()
-                            .map_err(TerminalInterpretError::ResidentStorage)?;
-                        let full_slice = guard
-                            .get(offset..offset.checked_add(byte_length_usize).ok_or(malformed())?)
-                            .ok_or(malformed())?;
-                        for element_index in 0..count_usize {
-                            let start =
-                                element_index.checked_mul(stride_usize).ok_or(malformed())?;
-                            let elem_end = start.checked_add(stride_usize).ok_or(malformed())?;
-                            let element_bytes =
-                                full_slice.get(start..elem_end).ok_or(malformed())?;
-                            let cell_address = base
-                                .checked_add(u64::try_from(start).map_err(|_| malformed())?)
-                                .ok_or(malformed())?;
-                            let element_value = self.mint_staged(&mut identity_cursor, element)?;
-                            let decoded = super::value_image::decoding::restore_structure(
-                                self,
-                                None,
-                                element,
-                                element_bytes,
-                                StructuralRuntimePlace::from(&element_value),
-                            )?;
-                            staged_cells.push((cell_address, element_value, decoded));
+                        if let Some(cell) = self.core_residents.get_cell(cell_addr) {
+                            let CoreResidentPayload::Structural {
+                                value,
+                                structural_type,
+                            } = &cell.payload
+                            else {
+                                return Err(TerminalInterpretError::ContentTransformationMismatch(
+                                    "core resident borrow_slice expected structural cell payload",
+                                ));
+                            };
+                            if *structural_type != element {
+                                return Err(TerminalInterpretError::ContentTransformationMismatch(
+                                    "core resident borrow_slice cell type mismatch",
+                                ));
+                            }
+                            values.push(Ok(value.clone()));
+                        } else {
+                            values.push(Err(malformed()));
+                            missing_indices.push((element_index, cell_addr));
                         }
                     }
-                    let mut detached_cells = Vec::with_capacity(count_usize);
-                    let mut values = Vec::with_capacity(count_usize);
-                    for (cell_address, element_value, decoded) in staged_cells {
-                        detached_cells.push((
-                            cell_address,
-                            element_value.clone(),
-                            decoded.into_detached()?,
-                        ));
-                        values.push(Ok(element_value));
+                    let mut detached_cells = Vec::with_capacity(missing_indices.len());
+                    if !missing_indices.is_empty() {
+                        let (allocation, offset) =
+                            self.ensure_core_backing_region(base, byte_length)?;
+                        let mut staged_cells: Vec<(
+                            usize,
+                            u64,
+                            TerminalStructuralValue,
+                            ConstructorStorage,
+                        )> = Vec::with_capacity(missing_indices.len());
+                        {
+                            let provider_bytes = self
+                                .provider_storage
+                                .allocations
+                                .get(allocation)
+                                .bytes()
+                                .ok_or(malformed())?;
+                            let guard = provider_bytes
+                                .read()
+                                .map_err(TerminalInterpretError::ResidentStorage)?;
+                            let full_slice = guard
+                                .get(
+                                    offset
+                                        ..offset
+                                            .checked_add(byte_length_usize)
+                                            .ok_or(malformed())?,
+                                )
+                                .ok_or(malformed())?;
+                            for &(element_index, cell_addr) in &missing_indices {
+                                let start =
+                                    element_index.checked_mul(stride_usize).ok_or(malformed())?;
+                                let elem_end = start.checked_add(stride_usize).ok_or(malformed())?;
+                                let element_bytes =
+                                    full_slice.get(start..elem_end).ok_or(malformed())?;
+                                let element_value =
+                                    self.mint_staged(&mut identity_cursor, element)?;
+                                let decoded = super::value_image::decoding::restore_structure(
+                                    self,
+                                    None,
+                                    element,
+                                    element_bytes,
+                                    StructuralRuntimePlace::from(&element_value),
+                                )?;
+                                staged_cells.push((
+                                    element_index,
+                                    cell_addr,
+                                    element_value,
+                                    decoded,
+                                ));
+                            }
+                        }
+                        for (element_index, cell_addr, element_value, decoded) in staged_cells {
+                            detached_cells.push((
+                                cell_addr,
+                                element_value.clone(),
+                                decoded.into_detached()?,
+                            ));
+                            values[element_index] = Ok(element_value);
+                        }
                     }
                     let sequence = Arc::new(
                         crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
@@ -1586,10 +1580,10 @@ impl TerminalExecution<'_> {
                     );
                     self.local_structural_identities
                         .commit_cursor(identity_cursor);
-                    for (cell_address, element_value, detached) in detached_cells {
+                    for (cell_addr, element_value, detached) in detached_cells {
                         detached.install(self)?;
                         self.core_residents.insert_cell(
-                            cell_address,
+                            cell_addr,
                             CoreResidentPayload::Structural {
                                 value: element_value,
                                 structural_type: element,
