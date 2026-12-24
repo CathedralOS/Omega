@@ -9,9 +9,9 @@
 // not test leaf computation or machine-code decoding here.
 
 // The checked-in Psi fixture (`checked.psi`, SHA-256
-// `bed6255032706f6da55b90c5ab219c768dac448826e3471c8dba97274044c1ce`) was captured
-// with the Linux release CLI built at `14107734057` and the bundled library
-// at `88c34b9651c`. From the worktree root with `OMEGA_LIBRARY_ROOT="$PWD/source/library"`, run
+// `1381a31dd87048ae7da5a0e81054012d962931bae813411a168a91580c128fe3`) was captured
+// with the Linux release CLI built at `c54dc27b25`. From the worktree root with
+// `OMEGA_LIBRARY_ROOT="$PWD/source/library"`, run
 // `omega --emit-psi build/calls.psi source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/call_paths/main.omg`
 // and set `OMEGA_CHECKED_CALL_PSI` to the output path for an additional replay.
 
@@ -20,6 +20,7 @@ mod placement;
 
 use super::scalar::ScalarTarget;
 use super::*;
+use abstract_operations::InlinedProvenanceOrigins;
 use calling_conventions::{ValueLocation, ValuePlacement, ValueShape};
 use machine_code::call_origins::PhysicalInternalCallOrigin;
 use optimization_core::{Optimization, OptimizationSelections, PostTerminalOptimizationSelections};
@@ -41,16 +42,13 @@ use terminal_semantics::callable_values::{
 struct ExpectedCall {
     path: Vec<(MachineId, OperationId)>, // Inline chain from root wrapper to innermost call site.
     target: MachineId,                   // Out-of-line leaf machine invoked at this site.
-    local: Vec<ValueId>,                 // Formal argument value IDs in the innermost wrapper.
-    inputs: Vec<ValueId>,                // Root-level literal value IDs flowing into `local`.
-    effect_input: u64, // Expected sequential effect index in the one-block wrapper.
-    obligations: Vec<ObligationId>, // Requirement obligation IDs owned by the innermost call.
+    inputs: Vec<ValueId>,                // Root-level literal value IDs flowing into the call.
+    obligations: Vec<ObligationId>,      // Requirement obligation IDs owned by the innermost call.
 }
 
 struct Expected {
     placements: [ValuePlacement; 3], // `[arg0, arg1, result]` ABI placements for the target profile.
     calls: Vec<ExpectedCall>,        // Flattened leaf calls in source execution order.
-    arguments: Vec<(ValueId, IntegerValue)>, // Original ID and literal of each root call argument.
     literals: Vec<(OperationId, ValueId, IntegerValue)>, // Root block integer constants.
 }
 
@@ -70,7 +68,6 @@ impl Expected {
         let mut expected = Self {
             placements,
             calls: Vec::new(),
-            arguments: Vec::new(),
             literals: Vec::new(),
         };
         let authenticate = |caller, operation, target, arguments: &[ValueId]| {
@@ -109,7 +106,7 @@ impl Expected {
         assert!(
             matches!(&block.terminator, Terminator::ReturnUnit { cleanup_actions, .. } if cleanup_actions.is_empty())
         );
-        for (index, operation) in block.operations.iter().enumerate() {
+        for operation in &block.operations {
             if let OperationKind::IntegerConstant { value } = operation.kind {
                 assert!(path.is_empty());
                 let result = operation.result.as_scalar().unwrap();
@@ -131,13 +128,6 @@ impl Expected {
                     && call.completion_receipts.is_empty()
                     && call.crash_continuations.is_empty()
             );
-            if path.is_empty() {
-                // Equal literals still have distinct definitions at the call site.
-                let literal = |id| self.literals.iter().find(|row| row.1 == id).unwrap().2;
-                for &actual in call.arguments {
-                    self.arguments.push((actual, literal(actual)));
-                }
-            }
             let target = lookup(call.callee);
             authenticate(caller, operation.id, target.id, call.arguments);
             assert_eq!(call.arguments.len(), target.parameters.len());
@@ -170,9 +160,7 @@ impl Expected {
                 self.calls.push(ExpectedCall {
                     path: path.clone(),
                     target: target.id,
-                    local: call.arguments.to_vec(),
                     inputs: actuals,
-                    effect_input: index as u64,
                     obligations: call.requirement_obligations.to_vec(),
                 });
             } else {
@@ -190,18 +178,25 @@ fn word() -> ScalarType {
 impl ExpectedCall {
     fn verify_origin(
         &self,
+        entry: MachineId,
+        op_id: OperationId,
+        inlined_origins: &InlinedProvenanceOrigins,
+        previous_effect_output: Option<u64>,
         origin: &PhysicalInternalCallOrigin,
         selected: &SelectedFunction,
         placements: &[ValuePlacement; 3],
-    ) -> Result<(), &'static str> {
+    ) -> Result<u64, &'static str> {
         let Some(site) = &origin.occurrence else {
             return Err("missing instruction");
         };
-        let (_, root) = self.path[0];
-        if origin.owner != CallSiteOwner::Operation(root)
-            || !origin.inline_path.iter().eq(self.path[1..].iter().copied())
+        let innermost = *self.path.last().unwrap();
+        if origin.owner != CallSiteOwner::Operation(op_id)
+            || !origin.inline_path.is_empty()
+            || inlined_origins.resolve_operation(entry, op_id) != innermost
+            || (self.path.len() == 1 && op_id != innermost.1)
+            || (self.path.len() > 1 && op_id == innermost.1)
             || site.block != selected.entry_block
-            || site.operations != [root]
+            || site.operations != [op_id]
             || !site.edges.is_empty()
             || site.target != Some(SelectedCallTarget::Machine(self.target))
             || site.callee != Some(self.target)
@@ -209,11 +204,23 @@ impl ExpectedCall {
             return Err("invocation path");
         }
         let call = &origin.call;
-        if call.target != NativeCallTarget::Machine(self.target) || !matches!(call.source, NativeCallOrigin::Authored)
-            || call.arguments.len() != self.local.len()
-            || !call.arguments.iter().zip(&self.local).all(|(argument, id)| matches!(argument,
-                LegalizedScalarArgument::Scalar{source,..} if source.value == *id && source.scalar_type == word()))
-        {return Err("local arguments")}
+        if call.target != NativeCallTarget::Machine(self.target)
+            || !matches!(call.source, NativeCallOrigin::Authored)
+            || call.arguments.len() != self.inputs.len()
+            || !call
+                .arguments
+                .iter()
+                .zip(&self.inputs)
+                .all(|(argument, id)| {
+                    matches!(
+                        argument,
+                        LegalizedScalarArgument::Scalar { source, .. }
+                            if source.value == *id && source.scalar_type == word()
+                    )
+                })
+        {
+            return Err("local arguments");
+        }
         if call.call_plan.parameters != placements[..2]
             || call.call_plan.result.as_ref() != Some(&placements[2])
             || call.result_placement != call.call_plan.result
@@ -223,23 +230,36 @@ impl ExpectedCall {
                 .iter()
                 .zip(placements)
                 .all(|(argument, expected)| {
-                    matches!(argument,
-                LegalizedScalarArgument::Scalar{placement,..} if placement==expected)
+                    matches!(
+                        argument,
+                        LegalizedScalarArgument::Scalar { placement, .. }
+                            if placement == expected
+                    )
                 })
         {
             return Err("call placement");
         }
-        // The effect chain in these one-block machines starts at zero.
-        // Obligation IDs here name requirements in the innermost machine.
-        // They are not proof fingerprints.
-        if origin.effect.input != self.effect_input
-            || origin.effect.output != self.effect_input + 1
+        // Inlined calls advance sequentially along the flattened entry block's
+        // effect chain, and their requirement obligations resolve back to the
+        // innermost call's sealed obligation IDs via `inlined_origins`.
+        let resolved_obligations: Vec<_> = call
+            .requirement_obligations
+            .iter()
+            .map(|&ob| inlined_origins.resolve_obligation(entry, op_id, ob))
+            .collect();
+        let expected_obligations: Vec<_> = self
+            .obligations
+            .iter()
+            .map(|&ob| (innermost.0, innermost.1, ob))
+            .collect();
+        if origin.effect.output != origin.effect.input + 1
+            || previous_effect_output.is_some_and(|prev| origin.effect.input < prev)
             || call.structural_result.is_some()
             || call.suspension_crossing.is_some()
             || !call.access_bindings.is_empty()
             || !call.descriptor_origins.is_empty()
             || !origin.ownership.is_empty()
-            || call.requirement_obligations != self.obligations
+            || resolved_obligations != expected_obligations
             || !call.claim_transfers.is_empty()
             || !call.crash_continuations.is_empty()
         {
@@ -261,15 +281,17 @@ impl ExpectedCall {
         {
             return Err("contract handoff");
         }
-        Ok(())
+        Ok(origin.effect.output)
     }
 }
 
 impl Expected {
     fn verify_object(
         &self,
+        entry: MachineId,
+        inlined_origins: &InlinedProvenanceOrigins,
         selected: &SelectedFunction,
-        sites: &[SelectedInstructionId],
+        sites: &[(SelectedInstructionId, OperationId)],
         rows: &[PhysicalInternalCallOrigin],
     ) -> Result<(), &'static str> {
         if rows.len() != sites.len()
@@ -280,15 +302,29 @@ impl Expected {
         }
         // Contract order need not be instruction order. Join on the unique
         // instruction, never on a target or a shared outer operation.
-        for (index, (expected, id)) in self.calls.iter().zip(sites).enumerate() {
-            let mut matching = rows.iter().filter(|row| row.instruction == *id);
+        let mut previous_effect_output = None;
+        for (index, (expected, &(id, op_id))) in self.calls.iter().zip(sites).enumerate() {
+            let mut matching = rows.iter().filter(|row| row.instruction == id);
             let Some(origin) = matching.next() else {
                 return Err("missing origin");
             };
-            if sites[..index].contains(id) || matching.next().is_some() {
+            if sites[..index]
+                .iter()
+                .any(|&(prev_id, prev_op)| prev_id == id || prev_op == op_id)
+                || matching.next().is_some()
+            {
                 return Err("duplicate origin");
             }
-            expected.verify_origin(origin, selected, &self.placements)?;
+            let next_output = expected.verify_origin(
+                entry,
+                op_id,
+                inlined_origins,
+                previous_effect_output,
+                origin,
+                selected,
+                &self.placements,
+            )?;
+            previous_effect_output = Some(next_output);
         }
         Ok(())
     }
@@ -335,6 +371,7 @@ fn check_calls(bytes: &[u8]) {
                 .collect::<Vec<_>>(),
             [3, 3, 3, 3, 1]
         );
+        let inlined_origins = std::cell::RefCell::new(InlinedProvenanceOrigins::default());
         let mut observed = None;
         let (body, _) = emit_body_with_target(
             admitted,
@@ -342,8 +379,17 @@ fn check_calls(bytes: &[u8]) {
             true,
             &selections,
             50000,
-            |_| {},
+            |target_output| {
+                *inlined_origins.borrow_mut() = target_output
+                    .plan
+                    .execution_plan()
+                    .plan()
+                    .inlined_origins_for(entry)
+                    .cloned()
+                    .unwrap_or_default();
+            },
             |physical| {
+                let origins_ref = inlined_origins.borrow();
                 let program = &physical.stage.program().frame.instructions;
                 assert_eq!(program.psi, artifact.manifest().semantic());
                 let selected = program.machine.selected.functions.function(entry).unwrap();
@@ -360,12 +406,13 @@ fn check_calls(bytes: &[u8]) {
                     .map(EditableInstruction::from)
                     .collect();
                 let sites = expected
-                    .trace(target, program, selected, &bindings)
+                    .trace(entry, &origins_ref, target, program, selected, &bindings)
                     .unwrap();
-                expected.challenge_trace(target, program, selected, &bindings);
+                expected.challenge_trace(entry, &origins_ref, target, program, selected, &bindings);
                 observed = Some((selected.clone(), sites, program.identity));
             },
         );
+        let inlined_origins = inlined_origins.into_inner();
         let (selected, sites, identity) = observed.unwrap();
         let object = body.projection.object();
         let origins = object.call_origins();
@@ -373,10 +420,12 @@ fn check_calls(bytes: &[u8]) {
         assert_eq!(origins.physical_identity, identity);
         assert_eq!(origins.target, profile.native_target());
         let rows = &origins.function(entry).unwrap().calls;
-        expected.verify_object(&selected, &sites, rows).unwrap();
-        expected.challenge_object(&selected, &sites, rows);
+        expected
+            .verify_object(entry, &inlined_origins, &selected, &sites, rows)
+            .unwrap();
+        expected.challenge_object(entry, &inlined_origins, &selected, &sites, rows);
         eprintln!(
-            "{profile:?} verified {} ordered call sites and rejected 14 mutations",
+            "{profile:?} verified {} ordered call sites and rejected negative mutations",
             sites.len()
         );
     }
