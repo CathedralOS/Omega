@@ -184,10 +184,10 @@ pub(crate) fn validate_unsigned_result(
 ) -> Result<(), CodecError> {
     let expected =
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).expect("valid width"));
-    if operation
+    if !operation
         .result
         .scalar()
-        .is_none_or(|result| result.scalar_type != expected)
+        .is_some_and(|result| result.scalar_type == expected)
     {
         return malformed(malformed_label);
     }
@@ -496,8 +496,8 @@ pub(crate) fn validate_release_reference(
         return malformed("reference release source is absent");
     };
     if operation.result != OperationResult::Unit
-        || terminal_semantics::structural_argument_source(machine, *source, 0)
-            .is_none_or(|owner| owner.access != StructuralAccess::Owned)
+        || !terminal_semantics::structural_argument_source(machine, *source, 0)
+            .is_some_and(|owner| owner.access == StructuralAccess::Owned)
         || path.iter().any(|segment| {
             !matches!(
                 segment,
@@ -892,10 +892,10 @@ pub(crate) fn validate_descriptor_operation(
         return malformed("descriptor validator received another operation");
     };
     if !super::super::has_service(module, service)
-        || operation
+        || !operation
             .result
             .scalar()
-            .is_none_or(|result| result.value_type() != unsigned(result_bits).into())
+            .is_some_and(|result| result.value_type() == unsigned(result_bits).into())
     {
         return malformed(
             "descriptor operation requires service authority and its exact unsigned result",

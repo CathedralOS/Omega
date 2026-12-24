@@ -122,9 +122,9 @@ fn marked_tables(marker: &str) -> Vec<Vec<u8>> {
             rows.skip(1)
                 .take_while(|line| line.starts_with('|'))
                 .filter(|row| {
-                    row.split('|')
+                    !row.split('|')
                         .nth(2)
-                        .is_none_or(|name| name.trim() != "retired")
+                        .is_some_and(|name| name.trim() == "retired")
                 })
                 .map(|row| {
                     let cell = row.split('|').nth(1).unwrap_or_default().trim();

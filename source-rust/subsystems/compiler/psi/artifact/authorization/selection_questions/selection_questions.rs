@@ -597,10 +597,10 @@ fn origin_heads(
         1 + rows[1..].partition_point(|(row, _)| *row < key)
     };
     let tail = &rows[start..];
-    if tail.first().is_none_or(|(row, _)| *row != key) {
+    if !tail.first().is_some_and(|(row, _)| *row == key) {
         return &[];
     }
-    if tail.get(1).is_none_or(|(row, _)| *row != key) {
+    if !tail.get(1).is_some_and(|(row, _)| *row == key) {
         return &tail[..1];
     }
     let count = tail.iter().take_while(|(row, _)| *row == key).count();
@@ -891,7 +891,8 @@ pub fn validate_selection_questions(
         let repeated = match rows {
             [_] => false,
             [(_, first), (_, second)] => first == second || (*first != entry && *second != entry),
-            _ => true,
+            [] => true,
+            [_, _, _, ..] => true,
         };
         if repeated {
             return Err("source selection repeats a machine origin".into());
@@ -939,7 +940,9 @@ pub fn validate_selection_questions(
             && (origin_cursor == 0 || origins[origin_cursor - 1].0.0 != machine.id)
         {
             origin_cursor
-        } else if origins.first().is_none_or(|((id, _), _)| machine.id < *id)
+        } else if !origins
+            .first()
+            .is_some_and(|((id, _), _)| machine.id >= *id)
             || origins.last().is_some_and(|((id, _), _)| machine.id > *id)
         {
             origins.len()

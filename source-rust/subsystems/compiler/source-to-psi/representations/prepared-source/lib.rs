@@ -7,7 +7,7 @@
 
 // Scope boundary: this crate holds only pure `u32` slot indices and evaluated
 // preparation tables. It does not depend on `syntax-trees` or
-// `symbol-resolved-trees` so `mbx xtask check-boundary` keeps the additive
+// `symbol-resolved-trees` so `./target/release/xtask check-boundary` keeps the additive
 // side-table firewall intact and specializations never clone ASTs.
 #![forbid(unsafe_code)]
 

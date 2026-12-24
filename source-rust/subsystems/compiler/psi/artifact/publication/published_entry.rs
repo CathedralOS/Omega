@@ -287,8 +287,7 @@ impl PublishedEntryMetadata {
     ) -> Option<semantic_vocabulary::MachineId> {
         if !self.exported_machines.is_empty() {
             let selected = self.exported_machine(target, path)?;
-            return explicit
-                .is_none_or(|machine| selected.get() == machine)
+            return (!explicit.is_some_and(|machine| selected.get() != machine))
                 .then_some(selected);
         }
         let machine = semantic_vocabulary::MachineId::new(explicit?)?;

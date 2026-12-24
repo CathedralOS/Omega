@@ -586,14 +586,16 @@ pub(crate) mod mathematical_proof_evidence_wire {
                 tag => return Err(CodecError::InvalidTag("MathematicalLevel", tag)),
             };
             loop {
-                match frames.pop() {
-                    None => return Ok(value),
-                    Some(Frame::Successor) => value = Level::Successor(Box::new(value)),
-                    Some(Frame::MaximumLeft) => {
+                let Some(frame) = frames.pop() else {
+                    return Ok(value);
+                };
+                match frame {
+                    Frame::Successor => value = Level::Successor(Box::new(value)),
+                    Frame::MaximumLeft => {
                         frames.push(Frame::MaximumRight(value));
                         break;
                     }
-                    Some(Frame::MaximumRight(left)) => {
+                    Frame::MaximumRight(left) => {
                         value = Level::Maximum(Box::new(left), Box::new(value));
                     }
                 }

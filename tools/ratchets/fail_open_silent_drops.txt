@@ -2,33 +2,6 @@
 # `_ -> {}` and `_ -> *OK`/`PROVED`/`Admitted` in Omega compiler) per non-test file.
 # Counts may only fall: match every valid variant exhaustively and fail closed (AGENTS.md).
 # Written by `./target/release/xtask check-rules --update-fail-open-silent-drops`.
-3 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
-1 source-rust/subsystems/compiler/psi/artifact/codec/codec.rs
-1 source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs
-2 source-rust/subsystems/compiler/psi/artifact/codec/synchronization/interrupts.rs
-1 source-rust/subsystems/compiler/psi/artifact/publication/published_entry.rs
-3 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/call_foundations.rs
-4 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/callable_contracts.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/installed_interrupts.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/task_activation.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/declarations/declaration_foundations/calling_signatures.rs
-10 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/declarations/declaration_foundations/declaration_foundations.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/declarations/declaration_foundations/opaque_representations.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/declarations/native_layouts.rs
-8 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/foundation_validation.rs
-5 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/machine_foundations.rs
-2 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/storage_foundations/element_views.rs
-3 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/storage_foundations/storage_foundations.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/machines/storage_foundations/structural_fields.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/scalars/scalar_boundary_contracts.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/scalars/scalar_fields.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/sections/interface_summary.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/spec_tag_tables.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/verification/identity_formations.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/verification/mathematical_proof_actual/indexed_theorem_roots.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/verification/mathematical_proof_actual/mathematical_proof_actual.rs
-2 source-rust/subsystems/compiler/psi/artifact/wire/src/verification/obligation_evidence.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/verification/theorem_citations.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds/order_cast.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds/shift_mul_quot.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation/carriers.rs

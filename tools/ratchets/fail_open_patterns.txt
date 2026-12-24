@@ -28,9 +28,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/object/private_object_composition.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/object_artifact/replay/boundary/completion_receipts.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/runtime_provisions.rs
-1 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/block_wire/assembly_exit.rs
-1 source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/term_wire.rs
 1 source-rust/subsystems/compiler/psi/semantics/closed-predicates/closed_predicates.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bitwise_prefix.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds.rs

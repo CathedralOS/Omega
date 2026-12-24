@@ -380,9 +380,9 @@ pub fn verify_module_mathematical_actuals(
             && (idx == 0 || expected_slots[idx - 1].key != actual.key)
         {
             idx
-        } else if expected_slots
+        } else if !expected_slots
             .first()
-            .is_none_or(|first| actual.key < first.key)
+            .is_some_and(|first| actual.key >= first.key)
             || expected_slots
                 .last()
                 .is_some_and(|last| actual.key > last.key)

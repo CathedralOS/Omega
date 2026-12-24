@@ -5,7 +5,7 @@
 // one; Stage 06 imports `CHECKER` when recording its accepted verdict.
 
 // Scope boundary: downstream consumers depend on `checked_program`, which never
-// returns a `CheckerIssuer`. `mbx xtask check-boundary` enforces that no crate
+// returns a `CheckerIssuer`. `./target/release/xtask check-boundary` enforces that no crate
 // outside Stage 06 imports this module.
 
 #![forbid(unsafe_code)]

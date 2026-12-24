@@ -22,8 +22,8 @@ pub(crate) fn validate_structural_case_membership(operation: &Operation) -> Resu
     let OperationKind::StructuralCaseMembership { .. } = &operation.kind else {
         unreachable!("dispatched validate_structural_case_membership")
     };
-    if operation.result.scalar().is_none_or(|result| {
-        result.scalar_type != ScalarType::Boolean || !result.qualifications.is_empty()
+    if !operation.result.scalar().is_some_and(|result| {
+        result.scalar_type == ScalarType::Boolean && result.qualifications.is_empty()
     }) {
         return malformed("case membership requires an unqualified Boolean result");
     }

@@ -113,7 +113,7 @@ pub(super) fn reviewed(module: &TerminalModule) -> bool {
     let local = |cb: &TerminalCallbackApplication| {
         let i = bodies.partition_point(|&(decl, _)| decl < &cb.body);
         let &(decl, body) = bodies.get(i)?;
-        (decl == &cb.body && bodies.get(i + 1).is_none_or(|&(next, _)| next != decl))
+        (decl == &cb.body && !bodies.get(i + 1).is_some_and(|&(next, _)| next == decl))
             .then_some(body)
     };
     for helper in &module.interfaces.callback_applications {
@@ -149,10 +149,10 @@ pub(super) fn reviewed(module: &TerminalModule) -> bool {
                 || cb.static_machine_ordinal as usize != ordinal
                 || !entries.next().is_some_and(|arg| selected(arg, cb))
                 || module.identities.text(inbound.identity) != Some(cb.requirement.as_str())
-                || inbound
+                || !inbound
                     .declaration
                     .as_ref()
-                    .is_none_or(|decl| decl.source.contract != cb.published_contract)
+                    .is_some_and(|decl| decl.source.contract == cb.published_contract)
             {
                 return false;
             }

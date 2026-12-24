@@ -392,7 +392,11 @@ impl CanonicalTerminalArtifact {
             *cursor += bytes.len();
         };
         push(&mut header, &mut cursor, ARTIFACT_MAGIC);
-        push(&mut header, &mut cursor, &ARTIFACT_FORMAT_MARKER.to_le_bytes());
+        push(
+            &mut header,
+            &mut cursor,
+            &ARTIFACT_FORMAT_MARKER.to_le_bytes(),
+        );
         push_len(&mut header, &mut cursor, semantic.len());
         push_len(&mut header, &mut cursor, optimization.len());
         match debug {
@@ -529,10 +533,10 @@ impl CanonicalTerminalArtifact {
             let metadata = record_storage::decode(metadata, Default::default())
                 .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
             artifact = artifact.with_publication_eager(std::sync::Arc::new(metadata), evidence)?;
-            if artifact
+            if !artifact
                 .publication
                 .as_ref()
-                .is_none_or(|stored| Self::publication_bytes(stored) != section)
+                .is_some_and(|stored| Self::publication_bytes(stored) == section)
             {
                 return Err(CanonicalTerminalArtifactEnvelopeError::NonCanonicalSections.into());
             }

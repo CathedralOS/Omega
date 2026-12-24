@@ -668,10 +668,7 @@ fn unique_by_id<T, Id: Ord>(rows: &[T], id: Id, key: impl Fn(&T) -> Id) -> Optio
         return None;
     }
     if id == first_key {
-        return rows
-            .get(1)
-            .is_none_or(|next| key(next) != id)
-            .then_some(first);
+        return (!rows.get(1).is_some_and(|next| key(next) == id)).then_some(first);
     }
     let last_index = rows.len() - 1;
     let last = &rows[last_index];
@@ -687,7 +684,7 @@ fn unique_by_id<T, Id: Ord>(rows: &[T], id: Id, key: impl Fn(&T) -> Id) -> Optio
     }
     let position = 1 + rows[1..last_index].partition_point(|row| key(row) < id);
     let row = &rows[position];
-    (key(row) == id && rows.get(position + 1).is_none_or(|next| key(next) != id)).then_some(row)
+    (key(row) == id && !rows.get(position + 1).is_some_and(|next| key(next) == id)).then_some(row)
 }
 
 // Evidence queries share one sorted declaration roster across machines. Each

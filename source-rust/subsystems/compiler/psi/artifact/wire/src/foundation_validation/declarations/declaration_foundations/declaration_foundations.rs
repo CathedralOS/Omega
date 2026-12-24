@@ -30,12 +30,12 @@ pub(crate) fn validate_domains(module: &TerminalModule) -> Result<(), CodecError
             );
         }
         if domain.complete_predicate_theory
-            && domain
+            && !domain
                 .required_domain_closure(&module.types.structural_domains)
-                .is_none_or(|nodes| {
+                .is_some_and(|nodes| {
                     nodes
                         .into_iter()
-                        .any(|node| !node.complete_predicate_theory || node.predicate.is_none())
+                        .all(|node| node.complete_predicate_theory && node.predicate.is_some())
                 })
         {
             return malformed("complete structural domain lost part of its required theory");
@@ -52,11 +52,14 @@ pub(crate) fn validate_domains(module: &TerminalModule) -> Result<(), CodecError
         for route in domain.establishment_routes.as_deref().unwrap_or_default() {
             let declaration = route.declaration().identity();
             let callable = route.identity();
-            if module
+            if !module
                 .identities
                 .text(declaration)
-                .is_none_or(str::is_empty)
-                || module.identities.text(callable).is_none_or(str::is_empty)
+                .is_some_and(|text| !text.is_empty())
+                || !module
+                    .identities
+                    .text(callable)
+                    .is_some_and(|text| !text.is_empty())
             {
                 return malformed(
                     "structural domain issuer declaration and callable identities must be present",
@@ -133,10 +136,10 @@ pub(crate) fn validate_boundary_machine(
         .map_err(CodecError::MalformedStructuralFoundation)?;
     terminal_semantics::closed_conformances::validate_boundary_callable(module, boundary)
         .map_err(CodecError::MalformedStructuralFoundation)?;
-    if module
+    if !module
         .identities
         .text(boundary.owner.identity())
-        .is_none_or(str::is_empty)
+        .is_some_and(|text| !text.is_empty())
     {
         return malformed("boundary schema owner identity must be present");
     }
@@ -286,36 +289,38 @@ pub(crate) fn validate_provider_candidate(
         {
             return malformed("provider regions have no receiving application");
         }
-    } else if module
+    } else if !module
         .identities
         .text(candidate.declaration_application)
-        .is_none_or(str::is_empty)
-        || module
+        .is_some_and(|text| !text.is_empty())
+        || !module
             .identities
             .text(candidate.receiving_application)
-            .is_none_or(str::is_empty)
-        || candidate
-            .receiving_region_arguments
-            .iter()
-            .any(|region| module.identities.text(*region).is_none_or(str::is_empty))
+            .is_some_and(|text| !text.is_empty())
+        || candidate.receiving_region_arguments.iter().any(|region| {
+            !module
+                .identities
+                .text(*region)
+                .is_some_and(|text| !text.is_empty())
+        })
     {
         return malformed("provider receiving application references an empty identity");
     }
     if candidate.requirement_identity.is_absent()
-        || module
+        || !module
             .identities
             .text(candidate.source_requirement_identity)
-            .is_none_or(str::is_empty)
-        || module
+            .is_some_and(|text| !text.is_empty())
+        || !module
             .identities
             .text(candidate.source_candidate_identity)
-            .is_none_or(str::is_empty)
+            .is_some_and(|text| !text.is_empty())
         || candidate.provider_identity.is_absent()
         || candidate.candidate_identity.is_absent()
-        || module
+        || !module
             .identities
             .text(candidate.provider_declaration.identity())
-            .is_none_or(str::is_empty)
+            .is_some_and(|text| !text.is_empty())
     {
         return malformed("provider candidate identities must be nonempty");
     }
