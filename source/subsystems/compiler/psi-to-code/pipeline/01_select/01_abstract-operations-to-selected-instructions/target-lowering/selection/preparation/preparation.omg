@@ -43,6 +43,26 @@ public machine prep_checked_align_up_u32(
     |sp|::checked_align_up_u32(offset, alignment)
 }
 
+public machine prep_encode_constant_zeroed_structural(
+    is_unrestricted_plain: bool8,
+    byte_size: u32,
+    alignment: u32,
+    out_bytes: @mutable [u8]
+) -> |sp|::ConstantAggregateResult {
+    |sp|::encode_constant_zeroed_structural(is_unrestricted_plain, byte_size, alignment, out_bytes)
+}
+
+public machine prep_encode_constant_record_fields(
+    is_unrestricted_plain: bool8,
+    record_byte_size: u32,
+    record_alignment: u32,
+    fields: @[|sp|::RecordFieldConstantInput],
+    field_count: u64,
+    out_bytes: @mutable [u8]
+) -> |sp|::ConstantAggregateResult {
+    |sp|::encode_constant_record_fields(is_unrestricted_plain, record_byte_size, record_alignment, fields, field_count, out_bytes)
+}
+
 public machine prep_build_dominator_euler_from_idom_into(
     block_count: u64,
     entry_block: u64,

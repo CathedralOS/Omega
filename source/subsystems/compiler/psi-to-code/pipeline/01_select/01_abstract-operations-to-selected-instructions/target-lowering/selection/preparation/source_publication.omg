@@ -38,6 +38,11 @@ public const PUBLICATION_ERR_DUPLICATE_SITE_KEY: u8 = 7u8;
 public const PUBLICATION_ERR_DUPLICATE_LITERAL_KEY: u8 = 8u8;
 public const PUBLICATION_ERR_DUPLICATE_CALL_KEY: u8 = 9u8;
 
+public const RECORD_FIELD_KIND_SCALAR: u8 = 0u8;
+public const RECORD_FIELD_KIND_REFINED_SCALAR: u8 = 1u8;
+public const RECORD_FIELD_KIND_BOUNDED_INTEGER: u8 = 2u8;
+public const RECORD_FIELD_KIND_IEEE_FLOAT: u8 = 3u8;
+
 public data MachineCallEdge [copy] {
     caller_index: u64;
     callee_index: u64;
@@ -102,6 +107,19 @@ public data PublicationCallRow [copy] {
     operation_identifier: u32;
     callee_is_machine: bool8;
     callee_machine: u32;
+}
+
+public data RecordFieldConstantInput [copy] {
+    field_kind: u8;
+    field_offset: u32;
+    field_size: u32;
+    specification: ScalarConstantSpecification;
+}
+
+public data ConstantAggregateResult [copy] {
+    ok: bool8;
+    alignment: u8;
+    byte_size: u32;
 }
 
 // Exact port of `publication.rs::checked_align_up_u32`.
@@ -2239,6 +2257,149 @@ public machine verify_read_only_alias_closure_csr(
                                     cursor + 1u64
                                 )
                         }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Constant zeroed structural and record field encoding for .rodata pooling
+// (mirrors `publication.rs::encode_constant_zeroed_structural` and
+// `encode_constant_record`, including `RefinedScalar` and `BoundedInteger`
+// fields alongside plain `Scalar` and `IeeeFloat`).
+// =========================================================================
+
+machine is_power_of_two_u32(
+    value: u32
+) -> bool8 {
+    match value == 0u32 {
+        true -> false,
+        false -> (value & (value - 1u32)) == 0u32
+    }
+}
+
+machine zero_u8_slice(
+    bytes: @mutable [u8],
+    limit_count: u64,
+    idx: u64
+)
+    requires limit_count <= bytes.length && idx <= limit_count
+    terminates by limit_count - idx {
+    transition idx < limit_count {
+        false -> {},
+        true -> {
+            bytes[idx] = 0u8;
+            zero_u8_slice(bytes, limit_count, idx + 1u64)
+        }
+    }
+}
+
+machine copy_encoded_bytes(
+    dst: @mutable [u8],
+    dst_cursor: u64,
+    src: @[u8],
+    src_cursor: u64,
+    remaining: u64
+)
+    requires remaining <= dst.length && dst_cursor <= dst.length - remaining
+    requires remaining <= src.length && src_cursor <= src.length - remaining
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            dst[dst_cursor] = src[src_cursor];
+            copy_encoded_bytes(dst, dst_cursor + 1u64, src, src_cursor + 1u64, remaining - 1u64)
+        }
+    }
+}
+
+machine field_kind_matches_scalar(
+    field_kind: u8,
+    scalar_kind: u8
+) -> bool8 {
+    match field_kind {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> scalar_kind == |geometry_bindings|::SCALAR_KIND_INTEGER,
+        3u8 -> scalar_kind == |geometry_bindings|::SCALAR_KIND_FLOAT32 || scalar_kind == |geometry_bindings|::SCALAR_KIND_FLOAT64,
+        _ -> false
+    }
+}
+
+public machine encode_constant_zeroed_structural(
+    is_unrestricted_plain: bool8,
+    byte_size: u32,
+    alignment: u32,
+    out_bytes: @mutable [u8]
+) -> ConstantAggregateResult {
+    let size_u64: u64 = byte_size as u64;
+    match is_unrestricted_plain && byte_size > 0u32 && alignment > 0u32 && alignment <= 16u32 && is_power_of_two_u32(alignment) && size_u64 <= out_bytes.length {
+        false -> ConstantAggregateResult { ok: false, alignment: 0u8, byte_size: 0u32 },
+        true -> {
+            zero_u8_slice(out_bytes, size_u64, 0u64);
+            ConstantAggregateResult { ok: true, alignment: alignment as u8, byte_size: byte_size }
+        }
+    }
+}
+
+machine encode_record_fields_loop(
+    record_size: u64,
+    fields: @[RecordFieldConstantInput],
+    field_count: u64,
+    cursor: u64,
+    out_bytes: @mutable [u8]
+) -> bool8
+    requires field_count <= fields.length && cursor <= field_count
+    requires record_size <= out_bytes.length
+    terminates by field_count - cursor {
+    match cursor < field_count {
+        false -> true,
+        true -> {
+            let entry: RecordFieldConstantInput = fields[cursor];
+            let field_off: u64 = entry.field_offset as u64;
+            let field_sz: u64 = entry.field_size as u64;
+            match field_kind_matches_scalar(entry.field_kind, entry.specification.kind) && field_sz <= record_size && field_off <= record_size - field_sz {
+                false -> false,
+                true -> {
+                    let encoded: EncodedScalar = encode_scalar_constant(entry.specification);
+                    match encoded.ok && encoded.byte_width == field_sz && field_sz <= out_bytes.length && field_off <= out_bytes.length - field_sz
+                            && field_sz <= encoded.bytes.length {
+                        false -> false,
+                        true -> {
+                            copy_encoded_bytes(out_bytes, field_off, @encoded.bytes[..], 0u64, field_sz);
+                            encode_record_fields_loop(record_size, fields, field_count, cursor + 1u64, out_bytes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_constant_record_fields(
+    is_unrestricted_plain: bool8,
+    record_byte_size: u32,
+    record_alignment: u32,
+    fields: @[RecordFieldConstantInput],
+    field_count: u64,
+    out_bytes: @mutable [u8]
+) -> ConstantAggregateResult {
+    let size_u64: u64 = record_byte_size as u64;
+    match is_unrestricted_plain && record_byte_size > 0u32 && record_alignment > 0u32 && record_alignment <= 16u32 && is_power_of_two_u32(record_alignment)
+            && field_count <= fields.length && size_u64 <= out_bytes.length {
+        false -> ConstantAggregateResult { ok: false, alignment: 0u8, byte_size: 0u32 },
+        true -> {
+            zero_u8_slice(out_bytes, size_u64, 0u64);
+            match encode_record_fields_loop(size_u64, fields, field_count, 0u64, out_bytes) {
+                true -> ConstantAggregateResult {
+                        ok: true,
+                        alignment: record_alignment as u8,
+                        byte_size: record_byte_size
+                    },
+                false -> {
+                    zero_u8_slice(out_bytes, size_u64, 0u64);
+                    ConstantAggregateResult { ok: false, alignment: 0u8, byte_size: 0u32 }
                 }
             }
         }

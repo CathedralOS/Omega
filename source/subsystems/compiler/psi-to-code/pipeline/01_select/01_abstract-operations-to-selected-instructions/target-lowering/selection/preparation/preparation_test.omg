@@ -4517,3 +4517,198 @@ public machine test_core_resident_core_each_and_alpha_console_preparation(
     slice_operands.source_variant = 99u8;
     require_true(!|pep|::prep_remap_core_op_scalar_operands(@mutable slice_operands, @replacements[..], 3u64));
 }
+
+public machine test_constant_zeroed_and_bounded_record_array_rodata(
+    test_buffers: @mutable PreparationTestBuffers
+)
+    satisfies PreparationTests::run
+    crashes? Trap {
+    // Positive: [InfixRow; 2] where element 0 is zeroed structural (2 B) and
+    // element 1 is a record with a BoundedInteger u8 (42) + plain Scalar u8 (7).
+    mutable elem0: [u8; 4];
+    let z_ok: |source_publication|::ConstantAggregateResult = |pep|::prep_encode_constant_zeroed_structural(true, 2u32, 1u32, @mutable elem0[..]);
+    require_true(z_ok.ok && z_ok.alignment == 1u8 && z_ok.byte_size == 2u32);
+    require_true(elem0[0u64] == 0u8 && elem0[1u64] == 0u8);
+
+    let spec_u8_42: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 8u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 42u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let spec_u8_7: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED,
+        bits: 8u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 7u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 0u64
+    };
+    let spec_bool_true: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_BOOL,
+        sign: 0u8,
+        bits: 1u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: true,
+        float_bits: 0u64
+    };
+    let spec_f32_one: |source_publication|::ScalarConstantSpecification = |source_publication|::ScalarConstantSpecification {
+        kind: |geometry_bindings|::SCALAR_KIND_FLOAT32,
+        sign: 0u8,
+        bits: 32u16,
+        is_fixed_carrier: true,
+        is_observed: false,
+        unsigned_low: 0u64,
+        unsigned_high: 0u64,
+        signed_low: 0u64,
+        signed_high: 0i64,
+        bool_value: false,
+        float_bits: 1065353216u64
+    };
+
+    let row_fields: [|source_publication|::RecordFieldConstantInput; 2] = [
+        |source_publication|::RecordFieldConstantInput {
+            field_kind: |source_publication|::RECORD_FIELD_KIND_BOUNDED_INTEGER,
+            field_offset: 0u32,
+            field_size: 1u32,
+            specification: spec_u8_42
+        },
+        |source_publication|::RecordFieldConstantInput {
+            field_kind: |source_publication|::RECORD_FIELD_KIND_SCALAR,
+            field_offset: 1u32,
+            field_size: 1u32,
+            specification: spec_u8_7
+        }
+    ];
+    mutable elem1: [u8; 4];
+    let r_ok: |source_publication|::ConstantAggregateResult = |pep|::prep_encode_constant_record_fields(
+        true,
+        2u32,
+        1u32,
+        @row_fields[..],
+        2u64,
+        @mutable elem1[..]
+    );
+    require_true(r_ok.ok && r_ok.alignment == 1u8 && r_ok.byte_size == 2u32);
+    require_true(elem1[0u64] == 42u8 && elem1[1u64] == 7u8);
+
+    // Positive: RefinedScalar + IeeeFloat fields with padding zero-filled.
+    let mixed_fields: [|source_publication|::RecordFieldConstantInput; 2] = [
+        |source_publication|::RecordFieldConstantInput {
+            field_kind: |source_publication|::RECORD_FIELD_KIND_REFINED_SCALAR,
+            field_offset: 0u32,
+            field_size: 1u32,
+            specification: spec_bool_true
+        },
+        |source_publication|::RecordFieldConstantInput {
+            field_kind: |source_publication|::RECORD_FIELD_KIND_IEEE_FLOAT,
+            field_offset: 4u32,
+            field_size: 4u32,
+            specification: spec_f32_one
+        }
+    ];
+    mutable mixed_bytes: [u8; 8];
+    let m_ok: |source_publication|::ConstantAggregateResult = |pep|::prep_encode_constant_record_fields(
+        true,
+        8u32,
+        4u32,
+        @mixed_fields[..],
+        2u64,
+        @mutable mixed_bytes[..]
+    );
+    require_true(m_ok.ok && m_ok.alignment == 4u8 && m_ok.byte_size == 8u32);
+    require_true(mixed_bytes[0u64] == 1u8 && mixed_bytes[1u64] == 0u8 && mixed_bytes[2u64] == 0u8 && mixed_bytes[3u64] == 0u8 && mixed_bytes[4u64] == 0u8
+        && mixed_bytes[5u64] == 0u8 && mixed_bytes[6u64] == 128u8 && mixed_bytes[7u64] == 63u8);
+
+    // Negative twins for zeroed structural: non-plain, zero size, non-pow2, align > 16, buffer too small.
+    require_true(!|pep|::prep_encode_constant_zeroed_structural(false, 2u32, 1u32, @mutable elem0[..]).ok);
+    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 0u32, 1u32, @mutable elem0[..]).ok);
+    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 2u32, 0u32, @mutable elem0[..]).ok);
+    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 2u32, 3u32, @mutable elem0[..]).ok);
+    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 2u32, 32u32, @mutable elem0[..]).ok);
+    require_true(!|pep|::prep_encode_constant_zeroed_structural(true, 8u32, 1u32, @mutable elem0[..]).ok);
+
+    // Negative twins for record fields: mismatched field_kind, unknown field_kind, out-of-bounds offset.
+    let bad_bounded: [|source_publication|::RecordFieldConstantInput; 1] = [|source_publication|::RecordFieldConstantInput { field_kind: |source_publication|::RECORD_FIELD_KIND_BOUNDED_INTEGER, field_offset: 0u32, field_size: 1u32, specification: spec_bool_true }];
+    require_true(!|pep|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_bounded[..], 1u64, @mutable elem1[..]).ok);
+    let bad_float: [|source_publication|::RecordFieldConstantInput; 1] = [|source_publication|::RecordFieldConstantInput { field_kind: |source_publication|::RECORD_FIELD_KIND_IEEE_FLOAT, field_offset: 0u32, field_size: 1u32, specification: spec_u8_42 }];
+    require_true(!|pep|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_float[..], 1u64, @mutable elem1[..]).ok);
+    let bad_kind: [|source_publication|::RecordFieldConstantInput; 1] = [|source_publication|::RecordFieldConstantInput { field_kind: 99u8, field_offset: 0u32, field_size: 1u32, specification: spec_u8_42 }];
+    require_true(!|pep|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_kind[..], 1u64, @mutable elem1[..]).ok);
+    let bad_offset: [|source_publication|::RecordFieldConstantInput; 1] = [|source_publication|::RecordFieldConstantInput { field_kind: |source_publication|::RECORD_FIELD_KIND_SCALAR, field_offset: 4u32, field_size: 1u32, specification: spec_u8_42 }];
+    require_true(!|pep|::prep_encode_constant_record_fields(true, 4u32, 1u32, @bad_offset[..], 1u64, @mutable elem1[..]).ok);
+    require_true(!|pep|::prep_encode_constant_record_fields(false, 2u32, 1u32, @row_fields[..], 2u64, @mutable elem1[..]).ok);
+
+    // Positive + negative twin for EstablishZeroedStructural self-owner rule in alias closure:
+    // PLACE_EVENT_REESTABLISH by owner_op succeeds; by another op fails closed.
+    mutable ev_offsets: [u32; 4];
+    mutable ev_indices: [u32; 8];
+    mutable al_offsets: [u32; 4];
+    mutable al_targets: [u32; 8];
+    mutable is_alias: [bool8; 4];
+    mutable ev_touched: [bool8; 8];
+    mutable touched_list: [u32; 8];
+    mutable bfs_q: [u32; 4];
+    let esc_machines: [bool8; 2] = [false, false];
+    let ret_machines: [bool8; 2] = [false, false];
+    let reestablish_owner: [|source_publication|::PlaceUseEvent; 1] = [|source_publication|::PlaceUseEvent { operation_index: 20u64, event_kind: |source_publication|::PLACE_EVENT_REESTABLISH, place_identifier: 0u32, target_place: 0u32, has_target_place: false, access_is_shared: true, access_is_mutable_borrow: false, store_is_vacant_whole_owned_transfer: false, target_is_shared_borrow: false, target_is_arrival_parameter: false, callee_is_known_machine: false, callee_index: 0u64 }];
+    require_true(|pep|::prep_verify_read_only_alias_closure_csr(
+        0u32,
+        false,
+        20u64,
+        0u64,
+        false,
+        1u64,
+        @reestablish_owner[..],
+        1u64,
+        1u64,
+        @esc_machines[..],
+        @ret_machines[..],
+        @mutable ev_offsets[..],
+        @mutable ev_indices[..],
+        @mutable al_offsets[..],
+        @mutable al_targets[..],
+        @mutable is_alias[..],
+        @mutable ev_touched[..],
+        @mutable touched_list[..],
+        @mutable bfs_q[..]
+    ));
+    require_true(!|pep|::prep_verify_read_only_alias_closure_csr(
+        0u32,
+        false,
+        99u64,
+        0u64,
+        false,
+        1u64,
+        @reestablish_owner[..],
+        1u64,
+        1u64,
+        @esc_machines[..],
+        @ret_machines[..],
+        @mutable ev_offsets[..],
+        @mutable ev_indices[..],
+        @mutable al_offsets[..],
+        @mutable al_targets[..],
+        @mutable is_alias[..],
+        @mutable ev_touched[..],
+        @mutable touched_list[..],
+        @mutable bfs_q[..]
+    ));
+}
