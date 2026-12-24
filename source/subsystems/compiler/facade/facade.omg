@@ -5,6 +5,7 @@
 // - `request_outcome.omg`    — refusal and request outcome classification
 // - `runtime_consent.omg`    — runtime consent admission checks
 // - `standalone_request/` — standalone compilation request orchestration
+// - `tier6a_modular_proof_pipeline.omg` — end-to-end Tier 6A O(1) modular proof coordinator
 
 use request_outcome.omg as outcome;
 use runtime_consent.omg as consent;
