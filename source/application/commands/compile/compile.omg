@@ -891,7 +891,7 @@ machine compile_batch_with_workspaces(
                                         entry,
                                         request.verbose,
                                         request.mode in |compile|::ProjectBuildModeKind::Check,
-                                        true,
+                                        false,
                                         request.timings || request.timings_tsv || request.stats,
                                         "",
                                         |profile|::profile_target_name(rows[0].target),
