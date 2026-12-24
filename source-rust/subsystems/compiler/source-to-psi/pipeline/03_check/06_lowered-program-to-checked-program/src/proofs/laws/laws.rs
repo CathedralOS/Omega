@@ -109,10 +109,12 @@ fn judge_laws(
             return Err((
                 vec![UnprovedLaw {
                     statement_row: None,
-                    machine: name.to_owned(),
+                    machine: std::sync::Arc::from(name),
                     site: None,
                     cause,
-                    statement: format!("the mathematical declaration `{name}` is not well formed"),
+                    statement: std::sync::Arc::from(format!(
+                        "the mathematical declaration `{name}` is not well formed"
+                    )),
                     detail,
                 }],
                 Vec::new(),
@@ -123,11 +125,13 @@ fn judge_laws(
         (
             vec![UnprovedLaw {
                 statement_row: None,
-                machine: String::new(),
+                machine: std::sync::Arc::from(""),
                 site: None,
                 cause: UnprovedCause::KernelRefused,
-                statement: "the mathematical declarations cannot be published".to_owned(),
-                detail: "could not encode a data declaration's carrier key".to_owned(),
+                statement: std::sync::Arc::from(
+                    "the mathematical declarations cannot be published",
+                ),
+                detail: std::sync::Arc::from("could not encode a data declaration's carrier key"),
             }],
             Vec::new(),
         )
@@ -184,13 +188,13 @@ fn judge_laws(
                 ..
             }) => unproved.push(UnprovedLaw {
                 statement_row: Some(law.statement),
-                machine: law.machine_name.clone(),
+                machine: std::sync::Arc::from(law.machine_name.as_str()),
                 site: Some(call),
                 cause,
-                statement: format!(
+                statement: std::sync::Arc::from(format!(
                     "cannot prove ensures contract for `{0}`: the descent of `{0}` at its recursive call",
                     law.machine_name
-                ),
+                )),
                 detail,
             }),
             Err(Failure {
@@ -200,7 +204,7 @@ fn judge_laws(
                 call: None,
             }) => unproved.push(UnprovedLaw {
                 statement_row: Some(law.statement),
-                machine: law.machine_name.clone(),
+                machine: std::sync::Arc::from(law.machine_name.as_str()),
                 site: case
                     .and_then(|case| match &law.proof {
                         LawProof::Family { cases, .. } => {
@@ -210,7 +214,7 @@ fn judge_laws(
                     })
                     .or(law.source),
                 cause,
-                statement: statement(&mut arena, &entries, law, case),
+                statement: std::sync::Arc::from(statement(&mut arena, &entries, law, case)),
                 detail,
             }),
         }

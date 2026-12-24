@@ -92,15 +92,15 @@ fn check_witness(
                 kind: row.kind,
                 site,
                 cause,
-                detail: refused.detail.clone(),
-                statement: crate::describe::unproved(
+                detail: std::sync::Arc::from(refused.detail.as_str()),
+                statement: std::sync::Arc::from(crate::describe::unproved(
                     elaboration,
                     machine,
                     tables,
                     obligation,
                     row.kind,
                     site,
-                ),
+                )),
                 consumed: None,
             });
         }

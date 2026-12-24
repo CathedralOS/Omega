@@ -221,7 +221,7 @@ pub(super) fn check_affine(
                 machine,
                 at,
                 site: Some(source_of(sources, machine, at).map_err(Err)?),
-                detail,
+                detail: std::sync::Arc::from(detail),
                 declared: None,
             });
         }

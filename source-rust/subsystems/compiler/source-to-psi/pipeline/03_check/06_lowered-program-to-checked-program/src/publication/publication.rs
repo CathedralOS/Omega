@@ -827,8 +827,10 @@ mod tests {
                 site: SourceOrigin::Authored(span),
                 kind: ObligationKind::RecordIndexCompatibility { index: 0 },
                 cause,
-                statement: "cannot prove same-family record indices are equal".to_owned(),
-                detail: cause.describe().to_owned(),
+                statement: std::sync::Arc::from(
+                    "cannot prove same-family record indices are equal",
+                ),
+                detail: std::sync::Arc::from(cause.describe()),
                 consumed: None,
             };
             let diagnostics =
