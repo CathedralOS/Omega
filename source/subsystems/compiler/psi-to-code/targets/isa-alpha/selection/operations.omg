@@ -2,6 +2,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_machine_forms}/arithmetic.omg;
 use lowering/frame.omg;
+use selection/byte_sequences.omg as byte_seq;
 use tape.omg;
 
 // Values stay sign- or zero-extended between instructions. Alpha's signed
@@ -1836,6 +1837,161 @@ machine emit_direct_register(
     }
 }
 
+const ALPHA_MAX_BULK_BYTES: u64 = 1073741824u64;
+const ALPHA_UNSIGNED_BIAS: u64 = 9223372036854775808u64;
+
+// Emits an overlap-safe byte copy (`memmove` semantics) of `byte_count` bytes
+// from `source_left` (src_ptr) to `source_right` (dst_ptr). Uses 8-byte word
+// transfers on forward copies and backward byte transfers when `dst` falls
+// inside `(src, src + byte_count)`. Clobbers only scratch registers
+// `R3..R7` and `R11..R14`, preserving `R0..R2` and all allocatable `R16..R31`.
+machine copy_bytes(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    op: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    let byte_count: u64 = op.immediate_value;
+    transition {
+        byte_count > ALPHA_MAX_BULK_BYTES -> false,
+        byte_count == 0u64 -> true,
+        !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5u8) || !|frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 6u8) ->
+            false,
+        _ -> {
+            // Self-copy is a no-op.
+            |tape|::pair(t, out, |tape|::JEQ, 5u8, 6u8);
+            let done_same: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 7u8, byte_count);
+            // Unsigned overlap check: (dst - src) < count means src < dst < src + count.
+            |tape|::pair(t, out, |tape|::MOV, 11u8, 6u8);
+            |tape|::pair(t, out, |tape|::SUB, 11u8, 5u8);
+            |tape|::immediate(t, out, 12u8, ALPHA_UNSIGNED_BIAS);
+            |tape|::pair(t, out, |tape|::MOV, 13u8, 11u8);
+            |tape|::pair(t, out, |tape|::ADD, 13u8, 12u8);
+            |tape|::pair(t, out, |tape|::MOV, 14u8, 7u8);
+            |tape|::pair(t, out, |tape|::ADD, 14u8, 12u8);
+            |tape|::pair(t, out, |tape|::JLT, 13u8, 14u8);
+            let backward_patch: u64 = |tape|::forward(t, out);
+
+            // Forward 8-byte word loop while remaining >= 8.
+            |tape|::immediate(t, out, 4u8, 8u64);
+            let fwd_word_head: u64 = t.length;
+            |tape|::pair(t, out, |tape|::JLT, 7u8, 4u8);
+            let fwd_tail_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::LOAD, 3u8, 5u8);
+            |tape|::pair(t, out, |tape|::STORE, 6u8, 3u8);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
+            |tape|::pair(t, out, |tape|::ADD, 6u8, 4u8);
+            |tape|::pair(t, out, |tape|::SUB, 7u8, 4u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, fwd_word_head);
+
+            // Forward 1-byte tail loop.
+            |tape|::resolve(t, out, fwd_tail_patch);
+            |tape|::immediate(t, out, 4u8, 1u64);
+            let fwd_byte_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 7u8);
+            let fwd_done_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 5u8);
+            |tape|::pair(t, out, |tape|::STOREB, 6u8, 3u8);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
+            |tape|::pair(t, out, |tape|::ADD, 6u8, 4u8);
+            |tape|::pair(t, out, |tape|::SUB, 7u8, 4u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, fwd_byte_head);
+            |tape|::byte(t, out, |tape|::JMP);
+            let skip_backward_patch: u64 = |tape|::forward(t, out);
+
+            // Backward 1-byte loop for overlapping copies where dst > src.
+            |tape|::resolve(t, out, backward_patch);
+            |tape|::immediate(t, out, 4u8, 1u64);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, 7u8);
+            |tape|::pair(t, out, |tape|::SUB, 5u8, 4u8);
+            |tape|::pair(t, out, |tape|::ADD, 6u8, 7u8);
+            |tape|::pair(t, out, |tape|::SUB, 6u8, 4u8);
+            let bwd_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 7u8);
+            let bwd_done_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 5u8);
+            |tape|::pair(t, out, |tape|::STOREB, 6u8, 3u8);
+            |tape|::pair(t, out, |tape|::SUB, 5u8, 4u8);
+            |tape|::pair(t, out, |tape|::SUB, 6u8, 4u8);
+            |tape|::pair(t, out, |tape|::SUB, 7u8, 4u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, bwd_head);
+
+            |tape|::resolve(t, out, fwd_done_patch);
+            |tape|::resolve(t, out, skip_backward_patch);
+            |tape|::resolve(t, out, bwd_done_patch);
+            |tape|::resolve(t, out, done_same);
+            true
+        }
+    }
+}
+
+// Emits zero-initialization of `byte_count` bytes at `destination` (dst_ptr).
+// Uses 8-byte word stores followed by a 1-byte tail loop. Clobbers only
+// scratch registers `R3..R7`, preserving `R0..R2` and all allocatable `R16..R31`.
+machine zero_bytes(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    op: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    let byte_count: u64 = op.immediate_value;
+    transition {
+        byte_count > ALPHA_MAX_BULK_BYTES -> false,
+        byte_count == 0u64 -> true,
+        !|frame|::read_home(t, out, func, op.destination_preg, op.destination_spill_slot, 5u8) -> false,
+        _ -> {
+            |tape|::immediate(t, out, 6u8, byte_count);
+            |tape|::immediate(t, out, 7u8, 0u64);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            let word_head: u64 = t.length;
+            |tape|::pair(t, out, |tape|::JLT, 6u8, 4u8);
+            let tail_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::STORE, 5u8, 7u8);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
+            |tape|::pair(t, out, |tape|::SUB, 6u8, 4u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, word_head);
+
+            |tape|::resolve(t, out, tail_patch);
+            |tape|::immediate(t, out, 4u8, 1u64);
+            let byte_head: u64 = t.length;
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 6u8);
+            let done_patch: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::STOREB, 5u8, 7u8);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
+            |tape|::pair(t, out, |tape|::SUB, 6u8, 4u8);
+            |tape|::byte(t, out, |tape|::JMP);
+            |tape|::word(t, out, byte_head);
+            |tape|::resolve(t, out, done_patch);
+            true
+        }
+    }
+}
+
+// Reuses `byte_sequences.omg::emit_byte_sequence_predicate` for live
+// `OP_SCAN_BYTE_SEQUENCE` (`NonEmpty` / `NoNul` / `AsciiOnly` / `ValidUtf8`).
+machine scan_byte_sequence(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    func: @|bound|::BoundFunctionEntry,
+    op: @|bound|::BoundInstructionEntry
+) -> bool8 {
+    transition {
+        op.auxiliary_kind > |byte_seq|::ALPHA_BYTE_PRED_VALID_UTF8 -> false,
+        !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5u8) || !|frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 6u8) ->
+            false,
+        !|byte_seq|::emit_byte_sequence_predicate(t, out, op.auxiliary_kind, 5u8, 6u8, 7u8) -> false,
+        _ -> |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7u8)
+    }
+}
+
 public machine emit(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -1846,6 +2002,39 @@ public machine emit(
     transition {
         op.opcode == |machine_forms|::OP_NOP -> true,
         op.opcode == |machine_forms|::OP_STORE_MEM -> store_mem(t, out, func, op),
+        op.opcode == |machine_forms|::OP_COPY_BYTES -> {
+            let saved_tracking: bool8 = t.const_tracking;
+            t.const_tracking = false;
+            let ok: bool8 = copy_bytes(t, out, func, op);
+            t.const_tracking = saved_tracking;
+            match saved_tracking {
+                true -> |tape|::reset_const_cache(t),
+                false -> {}
+            };
+            ok
+        },
+        op.opcode == |machine_forms|::OP_ZERO_BYTES -> {
+            let saved_tracking: bool8 = t.const_tracking;
+            t.const_tracking = false;
+            let ok: bool8 = zero_bytes(t, out, func, op);
+            t.const_tracking = saved_tracking;
+            match saved_tracking {
+                true -> |tape|::reset_const_cache(t),
+                false -> {}
+            };
+            ok
+        },
+        op.opcode == |machine_forms|::OP_SCAN_BYTE_SEQUENCE -> {
+            let saved_tracking: bool8 = t.const_tracking;
+            t.const_tracking = false;
+            let ok: bool8 = scan_byte_sequence(t, out, func, op);
+            t.const_tracking = saved_tracking;
+            match saved_tracking {
+                true -> |tape|::reset_const_cache(t),
+                false -> {}
+            };
+            ok
+        },
         _ -> {
             let direct: u8 = emit_direct_register(t, out, func, op);
             transition {

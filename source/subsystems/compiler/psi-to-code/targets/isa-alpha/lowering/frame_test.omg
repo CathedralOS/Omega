@@ -9865,3 +9865,207 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         }
     }
 }
+
+public machine test_bulk_copy_zero_and_scan_byte_sequence()
+    satisfies AlphaFrameTests::run
+    crashes? Trap {
+    // 1. OP_COPY_BYTES (non-overlapping 11-byte copy, word loop + 3-byte tail)
+    //    and overlap-safe backward copy (dst = src + 3, len = 7).
+    // 2. OP_ZERO_BYTES (11 bytes zeroed across word + tail, sentinel byte untouched).
+    // 3. OP_SCAN_BYTE_SEQUENCE (NoNul true/false, AsciiOnly true/false, ValidUtf8 true/false).
+    // 4. Negative twins: oversized byte_count and invalid predicate tag fail closed.
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable t: |tape|::Tape;
+    mutable code: [u8; 4096];
+    let stdin: [u8; 1] = [0u8];
+    t.writing = true;
+
+    let base_src: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let base_dst: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    // Write 11-byte ASCII pattern "hello,world" (no NUL) at base_src, plus sentinel 0xAA at base_dst + 11.
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, base_src);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, base_dst);
+    // "hello,wo" (8 bytes LE) and "rld" (3 bytes)
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 8031937317510604136u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 8u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 16u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 114u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STOREB, 16u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 1u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 16u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 108u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STOREB, 16u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 16u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 100u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STOREB, 16u8, 3u8);
+    // Restore R16 = base_src, write sentinel 0xAA at base_dst + 11.
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, base_src);
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, base_dst +% 11u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 170u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STOREB, 18u8, 3u8);
+
+    // Emit OP_COPY_BYTES (11 bytes, R16 -> R17).
+    let copy_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_BYTES,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        immediate_value: 11u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @copy_op));
+
+    // Verify copied last byte 'd' (100) and untouched sentinel 0xAA (170).
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, base_dst +% 10u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 100u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 20u8, 3u8);
+    let ok_copy_last: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_copy_last);
+
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 18u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 170u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 20u8, 3u8);
+    let ok_copy_sent: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_copy_sent);
+
+    // Emit OP_SCAN_BYTE_SEQUENCE (NoNul, AsciiOnly, ValidUtf8) on copied 11-byte slice.
+    |tape|::immediate(@mutable t, @mutable code[..], 21u8, 11u64);
+    let scan_nonul: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCAN_BYTE_SEQUENCE,
+        auxiliary_kind: |byte_sequences|::ALPHA_BYTE_PRED_NO_NUL,
+        source_left_preg: 17u8,
+        source_right_preg: 21u8,
+        destination_preg: 22u8,
+        ..
+    };
+    let scan_ascii: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCAN_BYTE_SEQUENCE,
+        auxiliary_kind: |byte_sequences|::ALPHA_BYTE_PRED_ASCII_ONLY,
+        source_left_preg: 17u8,
+        source_right_preg: 21u8,
+        destination_preg: 23u8,
+        ..
+    };
+    let scan_utf8: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCAN_BYTE_SEQUENCE,
+        auxiliary_kind: |byte_sequences|::ALPHA_BYTE_PRED_VALID_UTF8,
+        source_left_preg: 17u8,
+        source_right_preg: 21u8,
+        destination_preg: 24u8,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @scan_nonul));
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @scan_ascii));
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @scan_utf8));
+    // All three must return 1.
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 1u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 22u8, 3u8);
+    let ok_s1: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_s1);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 23u8, 3u8);
+    let ok_s2: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_s2);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 24u8, 3u8);
+    let ok_s3: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_s3);
+
+    // Emit overlapping backward OP_COPY_BYTES: src = base_dst, dst = base_dst + 3, len = 7.
+    |tape|::immediate(@mutable t, @mutable code[..], 25u8, base_dst +% 3u64);
+    let overlap_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_BYTES,
+        source_left_preg: 17u8,
+        source_right_preg: 25u8,
+        immediate_value: 7u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @overlap_op));
+    // base_dst[3] must equal original base_dst[0] = 'h' (104), base_dst[9] = original base_dst[6] = 'w' (119).
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 25u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 104u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 20u8, 3u8);
+    let ok_ov1: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_ov1);
+    |tape|::immediate(@mutable t, @mutable code[..], 26u8, base_dst +% 9u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 26u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 119u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 20u8, 3u8);
+    let ok_ov2: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_ov2);
+
+    // Emit OP_ZERO_BYTES (11 bytes at base_dst), sentinel at base_dst + 11 must stay 0xAA.
+    let zero_op: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZERO_BYTES,
+        destination_preg: 17u8,
+        immediate_value: 11u64,
+        ..
+    };
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @zero_op));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::JZ);
+    |tape|::byte(@mutable t, @mutable code[..], 20u8);
+    let ok_zero_last: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_zero_last);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 18u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 170u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::JEQ, 20u8, 3u8);
+    let ok_zero_sent: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_zero_sent);
+
+    // NoNul on zeroed buffer must now return 0.
+    require_true(emit_no_trap(@mutable t, @mutable code[..], @func, @scan_nonul));
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::JZ);
+    |tape|::byte(@mutable t, @mutable code[..], 22u8);
+    let ok_nonul_zero: u64 = |tape|::forward(@mutable t, @mutable code[..]);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::TRAP);
+    |tape|::resolve(@mutable t, @mutable code[..], ok_nonul_zero);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 0u8, 0u64);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+
+    match t.length <= code.length {
+        true -> {
+            let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], t.length, @stdin[..0]);
+            require_true(ran.halted && ran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // Negative twins: oversized copy/zero and invalid byte predicate fail closed.
+    let bad_copy: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_COPY_BYTES,
+        source_left_preg: 16u8,
+        source_right_preg: 17u8,
+        immediate_value: 2000000000u64,
+        ..
+    };
+    let bad_zero: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ZERO_BYTES,
+        destination_preg: 17u8,
+        immediate_value: 2000000000u64,
+        ..
+    };
+    let bad_scan: |bound|::BoundInstructionEntry = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCAN_BYTE_SEQUENCE,
+        auxiliary_kind: 9u8,
+        source_left_preg: 17u8,
+        source_right_preg: 21u8,
+        destination_preg: 22u8,
+        ..
+    };
+    mutable scratch_tape: |tape|::Tape;
+    mutable scratch_code: [u8; 16];
+    require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_copy));
+    require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_zero));
+    require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_scan));
+}
