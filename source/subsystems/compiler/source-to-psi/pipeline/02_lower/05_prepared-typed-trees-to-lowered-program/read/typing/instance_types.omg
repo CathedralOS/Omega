@@ -665,7 +665,7 @@ machine project_generic_instance(
             },
         declared > pool.args.length || count > pool.args.length - declared || declared + count >(pool.args_count as u64) -> |tside|::TYPE_NONE,
         _ -> {
-            mutable mapped: [u32; MAX_INLINE_GENERIC_ARGS] = zero_value::<[u32; MAX_INLINE_GENERIC_ARGS]>();
+            mutable mapped: [u32; MAX_INLINE_GENERIC_ARGS];
             let outcome: MappedArgsOutcome = fill_mapped(pool, bindings, declared, count, 0u64, true, @mutable mapped[..]);
             mapped_instance(resolved, pool, owner, original, outcome, @mapped[0u64..count])
         }

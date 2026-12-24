@@ -589,6 +589,23 @@ public machine check_coverage(
     }
 }
 
+machine clear_matrix_headers(
+    used: @mutable [bool8],
+    assignment: @mutable [u32],
+    index: u64
+)
+    requires used.length == assignment.length && index <= used.length
+    terminates by used.length - index {
+    transition index < used.length {
+        false -> {},
+        true -> {
+            used[index] = false;
+            assignment[index] = 0u32;
+            clear_matrix_headers(used, assignment, index + 1u64)
+        }
+    }
+}
+
 machine check_coverage_small(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -596,7 +613,9 @@ machine check_coverage_small(
     dispatch: Dispatch,
     budget: u64
 ) -> u8 {
-    mutable matrix: |coverage|::SmallMatrix = zero_value::<|coverage|::SmallMatrix>();
+    mutable matrix: |coverage|::SmallMatrix;
+    clear_matrix_headers(@mutable matrix.used[..], @mutable matrix.assignment[..], 0u64);
+    matrix.meta = |coverage|::MatrixMeta { axes: 0u64, first_stable: 0u64, count: 0u64 };
     mutable row: SmallRow;
     collect_small(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row, @mutable matrix, budget)
 }
@@ -614,7 +633,11 @@ machine check_coverage_large(
     transition enter > 1u8 {
         true -> check_coverage_large(tables, resolved, typed, dispatch, budget, enter - 1u8),
         false -> {
-            mutable matrix: |coverage|::Matrix = zero_value::<|coverage|::Matrix>();
+            mutable matrix: |coverage|::Matrix;
+            clear_matrix_headers(@mutable matrix.used[..], @mutable matrix.assignment[..], 0u64);
+            matrix.axes = 0u64;
+            matrix.first_stable = 0u64;
+            matrix.count = 0u64;
             mutable row: Row;
             mutable state: RowState;
             collect_large(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row.selectors[..], @mutable state, @mutable matrix, budget)
