@@ -19,15 +19,17 @@ pub(super) fn select(
     if let Some(system_call) = binding.system_call() {
         // Linux syscall numbers from syscall_64.tbl (x86_64) and
         // asm-generic/unistd.h (arm64): clock_gettime, poll, nanosleep.
-        let implementation = match (system_call.target, system_call.number) {
+        let Some(implementation) = (match (system_call.target, system_call.number) {
             (TargetProfile::LinuxX64, 228) | (TargetProfile::LinuxArm64, 113) => {
-                ClockImplementation::ReadTimespec
+                Some(ClockImplementation::ReadTimespec)
             }
-            (TargetProfile::LinuxX64, 7) => ClockImplementation::Poll,
+            (TargetProfile::LinuxX64, 7) => Some(ClockImplementation::Poll),
             (TargetProfile::LinuxX64, 35) | (TargetProfile::LinuxArm64, 101) => {
-                ClockImplementation::Nanosleep
+                Some(ClockImplementation::Nanosleep)
             }
-            _ => return Ok(None),
+            _ => None,
+        }) else {
+            return Ok(None);
         };
         return Ok(Some((ClockNamespace::Linux, implementation)));
     }
@@ -51,12 +53,14 @@ pub(super) fn select(
     if install_name.as_slice() != b"/usr/lib/libSystem.B.dylib" {
         return Ok(None);
     }
-    let implementation = match symbol.as_slice() {
-        b"_clock_gettime_nsec_np" => ClockImplementation::Read,
-        b"_clock_gettime" => ClockImplementation::ReadTimespec,
-        b"_poll" => ClockImplementation::Poll,
-        b"_nanosleep" => ClockImplementation::Nanosleep,
-        _ => return Ok(None),
+    let Some(implementation) = (match symbol.as_slice() {
+        b"_clock_gettime_nsec_np" => Some(ClockImplementation::Read),
+        b"_clock_gettime" => Some(ClockImplementation::ReadTimespec),
+        b"_poll" => Some(ClockImplementation::Poll),
+        b"_nanosleep" => Some(ClockImplementation::Nanosleep),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     Ok(Some((ClockNamespace::Darwin, implementation)))
 }

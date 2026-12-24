@@ -78,17 +78,3 @@
 3 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/views/backing.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/views/byte_predicates.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/views/byte_views.rs
-1 source-rust/subsystems/interpreter/embedding/instance/instance.rs
-1 source-rust/subsystems/interpreter/embedding/instance/storage_observation/storage_observation.rs
-1 source-rust/subsystems/interpreter/host/native-worker/native_worker.rs
-1 source-rust/subsystems/interpreter/host/native-worker/src/host_filesystem/host_filesystem.rs
-2 source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/admission.rs
-1 source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/windows.rs
-1 source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs
-1 source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/original_homes.rs
-1 source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/scalar_record.rs
-1 source-rust/subsystems/interpreter/instructions/calls/boundary_calls.rs
-1 source-rust/subsystems/interpreter/instructions/execution/scalar_operations/trapping.rs
-1 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/binding.rs
-1 source-rust/subsystems/interpreter/memory/custody/affine_frontier.rs
-1 source-rust/subsystems/interpreter/memory/references/origin_backings.rs

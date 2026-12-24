@@ -948,9 +948,10 @@ impl TerminalEffectHandler for ImportDispatch<'_, '_> {
         &mut self,
         request: &crate::TerminalProviderStorageRequest,
     ) -> Result<Option<crate::TerminalProviderStorageSupply>, TerminalEffectRejection> {
-        match self.storage_resolver {
-            Some(resolver) => resolver.resolve(request),
-            None => Ok(None),
+        if let Some(resolver) = self.storage_resolver {
+            resolver.resolve(request)
+        } else {
+            Ok(None)
         }
     }
     fn poll_host_computation(

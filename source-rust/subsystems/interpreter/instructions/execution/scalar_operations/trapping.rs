@@ -50,12 +50,12 @@ impl TerminalExecution<'_> {
                 self.scalar_value_ref(right)?,
             )?,
         };
-        match result {
-            Some(value) => self.store_scalar(operation, value),
-            None => Ok(OperationFlow::Yield(TerminalExecutionStatus::Crashed(
+        let Some(value) = result else {
+            return Ok(OperationFlow::Yield(TerminalExecutionStatus::Crashed(
                 self.operation_trap(operation),
-            ))),
-        }
+            )));
+        };
+        self.store_scalar(operation, value)
     }
 }
 

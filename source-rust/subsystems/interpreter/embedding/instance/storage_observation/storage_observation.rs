@@ -635,15 +635,21 @@ impl TerminalInstance<'_, '_> {
         }
         let mut selected = execution.inline_empty_host_value(root, path)?;
         let home = StructuralRuntimePlace::from(&selected);
-        match execution.structural_host_atoms.get(&home) {
-            None => Ok(None),
-            Some(crate::storage::structural_storage::HostStructuralPayload::Opaque(_)) => {
+        let Some(payload) = execution.structural_host_atoms.get(&home) else {
+            return Ok(None);
+        };
+        match payload {
+            crate::storage::structural_storage::HostStructuralPayload::Opaque(_) => {
                 execution
                     .forward_host_atom(&mut selected)
                     .ok_or_else(malformed)?;
                 Ok(Some(selected))
             }
-            Some(_) => Err(malformed()),
+            crate::storage::structural_storage::HostStructuralPayload::Activation(_)
+            | crate::storage::structural_storage::HostStructuralPayload::Materialized(_)
+            | crate::storage::structural_storage::HostStructuralPayload::Modified => {
+                Err(malformed())
+            }
         }
     }
 

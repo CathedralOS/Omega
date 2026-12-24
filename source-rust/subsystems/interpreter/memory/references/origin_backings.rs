@@ -483,10 +483,13 @@ impl TerminalExecution<'_> {
         };
         let allowed = match region.view_tip {
             Some(AggregateViewTip::Aggregate { view, .. }) => view,
-            _ => match AggregateViewRegion::whole(&types, region.value.structural_type) {
-                Some(whole) => whole,
-                None => return Ok(None),
-            },
+            _ => {
+                let Some(whole) = AggregateViewRegion::whole(&types, region.value.structural_type)
+                else {
+                    return Ok(None);
+                };
+                whole
+            }
         };
         let (offset, length) = match actual.aggregate_view {
             Some(view) if view.fits(&types, actual.view.structural_type) => {

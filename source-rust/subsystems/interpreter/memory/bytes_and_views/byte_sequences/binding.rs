@@ -1048,10 +1048,12 @@ impl TerminalExecution<'_> {
         if parameter.access != StructuralAccess::Owned || !carrier.is_borrowed() {
             return Ok(None);
         }
-        let (access, capacity) = match *carrier {
-            ByteSequenceCarrier::BorrowedView { access } => (access, None),
-            ByteSequenceCarrier::BoundedView { access, capacity } => (access, Some(capacity)),
-            _ => return Ok(None),
+        let Some((access, capacity)) = (match *carrier {
+            ByteSequenceCarrier::BorrowedView { access } => Some((access, None)),
+            ByteSequenceCarrier::BoundedView { access, capacity } => Some((access, Some(capacity))),
+            ByteSequenceCarrier::BoundedOwned { .. } => None,
+        }) else {
+            return Ok(None);
         };
         let selected =
             self.resolve_live_projection(argument.place, &argument.path, argument.access)?;

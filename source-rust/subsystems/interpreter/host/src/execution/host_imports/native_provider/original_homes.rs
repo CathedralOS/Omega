@@ -152,11 +152,14 @@ impl Sponsor {
         let result = self
             .drain_released()
             .map_err(|error| rejection(error.to_string()))
-            .and_then(|()| match self.process.take() {
-                Some(process) => process
-                    .close()
-                    .map_err(|error| rejection(error.to_string())),
-                None => Ok(()),
+            .and_then(|()| {
+                if let Some(process) = self.process.take() {
+                    process
+                        .close()
+                        .map_err(|error| rejection(error.to_string()))
+                } else {
+                    Ok(())
+                }
             });
         self.failure = Some("native provider incarnation has retired".into());
         result

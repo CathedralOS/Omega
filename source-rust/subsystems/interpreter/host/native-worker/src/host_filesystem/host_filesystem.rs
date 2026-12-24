@@ -381,15 +381,18 @@ impl LinuxFilesystem {
                 "filesystem delegation does not supply host standard streams",
             ));
         }
-        match usize::try_from(guest)
+        let Some(slot) = usize::try_from(guest)
             .ok()
             .and_then(|index| self.descriptors.get(index))
-        {
-            Some(DescriptorSlot::Open(native)) => Ok(native.as_raw_fd()),
-            Some(DescriptorSlot::Uncertain) => Err(io::Error::other(
+        else {
+            return Ok(-1);
+        };
+        match slot {
+            DescriptorSlot::Open(native) => Ok(native.as_raw_fd()),
+            DescriptorSlot::Uncertain => Err(io::Error::other(
                 "filesystem descriptor is uncertain after close",
             )),
-            Some(DescriptorSlot::Free) | None => Ok(-1),
+            DescriptorSlot::Free => Ok(-1),
         }
     }
 }

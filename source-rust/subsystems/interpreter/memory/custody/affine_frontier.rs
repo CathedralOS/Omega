@@ -592,18 +592,24 @@ pub(super) fn cleanup_field_type(
     if let Some(structural) = field.field_type.as_structural() {
         return Ok(Some(structural));
     }
-    match field.field_type.byte_sequence_carrier() {
-        Some(terminal_psi::ByteSequenceCarrier::BoundedOwned { .. }) | None => Ok(None),
-        Some(_) => terminal_semantics::inline_carrier_declaration(structural_types.values(), field)
-            .map(|declaration| Some(declaration.id))
-            .ok_or_else(
-                || TerminalInterpretError::AffineProjectionNotRepresentable {
-                    context: format!(
-                        "inline view field has no descriptor declaration: {:?}",
-                        field.field_type
-                    ),
-                },
-            ),
+    let Some(carrier) = field.field_type.byte_sequence_carrier() else {
+        return Ok(None);
+    };
+    match carrier {
+        terminal_psi::ByteSequenceCarrier::BoundedOwned { .. } => Ok(None),
+        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+        | terminal_psi::ByteSequenceCarrier::BoundedView { .. } => {
+            terminal_semantics::inline_carrier_declaration(structural_types.values(), field)
+                .map(|declaration| Some(declaration.id))
+                .ok_or_else(
+                    || TerminalInterpretError::AffineProjectionNotRepresentable {
+                        context: format!(
+                            "inline view field has no descriptor declaration: {:?}",
+                            field.field_type
+                        ),
+                    },
+                )
+        }
     }
 }
 

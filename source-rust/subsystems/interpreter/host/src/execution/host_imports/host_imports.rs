@@ -452,18 +452,18 @@ pub(super) fn matches_c_library_symbol(
             }
             Ok(false)
         }
-        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => match windows_library {
-            Some(expected_library) => {
-                validate_hosted_c_coordinate(expected_library)?;
-                validate_hosted_c_coordinate(symbol)?;
-                Ok(matches!(
-                    locator.locator(),
-                    target::ForeignLocatorCandidate::PeByName { library, export }
-                        if library.as_slice() == expected_library && export.as_slice() == symbol
-                ))
-            }
-            None => Ok(false),
-        },
+        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => {
+            let Some(expected_library) = windows_library else {
+                return Ok(false);
+            };
+            validate_hosted_c_coordinate(expected_library)?;
+            validate_hosted_c_coordinate(symbol)?;
+            Ok(matches!(
+                locator.locator(),
+                target::ForeignLocatorCandidate::PeByName { library, export }
+                    if library.as_slice() == expected_library && export.as_slice() == symbol
+            ))
+        }
         TargetProfile::UefiX64
         | TargetProfile::CrossPlatformCli
         | TargetProfile::LocalUnchecked

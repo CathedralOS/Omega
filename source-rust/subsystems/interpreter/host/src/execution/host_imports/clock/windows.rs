@@ -53,14 +53,18 @@ pub(super) fn select(
     if library.as_slice() != b"kernel32.dll" {
         return Ok(None);
     }
-    let implementation = match export.as_slice() {
-        b"QueryPerformanceCounter" => ClockImplementation::WindowsWord(WindowsWord::Counter),
-        b"QueryPerformanceFrequency" => ClockImplementation::WindowsWord(WindowsWord::Frequency),
-        b"GetSystemTimePreciseAsFileTime" => {
-            ClockImplementation::WindowsWord(WindowsWord::FileTime)
+    let Some(implementation) = (match export.as_slice() {
+        b"QueryPerformanceCounter" => Some(ClockImplementation::WindowsWord(WindowsWord::Counter)),
+        b"QueryPerformanceFrequency" => {
+            Some(ClockImplementation::WindowsWord(WindowsWord::Frequency))
         }
-        b"Sleep" => ClockImplementation::WindowsSleep,
-        _ => return Ok(None),
+        b"GetSystemTimePreciseAsFileTime" => {
+            Some(ClockImplementation::WindowsWord(WindowsWord::FileTime))
+        }
+        b"Sleep" => Some(ClockImplementation::WindowsSleep),
+        _ => None,
+    }) else {
+        return Ok(None);
     };
     Ok(Some((ClockNamespace::Windows, implementation)))
 }

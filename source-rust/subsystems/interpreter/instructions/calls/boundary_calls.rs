@@ -11,13 +11,19 @@ pub(crate) fn completion_callee(
     boundary: BoundaryMachineId,
 ) -> Result<Option<MachineId>, TerminalInterpretError> {
     use crate::boundary::effects::AdmittedBoundarySupply;
+    let Some(supply) = supply else {
+        if program.has_provider(&boundary) {
+            return Err(TerminalInterpretError::ProviderInstallationMissing(
+                boundary,
+            ));
+        }
+        return Ok(None);
+    };
     match supply {
-        Some(AdmittedBoundarySupply::CheckedProvider(callee)) => Ok(Some(callee)),
-        Some(AdmittedBoundarySupply::ExternalCompletion) => Ok(None),
-        None if program.has_provider(&boundary) => Err(
-            TerminalInterpretError::ProviderInstallationMissing(boundary),
-        ),
-        None => Ok(None),
-        Some(_) => Err(crate::boundary::errors::malformed()),
+        AdmittedBoundarySupply::CheckedProvider(callee) => Ok(Some(callee)),
+        AdmittedBoundarySupply::ExternalCompletion => Ok(None),
+        AdmittedBoundarySupply::ComponentProvider { .. }
+        | AdmittedBoundarySupply::DeferredComponent
+        | AdmittedBoundarySupply::HostImport => Err(crate::boundary::errors::malformed()),
     }
 }
