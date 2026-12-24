@@ -148,10 +148,10 @@ pub fn validate_current_program_integrity(
     {
         return Err(Error::PublicationMismatch);
     }
-    if program.functions.len() != machine.functions.len() {
+    if program.functions.len() != machine.functions().len() {
         return Err(Error::FunctionRosterMismatch);
     }
-    for (function, physical) in program.functions.iter().zip(&machine.functions) {
+    for (function, physical) in program.functions.iter().zip(machine.functions()) {
         if function.machine != physical.machine
             || function.local_storage_slots != physical.local_storage_slots
             || function.outgoing_arguments != physical.outgoing_arguments
@@ -161,7 +161,7 @@ pub fn validate_current_program_integrity(
         if function.blocks.len() != physical.blocks.len() {
             return Err(Error::BlockRosterMismatch);
         }
-        for (block, physical) in function.blocks.iter().zip(&physical.blocks) {
+        for (block, physical) in function.blocks.iter().zip(physical.blocks) {
             if block.id != physical.block
                 || block.instructions.len() + 1 != physical.instructions.len()
             {
@@ -171,7 +171,7 @@ pub fn validate_current_program_integrity(
                 .instructions
                 .iter()
                 .chain(std::iter::once(terminator_instruction(&block.terminator)))
-                .zip(&physical.instructions)
+                .zip(physical.instructions)
                 .any(|(operation, physical)| operation.id != physical.instruction)
             {
                 return Err(Error::InstructionRosterMismatch);
@@ -214,10 +214,8 @@ mod tests {
     use super::{
         PhysicalProgramReplay, PhysicalProgramValidationError as Error, validate_current_program,
     };
-    use crate::{
-        MachineAlternativeChoiceRule, PostAllocationMachineBlock, PostAllocationMachineFunction,
-        PostAllocationMachineInstruction,
-    };
+    use crate::editable::{EditableBlock, EditableFunction, EditableInstruction};
+    use crate::{MachineAlternativeChoiceRule, MachineRows};
 
     fn fixture() -> (SelectedInstructionPlan, PostAllocationMachineProgram) {
         let machine_id = MachineId::new(1).unwrap();
@@ -243,9 +241,9 @@ mod tests {
             provenance: Default::default(),
         };
         let alternative = declaration.alternatives[0].clone();
-        let physical_operation = PostAllocationMachineInstruction {
+        let physical_operation = EditableInstruction {
             instruction: operation.id,
-            operands: Box::new([]),
+            operands: Vec::new(),
             address: None,
             implicit_unit_uses: register_model::RegisterUnitList::from_slice(
                 &alternative.encoded.implicit_unit_uses,
@@ -349,15 +347,15 @@ mod tests {
             register_constraints: RegisterConstraintCatalogIdentity::from_bytes([8; 32]),
             machine_effect_catalog: MachineEffectCatalogIdentity::from_bytes([9; 32]),
             choice_rule: MachineAlternativeChoiceRule::UniqueApplicableInCatalogOrderV1,
-            functions: vec![PostAllocationMachineFunction {
+            rows: MachineRows::from_editable(&[EditableFunction {
                 machine: machine_id,
                 local_storage_slots: Vec::new(),
                 outgoing_arguments: Vec::new(),
-                blocks: vec![PostAllocationMachineBlock {
+                blocks: vec![EditableBlock {
                     block: SelectedBlockId(0),
                     instructions: vec![physical_operation],
                 }],
-            }],
+            }]),
         };
         let publication = Arc::new(register_homes::AllocationPublicationFacts::retain(
             publication_record,
@@ -513,7 +511,9 @@ mod tests {
     fn changed_machine_bytes_cannot_keep_a_claimed_matching_identity() {
         let (selected, mut program) = fixture();
         let admitted = program.clone();
-        Arc::make_mut(&mut program.machine).functions[0].machine = MachineId::new(2).unwrap();
+        Arc::make_mut(&mut program.machine)
+            .rows
+            .edit(|functions| functions[0].machine = MachineId::new(2).unwrap());
         program.identity = program.recomputed_identity();
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
@@ -525,7 +525,9 @@ mod tests {
     fn a_rehashed_physical_instruction_id_must_match_the_current_operation() {
         let (selected, mut program) = fixture();
         let machine = Arc::make_mut(&mut program.machine);
-        machine.functions[0].blocks[0].instructions[0].instruction = SelectedInstructionId(8);
+        machine.rows.edit(|functions| {
+            functions[0].blocks[0].instructions[0].instruction = SelectedInstructionId(8);
+        });
         program.identity = program.recomputed_identity();
         // A canonical machine body still has to join its operation column.
         // The separate substitution control checks replacement of the owner.
@@ -541,9 +543,11 @@ mod tests {
         let (selected, mut program) = fixture();
         let admitted = program.clone();
         let machine = Arc::make_mut(&mut program.machine);
-        Arc::make_mut(&mut machine.functions[0].blocks[0].instructions[0].alternative)
-            .key
-            .variant += 1;
+        machine.rows.edit(|functions| {
+            Arc::make_mut(&mut functions[0].blocks[0].instructions[0].alternative)
+                .key
+                .variant += 1;
+        });
         program.identity = program.recomputed_identity();
         assert_eq!(
             validate_current_program(&program, replay(&selected, &admitted)),
@@ -699,7 +703,9 @@ mod tests {
 
         // Sparse non-1-based machine id exercises linear fallback after dense probe miss.
         let mut sparse_machine = (*program.machine).clone();
-        sparse_machine.functions[0].machine = m9;
+        sparse_machine
+            .rows
+            .edit(|functions| functions[0].machine = m9);
         assert_eq!(sparse_machine.function(m9).map(|f| f.machine), Some(m9));
         assert!(sparse_machine.function(m1).is_none());
         assert_ne!(*program.machine, sparse_machine);

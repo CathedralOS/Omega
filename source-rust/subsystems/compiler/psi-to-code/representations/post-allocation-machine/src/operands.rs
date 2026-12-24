@@ -18,7 +18,7 @@ pub struct QualifiedPhysicalRead {
     pub units: Vec<RegisterUnitId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PhysicalOperandFootprint {
     pub operand: u16,
     pub virtual_register: VirtualRegisterId,
@@ -30,3 +30,5 @@ pub struct PhysicalOperandFootprint {
     pub write_units: RegisterUnitList,
     pub write_semantics: Option<RegisterWriteSemantics>,
 }
+
+const _: () = assert!(std::mem::size_of::<PhysicalOperandFootprint>() <= 24);

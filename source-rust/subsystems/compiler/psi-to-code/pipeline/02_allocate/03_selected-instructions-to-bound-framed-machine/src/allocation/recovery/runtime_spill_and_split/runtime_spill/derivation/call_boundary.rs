@@ -235,8 +235,8 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     };
     let mut succ_offsets = Vec::with_capacity(block_count + 1);
     let mut succ_targets = Vec::with_capacity(block_count.saturating_mul(2));
-    let mut pred_counts = vec![0usize; block_count];
-    let mut latch_counts = vec![0usize; block_count];
+    let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
+    let mut latch_builder = arena::CsrBuilder::new(block_count as u32);
     let mut total_backedges = 0usize;
     for (src, block) in function.blocks.iter().enumerate() {
         let edge_start = succ_targets.len();
@@ -246,9 +246,13 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                 && !succ_targets[edge_start..].contains(&tgt)
             {
                 succ_targets.push(tgt);
-                pred_counts[tgt] += 1;
+                pred_builder
+                    .count(tgt as u32)
+                    .expect("predecessor CSR count fits in u32");
                 if dominance.dominates(tgt, src) {
-                    latch_counts[tgt] += 1;
+                    latch_builder
+                        .count(tgt as u32)
+                        .expect("latch CSR count fits in u32");
                     total_backedges += 1;
                 }
             }
@@ -256,28 +260,23 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     }
     succ_offsets.push(succ_targets.len());
 
-    let mut pred_offsets = Vec::with_capacity(block_count + 1);
-    let mut pred_cursor = 0usize;
-    for &count in &pred_counts {
-        pred_offsets.push(pred_cursor);
-        pred_cursor += count;
-    }
-    pred_offsets.push(pred_cursor);
-    let mut pred_targets = vec![0usize; pred_cursor];
-    let mut pred_write = pred_offsets[..block_count].to_vec();
+    let mut pred_fill = pred_builder
+        .start_fill::<u32>()
+        .expect("predecessor CSR offsets fit in u32");
     for src in 0..block_count {
         for &tgt in &succ_targets[succ_offsets[src]..succ_offsets[src + 1]] {
-            let slot = pred_write[tgt];
-            pred_targets[slot] = src;
-            pred_write[tgt] = slot + 1;
+            pred_fill
+                .push(tgt as u32, src as u32)
+                .expect("predecessor CSR scatter matches count pass");
         }
     }
+    let preds = pred_fill
+        .finish()
+        .expect("predecessor CSR fill matches count pass");
     let succs_of = |block_idx: usize| -> &[usize] {
         &succ_targets[succ_offsets[block_idx]..succ_offsets[block_idx + 1]]
     };
-    let preds_of = |block_idx: usize| -> &[usize] {
-        &pred_targets[pred_offsets[block_idx]..pred_offsets[block_idx + 1]]
-    };
+    let preds_of = |block_idx: usize| -> &[u32] { preds.row(block_idx as u32) };
 
     // First clobber at or after `def_start_idx` in `def_block`.
     let def_block_first_clobber = function.blocks[def_block].instructions[def_start_idx..]
@@ -511,54 +510,48 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         };
     }
 
-    // Build flat CSR latches per header (2 Vecs total instead of `block_count` heap Vecs).
-    let mut latch_offsets = Vec::with_capacity(block_count + 1);
-    let mut latch_cursor = 0usize;
-    for &count in &latch_counts {
-        latch_offsets.push(latch_cursor);
-        latch_cursor += count;
-    }
-    latch_offsets.push(latch_cursor);
-    let mut latch_sources = vec![0usize; latch_cursor];
-    let mut latch_write = latch_offsets[..block_count].to_vec();
+    // Build flat CSR latches per header using `arena::CsrBuilder`.
+    let mut latch_fill = latch_builder
+        .start_fill::<u32>()
+        .expect("latch CSR offsets fit in u32");
     for latch in 0..block_count {
         for &header in succs_of(latch) {
             if dominance.dominates(header, latch) {
-                let slot = latch_write[header];
-                latch_sources[slot] = latch;
-                latch_write[header] = slot + 1;
+                latch_fill
+                    .push(header as u32, latch as u32)
+                    .expect("latch CSR scatter matches count pass");
             }
         }
     }
+    let latches_table = latch_fill
+        .finish()
+        .expect("latch CSR fill matches count pass");
 
     // Compute per-block natural-loop nesting depth so we never hoist a reload
     // into a preheader at equal or greater loop nesting depth (e.g. a sibling
     // loop whose exit feeds this loop).
     let mut block_loop_depth = vec![0u32; block_count];
-    let mut seen_stamp = vec![0u32; block_count];
-    let mut stamp = 0u32;
+    let mut seen = arena::EpochMarks::new(block_count);
     let mut stack: Vec<usize> = Vec::new();
     for header in 0..block_count {
-        let latches = &latch_sources[latch_offsets[header]..latch_offsets[header + 1]];
+        let latches = latches_table.row(header as u32);
         if latches.is_empty() {
             continue;
         }
-        stamp += 1;
-        seen_stamp[header] = stamp;
+        seen.clear();
+        seen.mark(header as u32);
         block_loop_depth[header] += 1;
         for &latch in latches {
-            if seen_stamp[latch] != stamp {
-                seen_stamp[latch] = stamp;
-                block_loop_depth[latch] += 1;
-                stack.push(latch);
+            if seen.mark(latch) {
+                block_loop_depth[latch as usize] += 1;
+                stack.push(latch as usize);
             }
         }
         while let Some(node) = stack.pop() {
             for &pred in preds_of(node) {
-                if seen_stamp[pred] != stamp {
-                    seen_stamp[pred] = stamp;
-                    block_loop_depth[pred] += 1;
-                    stack.push(pred);
+                if seen.mark(pred) {
+                    block_loop_depth[pred as usize] += 1;
+                    stack.push(pred as usize);
                 }
             }
         }
@@ -566,32 +559,32 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
 
     let mut candidate_loops: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut non_loop_preds: Vec<usize> = Vec::new();
-    let mut walk_stamp_vec: Vec<u32> = Vec::new();
-    let mut walk_stamp = 0u32;
+    let mut walk_seen = arena::EpochMarks::new(0);
     for header in 0..block_count {
-        let latches = &latch_sources[latch_offsets[header]..latch_offsets[header + 1]];
+        let latches = latches_table.row(header as u32);
         if latches.is_empty() || block_has_clobber[header] || header == def_block {
             continue;
         }
-        stamp += 1;
-        seen_stamp[header] = stamp;
+        seen.clear();
+        seen.mark(header as u32);
         let mut members = vec![header];
         let mut loop_valid = true;
-        for &latch in latches {
+        for &latch_u32 in latches {
+            let latch = latch_u32 as usize;
             if latch == def_block || block_has_clobber[latch] || !dominance.dominates(header, latch)
             {
                 loop_valid = false;
                 break;
             }
-            if seen_stamp[latch] != stamp {
-                seen_stamp[latch] = stamp;
+            if seen.mark(latch_u32) {
                 stack.push(latch);
             }
         }
         while loop_valid && let Some(node) = stack.pop() {
             members.push(node);
-            for &pred in preds_of(node) {
-                if seen_stamp[pred] != stamp {
+            for &pred_u32 in preds_of(node) {
+                let pred = pred_u32 as usize;
+                if !seen.is_marked(pred_u32) {
                     if pred == def_block
                         || block_has_clobber[pred]
                         || !dominance.dominates(header, pred)
@@ -599,7 +592,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                         loop_valid = false;
                         break;
                     }
-                    seen_stamp[pred] = stamp;
+                    seen.mark(pred_u32);
                     stack.push(pred);
                 }
             }
@@ -623,9 +616,9 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         //   `header`'s non-loop predecessors is call-free (so the hoisted reload
         //   at the end of `idom(header)` never crosses a call before entering `L`).
         non_loop_preds.clear();
-        for &pred in preds_of(header) {
-            if seen_stamp[pred] != stamp {
-                non_loop_preds.push(pred);
+        for &pred_u32 in preds_of(header) {
+            if !seen.is_marked(pred_u32) {
+                non_loop_preds.push(pred_u32 as usize);
             }
         }
         if non_loop_preds.is_empty() {
@@ -640,8 +633,8 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
         } else {
             // Find immediate dominator of `header` (deepest strict dominator).
             let mut idom: Option<usize> = None;
-            for (d, &seen) in seen_stamp.iter().enumerate() {
-                if d == header || seen == stamp || !dominance.dominates(d, header) {
+            for d in 0..block_count {
+                if d == header || seen.is_marked(d as u32) || !dominance.dominates(d, header) {
                     continue;
                 }
                 if idom.is_none_or(|cur| dominance.dominates(cur, d)) {
@@ -655,24 +648,21 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
                 continue;
             }
             // Verify every intermediate block between `idom` (exclusive) and
-            // `non_loop_preds` (inclusive) is call-free using reused stamp table.
-            if walk_stamp_vec.is_empty() {
-                walk_stamp_vec.resize(block_count, 0);
-            }
-            walk_stamp += 1;
+            // `non_loop_preds` (inclusive) is call-free using reused `EpochMarks`.
+            walk_seen.clear_and_resize(block_count);
             stack.extend_from_slice(&non_loop_preds);
             let mut path_call_free = true;
             while let Some(b) = stack.pop() {
-                if b == idom || walk_stamp_vec[b] == walk_stamp {
+                if b == idom || !walk_seen.mark(b as u32) {
                     continue;
                 }
-                walk_stamp_vec[b] = walk_stamp;
                 if block_has_clobber[b] || !dominance.dominates(idom, b) {
                     path_call_free = false;
                     break;
                 }
-                for &p in preds_of(b) {
-                    if p != idom && walk_stamp_vec[p] != walk_stamp {
+                for &p_u32 in preds_of(b) {
+                    let p = p_u32 as usize;
+                    if p != idom && !walk_seen.is_marked(p_u32) {
                         stack.push(p);
                     }
                 }

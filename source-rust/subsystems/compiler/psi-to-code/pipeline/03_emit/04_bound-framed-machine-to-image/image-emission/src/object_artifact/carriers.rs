@@ -172,7 +172,7 @@ impl ObjectArtifact {
             selected: physical,
             physical: physical
                 .machine
-                .functions
+                .functions()
                 .iter()
                 .flat_map(|function| {
                     function

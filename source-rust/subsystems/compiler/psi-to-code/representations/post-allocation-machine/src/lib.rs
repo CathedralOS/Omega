@@ -31,21 +31,31 @@
 pub(crate) use ::wire::digest_encoder;
 
 pub mod control_flow;
+#[cfg(any(test, feature = "test-support"))]
+pub mod editable;
 pub mod evidence;
 pub mod instructions;
 pub mod operands;
 pub mod program;
 pub mod program_validation;
+pub mod rows;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub use program::{PhysicalFunction, PostAllocationMachineProgram};
 
-pub use control_flow::{PostAllocationMachineBlock, PostAllocationMachineFunction};
+pub use control_flow::{
+    MachineBlocks, MachineFunctions, MachineInstructions, PostAllocationMachineBlock,
+    PostAllocationMachineFunction,
+};
 pub use evidence::PostAllocationMachinePhaseReceipt;
 pub use instructions::{
     MachineAlternativeChoiceRule, PhysicalAddressOperation, PostAllocationMachineInstruction,
 };
 pub use operands::{PhysicalOperandFootprint, QualifiedPhysicalRead};
+pub use rows::{
+    InstructionUnitEffects, MachineRows, MachineRowsBuilder, NewMachineInstruction,
+    TooManyMachineRows,
+};
 
 use register_homes::PostAllocationOptimizationManifest;
 use register_model::{
@@ -69,7 +79,7 @@ pub struct PostAllocationMachinePlan {
     pub register_constraints: RegisterConstraintCatalogIdentity,
     pub machine_effect_catalog: MachineEffectCatalogIdentity,
     pub choice_rule: MachineAlternativeChoiceRule,
-    pub functions: Vec<PostAllocationMachineFunction>,
+    pub rows: MachineRows,
 }
 
 impl PartialEq for PostAllocationMachinePlan {
@@ -80,42 +90,43 @@ impl PartialEq for PostAllocationMachinePlan {
             && self.physical_register_model == other.physical_register_model
             && self.register_constraints == other.register_constraints
             && self.machine_effect_catalog == other.machine_effect_catalog
-            && self.functions.len() == other.functions.len()
             && self.homes == other.homes
             && (Arc::ptr_eq(&self.selected, &other.selected) || self.selected == other.selected)
             && (Arc::ptr_eq(
                 &self.post_allocation_manifest,
                 &other.post_allocation_manifest,
             ) || self.post_allocation_manifest == other.post_allocation_manifest)
-            && self.functions == other.functions
+            && self.rows == other.rows
     }
 }
 
 impl PostAllocationMachinePlan {
+    #[inline]
+    pub fn functions(&self) -> MachineFunctions<'_> {
+        self.rows.functions()
+    }
+
     pub fn function(
         &self,
         machine: semantic_vocabulary::MachineId,
-    ) -> Option<&PostAllocationMachineFunction> {
+    ) -> Option<PostAllocationMachineFunction<'_>> {
         // Machine IDs are 1-based and dense in the common case; probe directly before scanning.
+        let functions = self.functions();
         let probe = machine.get().saturating_sub(1) as usize;
-        if let Some(function) = self.functions.get(probe)
+        if let Some(function) = functions.get(probe)
             && function.machine == machine
         {
             return Some(function);
         }
-        self.functions
+        functions
             .iter()
             .find(|function| function.machine == machine)
     }
 
-    pub fn blocks(&self) -> impl Iterator<Item = &PostAllocationMachineBlock> + '_ {
-        self.functions.iter().flat_map(|function| &function.blocks)
-    }
-
-    pub fn instructions(&self) -> impl Iterator<Item = &PostAllocationMachineInstruction> + '_ {
-        self.functions
-            .iter()
-            .flat_map(|function| function.instructions())
+    pub fn instructions(
+        &self,
+    ) -> impl ExactSizeIterator<Item = PostAllocationMachineInstruction<'_>> + '_ {
+        self.rows.instructions()
     }
 }
 

@@ -5,10 +5,8 @@ use machine_code::{
     ResolvedPhysicalAddress, SelectedFormEncodedRowStore, SelectedFormEncodingRow,
     SelectedFormEncodingState, SelectedFormMachineDisposition,
 };
-use post_allocation_machine::{
-    PhysicalAddressOperation, PhysicalOperandFootprint, PostAllocationMachineFunction,
-    PostAllocationMachineInstruction,
-};
+use post_allocation_machine::editable::{EditableBlock, EditableFunction, EditableInstruction};
+use post_allocation_machine::{MachineRows, PhysicalAddressOperation, PhysicalOperandFootprint};
 use register_model::{
     RegisterConstraintFamily, RegisterConstraintKey, RegisterOperandAccess, RegisterUnitId,
     ValidatedPhysicalRegisterModel,
@@ -27,7 +25,7 @@ use super::{Error, encode_row};
 fn fixture() -> (
     &'static ValidatedPhysicalRegisterModel,
     SelectedInstruction,
-    PostAllocationMachineInstruction,
+    EditableInstruction,
 ) {
     let physical = isa_x86_64::validated_x86_64_physical_register_model();
     let rax = physical.model().view_named("rax").unwrap();
@@ -57,7 +55,7 @@ fn fixture() -> (
         clobbers: Default::default(),
         provenance: SelectedInstructionProvenance::default(),
     };
-    let machine = PostAllocationMachineInstruction {
+    let machine = EditableInstruction {
         instruction,
         address: None,
         alternative: std::sync::Arc::new(MachineAlternative {
@@ -80,8 +78,7 @@ fn fixture() -> (
             read_units: Vec::new().into(),
             write_units: rax.write_units.as_slice().into(),
             write_semantics: Some(rax.write_semantics),
-        }]
-        .into_boxed_slice(),
+        }],
         implicit_unit_uses: Vec::new().into(),
         implicit_unit_defs: Vec::new().into(),
         implicit_unit_clobbers: Vec::new().into(),
@@ -94,13 +91,13 @@ fn fixture() -> (
 
 fn make_jump_fixture(
     selected: &mut SelectedInstruction,
-    machine: &mut PostAllocationMachineInstruction,
+    machine: &mut EditableInstruction,
     physical: &ValidatedPhysicalRegisterModel,
 ) {
     selected.kind = SelectedInstructionKind::Jump;
     selected.constraint = isa_x86_64::X86_64_JUMP;
     selected.operands.clear();
-    machine.operands = Box::default();
+    machine.operands.clear();
     machine.unit_defs = Vec::new().into();
     let alternative = std::sync::Arc::make_mut(&mut machine.alternative);
     alternative.key = MachineAlternativeKey {
@@ -140,7 +137,7 @@ fn selected_function() -> selected_instructions::SelectedFunction {
 fn encode_fixture_row(
     target: NativeTarget,
     selected: &SelectedInstruction,
-    machine: &PostAllocationMachineInstruction,
+    machine: &EditableInstruction,
     physical: &ValidatedPhysicalRegisterModel,
     address: Option<ResolvedPhysicalAddress>,
     encoded: &mut SelectedFormEncodedRowStore,
@@ -148,7 +145,7 @@ fn encode_fixture_row(
     encode_row(
         target,
         selected,
-        machine,
+        &machine.view(),
         physical,
         &selected_function().normalized_foreign_calls,
         address,
@@ -159,7 +156,7 @@ fn encode_fixture_row(
 fn replay_fixture_row(
     target: NativeTarget,
     selected: &SelectedInstruction,
-    machine: &PostAllocationMachineInstruction,
+    machine: &EditableInstruction,
     physical: &ValidatedPhysicalRegisterModel,
     row: &SelectedFormEncodingRow,
     encoded: &SelectedFormEncodedRowStore,
@@ -168,7 +165,7 @@ fn replay_fixture_row(
         target,
         &selected_function(),
         selected,
-        machine,
+        &machine.view(),
         physical,
         row,
         encoded,
@@ -310,11 +307,11 @@ fn check_callable_rows(lends_owner: bool) {
     unit_uses.dedup();
     unit_defs.sort_unstable();
     unit_defs.dedup();
-    let machine = PostAllocationMachineInstruction {
+    let machine = EditableInstruction {
         instruction: selected.id,
         address: None,
         alternative: declaration.alternatives[0].clone(),
-        operands: operands.into_boxed_slice(),
+        operands,
         implicit_unit_uses: constraint.implicit_uses.as_slice().into(),
         implicit_unit_defs: constraint.implicit_defs.as_slice().into(),
         implicit_unit_clobbers: constraint.clobbers.as_slice().into(),
@@ -335,13 +332,7 @@ fn check_callable_rows(lends_owner: bool) {
 
     let mut missing = machine.clone();
     let selector = physical.model().view_named("x16").unwrap().id;
-    missing.operands = missing
-        .operands
-        .iter()
-        .filter(|operand| operand.view != selector)
-        .cloned()
-        .collect::<Vec<_>>()
-        .into_boxed_slice();
+    missing.operands.retain(|operand| operand.view != selector);
     assert!(matches!(
         encode_fixture_row(
             target,
@@ -565,11 +556,11 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                     unit_defs.extend_from_slice(&view.write_units);
                 }
             }
-            let machine = PostAllocationMachineInstruction {
+            let machine = EditableInstruction {
                 instruction: selected.id,
                 alternative: declaration.alternatives[0].clone(),
-                operands: operands.into_boxed_slice(),
-                address: Some(Box::new(address)),
+                operands,
+                address: Some(address),
                 implicit_unit_uses: Vec::new().into(),
                 implicit_unit_defs: Vec::new().into(),
                 implicit_unit_clobbers: Vec::new().into(),
@@ -577,16 +568,21 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 unit_defs: unit_defs.into(),
                 unit_clobbers: Vec::new().into(),
             };
-            let function = PostAllocationMachineFunction {
+            let function_rows = MachineRows::from_editable(&[EditableFunction {
                 machine: MachineId::new(1).unwrap(),
                 outgoing_arguments: Vec::new(),
                 local_storage_slots: Vec::new(),
                 blocks: Vec::new(),
-            };
+            }]);
+            let function = function_rows.functions().at(0);
             let resolved =
-                encoding_admission::frame_address::resolve(&function, None, &machine).unwrap();
+                encoding_admission::frame_address::resolve(&function, None, &machine.view())
+                    .unwrap();
             encoding_admission::frame_address::validate_address(
-                &function, None, &machine, resolved,
+                &function,
+                None,
+                &machine.view(),
+                resolved,
             )
             .unwrap();
             let mut encoded = SelectedFormEncodedRowStore::new();
@@ -664,20 +660,23 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 encoding_admission::frame_address::validate_address(
                     &function,
                     None,
-                    &machine,
+                    &machine.view(),
                     Some(changed)
                 )
                 .is_err()
             );
             let mut foreign_machine = machine.clone();
-            foreign_machine.address = Some(Box::new(PhysicalAddressOperation::Load {
+            foreign_machine.address = Some(PhysicalAddressOperation::Load {
                 byte_size: 8,
                 base_operand: 0,
                 byte_offset: 2,
-            }));
-            let foreign =
-                encoding_admission::frame_address::resolve(&function, None, &foreign_machine)
-                    .unwrap();
+            });
+            let foreign = encoding_admission::frame_address::resolve(
+                &function,
+                None,
+                &foreign_machine.view(),
+            )
+            .unwrap();
             assert!(matches!(
                 encode_fixture_row(
                     target,
@@ -892,7 +891,6 @@ fn emission_fixture(
     selected_instructions::SelectedFunctions,
     std::sync::Arc<post_allocation_machine::PostAllocationMachinePlan>,
 ) {
-    use post_allocation_machine::PostAllocationMachineBlock;
     use selected_instructions::{
         SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctions, SelectedSuccessor,
         SelectedSuccessorRole, SelectedTerminator,
@@ -901,6 +899,7 @@ fn emission_fixture(
     let (physical, selected, machine) = fixture();
     let mut plan = post_allocation_machine::test_support::placeholder_plan();
     let mut functions = SelectedFunctions::default();
+    let mut editable_functions = Vec::with_capacity(function_count);
     for position in 0..function_count {
         let mut function = selected_function();
         let identity = MachineId::new(position as u64 + 1).unwrap();
@@ -945,19 +944,17 @@ fn emission_fixture(
             allocated.push(physical_row);
         }
         functions.push(function);
-        Arc::get_mut(&mut plan)
-            .unwrap()
-            .functions
-            .push(PostAllocationMachineFunction {
-                machine: identity,
-                outgoing_arguments: vec![],
-                local_storage_slots: vec![],
-                blocks: vec![PostAllocationMachineBlock {
-                    block: SelectedBlockId(0),
-                    instructions: allocated,
-                }],
-            });
+        editable_functions.push(EditableFunction {
+            machine: identity,
+            outgoing_arguments: vec![],
+            local_storage_slots: vec![],
+            blocks: vec![EditableBlock {
+                block: SelectedBlockId(0),
+                instructions: allocated,
+            }],
+        });
     }
+    Arc::get_mut(&mut plan).unwrap().rows = MachineRows::from_editable(&editable_functions);
     (functions, plan)
 }
 
@@ -978,9 +975,11 @@ fn batched_emission_preserves_rows_and_rejects_missing_instructions_in_order() {
             .map(encoding_admission::layout_requirements::prepare_function_control)
             .collect(),
         alternatives: plan
-            .functions
+            .functions()
             .iter()
-            .map(encoding_admission::layout_requirements::prepare_function_alternatives)
+            .map(|function| {
+                encoding_admission::layout_requirements::prepare_function_alternatives(&function)
+            })
             .collect(),
     };
     let resolve = || crate::compute(&input, physical, &encoding);
@@ -1038,9 +1037,9 @@ fn cold_emission() {
                 .map(layout_requirements::prepare_function_control)
                 .collect(),
             alternatives: plan
-                .functions
+                .functions()
                 .iter()
-                .map(layout_requirements::prepare_function_alternatives)
+                .map(|function| layout_requirements::prepare_function_alternatives(&function))
                 .collect(),
         };
         let prepared = Instant::now();

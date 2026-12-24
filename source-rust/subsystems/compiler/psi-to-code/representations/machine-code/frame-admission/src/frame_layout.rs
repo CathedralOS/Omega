@@ -848,7 +848,7 @@ pub fn prepare_frame_demands(
 ) -> Result<machine_code::frame_demands::MachineFrameDemands, TargetFrameLayoutError> {
     use machine_code::frame_demands::*;
     let (stack_pointer_units, link_units): (Option<UnitMask<'_>>, Option<UnitMask<'_>>) =
-        if machine.functions.is_empty() {
+        if machine.functions().is_empty() {
             (None, None)
         } else {
             let policy = frame_unwind_policy(environment.target())
@@ -876,7 +876,7 @@ pub fn prepare_frame_demands(
         };
     let mut overlay_scratch = local_lifetimes::LocalOverlayScratch::default();
     let mut build_demands = |function_index: usize| -> FunctionFrameDemands {
-        let function = &machine.functions[function_index];
+        let function = &machine.functions().at(function_index);
         let selected_function = machine
             .selected
             .functions
@@ -905,11 +905,11 @@ pub fn prepare_frame_demands(
             uses_uncommitted_stack,
             stable_address_loans,
             local_overlays,
-            local_storage_slots: function.local_storage_slots.clone(),
-            outgoing_arguments: function.outgoing_arguments.clone(),
+            local_storage_slots: function.local_storage_slots.to_vec(),
+            outgoing_arguments: function.outgoing_arguments.to_vec(),
         }
     };
-    let function_count = machine.functions.len();
+    let function_count = machine.functions().len();
     let functions: Vec<FunctionFrameDemands> =
         (0..function_count).map(&mut build_demands).collect();
     Ok(MachineFrameDemands {
@@ -1774,10 +1774,6 @@ mod tests {
 
     #[test]
     fn uses_uncommitted_stack_detects_temporary_stack_and_stack_pointer_writes() {
-        use post_allocation_machine::{
-            PostAllocationMachineBlock, PostAllocationMachineFunction,
-            PostAllocationMachineInstruction,
-        };
         use register_model::{RegisterUnitId, RegisterUnitList, RegisterViewId};
         use selected_instructions::{
             MachineAlternative, MachineAlternativeApplicability, MachineAlternativeFamily,
@@ -1803,31 +1799,37 @@ mod tests {
                 latency: MachineLatencyKnowledge::StableBaselineUnavailable,
                 encoded,
             });
-            PostAllocationMachineFunction {
-                machine: MachineId::new(1).unwrap(),
-                local_storage_slots: Vec::new(),
-                outgoing_arguments: Vec::new(),
-                blocks: vec![PostAllocationMachineBlock {
-                    block: SelectedBlockId(0),
-                    instructions: vec![PostAllocationMachineInstruction {
-                        instruction: SelectedInstructionId(0),
-                        alternative,
-                        operands: Box::new([]),
-                        address: None,
-                        implicit_unit_uses: RegisterUnitList::default(),
-                        implicit_unit_defs: unit_defs.clone().into(),
-                        implicit_unit_clobbers: RegisterUnitList::default(),
-                        unit_uses: RegisterUnitList::default(),
-                        unit_defs: unit_defs.into(),
-                        unit_clobbers: RegisterUnitList::default(),
+            post_allocation_machine::MachineRows::from_editable(&[
+                post_allocation_machine::editable::EditableFunction {
+                    machine: MachineId::new(1).unwrap(),
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    blocks: vec![post_allocation_machine::editable::EditableBlock {
+                        block: SelectedBlockId(0),
+                        instructions: vec![
+                            post_allocation_machine::editable::EditableInstruction {
+                                instruction: SelectedInstructionId(0),
+                                alternative,
+                                operands: Vec::new(),
+                                address: None,
+                                implicit_unit_uses: RegisterUnitList::default(),
+                                implicit_unit_defs: unit_defs.clone().into(),
+                                implicit_unit_clobbers: RegisterUnitList::default(),
+                                unit_uses: RegisterUnitList::default(),
+                                unit_defs: unit_defs.into(),
+                                unit_clobbers: RegisterUnitList::default(),
+                            },
+                        ],
                     }],
-                }],
-            }
+                },
+            ])
         };
 
         // Ordinary instructions and `ret` (`PopBytesV1`) do not write below `rsp`.
         assert!(!super::uses_uncommitted_stack(
-            &make_function(MachineEncodedStackEffect::UnchangedV1, vec![rax_unit]),
+            &make_function(MachineEncodedStackEffect::UnchangedV1, vec![rax_unit])
+                .functions()
+                .at(0),
             &[rsp_unit],
         ));
         assert!(!super::uses_uncommitted_stack(
@@ -1837,7 +1839,9 @@ mod tests {
                     byte_count: 8,
                 },
                 vec![rsp_unit],
-            ),
+            )
+            .functions()
+            .at(0),
             &[rsp_unit],
         ));
 
@@ -1850,7 +1854,9 @@ mod tests {
                     byte_count: 16,
                 },
                 Vec::new(),
-            ),
+            )
+            .functions()
+            .at(0),
             &[rsp_unit],
         ));
         assert!(super::uses_uncommitted_stack(
@@ -1860,11 +1866,15 @@ mod tests {
                     return_address_byte_count: 8,
                 },
                 Vec::new(),
-            ),
+            )
+            .functions()
+            .at(0),
             &[rsp_unit],
         ));
         assert!(super::uses_uncommitted_stack(
-            &make_function(MachineEncodedStackEffect::UnchangedV1, vec![rsp_unit]),
+            &make_function(MachineEncodedStackEffect::UnchangedV1, vec![rsp_unit])
+                .functions()
+                .at(0),
             &[rsp_unit],
         ));
     }

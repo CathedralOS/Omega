@@ -1,21 +1,23 @@
-// Compact 4-byte `Copy` interned handle (`RegisterUnitList`) for instruction
-// implicit physical register uses, implicit defs, and clobber slices.
+// `RegisterUnitList`: a 4-byte `Copy` handle to an interned sequence of
+// register units.
 //
-// Across real builds, over a million instructions repeat roughly 20 distinct
-// register-unit lists from the target constraint catalog. Interning each unique
-// exact slice once eliminates per-instruction `Vec` allocations, `memcpy`s,
-// `Drop` work, and 60 bytes of inline header overhead per `SelectedInstruction`
-// (3 × 24 B -> 3 × 4 B). Reads for the first 1,024 distinct lists are lock-free
-// via `OnceLock` slots; additional lists fall back safely to an `RwLock` table.
+// Selected instructions, machine effects and post-allocation rows all name the
+// same few unit sequences, over a million times in a large build. Each distinct
+// sequence is stored once for the life of the process, so a row holds a handle
+// instead of its own list, copying a row copies no list and releasing it frees
+// none. Equal handles mean equal sequences, in order.
+//
+// The first `STATIC_SLOT_COUNT` sequences are read without a lock. Later ones
+// are read through an `RwLock`.
 
-use register_model::RegisterUnitId;
+use crate::RegisterUnitId;
 use std::cell::RefCell;
 use std::fmt;
 use std::ops::Deref;
 use std::sync::{OnceLock, RwLock};
 
-const STATIC_SLOT_COUNT: usize = 1024;
-const RECENT_ENTRY_COUNT: usize = 64;
+const STATIC_SLOT_COUNT: usize = 8192;
+const RECENT_ENTRY_COUNT: usize = 512;
 
 // Slot 0 is reserved for `RegisterUnitList::EMPTY` (no array lookup needed).
 static STATIC_SLOTS: [OnceLock<&'static [RegisterUnitId]>; STATIC_SLOT_COUNT] =
@@ -57,20 +59,29 @@ impl UnitListInterner {
         self.buckets = next_buckets;
     }
 
-    fn intern(&mut self, units: &[RegisterUnitId]) -> RegisterUnitList {
-        let hash = Self::hash_slice(units);
+    /// The handle of `units`, or the empty bucket where it belongs.
+    fn find(&self, units: &[RegisterUnitId], hash: u64) -> Result<RegisterUnitList, usize> {
         let mask = self.buckets.len() - 1;
         let mut bucket = (hash as usize) & mask;
         loop {
             let existing = self.buckets[bucket];
             if existing == 0 {
-                break;
+                return Err(bucket);
             }
             if self.slices[existing as usize] == units {
-                return RegisterUnitList(existing);
+                return Ok(RegisterUnitList(existing));
             }
             bucket = (bucket + 1) & mask;
         }
+    }
+
+    fn intern(&mut self, units: &[RegisterUnitId]) -> RegisterUnitList {
+        let hash = Self::hash_slice(units);
+        // Another thread may have added `units` since the caller's shared lookup.
+        let mut bucket = match self.find(units, hash) {
+            Ok(existing) => return existing,
+            Err(bucket) => bucket,
+        };
 
         if (self.slices.len() + 1) * 4 > self.buckets.len() * 3 {
             self.grow_buckets();
@@ -124,6 +135,52 @@ impl RegisterUnitList {
     pub const EMPTY: Self = Self(0);
 
     #[inline]
+    pub const fn new() -> Self {
+        Self::EMPTY
+    }
+
+    /// A number equal for equal lists within one process. It depends on
+    /// interning order, so it must never reach an output or a digest.
+    #[inline]
+    pub const fn index(self) -> u32 {
+        self.0
+    }
+
+    /// Interns the units in ascending order without duplicates.
+    pub fn from_sorted_dedup(units: impl IntoIterator<Item = RegisterUnitId>) -> Self {
+        let mut inline = [RegisterUnitId(0); 16];
+        let mut length = 0usize;
+        let mut spilled: Vec<RegisterUnitId> = Vec::new();
+        for unit in units {
+            if spilled.is_empty() && length < inline.len() {
+                inline[length] = unit;
+                length += 1;
+            } else {
+                if spilled.is_empty() {
+                    spilled.extend_from_slice(&inline);
+                }
+                spilled.push(unit);
+            }
+        }
+        let units = if spilled.is_empty() {
+            &mut inline[..length]
+        } else {
+            spilled.as_mut_slice()
+        };
+        if !units.is_sorted() {
+            units.sort_unstable();
+        }
+        let mut kept = 0usize;
+        for position in 0..units.len() {
+            if kept == 0 || units[position] != units[kept - 1] {
+                units[kept] = units[position];
+                kept += 1;
+            }
+        }
+        Self::from_slice(&units[..kept])
+    }
+
+    #[inline]
     pub fn from_slice(units: &[RegisterUnitId]) -> Self {
         if units.is_empty() {
             return Self::EMPTY;
@@ -136,10 +193,16 @@ impl RegisterUnitList {
         if let Some(existing) = hit {
             return existing;
         }
-        let interned = interner()
-            .write()
+        let known = interner()
+            .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .intern(units);
+            .find(units, UnitListInterner::hash_slice(units));
+        let interned = known.unwrap_or_else(|_| {
+            interner()
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .intern(units)
+        });
         RECENT_UNIT_LISTS.with(|table| {
             table.borrow_mut()[slot] = interned;
         });
@@ -320,6 +383,13 @@ impl PartialEq<&[RegisterUnitId]> for RegisterUnitList {
     }
 }
 
+impl<const COUNT: usize> PartialEq<[RegisterUnitId; COUNT]> for RegisterUnitList {
+    #[inline]
+    fn eq(&self, other: &[RegisterUnitId; COUNT]) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
 impl PartialEq<Vec<RegisterUnitId>> for RegisterUnitList {
     #[inline]
     fn eq(&self, other: &Vec<RegisterUnitId>) -> bool {
@@ -362,6 +432,56 @@ impl Ord for RegisterUnitList {
             std::cmp::Ordering::Equal
         } else {
             self.as_slice().cmp(other.as_slice())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RegisterUnitId, RegisterUnitList, STATIC_SLOT_COUNT};
+
+    fn units(range: std::ops::Range<u16>) -> Vec<RegisterUnitId> {
+        range.map(RegisterUnitId).collect()
+    }
+
+    #[test]
+    fn equal_sequences_share_a_handle_and_order_is_kept() {
+        let ascending = RegisterUnitList::from_slice(&units(0..18));
+        assert_eq!(ascending.as_slice(), units(0..18));
+        assert_eq!(ascending, RegisterUnitList::from(units(0..18)));
+        let descending: RegisterUnitList = (0u16..18).rev().map(RegisterUnitId).collect();
+        assert_ne!(ascending, descending);
+        assert_eq!(descending[0], RegisterUnitId(17));
+        assert_eq!(RegisterUnitList::from_slice(&[]), RegisterUnitList::EMPTY);
+    }
+
+    #[test]
+    fn sorted_dedup_covers_inline_and_spilled_inputs() {
+        let raw = |list: &[u16]| list.iter().copied().map(RegisterUnitId).collect::<Vec<_>>();
+        for (input, expected) in [
+            (raw(&[]), raw(&[])),
+            (raw(&[4]), raw(&[4])),
+            (raw(&[5, 1, 5, 3, 1]), raw(&[1, 3, 5])),
+            (raw(&[2; 16]), raw(&[2])),
+            (raw(&[2; 17]), raw(&[2])),
+        ] {
+            assert_eq!(RegisterUnitList::from_sorted_dedup(input), expected);
+        }
+        let many = (0u16..20).rev().chain(0..5).map(RegisterUnitId);
+        assert_eq!(RegisterUnitList::from_sorted_dedup(many), units(0..20));
+    }
+
+    #[test]
+    fn lists_past_the_lock_free_slots_stay_readable() {
+        let pairs = || {
+            (0..STATIC_SLOT_COUNT as u32 + 64).map(|index| {
+                [index / 256, 1000 + index % 256].map(|unit| RegisterUnitId(unit as u16))
+            })
+        };
+        let lists: Vec<_> = pairs().map(RegisterUnitList::from).collect();
+        for (list, pair) in lists.iter().zip(pairs()) {
+            assert_eq!(*list, pair);
+            assert_eq!(*list, RegisterUnitList::from(pair));
         }
     }
 }

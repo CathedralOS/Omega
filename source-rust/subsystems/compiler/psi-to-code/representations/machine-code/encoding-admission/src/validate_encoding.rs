@@ -160,13 +160,13 @@ where
     ) -> Result<(), OptimizedSelectedFormEncodingError>,
 {
     let selected_plan = selected;
-    if selected_plan.functions.len() != machine.functions.len() {
+    if selected_plan.functions.len() != machine.functions().len() {
         return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
     }
     for (function_index, (selected_function, machine_function)) in selected_plan
         .functions
         .iter()
-        .zip(&machine.functions)
+        .zip(&machine.functions())
         .enumerate()
     {
         if selected_function.machine != machine_function.machine
@@ -197,8 +197,8 @@ where
                     function_index,
                     selected_function,
                     selected_instruction,
-                    machine_function,
-                    machine_instruction,
+                    &machine_function,
+                    &machine_instruction,
                 )?;
             }
         }

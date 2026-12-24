@@ -14,9 +14,9 @@ pub fn prepare_layout_requirements(
         .collect();
     let alternatives = program
         .machine
-        .functions
+        .functions()
         .iter()
-        .map(prepare_function_alternatives)
+        .map(|function| prepare_function_alternatives(&function))
         .collect();
     EncodedLayoutRequirements {
         machine: post_allocation_machine::PostAllocationMachinePlanHandle::of(&program.machine),
@@ -176,7 +176,11 @@ pub fn prepare_function_alternatives(
             .iter()
             .map(|block| EncodedBlockAlternatives {
                 block: block.block,
-                instructions: block.instructions.iter().map(prepare_alternative).collect(),
+                instructions: block
+                    .instructions
+                    .iter()
+                    .map(|row| prepare_alternative(&row))
+                    .collect(),
             })
             .collect(),
     }
@@ -187,7 +191,7 @@ pub fn prepare_alternative(
     EncodedAlternativeRequirement {
         instruction: row.instruction,
         alternative: EncodedAlternativeDeclaration::from_shared(std::sync::Arc::clone(
-            &row.alternative,
+            row.alternative,
         )),
     }
 }

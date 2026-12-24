@@ -11,29 +11,35 @@ use selected_instructions::{
 
 const BINARY_SEARCH_THRESHOLD: usize = 16;
 
-#[derive(Default)]
 struct DistanceScratch {
-    generation: u32, // Monotonic stamp so `reset()` avoids O(block_count) clears between queries on the same `PressureSite`.
-    entries: Vec<(u32, (u32, u64))>, // Per-block `(generation, (exits, steps))` best known Dijkstra distance.
+    visited: arena::EpochMarks, // O(1) epoch-reset membership for Dijkstra best distances in `distances`.
+    distances: Vec<(u32, u64)>, // Per-block `(exits, steps)` best known distance; valid when marked in `visited`.
     queue: BinaryHeap<Reverse<(u32, u64, usize, SelectedBlockId, LiveRangePoint)>>, // Min-heap ordered by `(exits, steps)`.
     transfers_indexed: bool, // Lazily builds `transfers_by_argument` on the first query that reaches a block end.
     transfers_by_argument: Vec<(VirtualRegisterId, SelectedBlockId, SelectedBlockId)>, // Sorted by `(argument, source)` for `partition_point` lookup.
     sorted_connectors: Vec<(SelectedBlockId, SelectedBlockId)>, // Scratch buffer used when a range's `edge_connectors` exceed `BINARY_SEARCH_THRESHOLD` and are unsorted.
 }
 
+impl Default for DistanceScratch {
+    fn default() -> Self {
+        Self {
+            visited: arena::EpochMarks::new(0),
+            distances: Vec::new(),
+            queue: BinaryHeap::new(),
+            transfers_indexed: false,
+            transfers_by_argument: Vec::new(),
+            sorted_connectors: Vec::new(),
+        }
+    }
+}
+
 impl DistanceScratch {
-    fn reset(&mut self, block_count: usize) -> u32 {
+    fn reset(&mut self, block_count: usize) {
         self.queue.clear();
-        if self.entries.len() < block_count {
-            self.entries.resize(block_count, (0, (u32::MAX, u64::MAX)));
+        self.visited.clear_and_resize(block_count);
+        if self.distances.len() < block_count {
+            self.distances.resize(block_count, (u32::MAX, u64::MAX));
         }
-        if self.generation == u32::MAX {
-            self.entries[..block_count].fill((0, (u32::MAX, u64::MAX)));
-            self.generation = 1;
-        } else {
-            self.generation += 1;
-        }
-        self.generation
     }
 
     fn ensure_transfers(&mut self, edge_transfers: &[EdgeRegisterTransfer]) {
@@ -284,9 +290,10 @@ impl<'a> PressureSite<'a> {
             return Some(best);
         }
 
-        let generation = scratch.reset(self.ranges.block_domains.len());
+        scratch.reset(self.ranges.block_domains.len());
         let DistanceScratch {
-            entries,
+            visited,
+            distances,
             queue,
             transfers_by_argument,
             sorted_connectors,
@@ -301,12 +308,9 @@ impl<'a> PressureSite<'a> {
                 self.topology.exits_on((self.block.block, target.block)),
                 start_end,
             );
-            if cost < best {
-                let entry = &mut entries[idx];
-                if entry.0 != generation || cost < entry.1 {
-                    *entry = (generation, cost);
-                    queue.push(Reverse((cost.0, cost.1, idx, target.block, target.start)));
-                }
+            if cost < best && (visited.mark(idx as u32) || cost < distances[idx]) {
+                distances[idx] = cost;
+                queue.push(Reverse((cost.0, cost.1, idx, target.block, target.start)));
             }
         });
 
@@ -314,8 +318,7 @@ impl<'a> PressureSite<'a> {
             if (exits, steps) >= best {
                 break;
             }
-            let prior = entries[block_idx];
-            if prior.0 == generation && (exits, steps) > prior.1 {
+            if visited.is_marked(block_idx as u32) && (exits, steps) > distances[block_idx] {
                 continue;
             }
             let domain = &self.ranges.block_domains[block_idx];
@@ -351,12 +354,9 @@ impl<'a> PressureSite<'a> {
                     return;
                 };
                 let cost = (exits + self.topology.exits_on((block, target.block)), end);
-                if cost < best {
-                    let entry = &mut entries[idx];
-                    if entry.0 != generation || cost < entry.1 {
-                        *entry = (generation, cost);
-                        queue.push(Reverse((cost.0, cost.1, idx, target.block, target.start)));
-                    }
+                if cost < best && (visited.mark(idx as u32) || cost < distances[idx]) {
+                    distances[idx] = cost;
+                    queue.push(Reverse((cost.0, cost.1, idx, target.block, target.start)));
                 }
             });
         }

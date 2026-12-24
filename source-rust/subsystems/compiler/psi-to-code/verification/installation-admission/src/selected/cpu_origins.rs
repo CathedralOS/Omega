@@ -9,12 +9,12 @@ pub fn capture(
 ) -> PhysicalCpuOrigins {
     let roster_len: usize = program
         .machine
-        .functions
+        .functions()
         .iter()
         .map(|function| function.instructions().count())
         .sum();
     let mut instruction_roster = Vec::with_capacity(roster_len);
-    for function in &program.machine.functions {
+    for function in &program.machine.functions() {
         for row in function.instructions() {
             instruction_roster.push((function.machine, row.instruction));
         }
@@ -159,10 +159,10 @@ mod tests {
                 family: RegisterConstraintFamily::Instruction,
                 variant: 0,
             },
-            operands: Vec::new(),
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: Default::default(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: SelectedInstructionProvenance::from_data(
                 selected_instructions::SelectedInstructionProvenanceData {
                     operations: vec![OperationId::new(1).unwrap()],

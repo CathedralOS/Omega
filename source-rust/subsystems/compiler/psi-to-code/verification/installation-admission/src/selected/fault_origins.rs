@@ -9,7 +9,7 @@ pub fn capture(
 ) -> Result<machine_code::fault_origins::PhysicalFaultOrigins, String> {
     use machine_code::fault_origins::*;
     let physical = &selected.machine;
-    if selected.functions.len() != physical.functions.len() {
+    if selected.functions.len() != physical.functions().len() {
         return Err("installed fault analysis changed its exact function roster".into());
     }
     // Fast path: when both function rosters are already aligned and strictly
@@ -18,7 +18,7 @@ pub fn capture(
     let mut aligned_strictly_ascending = true;
     let mut previous_machine = None;
     for (selected_function, physical_function) in
-        selected.functions.iter().zip(physical.functions.iter())
+        selected.functions.iter().zip(physical.functions().iter())
     {
         if selected_function.machine != physical_function.machine
             || previous_machine.is_some_and(|prior| prior >= selected_function.machine)
@@ -38,7 +38,7 @@ pub fn capture(
             .map(|(index, function)| (function.machine, index))
             .collect();
         let mut physical_machines: Vec<_> = physical
-            .functions
+            .functions()
             .iter()
             .map(|function| function.machine)
             .collect();
@@ -63,8 +63,8 @@ pub fn capture(
 
     let mut selected_rows: Vec<(SelectedInstructionId, Kind)> = Vec::new();
     let mut seen: Vec<bool> = Vec::new();
-    let mut functions = Vec::with_capacity(physical.functions.len());
-    for (position, physical_function) in physical.functions.iter().enumerate() {
+    let mut functions = Vec::with_capacity(physical.functions().len());
+    for (position, physical_function) in physical.functions().iter().enumerate() {
         let selected_function = if aligned_strictly_ascending {
             &selected.functions[position]
         } else {

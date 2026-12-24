@@ -12,6 +12,7 @@ path = "src/lib.rs"
 test-support = []
 
 [dependencies]
+arena = { path = "../../../../../foundation/arena" }
 calling-conventions = { path = "../../targets/calling-conventions" }
 wire = { path = "../../../../../foundation/wire" }
 target-vocabulary = { path = "../target-operations/target-vocabulary" }

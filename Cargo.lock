@@ -1598,6 +1598,7 @@ dependencies = [
 name = "post-allocation-machine"
 version = "0.1.0"
 dependencies = [
+ "arena",
  "calling-conventions",
  "optimization-core",
  "register-environment",

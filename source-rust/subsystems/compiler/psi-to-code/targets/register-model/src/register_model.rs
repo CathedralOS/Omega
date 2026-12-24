@@ -52,6 +52,7 @@ pub(crate) mod reservation_profiles;
 pub mod test_support;
 #[cfg(test)]
 mod tests;
+mod unit_list;
 
 pub use constraint_catalog::{
     PreparedRegisterConstraintCatalog, RegisterConstraintCatalog,
@@ -77,9 +78,8 @@ pub use preservation_storage::{
     validate_preservation_storage_catalog,
 };
 pub use register_vocabulary::{
-    RegisterClass, RegisterClassId, RegisterUnit, RegisterUnitId, RegisterUnitKind,
-    RegisterUnitList, RegisterView, RegisterViewId, RegisterWriteSemantics, Sha256RegisterDigest,
-    sha256_length,
+    RegisterClass, RegisterClassId, RegisterUnit, RegisterUnitId, RegisterUnitKind, RegisterView,
+    RegisterViewId, RegisterWriteSemantics, Sha256RegisterDigest, sha256_length,
 };
 pub(crate) use reservation_profiles::RegisterReservationOverlay;
 pub use reservation_profiles::{
@@ -87,6 +87,8 @@ pub use reservation_profiles::{
     ValidatedRegisterReservationProfile, reservation_overlay, sorted_units,
     validate_register_reservation_profile,
 };
+
+pub use unit_list::RegisterUnitList;
 
 use target::Architecture;
 

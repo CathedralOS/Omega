@@ -211,20 +211,13 @@ impl<'derivation, 'plan> PreparedFunctionEffects<'derivation, 'plan> {
         instruction: &SelectedInstruction,
     ) -> Result<InstructionMachineEffects, MachineEffectError> {
         let declaration = self.validate_instruction(instruction)?;
-        let unit_list = |slice: &[register_model::RegisterUnitId]| {
-            if slice.is_empty() {
-                register_model::RegisterUnitList::new()
-            } else {
-                register_model::RegisterUnitList::from_slice(slice)
-            }
-        };
         Ok(InstructionMachineEffects {
             instruction: instruction.id,
             kind: instruction.kind,
             constraint: instruction.constraint,
-            unit_uses: unit_list(&instruction.implicit_uses),
-            unit_defs: unit_list(&instruction.implicit_defs),
-            unit_clobbers: unit_list(&instruction.clobbers),
+            unit_uses: instruction.implicit_uses,
+            unit_defs: instruction.implicit_defs,
+            unit_clobbers: instruction.clobbers,
             memory: declaration.memory,
             trap: declaration.trap,
             barrier: declaration.barrier,

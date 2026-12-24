@@ -450,7 +450,7 @@ fn compute_from_source(
     if *pre_layout.machine()
         != post_allocation_machine::PostAllocationMachinePlanHandle::of(machine_plan)
         || source.target.architecture != physical.model().architecture
-        || source.functions.len() != machine_plan.functions.len()
+        || source.functions.len() != machine_plan.functions().len()
     {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
@@ -504,7 +504,7 @@ fn compute_from_source(
             .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
         let mut alternative_rows = std::mem::take(&mut alt_rows_buf);
         alternative_rows.clear();
-        for block in &machine_plan.functions[index].blocks {
+        for block in &machine_plan.functions().at(index).blocks {
             for instruction in &block.instructions {
                 // Zero Arc::clone! Borrow &MachineAlternative directly from PostAllocationMachinePlan!
                 alternative_rows.push((instruction.instruction, instruction.alternative.as_ref()));

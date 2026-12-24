@@ -188,7 +188,7 @@ pub(crate) fn encode(
                     shortened: None,
                 }
             } else if matches!(kind, Kind::BranchIfNonZeroI64 | Kind::BranchIfZeroI64) {
-                let [source] = &*machine.operands else {
+                let [source] = machine.operands else {
                     return Err(Error::ArtifactMismatch);
                 };
                 let baseline = isa_aarch64::encode_aarch64_selected_branch_if_zero_form(

@@ -601,10 +601,10 @@ mod tests {
                 family: RegisterConstraintFamily::Instruction,
                 variant: 0,
             },
-            operands,
-            implicit_uses: Vec::new(),
-            implicit_defs: Vec::new(),
-            clobbers: Vec::new(),
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
             provenance: selected_instructions::SelectedInstructionProvenance::default(),
         }
     }

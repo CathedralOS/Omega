@@ -1166,12 +1166,14 @@ fn retained_relaxation_record_rejects_changed_roots_trace_and_layout() {
     // A record naming another machine plan does not belong to this baseline.
     let mut changed = record.clone();
     let mut other_machine = (**machine_code::test_support::placeholder_machine()).clone();
-    other_machine.functions = vec![post_allocation_machine::PostAllocationMachineFunction {
-        machine: semantic_vocabulary::MachineId::new(1).unwrap(),
-        local_storage_slots: Vec::new(),
-        outgoing_arguments: Vec::new(),
-        blocks: Vec::new(),
-    }];
+    other_machine.rows = post_allocation_machine::MachineRows::from_editable(&[
+        post_allocation_machine::editable::EditableFunction {
+            machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            blocks: Vec::new(),
+        },
+    ]);
     let other_machine = std::sync::Arc::new(other_machine);
     changed.machine = post_allocation_machine::PostAllocationMachinePlanHandle::of(&other_machine);
     assert_eq!(

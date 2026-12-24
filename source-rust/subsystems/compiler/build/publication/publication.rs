@@ -48,7 +48,9 @@ pub use output::{
     CompileOutputKind, CompletedProduct, LoadedPsiProgram, RetainedNativeProgram,
     RetainedNativeProgramIdentity, RetainedPsiProgram, SpilledPsiProgram,
 };
-use platform_custody::file_publication::{install_staged_files, stage_exact_bytes};
+use platform_custody::file_publication::{
+    install_staged_files, publish_exact_file_sections, stage_exact_bytes,
+};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -69,9 +71,8 @@ fn publish_psi(
         )
     })?;
     let psi_path = build_dir.join(format!("{stem}.psi"));
-    let psi_bytes = artifact.to_bytes();
-    let staged_products = [stage_exact_bytes(&psi_path, &psi_bytes, false)?];
-    install_staged_files(&staged_products)
+    artifact
+        .with_encoded_sections(|sections| publish_exact_file_sections(&psi_path, sections, false))
 }
 
 struct ExecutableProduct<'a> {

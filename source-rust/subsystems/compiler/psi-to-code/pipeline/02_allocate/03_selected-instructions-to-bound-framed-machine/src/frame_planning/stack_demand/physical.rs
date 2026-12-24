@@ -76,7 +76,7 @@ pub fn plan_physical_stack_program_for_entry(
             .ok_or("physical stack function has no frame geometry")?;
         let machine = program
             .machine
-            .functions
+            .functions()
             .get(index)
             .filter(|row| row.machine == function.machine)
             .ok_or("physical stack function has no allocated instructions")?;

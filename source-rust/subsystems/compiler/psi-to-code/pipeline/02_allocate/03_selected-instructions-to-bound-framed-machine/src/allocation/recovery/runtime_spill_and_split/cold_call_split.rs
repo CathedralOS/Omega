@@ -44,18 +44,18 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
     }
     let mut latches: Vec<usize> = Vec::new();
     let mut backedges: Vec<(usize, usize)> = Vec::new();
-    let mut pred_counts = vec![0usize; block_count];
-    let mut seen_stamp = vec![0u32; block_count];
-    let mut stamp = 0u32;
+    let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
+    let mut seen = arena::EpochMarks::new(block_count);
     for (src_idx, block) in body.blocks.iter().enumerate() {
-        stamp += 1;
+        seen.clear();
         let mut is_latch = false;
         for succ in terminator_successors(&block.terminator) {
             if let Some(dst_idx) = body.block_index(succ.block)
-                && seen_stamp[dst_idx] != stamp
+                && seen.mark(dst_idx as u32)
             {
-                seen_stamp[dst_idx] = stamp;
-                pred_counts[dst_idx] += 1;
+                pred_builder
+                    .count(dst_idx as u32)
+                    .expect("predecessor CSR count fits in u32");
                 if dominance.dominates(dst_idx, src_idx) {
                     backedges.push((dst_idx, src_idx));
                     is_latch = true;
@@ -70,29 +70,25 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
         return cold;
     }
 
-    // Build flat CSR predecessor list (`pred_offsets` + `pred_sources`) in 2 allocations.
-    let mut pred_offsets = Vec::with_capacity(block_count + 1);
-    let mut total_preds = 0usize;
-    for &count in &pred_counts {
-        pred_offsets.push(total_preds);
-        total_preds += count;
-    }
-    pred_offsets.push(total_preds);
-    let mut pred_write = pred_offsets[..block_count].to_vec();
-    let mut pred_sources = vec![0usize; total_preds];
+    // Build flat CSR predecessor list using `arena::CsrBuilder`.
+    let mut pred_fill = pred_builder
+        .start_fill::<u32>()
+        .expect("predecessor CSR offsets fit in u32");
     for (src_idx, block) in body.blocks.iter().enumerate() {
-        stamp += 1;
+        seen.clear();
         for succ in terminator_successors(&block.terminator) {
             if let Some(dst_idx) = body.block_index(succ.block)
-                && seen_stamp[dst_idx] != stamp
+                && seen.mark(dst_idx as u32)
             {
-                seen_stamp[dst_idx] = stamp;
-                let slot = pred_write[dst_idx];
-                pred_sources[slot] = src_idx;
-                pred_write[dst_idx] = slot + 1;
+                pred_fill
+                    .push(dst_idx as u32, src_idx as u32)
+                    .expect("predecessor CSR scatter matches count pass");
             }
         }
     }
+    let preds = pred_fill
+        .finish()
+        .expect("predecessor CSR fill matches count pass");
 
     if backedges.len() > 1 && !backedges.is_sorted() {
         backedges.sort_unstable();
@@ -103,25 +99,22 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
     let mut edge_cursor = 0usize;
     while edge_cursor < backedges.len() {
         let header = backedges[edge_cursor].0;
-        stamp += 1;
-        seen_stamp[header] = stamp;
+        seen.clear();
+        seen.mark(header as u32);
         in_natural_loop[header] = true;
         while edge_cursor < backedges.len() && backedges[edge_cursor].0 == header {
             let latch = backedges[edge_cursor].1;
             edge_cursor += 1;
-            if seen_stamp[latch] != stamp {
-                seen_stamp[latch] = stamp;
+            if seen.mark(latch as u32) {
                 in_natural_loop[latch] = true;
                 stack.push(latch);
             }
         }
         while let Some(node) = stack.pop() {
-            let pred_range = pred_offsets[node]..pred_offsets[node + 1];
-            for &pred in &pred_sources[pred_range] {
-                if seen_stamp[pred] != stamp {
-                    seen_stamp[pred] = stamp;
-                    in_natural_loop[pred] = true;
-                    stack.push(pred);
+            for &pred in preds.row(node as u32) {
+                if seen.mark(pred) {
+                    in_natural_loop[pred as usize] = true;
+                    stack.push(pred as usize);
                 }
             }
         }
@@ -135,12 +128,13 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
         // without reaching the latch. Require a private exit directly from
         // the loop so a shared continuation cannot be mistaken for cold code.
         let private_exit = || {
-            let [predecessor] = &pred_sources[pred_offsets[pos]..pred_offsets[pos + 1]] else {
+            let &[predecessor] = preds.row(pos as u32) else {
                 return false;
             };
-            in_natural_loop[*predecessor]
+            let predecessor = predecessor as usize;
+            in_natural_loop[predecessor]
                 && terminator_successors(&block.terminator).is_empty()
-                && terminator_successors(&body.blocks[*predecessor].terminator)
+                && terminator_successors(&body.blocks[predecessor].terminator)
                     .into_iter()
                     .any(|edge| {
                         body.block_index(edge.block)
