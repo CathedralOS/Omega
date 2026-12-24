@@ -73,10 +73,20 @@ machine plain_integer_at_depth(
                 |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
                     index_depth == 0 && (cast_slot as u64) < tables.expressions.cast_expressions.length && !|semantics|::cast_form_has_entry(tables.expressions.cast_expressions[cast_slot as u64].form)
                         && plain_type_at_depth(tables, resolved, tables.expressions.cast_expressions[cast_slot as u64].target_type, 0u64, 16u64),
-                |exprs|::ExpressionNode::Call { .. } -> {
-                    let target_sym: u32 = match index <= typed.call_targets.length && typed.call_targets[index - 1] != |rside|::SYMBOL_NONE {
+                |exprs|::ExpressionNode::Call { slot as call_slot } -> {
+                    let direct_sym: u32 = match index <= typed.call_targets.length && typed.call_targets[index - 1] != |rside|::SYMBOL_NONE {
                         true -> typed.call_targets[index - 1],
                         false -> resolved.expr_syms[index - 1]
+                    };
+                    let target_sym: u32 = match direct_sym == |rside|::SYMBOL_NONE && (call_slot as u64) < tables.expressions.call_expressions.length {
+                        true -> {
+                            let callee_id: u64 = tables.expressions.call_expressions[call_slot as u64].callee.arena_index as u64;
+                            match callee_id > 0 && callee_id <= resolved.expr_syms.length {
+                                true -> resolved.expr_syms[callee_id - 1],
+                                false -> |rside|::SYMBOL_NONE
+                            }
+                        },
+                        false -> direct_sym
                     };
                     index_depth == 0 && (|rside|::layout_builtin(resolved, resolved.expr_syms[index - 1]) || (target_sym > 0 && (target_sym as u64) <= typed.plain_scalar_fields.length
                         && typed.plain_scalar_fields[(target_sym - 1) as u64]))
