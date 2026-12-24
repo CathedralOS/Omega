@@ -674,7 +674,19 @@ machine fill_tokens_fast(
                     false -> fill_tokens_fast(source, next, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
                 }
             },
-            pair_le == 0x2f2fu64 -> position | (index <<% 32u64) | (2u64 <<% 56u64),
+            pair_le == 0x2f2fu64 -> {
+                let line_stop: u64 = |scan|::find_nl_simd(source, position + 2u64, source.length);
+                kinds[index] = |tokens_ir|::KIND_COMMENT_LINE;
+                starts[index] = position as u32;
+                let rest_bits: u64 = match line_stop >= origin && line_stop < origin + 62u64 {
+                    true -> ends & (0u64 -% (1u64 <<% (line_stop - origin + 1u64))),
+                    false -> 0u64
+                };
+                transition rest_bits != 0u64 && line_stop <= source.length - 8u64 {
+                    true -> window(source, origin, line_stop, kinds, starts, index + 1u64, rest_bits, run_tables, pair_kind),
+                    false -> fill_tokens_fast(source, line_stop, kinds, starts, index + 1u64, 0u64, run_tables, pair_kind)
+                }
+            },
             pair_le == 0x2e2eu64 -> {
                 let third_byte: u64 = (word >> 16u64) & 255u64;
                 let is_eq: bool8 = third_byte == 61u64;
