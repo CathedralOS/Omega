@@ -2,7 +2,7 @@
 
 use pair_model.omg as pm;
 use pair_pass.omg as pp;
-use pair_memory_entrypoints.omg as ep;
+use pair_memory.omg as ep;
 
 public data TestBufs {
     insts: [|pm|::InstRec; 32];

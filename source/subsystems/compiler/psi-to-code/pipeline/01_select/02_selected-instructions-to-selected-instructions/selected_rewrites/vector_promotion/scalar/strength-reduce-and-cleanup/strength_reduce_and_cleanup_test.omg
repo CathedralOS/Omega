@@ -1,7 +1,7 @@
 use cleanup_passes.omg as cp;
 use aarch64_bitops.omg as neon;
 use strength_reduce.omg as sr;
-use strength_reduce_and_cleanup_entrypoints.omg as entry;
+use strength_reduce_and_cleanup.omg as entry;
 
 public trait StrengthReduceAndCleanupTests {
     machine run()

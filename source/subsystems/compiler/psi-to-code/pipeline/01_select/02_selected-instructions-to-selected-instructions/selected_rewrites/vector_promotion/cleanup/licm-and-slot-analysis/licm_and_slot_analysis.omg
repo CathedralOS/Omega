@@ -1,5 +1,7 @@
-// Canonical facade entrypoints for the licm_and_slot_analysis package.
-// Wires both sibling modules (licm, slot_analysis).
+// Entry point for `vector_promotion/cleanup/licm-and-slot-analysis`.
+// Directory map:
+// - `licm.omg`: loop-invariant code motion checks
+// - `slot_analysis.omg`: stack-slot lifetime and reuse analysis
 
 use licm.omg as lc;
 use slot_analysis.omg as sa;

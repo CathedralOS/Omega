@@ -1,5 +1,7 @@
-// Canonical facade entrypoints for the pair_memory_and_cleanup package.
-// Wires both sibling modules (cleanup, pair_memory).
+// Entry point for `vector_promotion/addressing/pair-memory-and-cleanup`.
+// Directory map:
+// - `cleanup.omg`: post-pairing cleanup helpers
+// - `pair_memory.omg`: adjacent load/store pairing checks
 
 use cleanup.omg as cl;
 use pair_memory.omg as pm;

@@ -1,7 +1,7 @@
-// Self-host Omega port of `packed_inst_promotion.rs`:
-// Key gating, operand eligibility, BSL / CLMUL+XOR fusion, self-OR folding,
-// high-8-zero propagation, zero-extend provenance fallback, and memory-access
-// remap / delete classification for promoted packed instructions.
+// Entry point for `vector_promotion/vectors/packed-inst-promotion` (port of `packed_inst_promotion.rs`).
+// Directory map:
+// - `packed_inst_promotion.omg`: key gating, BSL/CLMUL fusion, and promoted packed instruction rewrite rules
+// - `aarch64_bitops_pack.omg`: AArch64 packed bit-operation classification
 
 public const PACKED_OP_BASELINE_BINARY: u8 = 0u8;
 public const PACKED_OP_ADD_I16X8: u8 = 1u8;

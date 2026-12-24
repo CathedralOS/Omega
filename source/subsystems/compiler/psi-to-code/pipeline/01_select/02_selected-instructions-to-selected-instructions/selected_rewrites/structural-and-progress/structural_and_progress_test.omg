@@ -1,7 +1,7 @@
 use structural_validation.omg as sv;
 use progress_measure.omg as pm;
 use pre_allocation_driver.omg as pad;
-use structural_and_progress_entrypoints.omg as spe;
+use structural_and_progress.omg as spe;
 
 public data TestBufs {
     inst_refs: [|sv|::InstRefInfo; 3];

@@ -1,3 +1,8 @@
+// Entry point for `aegraph/rewrites`.
+// Directory map:
+// - `capabilities.omg`: rewrite capability flags and target gating
+// - `rewrite_rules.omg`: algebraic and flag rewrite rules
+
 use capabilities.omg as cap;
 use rewrite_rules.omg as rw;
 

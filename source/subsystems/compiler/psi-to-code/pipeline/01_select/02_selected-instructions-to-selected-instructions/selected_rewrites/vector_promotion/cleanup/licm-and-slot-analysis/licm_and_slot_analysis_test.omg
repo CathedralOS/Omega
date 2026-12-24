@@ -1,6 +1,6 @@
 use licm.omg as lc;
 use slot_analysis.omg as sa;
-use licm_and_slot_analysis_entrypoints.omg as entry;
+use licm_and_slot_analysis.omg as entry;
 
 public trait LicmAndSlotAnalysisTests {
     machine run()
@@ -445,17 +445,7 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
     ];
     let chain_sizes: [u32; 1] = [64u32];
     let chain_md: [bool8; 11] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false
     ];
     mutable chain_esc: [bool8; 1] = [false];
     let chain_added: u64 = |sa|::propagate_local_slot_ptrs(@rev_edges[..], @chain_sizes[..], @chain_md[..], @mutable chain_table[..], @mutable chain_esc[..]);
@@ -488,17 +478,7 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
 
     // 3. Multi-def source pointer fails closed during propagation.
     let md_src: [bool8; 11] = [
-        true,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        true, false, false, false, false, false, false, false, false, false, false
     ];
     mutable md_esc: [bool8; 1] = [false];
     let one_edge: [|sa|::PtrEdge; 1] = [|sa|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 1u32, byte_offset: 0u32 }];

@@ -1,5 +1,8 @@
-// Canonical facade entrypoints for the strength_reduce_and_cleanup package.
-// Wires all 3 sibling modules (aarch64_bitops, cleanup_passes, strength_reduce).
+// Entry point for `vector_promotion/scalar/strength-reduce-and-cleanup`.
+// Directory map:
+// - `aarch64_bitops.omg`: AArch64 bit-operation rewrites
+// - `cleanup_passes.omg`: scalar post-rewrite cleanup passes
+// - `strength_reduce.omg`: integer multiply/divide/shift strength reduction
 
 use aarch64_bitops.omg as neon;
 use cleanup_passes.omg as cp;

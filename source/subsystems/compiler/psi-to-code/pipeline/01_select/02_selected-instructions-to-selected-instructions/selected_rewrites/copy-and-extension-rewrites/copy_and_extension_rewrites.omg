@@ -1,5 +1,8 @@
-// Canonical facade entrypoints for the selected_copy_and_extension_rewrites package.
-// Wires all 3 sibling modules (copied_call_operand, copy_removal, redundant_extension).
+// Entry point for `selected_rewrites/copy-and-extension-rewrites`.
+// Directory map:
+// - `copied_call_operand.omg`: copied call operand elimination
+// - `copy_removal.omg`: redundant copy removal
+// - `redundant_extension.omg`: redundant integer extension cleanup
 
 use copied_call_operand.omg as cco;
 use copy_removal.omg as cr;

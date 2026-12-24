@@ -1,6 +1,7 @@
-// Self-host Omega port of core analysis & classification logic from `block_promotion.rs`:
-// pending vector write overlap, `slot_read_raw_later`, `dst_consumed_only_symbolically`,
-// `classify_external_store`, and inline encoded-scalar codec classification.
+// Entry point for `vector_promotion/block-promotion` (port of `block_promotion.rs`).
+// Directory map:
+// - `block_promotion.omg`: pending vector write overlap, external store and inline codec classification
+// - `symbolic_bytes.omg`: symbolic 8-byte word algebra and zero-word predicates
 
 use symbolic_bytes.omg as sym;
 

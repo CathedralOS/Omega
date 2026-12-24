@@ -1,7 +1,7 @@
 use copy_removal.omg as cr;
 use redundant_extension.omg as re;
 use copied_call_operand.omg as cco;
-use copy_and_extension_rewrites_entrypoints.omg as entry;
+use copy_and_extension_rewrites.omg as entry;
 
 public data TestBufs {
     copy_insts: [|cr|::SelectedInstruction; 4];
