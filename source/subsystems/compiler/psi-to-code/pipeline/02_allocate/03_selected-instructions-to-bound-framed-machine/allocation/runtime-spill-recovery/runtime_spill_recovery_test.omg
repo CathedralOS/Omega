@@ -62,11 +62,12 @@ public machine test_candidates_loop_weights_and_neighbors()
     // Conditional cold-call depth discounting:
     // Loop over {B1 (header, call), B2 (cold side-branch, call), B3 (latch -> B1)}.
     // B1 dominates latch B3 -> keeps depth 1; B2 does NOT dominate latch B3 -> discounted to 0.
-    let dom_masks: [u64; 4] = [1u64, 3u64, 7u64, 11u64];
-    let has_call_mask: u64 = (1u64 << 1u64) | (1u64 << 2u64);
-    let latch_mask: u64 = 1u64 << 3u64;
+    let dom_tin: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    let dom_tout: [u32; 4] = [4u32, 4u32, 3u32, 4u32];
+    let has_call: [bool8; 4] = [false, true, true, false];
+    let latches: [u32; 1] = [3u32];
     mutable loop_depths: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
-    |cand|::discount_conditional_cold_call_depths(4u64, has_call_mask, latch_mask, @dom_masks[..], @mutable loop_depths[..]);
+    |cand|::discount_conditional_cold_call_depths_euler(4u64, @has_call[..], @latches[..], 1u64, @dom_tin[..], @dom_tout[..], @mutable loop_depths[..]);
     require_true(loop_depths[0u64] == 0u32 && loop_depths[1u64] == 1u32 && loop_depths[2u64] == 0u32 && loop_depths[3u64] == 1u32);
 
     // Loop use scoring across two nested loop domains + edge transfer uses.
@@ -393,25 +394,119 @@ public machine test_frontier_clique_witness_certify_and_route_choice()
     let s01: [u64; 2] = [0u64, 1u64];
     let s00: [u64; 2] = [0u64, 0u64];
     let s3: [u64; 1] = [3u64];
-    mutable members: [u64; 64];
-    let len_ok: u64 = |fr|::find_shortage_clique(@k3[..], 3u64, @s01[..], 2u64, 2u64, @mutable members[..]);
+    mutable degs: [u64; 8];
+    mutable ord: [u64; 8];
+    mutable chosen: [u64; 1];
+    mutable cand: [u64; 8];
+    mutable members: [u64; 8];
+    let len_ok: u64 = |fr|::find_shortage_clique_bitset(
+        @k3[..],
+        1u64,
+        3u64,
+        @s01[..],
+        2u64,
+        2u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members[..]
+    );
     require_true(len_ok == 3u64 && members[0u64] == 0u64 && members[1u64] == 1u64 && members[2u64] == 2u64);
-    require_true(|fr|::find_shortage_clique(@k3[..], 3u64, @s01[..], 2u64, 3u64, @mutable members[..]) == 0u64);
-    require_true(|fr|::find_shortage_clique(@k3[..], 3u64, @s00[..], 2u64, 1u64, @mutable members[..]) == 0u64);
-    require_true(|fr|::find_shortage_clique(@k3[..], 3u64, @s3[..], 1u64, 1u64, @mutable members[..]) == 0u64);
+    require_true(|fr|::find_shortage_clique_bitset(
+        @k3[..],
+        1u64,
+        3u64,
+        @s01[..],
+        2u64,
+        3u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members[..]
+    ) == 0u64);
+    require_true(|fr|::find_shortage_clique_bitset(
+        @k3[..],
+        1u64,
+        3u64,
+        @s00[..],
+        2u64,
+        1u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members[..]
+    ) == 0u64);
+    require_true(|fr|::find_shortage_clique_bitset(
+        @k3[..],
+        1u64,
+        3u64,
+        @s3[..],
+        1u64,
+        1u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members[..]
+    ) == 0u64);
     let path3: [u64; 3] = [2u64, 5u64, 2u64];
     let s02: [u64; 2] = [0u64, 2u64];
-    require_true(|fr|::find_shortage_clique(@path3[..], 3u64, @s02[..], 2u64, 1u64, @mutable members[..]) == 0u64);
+    require_true(|fr|::find_shortage_clique_bitset(
+        @path3[..],
+        1u64,
+        3u64,
+        @s02[..],
+        2u64,
+        1u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members[..]
+    ) == 0u64);
 
     // 2. `unrelated_pending_failure_does_not_poison_a_real_witness`
     let g4: [u64; 4] = [6u64, 5u64, 3u64, 0u64];
     let s03: [u64; 2] = [0u64, 3u64];
-    require_true(|fr|::find_shortage_clique(@g4[..], 4u64, @s03[..], 2u64, 2u64, @mutable members[..]) == 0u64);
-    let wit_len: u64 = |fr|::find_shortage_witness(@g4[..], 4u64, @s03[..], 2u64, 2u64, @mutable members[..]);
+    require_true(|fr|::find_shortage_clique_bitset(
+        @g4[..],
+        1u64,
+        4u64,
+        @s03[..],
+        2u64,
+        2u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members[..]
+    ) == 0u64);
+    let wit_len: u64 = |fr|::find_shortage_witness_bitset(
+        @g4[..],
+        1u64,
+        4u64,
+        @s03[..],
+        2u64,
+        2u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable cand[..],
+        @mutable members[..]
+    );
     require_true(wit_len == 3u64 && members[0u64] == 0u64 && members[1u64] == 1u64 && members[2u64] == 2u64);
-    require_true(|fr|::find_shortage_witness(@g4[..], 4u64, @s3[..], 1u64, 2u64, @mutable members[..]) == 0u64);
+    require_true(|fr|::find_shortage_witness_bitset(
+        @g4[..],
+        1u64,
+        4u64,
+        @s3[..],
+        1u64,
+        2u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable cand[..],
+        @mutable members[..]
+    ) == 0u64);
 
-    // 3. `certify_shortage`: 3 pairwise-interfering registers sharing a 2-view palette -> deficit 1,
+    // 3. `certify_shortage_bitset`: 3 pairwise-interfering registers sharing a 2-view palette -> deficit 1,
     //    obstruction picks reg 0, rematerialize prefers cheap-frame reg 2.
     let views: [u32; 2] = [10u32, 11u32];
     let domain_rows: [|fr|::FrontierDomainRow; 3] = [
@@ -446,18 +541,44 @@ public machine test_frontier_clique_witness_certify_and_route_choice()
         |fr|::FrontierEdge { lower: 1u32, higher: 2u32 }
     ];
     let failures: [u32; 1] = [0u32];
-    let cert: |fr|::ShortageCertificate = |fr|::certify_shortage(
+    mutable peers_s: [u32; 8];
+    mutable peer_rows_s: [u64; 8];
+    mutable adj_s: [u64; 8];
+    mutable seeds_s: [u64; 8];
+    mutable elig_s: [u64; 1];
+    mutable short_s: [u64; 8];
+    mutable cover_c: [u64; 1];
+    mutable mem_out: [u32; 8];
+    mutable obs_out: [u32; 8];
+    mutable rem_out: [u32; 8];
+    mutable sim_out: [u32; 8];
+    let cert: |fr|::ShortageCertificateSummary = |fr|::certify_shortage_bitset(
         |selections|::opt_selections_empty(),
-        3u64,
         @domain_rows[..],
         @views[..],
         @edges[..],
         @failures[..],
-        false
+        false,
+        @mutable peers_s[..],
+        @mutable peer_rows_s[..],
+        @mutable adj_s[..],
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable seeds_s[..],
+        @mutable members[..],
+        @mutable cand[..],
+        @mutable elig_s[..],
+        @mutable short_s[..],
+        @mutable cover_c[..],
+        @mutable mem_out[..],
+        @mutable obs_out[..],
+        @mutable rem_out[..],
+        @mutable sim_out[..]
     );
     require_true(cert.valid && cert.capacity == 2u64 && cert.member_count == 3u64);
-    require_true(cert.obstruction_count == 1u64 && cert.obstruction[0u64] == 0u32);
-    require_true(cert.rematerialize_count == 1u64 && cert.rematerialize[0u64] == 2u32);
+    require_true(cert.obstruction_count == 1u64 && obs_out[0u64] == 0u32);
+    require_true(cert.rematerialize_count == 1u64 && rem_out[0u64] == 2u32);
 
     // 4. `compare_only_completed_scored_candidates_and_keep_stable_ties` + duplicate-plan skip + failed prediction retry.
     let sc_8_2: |fr|::RouteScore = |fr|::RouteScore { completed: true, bytes: 8u64, instruction_count: 2u64 };
@@ -468,33 +589,94 @@ public machine test_frontier_clique_witness_certify_and_route_choice()
     let graph: [u64; 5] = [6u64, 5u64, 27u64, 20u64, 12u64];
     let peers: [u32; 5] = [0u32, 1u32, 2u32, 3u32, 4u32];
     let seeds: [u64; 2] = [0u64, 4u64];
-    mutable covered: |fr|::ShortageCertificate = cert;
-    covered.simultaneous_count = |fr|::cover_shortages(@graph[..], @peers[..], @seeds[..], 2u64, 31u64, @mutable covered.simultaneous[..]);
-    require_true(covered.simultaneous_count == 1u64 && covered.simultaneous[0u64] == 2u32);
+    let elig31: [u64; 1] = [31u64];
+    let elig27: [u64; 1] = [27u64];
+    let elig3: [u64; 1] = [3u64];
+    mutable covered: |fr|::ShortageCertificateSummary = cert;
+    covered.simultaneous_count = |fr|::cover_shortages_bitset(
+        @graph[..],
+        1u64,
+        @peers[..],
+        5u64,
+        @seeds[..],
+        2u64,
+        2u64,
+        @elig31[..],
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable cand[..],
+        @mutable short_s[..],
+        @mutable cover_c[..],
+        @mutable sim_out[..]
+    );
+    require_true(covered.simultaneous_count == 1u64 && sim_out[0u64] == 2u32);
     let names: [u8; 1] = [|catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE];
     let selected: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@names[..]).selections;
-    let winner: |fr|::RouteChoice = |fr|::choose_selected_frontier(selected, covered, sc_8_2, sc_0_3, sc_0_3, sc_8_1);
+    let winner: |fr|::RouteChoice = |fr|::choose_selected_frontier(selected, covered, @obs_out[..], @rem_out[..], @sim_out[..], sc_8_2, sc_0_3, sc_0_3, sc_8_1);
     require_true(winner.attempts == 2u64 && winner.winning_route == |fr|::ROUTE_SIMULTANEOUS);
-    let inactive: |fr|::RouteChoice = |fr|::choose_selected_frontier(|selections|::opt_selections_empty(), covered, sc_8_2, sc_0_3, sc_0_3, sc_8_1);
+    let inactive: |fr|::RouteChoice = |fr|::choose_selected_frontier(
+        |selections|::opt_selections_empty(),
+        covered,
+        @obs_out[..],
+        @rem_out[..],
+        @sim_out[..],
+        sc_8_2,
+        sc_0_3,
+        sc_0_3,
+        sc_8_1
+    );
     require_true(inactive.attempts == 1u64 && inactive.winning_route == |fr|::ROUTE_ORDINARY);
-    require_true(|fr|::cover_shortages(@graph[..], @peers[..], @seeds[..], 2u64, 27u64, @mutable covered.simultaneous[..]) == 2u64);
-    require_true(|fr|::cover_shortages(@graph[..], @peers[..], @seeds[..], 2u64, 3u64, @mutable covered.simultaneous[..]) == 0u64);
+    require_true(|fr|::cover_shortages_bitset(
+        @graph[..],
+        1u64,
+        @peers[..],
+        5u64,
+        @seeds[..],
+        2u64,
+        2u64,
+        @elig27[..],
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable cand[..],
+        @mutable short_s[..],
+        @mutable cover_c[..],
+        @mutable sim_out[..]
+    ) == 2u64);
+    require_true(|fr|::cover_shortages_bitset(
+        @graph[..],
+        1u64,
+        @peers[..],
+        5u64,
+        @seeds[..],
+        2u64,
+        2u64,
+        @elig3[..],
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable cand[..],
+        @mutable short_s[..],
+        @mutable cover_c[..],
+        @mutable sim_out[..]
+    ) == 0u64);
 
-    let c_tie: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, sc_8_2, sc_8_2, sc_none);
+    let c_tie: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, @obs_out[..], @rem_out[..], sc_8_2, sc_8_2, sc_none);
     require_true(c_tie.winning_route == |fr|::ROUTE_ORDINARY && c_tie.attempts == 3u64);
-    let c_obs: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, sc_8_2, sc_8_1, sc_none);
+    let c_obs: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, @obs_out[..], @rem_out[..], sc_8_2, sc_8_1, sc_none);
     require_true(c_obs.winning_route == |fr|::ROUTE_OBSTRUCTION && c_obs.attempts == 3u64);
-    let c_rem: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, sc_8_2, sc_none, sc_0_3);
+    let c_rem: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, @obs_out[..], @rem_out[..], sc_8_2, sc_none, sc_0_3);
     require_true(c_rem.winning_route == |fr|::ROUTE_REMATERIALIZE && c_rem.attempts == 3u64);
-    let c_no_base: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, sc_none, sc_0_3, sc_none);
+    let c_no_base: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, @obs_out[..], @rem_out[..], sc_none, sc_0_3, sc_none);
     require_true(c_no_base.winning_route == |fr|::ROUTE_ORDINARY && c_no_base.attempts == 1u64);
 
     // Duplicate plans skip rematerialize under Retain and use obstruction first under Predict, falling back to ordinary on None.
-    mutable dup_cert: |fr|::ShortageCertificate = cert;
-    dup_cert.rematerialize[0u64] = dup_cert.obstruction[0u64];
-    let c_dup: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, dup_cert, sc_8_2, sc_8_2, sc_8_2);
+    mutable dup_rem: [u32; 8] = rem_out;
+    dup_rem[0u64] = obs_out[0u64];
+    let c_dup: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_RETAIN, cert, @obs_out[..], @dup_rem[..], sc_8_2, sc_8_2, sc_8_2);
     require_true(c_dup.attempts == 2u64 && c_dup.attempted_routes[0u64] == |fr|::ROUTE_ORDINARY && c_dup.attempted_routes[1u64] == |fr|::ROUTE_OBSTRUCTION);
-    let c_pred_fail: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_PREDICT, dup_cert, sc_none, sc_none, sc_none);
+    let c_pred_fail: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_PREDICT, cert, @obs_out[..], @dup_rem[..], sc_none, sc_none, sc_none);
     require_true(c_pred_fail.winning_route == |fr|::ROUTE_ORDINARY && c_pred_fail.attempts == 2u64 && c_pred_fail.attempted_routes[0u64] == |fr|::ROUTE_OBSTRUCTION
         && c_pred_fail.attempted_routes[1u64] == |fr|::ROUTE_ORDINARY);
 }
@@ -903,16 +1085,36 @@ public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_fr
     let dn_res: |cb|::OptU64 = |cand|::collect_sorted_neighbors(@dup_pairs[..], 4u64, 1u32, @mutable dedup_neighbors[..]);
     require_true(dn_res.some && dn_res.value == 1u64 && dedup_neighbors[0u64] == 4u32);
 
-    // 4. Non-reflexive dom_masks or OOB latch_mask leave loop_depths untouched instead of discounting.
-    let bad_dom_masks: [u64; 4] = [1u64, 3u64, 0u64, 11u64];
-    let has_call_mask: u64 = (1u64 << 1u64) | (1u64 << 2u64);
+    // 4. Malformed Euler intervals or OOB latch leave loop_depths untouched instead of discounting.
+    let bad_dom_tin: [u32; 4] = [1u32, 2u32, 5u32, 4u32];
+    let bad_dom_tout: [u32; 4] = [4u32, 4u32, 3u32, 4u32];
+    let has_call: [bool8; 4] = [false, true, true, false];
+    let latch_ok: [u32; 1] = [3u32];
     mutable depths_bad_dom: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
-    |cand|::discount_conditional_cold_call_depths(4u64, has_call_mask, 1u64 << 3u64, @bad_dom_masks[..], @mutable depths_bad_dom[..]);
+    |cand|::discount_conditional_cold_call_depths_euler(
+        4u64,
+        @has_call[..],
+        @latch_ok[..],
+        1u64,
+        @bad_dom_tin[..],
+        @bad_dom_tout[..],
+        @mutable depths_bad_dom[..]
+    );
     require_true(depths_bad_dom[2u64] == 1u32);
 
-    let good_dom_masks: [u64; 4] = [1u64, 3u64, 7u64, 11u64];
+    let good_dom_tin: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+    let good_dom_tout: [u32; 4] = [4u32, 4u32, 3u32, 4u32];
+    let latch_oob: [u32; 1] = [4u32];
     mutable depths_oob_latch: [u32; 4] = [0u32, 1u32, 1u32, 1u32];
-    |cand|::discount_conditional_cold_call_depths(4u64, has_call_mask, 1u64 << 4u64, @good_dom_masks[..], @mutable depths_oob_latch[..]);
+    |cand|::discount_conditional_cold_call_depths_euler(
+        4u64,
+        @has_call[..],
+        @latch_oob[..],
+        1u64,
+        @good_dom_tin[..],
+        @good_dom_tout[..],
+        @mutable depths_oob_latch[..]
+    );
     require_true(depths_oob_latch[2u64] == 1u32);
 
     // 5. Frontier certification rejects unsorted or out-of-bounds view spans, and invalid certificates or unknown modes fail closed to ordinary.
@@ -961,60 +1163,144 @@ public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_fr
         |fr|::FrontierEdge { lower: 1u32, higher: 2u32 }
     ];
     let f_failures: [u32; 1] = [0u32];
-    let cert_unsorted: |fr|::ShortageCertificate = |fr|::certify_shortage(
+    mutable peers_s: [u32; 4];
+    mutable peer_rows_s: [u64; 4];
+    mutable adj_s: [u64; 4];
+    mutable degs_s: [u64; 4];
+    mutable ord_s: [u64; 4];
+    mutable chosen_s: [u64; 1];
+    mutable seeds_s: [u64; 4];
+    mutable wit_s: [u64; 4];
+    mutable cand_s: [u64; 4];
+    mutable elig_s: [u64; 1];
+    mutable short_s: [u64; 4];
+    mutable cover_s: [u64; 1];
+    mutable mem_out: [u32; 4];
+    mutable obs_out: [u32; 4];
+    mutable rem_out: [u32; 4];
+    mutable sim_out: [u32; 4];
+    let cert_unsorted: |fr|::ShortageCertificateSummary = |fr|::certify_shortage_bitset(
         |selections|::opt_selections_empty(),
-        3u64,
         @rows_unsorted[..],
         @unsorted_views[..],
         @f_edges[..],
         @f_failures[..],
-        false
+        false,
+        @mutable peers_s[..],
+        @mutable peer_rows_s[..],
+        @mutable adj_s[..],
+        @mutable degs_s[..],
+        @mutable ord_s[..],
+        @mutable chosen_s[..],
+        @mutable seeds_s[..],
+        @mutable wit_s[..],
+        @mutable cand_s[..],
+        @mutable elig_s[..],
+        @mutable short_s[..],
+        @mutable cover_s[..],
+        @mutable mem_out[..],
+        @mutable obs_out[..],
+        @mutable rem_out[..],
+        @mutable sim_out[..]
     );
     require_true(!cert_unsorted.valid);
-    let cert_oob: |fr|::ShortageCertificate = |fr|::certify_shortage(
+    let cert_oob: |fr|::ShortageCertificateSummary = |fr|::certify_shortage_bitset(
         |selections|::opt_selections_empty(),
-        3u64,
         @rows_oob[..],
         @unsorted_views[..],
         @f_edges[..],
         @f_failures[..],
-        false
+        false,
+        @mutable peers_s[..],
+        @mutable peer_rows_s[..],
+        @mutable adj_s[..],
+        @mutable degs_s[..],
+        @mutable ord_s[..],
+        @mutable chosen_s[..],
+        @mutable seeds_s[..],
+        @mutable wit_s[..],
+        @mutable cand_s[..],
+        @mutable elig_s[..],
+        @mutable short_s[..],
+        @mutable cover_s[..],
+        @mutable mem_out[..],
+        @mutable obs_out[..],
+        @mutable rem_out[..],
+        @mutable sim_out[..]
     );
     require_true(!cert_oob.valid);
 
     let sc_ok: |fr|::RouteScore = |fr|::RouteScore { completed: true, bytes: 8u64, instruction_count: 1u64 };
-    let route_invalid_cert: |fr|::RouteChoice = |fr|::choose_frontier_route(|fr|::MODE_OBSTRUCTION, cert_unsorted, sc_ok, sc_ok, sc_ok);
+    let route_invalid_cert: |fr|::RouteChoice = |fr|::choose_frontier_route(
+        |fr|::MODE_OBSTRUCTION,
+        cert_unsorted,
+        @obs_out[..],
+        @rem_out[..],
+        sc_ok,
+        sc_ok,
+        sc_ok
+    );
     require_true(route_invalid_cert.winning_route == |fr|::ROUTE_ORDINARY && route_invalid_cert.attempts == 1u64);
 
     let sorted_views: [u32; 2] = [10u32, 11u32];
-    let valid_cert: |fr|::ShortageCertificate = |fr|::certify_shortage(
+    let valid_cert: |fr|::ShortageCertificateSummary = |fr|::certify_shortage_bitset(
         |selections|::opt_selections_empty(),
-        3u64,
         @rows_unsorted[..],
         @sorted_views[..],
         @f_edges[..],
         @f_failures[..],
-        false
+        false,
+        @mutable peers_s[..],
+        @mutable peer_rows_s[..],
+        @mutable adj_s[..],
+        @mutable degs_s[..],
+        @mutable ord_s[..],
+        @mutable chosen_s[..],
+        @mutable seeds_s[..],
+        @mutable wit_s[..],
+        @mutable cand_s[..],
+        @mutable elig_s[..],
+        @mutable short_s[..],
+        @mutable cover_s[..],
+        @mutable mem_out[..],
+        @mutable obs_out[..],
+        @mutable rem_out[..],
+        @mutable sim_out[..]
     );
     require_true(valid_cert.valid);
-    let route_unknown_mode: |fr|::RouteChoice = |fr|::choose_frontier_route(99u8, valid_cert, sc_ok, sc_ok, sc_ok);
+    let route_unknown_mode: |fr|::RouteChoice = |fr|::choose_frontier_route(99u8, valid_cert, @obs_out[..], @rem_out[..], sc_ok, sc_ok, sc_ok);
     require_true(route_unknown_mode.winning_route == |fr|::ROUTE_ORDINARY && route_unknown_mode.attempts == 1u64);
 
-    // 6. empty_certificate initializes simultaneous_count and simultaneous, duplicate domain_rows register_id fails closed,
-    //    and self-edges do not inflate peer degrees in certify_shortage.
-    let empty_c: |fr|::ShortageCertificate = |fr|::empty_certificate();
-    require_true(!empty_c.valid && empty_c.simultaneous_count == 0u64 && empty_c.simultaneous[0u64] == 0u32);
-    require_true(valid_cert.simultaneous_count == 0u64 && valid_cert.simultaneous[0u64] == 0u32);
+    // 6. empty_certificate_summary initializes simultaneous_count, duplicate domain_rows register_id fails closed,
+    //    and self-edges do not inflate peer degrees in certify_shortage_bitset.
+    let empty_c: |fr|::ShortageCertificateSummary = |fr|::empty_certificate_summary();
+    require_true(!empty_c.valid && empty_c.simultaneous_count == 0u64);
+    require_true(valid_cert.simultaneous_count == 0u64);
 
     let dup_reg_rows: [|fr|::FrontierDomainRow; 3] = [rows_unsorted[0u64], rows_unsorted[0u64], rows_unsorted[2u64]];
-    let cert_dup_reg: |fr|::ShortageCertificate = |fr|::certify_shortage(
+    let cert_dup_reg: |fr|::ShortageCertificateSummary = |fr|::certify_shortage_bitset(
         |selections|::opt_selections_empty(),
-        3u64,
         @dup_reg_rows[..],
         @sorted_views[..],
         @f_edges[..],
         @f_failures[..],
-        false
+        false,
+        @mutable peers_s[..],
+        @mutable peer_rows_s[..],
+        @mutable adj_s[..],
+        @mutable degs_s[..],
+        @mutable ord_s[..],
+        @mutable chosen_s[..],
+        @mutable seeds_s[..],
+        @mutable wit_s[..],
+        @mutable cand_s[..],
+        @mutable elig_s[..],
+        @mutable short_s[..],
+        @mutable cover_s[..],
+        @mutable mem_out[..],
+        @mutable obs_out[..],
+        @mutable rem_out[..],
+        @mutable sim_out[..]
     );
     require_true(!cert_dup_reg.valid);
 
@@ -1024,14 +1310,29 @@ public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_fr
         |fr|::FrontierEdge { lower: 0u32, higher: 2u32 },
         |fr|::FrontierEdge { lower: 1u32, higher: 2u32 }
     ];
-    let cert_self_edge: |fr|::ShortageCertificate = |fr|::certify_shortage(
+    let cert_self_edge: |fr|::ShortageCertificateSummary = |fr|::certify_shortage_bitset(
         |selections|::opt_selections_empty(),
-        3u64,
         @rows_unsorted[..],
         @sorted_views[..],
         @self_and_k3_edges[..],
         @f_failures[..],
-        false
+        false,
+        @mutable peers_s[..],
+        @mutable peer_rows_s[..],
+        @mutable adj_s[..],
+        @mutable degs_s[..],
+        @mutable ord_s[..],
+        @mutable chosen_s[..],
+        @mutable seeds_s[..],
+        @mutable wit_s[..],
+        @mutable cand_s[..],
+        @mutable elig_s[..],
+        @mutable short_s[..],
+        @mutable cover_s[..],
+        @mutable mem_out[..],
+        @mutable obs_out[..],
+        @mutable rem_out[..],
+        @mutable sim_out[..]
     );
     require_true(cert_self_edge.valid && cert_self_edge.member_count == 3u64 && cert_self_edge.obstruction_count == 1u64);
 }
@@ -1046,10 +1347,35 @@ public machine test_wired_all_runtime_spill_recovery_entrypoints()
     // 2. frontier.omg (positive 3-clique vs fail-closed sufficient capacity)
     let k3: [u64; 3] = [6u64, 5u64, 3u64];
     let s01: [u64; 2] = [0u64, 1u64];
+    mutable degs: [u64; 3];
+    mutable ord: [u64; 3];
+    mutable chosen: [u64; 1];
     mutable members: [u64; 8];
-    let found: u64 = |rsre|::spill_recovery_find_shortage_clique(@k3[..], 3u64, @s01[..], 2u64, 2u64, @mutable members[..]);
+    let found: u64 = |rsre|::spill_recovery_find_shortage_clique_bitset(
+        @k3[..],
+        1u64,
+        3u64,
+        @s01[..],
+        2u64,
+        2u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members[..]
+    );
     require_true(found == 3u64 && members[0u64] == 0u64 && members[1u64] == 1u64 && members[2u64] == 2u64);
-    require_true(|rsre|::spill_recovery_find_shortage_clique(@k3[..], 3u64, @s01[..], 2u64, 3u64, @mutable members[..]) == 0u64);
+    require_true(|rsre|::spill_recovery_find_shortage_clique_bitset(
+        @k3[..],
+        1u64,
+        3u64,
+        @s01[..],
+        2u64,
+        3u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable members[..]
+    ) == 0u64);
 
     // 3. next_use.omg
     require_true(|rsre|::spill_recovery_access_reads(|cand|::ACCESS_USE));
@@ -1351,11 +1677,16 @@ public machine test_frontier_bitset_over_64_peers()
     mutable peers_s: [u32; 80];
     mutable peer_rows_s: [u64; 80];
     mutable seeds_s: [u64; 2];
+    mutable elig_s: [u64; 2];
+    mutable short_s: [u64; 4];
+    mutable cover_c: [u64; 2];
     mutable members_out: [u32; 80];
     mutable obs_out: [u32; 8];
     mutable remat_out: [u32; 8];
+    mutable sim_out: [u32; 8];
 
     let cert_ok: |fr|::ShortageCertificateSummary = |rsre|::spill_recovery_certify_shortage_bitset(
+        |selections|::opt_selections_empty(),
         @domain_rows[..],
         @sorted_views[..],
         @edges[..],
@@ -1370,14 +1701,59 @@ public machine test_frontier_bitset_over_64_peers()
         @mutable seeds_s[..],
         @mutable members_u64[..],
         @mutable cand_u64[..],
+        @mutable elig_s[..],
+        @mutable short_s[..],
+        @mutable cover_c[..],
         @mutable members_out[..],
         @mutable obs_out[..],
-        @mutable remat_out[..]
+        @mutable remat_out[..],
+        @mutable sim_out[..]
     );
-    require_true(cert_ok.valid && cert_ok.capacity == 2u64 && cert_ok.member_count == 4u64 && cert_ok.obstruction_count == 2u64 && cert_ok.rematerialize_count == 2u64);
+    require_true(cert_ok.valid && cert_ok.capacity == 2u64 && cert_ok.member_count == 4u64 && cert_ok.obstruction_count == 2u64 && cert_ok.rematerialize_count == 2u64
+        && cert_ok.simultaneous_count == 0u64);
+
+    // Positive over-64-peer OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE:
+    // Two 3-cliques (10, 11, 70) and (70, 75, 79) over 80 peers (capacity 2) share peer 70 (reg 170).
+    let bowtie_edges: [|fr|::FrontierEdge; 6] = [
+        |fr|::FrontierEdge { lower: 110u32, higher: 111u32 },
+        |fr|::FrontierEdge { lower: 110u32, higher: 170u32 },
+        |fr|::FrontierEdge { lower: 111u32, higher: 170u32 },
+        |fr|::FrontierEdge { lower: 170u32, higher: 175u32 },
+        |fr|::FrontierEdge { lower: 170u32, higher: 179u32 },
+        |fr|::FrontierEdge { lower: 175u32, higher: 179u32 }
+    ];
+    let bowtie_failures: [u32; 2] = [110u32, 179u32];
+    let sim_tags: [u8; 1] = [|catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE];
+    let sim_sel: |selections|::OptimizationSelections = |selections|::opt_selections_from_tags(@sim_tags[..]).selections;
+    let cert_sim: |fr|::ShortageCertificateSummary = |rsre|::spill_recovery_certify_shortage_bitset(
+        sim_sel,
+        @domain_rows[..],
+        @sorted_views[..],
+        @bowtie_edges[..],
+        @bowtie_failures[..],
+        false,
+        @mutable peers_s[..],
+        @mutable peer_rows_s[..],
+        @mutable adj_words[..],
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable seeds_s[..],
+        @mutable members_u64[..],
+        @mutable cand_u64[..],
+        @mutable elig_s[..],
+        @mutable short_s[..],
+        @mutable cover_c[..],
+        @mutable members_out[..],
+        @mutable obs_out[..],
+        @mutable remat_out[..],
+        @mutable sim_out[..]
+    );
+    require_true(cert_sim.valid && cert_sim.simultaneous_count == 1u64 && sim_out[0u64] == 170u32);
 
     // Negative twin: undersized adj_words_scratch (80 words < 80 * 2) fails closed.
     let cert_small: |fr|::ShortageCertificateSummary = |rsre|::spill_recovery_certify_shortage_bitset(
+        |selections|::opt_selections_empty(),
         @domain_rows[..],
         @sorted_views[..],
         @edges[..],
@@ -1392,9 +1768,13 @@ public machine test_frontier_bitset_over_64_peers()
         @mutable seeds_s[..],
         @mutable members_u64[..],
         @mutable cand_u64[..],
+        @mutable elig_s[..],
+        @mutable short_s[..],
+        @mutable cover_c[..],
         @mutable members_out[..],
         @mutable obs_out[..],
-        @mutable remat_out[..]
+        @mutable remat_out[..],
+        @mutable sim_out[..]
     );
     require_true(!cert_small.valid);
 

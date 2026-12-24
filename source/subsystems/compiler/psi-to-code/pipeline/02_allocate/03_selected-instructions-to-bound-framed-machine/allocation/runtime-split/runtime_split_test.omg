@@ -92,19 +92,20 @@ public machine test_def_split_admission_payload_and_structural_rejection()
     ];
     let edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 1u64, argument_vreg: 4u64, parameter_vreg: 9u64, semantic_value: 10u64, semantic_scalar_kind: |ad|::SCALAR_FLOAT }];
     let no_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 0u64, vreg: 99u64 }];
-    // 2x2 dominance matrix: block 0 dominates 0 and 1; block 1 dominates 1.
-    let dom: [bool8; 4] = [true, true, false, true];
+    // Block 0 dominates 0 and 1; block 1 dominates 1 (1-based Euler intervals).
+    let dom_tin: [u32; 2] = [1u32, 2u32];
+    let dom_tout: [u32; 2] = [2u32, 2u32];
     mutable use_blocks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let ok: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+    let ok: |ad|::SplitAdmissionResult = |ad|::admit_def_split_euler(
         float_victim,
         copy_i64,
         copy_f64,
         @operands[..],
         @edges[..],
         @no_refs[..],
-        2u64,
-        @dom[..],
+        @dom_tin[..],
+        @dom_tout[..],
         8u64,
         20u64,
         15u64,
@@ -114,15 +115,15 @@ public machine test_def_split_admission_payload_and_structural_rejection()
 
     // Structural reference to victim fails closed with ERR_UNSUPPORTED_USE.
     let hit_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 1u64, vreg: 4u64 }];
-    let struct_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+    let struct_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split_euler(
         float_victim,
         copy_i64,
         copy_f64,
         @operands[..],
         @edges[..],
         @hit_refs[..],
-        2u64,
-        @dom[..],
+        @dom_tin[..],
+        @dom_tout[..],
         8u64,
         20u64,
         15u64,
@@ -143,15 +144,15 @@ public machine test_def_split_admission_payload_and_structural_rejection()
         valid_def_site: true,
         has_fixed_def: true
     };
-    let addr_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+    let addr_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split_euler(
         addr_victim,
         copy_i64,
         copy_f64,
         @operands[..],
         @edges[..],
         @no_refs[..],
-        2u64,
-        @dom[..],
+        @dom_tin[..],
+        @dom_tout[..],
         8u64,
         20u64,
         15u64,
@@ -215,18 +216,19 @@ public machine test_def_split_dominance_and_edge_parameter_rejection()
     let no_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 0u64, argument_vreg: 99u64, parameter_vreg: 98u64, semantic_value: 0u64, semantic_scalar_kind: 0u64 }];
     let no_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 0u64, vreg: 99u64 }];
     // Block 1 does NOT dominate block 0 -> ERR_UNSUPPORTED_USE!
-    let dom: [bool8; 4] = [true, true, false, true];
+    let dom_tin: [u32; 2] = [1u32, 2u32];
+    let dom_tout: [u32; 2] = [2u32, 2u32];
     mutable use_blocks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let undom: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+    let undom: |ad|::SplitAdmissionResult = |ad|::admit_def_split_euler(
         victim,
         copy_i64,
         copy_i64,
         @operands[..],
         @no_edges[..],
         @no_refs[..],
-        2u64,
-        @dom[..],
+        @dom_tin[..],
+        @dom_tout[..],
         8u64,
         10u64,
         11u64,
@@ -236,16 +238,17 @@ public machine test_def_split_dominance_and_edge_parameter_rejection()
 
     // Edge binding naming victim as destination `parameter_vreg` -> ERR_UNSUPPORTED_USE!
     let bad_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 1u64, argument_vreg: 1u64, parameter_vreg: 3u64, semantic_value: 7u64, semantic_scalar_kind: |ad|::SCALAR_INT }];
-    let dom_all: [bool8; 4] = [true, true, true, true];
-    let param_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+    let dom_1_doms_0_tin: [u32; 2] = [2u32, 1u32];
+    let dom_1_doms_0_tout: [u32; 2] = [2u32, 2u32];
+    let param_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split_euler(
         victim,
         copy_i64,
         copy_i64,
         @operands[..],
         @bad_edges[..],
         @no_refs[..],
-        2u64,
-        @dom_all[..],
+        @dom_1_doms_0_tin[..],
+        @dom_1_doms_0_tout[..],
         8u64,
         10u64,
         11u64,
@@ -254,15 +257,15 @@ public machine test_def_split_dominance_and_edge_parameter_rejection()
     assert_true(param_bad.status == |ad|::ERR_UNSUPPORTED_USE);
 
     // Negative twin: zero-capacity out_use_blocks must fail closed (ERR_BUDGET_EXCEEDED) instead of bypassing dominance checks!
-    let cap_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+    let cap_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split_euler(
         victim,
         copy_i64,
         copy_i64,
         @operands[..],
         @no_edges[..],
         @no_refs[..],
-        2u64,
-        @dom[..],
+        @dom_tin[..],
+        @dom_tout[..],
         8u64,
         10u64,
         11u64,
@@ -273,15 +276,15 @@ public machine test_def_split_dominance_and_edge_parameter_rejection()
     // Negative twin: unknown scalar_kind (>= 4) must be rejected instead of falling through as SCALAR_INT.
     mutable bad_kind_victim: |ad|::VictimSpec = victim;
     bad_kind_victim.scalar_kind = 99u64;
-    let kind_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+    let kind_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split_euler(
         bad_kind_victim,
         copy_i64,
         copy_i64,
         @operands[..],
         @no_edges[..],
         @no_refs[..],
-        2u64,
-        @dom_all[..],
+        @dom_1_doms_0_tin[..],
+        @dom_1_doms_0_tout[..],
         8u64,
         10u64,
         11u64,
@@ -544,19 +547,20 @@ public machine test_fail_closed_identity_overflow_and_invalid_admission_guards()
     ];
     let no_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 0u64, argument_vreg: 99u64, parameter_vreg: 98u64, semantic_value: 0u64, semantic_scalar_kind: 0u64 }];
     let no_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 0u64, vreg: 99u64 }];
-    let dom: [bool8; 1] = [true];
+    let dom_tin: [u32; 1] = [1u32];
+    let dom_tout: [u32; 1] = [1u32];
     mutable use_blocks: [u64; 2] = [0u64, 0u64];
 
     // Admission rejects aliasing next_vreg_id == victim.vreg and saturated IDs.
-    let alias_ad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+    let alias_ad: |ad|::SplitAdmissionResult = |ad|::admit_def_split_euler(
         victim,
         copy_i64,
         copy_i64,
         @ops[..],
         @no_edges[..],
         @no_refs[..],
-        1u64,
-        @dom[..],
+        @dom_tin[..],
+        @dom_tout[..],
         8u64,
         20u64,
         4u64,
@@ -564,15 +568,15 @@ public machine test_fail_closed_identity_overflow_and_invalid_admission_guards()
     );
     assert_true(alias_ad.status == |ad|::ERR_UNSUPPORTED_VALUE);
 
-    let ovf_instr_ad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+    let ovf_instr_ad: |ad|::SplitAdmissionResult = |ad|::admit_def_split_euler(
         victim,
         copy_i64,
         copy_i64,
         @ops[..],
         @no_edges[..],
         @no_refs[..],
-        1u64,
-        @dom[..],
+        @dom_tin[..],
+        @dom_tout[..],
         8u64,
         |ad|::U64_MAX,
         15u64,

@@ -6,9 +6,6 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 
 public const FRONTIER_MAX_STEPS: u64 = 8u64;
-public const FRONTIER_MAX_PEERS: u64 = 64u64;
-public const FRONTIER_MAX_REGISTERS: u64 = 2048u64;
-public const FRONTIER_MAX_EDGES: u64 = 32768u64;
 public const FRONTIER_NONE_U64: u64 = 18446744073709551615u64;
 
 public const MODE_OBSTRUCTION: u8 = 0u8;
@@ -34,19 +31,6 @@ public data FrontierDomainRow [copy] {
     has_entry_transitions: bool8;
     is_eligible: bool8;
     is_cheap_frame: bool8;
-}
-
-public data ShortageCertificate [copy] {
-    valid: bool8;
-    capacity: u64;
-    member_count: u64;
-    obstruction_count: u64;
-    rematerialize_count: u64;
-    members: [u32; 64];
-    obstruction: [u32; 8];
-    rematerialize: [u32; 8];
-    simultaneous_count: u64;
-    simultaneous: [u32; 8];
 }
 
 public data RouteScore [copy] {
@@ -88,253 +72,6 @@ machine init_peer_order_loop(
     }
 }
 
-// Descending by popcount(adjacency[peer]), ascending by peer index.
-machine peer_order_before(
-    left_peer: u64,
-    right_peer: u64,
-    adjacency: @[u64]
-) -> bool8
-    requires left_peer < adjacency.length && right_peer < adjacency.length {
-    let left_deg: u64 = popcount_u64(adjacency[left_peer]);
-    let right_deg: u64 = popcount_u64(adjacency[right_peer]);
-    match left_deg != right_deg {
-        true -> left_deg > right_deg,
-        false -> left_peer < right_peer
-    }
-}
-
-machine peer_order_is_sorted_loop(
-    order: @[u64],
-    adjacency: @[u64],
-    peer_count: u64,
-    idx: u64
-) -> bool8
-    requires peer_count <= order.length && peer_count <= adjacency.length && idx > 0u64 && idx <= peer_count
-    terminates by peer_count - idx {
-    match idx < peer_count {
-        false -> true,
-        true -> {
-            let cur: u64 = order[idx];
-            let prev: u64 = order[idx - 1u64];
-            match cur < peer_count && prev < peer_count && peer_order_before(cur, prev, adjacency) {
-                true -> false,
-                false -> peer_order_is_sorted_loop(order, adjacency, peer_count, idx + 1u64)
-            }
-        }
-    }
-}
-
-machine peer_order_sift_down(
-    order: @mutable [u64],
-    adjacency: @[u64],
-    peer_count: u64,
-    heap_len: u64,
-    root_index: u64
-)
-    requires peer_count <= order.length && peer_count <= adjacency.length && heap_len <= peer_count && root_index < heap_len
-    terminates by heap_len - root_index {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
-        false -> {},
-        true -> {
-            let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
-            let left_peer: u64 = order[left_child];
-            // Max-heap ordered so elements coming later in `peer_order_before` rise to the root.
-            let best_child: u64 = match tail_count > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
-                    let right_peer: u64 = order[right_child];
-                    match left_peer < peer_count && right_peer < peer_count && peer_order_before(left_peer, right_peer, adjacency) {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            let root_peer: u64 = order[root_index];
-            let best_peer: u64 = order[best_child];
-            transition heap_len - best_child < heap_len - root_index && root_peer < peer_count && best_peer < peer_count && peer_order_before(
-                    root_peer,
-                    best_peer,
-                    adjacency
-                ) {
-                true -> {
-                    order[root_index] = best_peer;
-                    order[best_child] = root_peer;
-                    peer_order_sift_down(order, adjacency, peer_count, heap_len, best_child)
-                },
-                false -> {}
-            }
-        }
-    }
-}
-
-machine peer_order_heapify_loop(
-    order: @mutable [u64],
-    adjacency: @[u64],
-    peer_count: u64,
-    next_root: u64
-)
-    requires peer_count <= order.length && peer_count <= adjacency.length && next_root <= peer_count
-    terminates by next_root {
-    match next_root == 0u64 {
-        true -> {},
-        false -> {
-            let root: u64 = next_root - 1u64;
-            peer_order_sift_down(order, adjacency, peer_count, peer_count, root);
-            peer_order_heapify_loop(order, adjacency, peer_count, root)
-        }
-    }
-}
-
-machine peer_order_extract_loop(
-    order: @mutable [u64],
-    adjacency: @[u64],
-    peer_count: u64,
-    heap_len: u64
-)
-    requires peer_count <= order.length && peer_count <= adjacency.length && heap_len <= peer_count
-    terminates by heap_len {
-    match heap_len <= 1u64 {
-        true -> {},
-        false -> {
-            let last: u64 = heap_len - 1u64;
-            let top: u64 = order[0u64];
-            order[0u64] = order[last];
-            order[last] = top;
-            peer_order_sift_down(order, adjacency, peer_count, last, 0u64);
-            peer_order_extract_loop(order, adjacency, peer_count, last)
-        }
-    }
-}
-
-machine sort_peer_order_loop(
-    order: @mutable [u64],
-    adjacency: @[u64],
-    peer_count: u64,
-    outer_index: u64
-)
-    requires peer_count <= order.length && peer_count <= adjacency.length && outer_index <= peer_count {
-    match peer_count <= 1u64 {
-        true -> {},
-        false ->
-            match peer_order_is_sorted_loop(@order[..], adjacency, peer_count, 1u64) {
-                true -> {},
-                false -> {
-                    peer_order_heapify_loop(order, adjacency, peer_count, peer_count / 2u64);
-                    peer_order_extract_loop(order, adjacency, peer_count, peer_count);
-                }
-            }
-    }
-}
-
-machine add_clique_seeds_loop(
-    adjacency: @[u64],
-    peer_count: u64,
-    seeds: @[u64],
-    seed_count: u64,
-    chosen: @mutable u64,
-    out_members: @mutable [u64],
-    member_len: @mutable u64,
-    seed_index: u64
-) -> bool8
-    requires peer_count <= adjacency.length && peer_count <= FRONTIER_MAX_PEERS
-    requires seed_count <= seeds.length && seed_index <= seed_count
-    terminates by seed_count - seed_index {
-    transition seed_index < seed_count {
-        true -> {
-            let seed: u64 = seeds[seed_index];
-            match seed < peer_count && seed < adjacency.length && seed < 64u64 && $member_len < out_members.length {
-                true -> {
-                    let bit: u64 = 1u64 << seed;
-                    let cur: u64 = $chosen;
-                    match (adjacency[seed] & cur) != cur || (cur & bit) != 0u64 {
-                        true -> false,
-                        false -> {
-                            $chosen = cur | bit;
-                            out_members[$member_len] = seed;
-                            $member_len = $member_len + 1u64;
-                            add_clique_seeds_loop(adjacency, peer_count, seeds, seed_count, chosen, out_members, member_len, seed_index + 1u64)
-                        }
-                    }
-                },
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine extend_clique_greedy_loop(
-    order: @[u64],
-    adjacency: @[u64],
-    peer_count: u64,
-    chosen: @mutable u64,
-    out_members: @mutable [u64],
-    member_len: @mutable u64,
-    order_index: u64
-)
-    requires peer_count <= order.length && peer_count <= adjacency.length && peer_count <= FRONTIER_MAX_PEERS
-    requires order_index <= peer_count
-    terminates by peer_count - order_index {
-    transition order_index < peer_count {
-        true -> {
-            let peer: u64 = order[order_index];
-            match peer < peer_count && peer < adjacency.length && peer < 64u64 && $member_len < out_members.length {
-                true -> {
-                    let bit: u64 = 1u64 << peer;
-                    let cur: u64 = $chosen;
-                    match (cur & bit) == 0u64 && (adjacency[peer] & cur) == cur {
-                        true -> {
-                            $chosen = cur | bit;
-                            out_members[$member_len] = peer;
-                            $member_len = $member_len + 1u64;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            extend_clique_greedy_loop(order, adjacency, peer_count, chosen, out_members, member_len, order_index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-// Mirrors `frontier.rs::clique` 1:1. Returns member count (> capacity) on success, 0 on None.
-public machine find_shortage_clique(
-    adjacency: @[u64],
-    peer_count: u64,
-    seeds: @[u64],
-    seed_count: u64,
-    capacity: u64,
-    out_members: @mutable [u64]
-) -> u64
-    ensures result <= out_members.length {
-    match capacity == 0u64 || peer_count > adjacency.length || peer_count > FRONTIER_MAX_PEERS || seed_count == 0u64 || seed_count > seeds.length {
-        true -> 0u64,
-        false -> {
-            mutable chosen: u64 = 0u64;
-            mutable member_len: u64 = 0u64;
-            let seeds_ok: bool8 = add_clique_seeds_loop(adjacency, peer_count, seeds, seed_count, @mutable chosen, out_members, @mutable member_len, 0u64);
-            match !seeds_ok {
-                true -> 0u64,
-                false -> {
-                    mutable order: [u64; 64];
-                    init_peer_order_loop(@mutable order[..], peer_count, 0u64);
-                    sort_peer_order_loop(@mutable order[..], adjacency, peer_count, 0u64);
-                    extend_clique_greedy_loop(@order[..], adjacency, peer_count, @mutable chosen, out_members, @mutable member_len, 0u64);
-                    match member_len > capacity && member_len <= out_members.length {
-                        true -> member_len,
-                        false -> 0u64
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine seed_position_in_slice(
     seeds: @[u64],
     seed_count: u64,
@@ -350,29 +87,6 @@ machine seed_position_in_slice(
                 false -> seed_position_in_slice(seeds, seed_count, target_peer, seed_index + 1u64)
             },
         false -> seed_count
-    }
-}
-
-machine count_seed_overlap_loop(
-    members: @[u64],
-    member_count: u64,
-    seeds: @[u64],
-    seed_count: u64,
-    member_index: u64,
-    acc: u64
-) -> u64
-    requires member_count <= members.length && seed_count <= seeds.length && member_index <= member_count
-    terminates by member_count - member_index {
-    transition member_index < member_count {
-        true -> {
-            let hit: bool8 = seed_position_in_slice(seeds, seed_count, members[member_index], 0u64) < seed_count;
-            let next_acc: u64 = match hit && acc < 64u64 {
-                true -> acc + 1u64,
-                false -> acc
-            };
-            count_seed_overlap_loop(members, member_count, seeds, seed_count, member_index + 1u64, next_acc)
-        },
-        false -> acc
     }
 }
 
@@ -666,100 +380,6 @@ machine sort_members_by_seed_rank_with_scratch(
     }
 }
 
-machine best_single_seed_witness_loop(
-    adjacency: @[u64],
-    peer_count: u64,
-    seeds: @[u64],
-    seed_count: u64,
-    capacity: u64,
-    out_members: @mutable [u64],
-    best_len: @mutable u64,
-    best_overlap: @mutable u64,
-    seed_index: u64
-)
-    requires seed_count <= seeds.length && seed_index <= seed_count
-    terminates by seed_count - seed_index {
-    transition seed_index < seed_count {
-        true -> {
-            let single: [u64; 1] = [seeds[seed_index]];
-            mutable cand: [u64; 64];
-            let cand_len: u64 = find_shortage_clique(adjacency, peer_count, @single[..], 1u64, capacity, @mutable cand[..]);
-            match cand_len > 0u64 && cand_len <= 64u64 && cand_len <= out_members.length {
-                true -> {
-                    let cand_overlap: u64 = count_seed_overlap_loop(@cand[..], cand_len, seeds, seed_count, 0u64, 0u64);
-                    // Rust `max_by_key` breaks ties in favor of the later element (`>=`).
-                    let beats: bool8 = $best_len == 0u64 || cand_len > $best_len || (cand_len == $best_len && cand_overlap >= $best_overlap);
-                    match beats {
-                        true -> {
-                            copy_u64_slice_loop(@cand[..], out_members, cand_len, 0u64);
-                            $best_len = cand_len;
-                            $best_overlap = cand_overlap;
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            best_single_seed_witness_loop(adjacency, peer_count, seeds, seed_count, capacity, out_members, best_len, best_overlap, seed_index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-// Mirrors `frontier.rs::witness` 1:1.
-public machine find_shortage_witness(
-    adjacency: @[u64],
-    peer_count: u64,
-    seeds: @[u64],
-    seed_count: u64,
-    capacity: u64,
-    out_members: @mutable [u64]
-) -> u64
-    ensures result <= out_members.length {
-    let joint_len: u64 = find_shortage_clique(adjacency, peer_count, seeds, seed_count, capacity, out_members);
-    match joint_len > 0u64 {
-        true -> joint_len,
-        false ->
-            match seed_count <= seeds.length {
-                true -> {
-                    mutable best_len: u64 = 0u64;
-                    mutable best_overlap: u64 = 0u64;
-                    best_single_seed_witness_loop(
-                        adjacency,
-                        peer_count,
-                        seeds,
-                        seed_count,
-                        capacity,
-                        out_members,
-                        @mutable best_len,
-                        @mutable best_overlap,
-                        0u64
-                    );
-                    match best_len > 0u64 && best_len <= out_members.length && best_len <= 64u64 && peer_count <= 64u64 {
-                        true -> {
-                            mutable rank_table: [u64; 64];
-                            mutable order_scratch: [u64; 64];
-                            mutable copy_scratch: [u64; 64];
-                            sort_members_by_seed_rank_with_scratch(
-                                out_members,
-                                best_len,
-                                peer_count,
-                                seeds,
-                                seed_count,
-                                @mutable rank_table[..],
-                                @mutable order_scratch[..],
-                                @mutable copy_scratch[..]
-                            );
-                            best_len
-                        },
-                        false -> 0u64
-                    }
-                },
-                false -> 0u64
-            }
-    }
-}
-
 // O(C + P) two-pointer merge check over sorted `u32` view slices.
 machine views_subset_of_palette_two_ptr(
     views: @[u32],
@@ -871,38 +491,6 @@ machine domain_row_register_seen_earlier(
     }
 }
 
-machine validate_domain_rows_loop(
-    domain_rows: @[FrontierDomainRow],
-    sorted_views: @[u32],
-    row_index: u64
-) -> bool8
-    requires row_index <= domain_rows.length
-    terminates by domain_rows.length - row_index {
-    transition row_index < domain_rows.length {
-        true -> {
-            let row: FrontierDomainRow = domain_rows[row_index];
-            let vstart: u64 = row.views_start as u64;
-            let vlen: u64 = row.views_len as u64;
-            let dup_reg: bool8 = domain_row_register_seen_earlier(domain_rows, row.register_id, row_index, 0u64);
-            let span_ok: bool8 = !dup_reg && vlen <= FRONTIER_MAX_PEERS && !row.has_entry_transitions && vstart <= sorted_views.length && vlen <= sorted_views.length - vstart;
-            match !span_ok {
-                true -> false,
-                false -> {
-                    let order_ok: bool8 = match vlen <= 1u64 {
-                        true -> true,
-                        false -> sorted_views_strictly_ascending_loop(sorted_views, vstart, vlen, 1u64)
-                    };
-                    match order_ok {
-                        false -> false,
-                        true -> validate_domain_rows_loop(domain_rows, sorted_views, row_index + 1u64)
-                    }
-                }
-            }
-        },
-        false -> true
-    }
-}
-
 machine find_domain_row_by_register(
     domain_rows: @[FrontierDomainRow],
     register_id: u32,
@@ -918,51 +506,6 @@ machine find_domain_row_by_register(
                 false -> find_domain_row_by_register(domain_rows, register_id, row_index + 1u64)
             },
         false -> domain_rows.length
-    }
-}
-
-machine collect_palette_peers_loop(
-    domain_rows: @[FrontierDomainRow],
-    sorted_views: @[u32],
-    palette_start: u64,
-    palette_len: u64,
-    peers: @mutable [u32],
-    peer_row_indices: @mutable [u64],
-    peer_count: @mutable u64,
-    row_index: u64
-) -> bool8
-    requires peers.length == 64u64 && peer_row_indices.length == 64u64 && row_index <= domain_rows.length
-    terminates by domain_rows.length - row_index {
-    transition row_index < domain_rows.length {
-        true -> {
-            let row: FrontierDomainRow = domain_rows[row_index];
-            let vlen: u64 = row.views_len as u64;
-            let matches_palette: bool8 = vlen > 0u64 && views_subset_of_palette(sorted_views, row.views_start as u64, vlen, palette_start, palette_len, 0u64);
-            match matches_palette {
-                true ->
-                    match $peer_count >= 64u64 {
-                        true -> false,
-                        false -> {
-                            peers[$peer_count] = row.register_id;
-                            peer_row_indices[$peer_count] = row_index;
-                            $peer_count = $peer_count + 1u64;
-                            collect_palette_peers_loop(
-                                domain_rows,
-                                sorted_views,
-                                palette_start,
-                                palette_len,
-                                peers,
-                                peer_row_indices,
-                                peer_count,
-                                row_index + 1u64
-                            )
-                        }
-                    },
-                false ->
-                    collect_palette_peers_loop(domain_rows, sorted_views, palette_start, palette_len, peers, peer_row_indices, peer_count, row_index + 1u64)
-            }
-        },
-        false -> true
     }
 }
 
@@ -995,48 +538,6 @@ machine zero_u64_array(
         true -> {
             buf[elem_index] = 0u64;
             zero_u64_array(buf, elem_index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_u32_array(
-    buf: @mutable [u32],
-    elem_index: u64
-)
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index < buf.length {
-        true -> {
-            buf[elem_index] = 0u32;
-            zero_u32_array(buf, elem_index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine build_adjacency_loop(
-    edges: @[FrontierEdge],
-    peers: @[u32],
-    peer_count: u64,
-    adjacency: @mutable [u64],
-    edge_index: u64
-)
-    requires peer_count <= 64u64 && peer_count <= peers.length && adjacency.length == 64u64 && edge_index <= edges.length
-    terminates by edges.length - edge_index {
-    transition edge_index < edges.length {
-        true -> {
-            let edge: FrontierEdge = edges[edge_index];
-            let left_pos: u64 = find_peer_position(peers, peer_count, edge.lower, 0u64);
-            let right_pos: u64 = find_peer_position(peers, peer_count, edge.higher, 0u64);
-            match left_pos < peer_count && right_pos < peer_count && left_pos != right_pos && left_pos < 64u64 && right_pos < 64u64 {
-                true -> {
-                    adjacency[left_pos] = adjacency[left_pos] | (1u64 << right_pos);
-                    adjacency[right_pos] = adjacency[right_pos] | (1u64 << left_pos);
-                },
-                false -> {}
-            };
-            build_adjacency_loop(edges, peers, peer_count, adjacency, edge_index + 1u64)
         },
         false -> {}
     }
@@ -1084,410 +585,6 @@ machine u32_slice_contains(
     }
 }
 
-machine populate_certificate_members_loop(
-    witness_peers: @[u64],
-    witness_len: u64,
-    peers: @[u32],
-    peer_row_indices: @[u64],
-    peer_count: u64,
-    domain_rows: @[FrontierDomainRow],
-    deficit: u64,
-    cert: @mutable ShortageCertificate,
-    elem_index: u64
-)
-    requires witness_len <= 64u64 && witness_len <= witness_peers.length && peer_count <= 64u64
-    requires peers.length == 64u64 && peer_row_indices.length == 64u64 && deficit <= FRONTIER_MAX_STEPS
-    requires elem_index <= witness_len
-    terminates by witness_len - elem_index {
-    transition elem_index < witness_len {
-        true -> {
-            let peer_pos: u64 = witness_peers[elem_index];
-            match peer_pos < peer_count {
-                true -> {
-                    let reg_id: u32 = peers[peer_pos];
-                    cert.members[elem_index] = reg_id;
-                    let row_idx: u64 = peer_row_indices[peer_pos];
-                    match row_idx < domain_rows.length {
-                        true -> {
-                            let row: FrontierDomainRow = domain_rows[row_idx];
-                            match row.is_eligible {
-                                true -> {
-                                    match cert.obstruction_count < deficit && cert.obstruction_count < 8u64 {
-                                        true -> {
-                                            cert.obstruction[cert.obstruction_count] = reg_id;
-                                            cert.obstruction_count = cert.obstruction_count + 1u64;
-                                        },
-                                        false -> {}
-                                    };
-                                    match row.is_cheap_frame && cert.rematerialize_count < deficit && cert.rematerialize_count < 8u64 {
-                                        true -> {
-                                            cert.rematerialize[cert.rematerialize_count] = reg_id;
-                                            cert.rematerialize_count = cert.rematerialize_count + 1u64;
-                                        },
-                                        false -> {}
-                                    };
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-            populate_certificate_members_loop(witness_peers, witness_len, peers, peer_row_indices, peer_count, domain_rows, deficit, cert, elem_index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine backfill_rematerialize_loop(
-    deficit: u64,
-    cert: @mutable ShortageCertificate,
-    obs_index: u64
-)
-    requires deficit <= 8u64 && obs_index <= deficit
-    terminates by deficit - obs_index {
-    transition obs_index < deficit {
-        true -> {
-            let reg_id: u32 = cert.obstruction[obs_index];
-            match cert.rematerialize_count < deficit && cert.rematerialize_count < 8u64 {
-                true ->
-                    match !u32_slice_contains(@cert.rematerialize[..], cert.rematerialize_count, reg_id, 0u64) {
-                        true -> {
-                            cert.rematerialize[cert.rematerialize_count] = reg_id;
-                            cert.rematerialize_count = cert.rematerialize_count + 1u64;
-                        },
-                        false -> {}
-                    },
-                false -> {}
-            };
-            backfill_rematerialize_loop(deficit, cert, obs_index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-// Collect at most one distinct shortage per failed register. Each mask
-// records a clique over the same candidate palette.
-machine member_bits(
-    members: @[u64],
-    count: u64,
-    index: u64,
-    bits: u64
-) -> u64
-    requires index <= count && count <= members.length
-    terminates by count - index {
-    transition index < count {
-        true -> {
-            let peer: u64 = members[index];
-            match peer < 64u64 {
-                true -> member_bits(members, count, index + 1u64, bits | (1u64 << peer)),
-                false -> 0u64
-            }
-        },
-        false -> bits
-    }
-}
-
-machine contains_shortage(
-    shortages: @[u64],
-    count: u64,
-    bits: u64
-) -> bool8
-    requires count <= shortages.length
-    terminates by count {
-    transition count > 0u64 {
-        true ->
-            match shortages[count - 1u64] == bits {
-                true -> true,
-                false -> contains_shortage(shortages, count - 1u64, bits)
-            },
-        false -> false
-    }
-}
-
-machine collect_shortages(
-    adjacency: @[u64],
-    peer_count: u64,
-    seeds: @[u64],
-    capacity: u64,
-    shortages: @mutable [u64],
-    index: u64,
-    count: u64
-) -> u64
-    requires index <= seeds.length && count <= index && seeds.length <= shortages.length
-    ensures result <= shortages.length
-    terminates by seeds.length - index {
-    transition index < seeds.length {
-        true -> {
-            let seed: [u64; 1] = [seeds[index]];
-            mutable members: [u64; 64];
-            let length: u64 = find_shortage_clique(adjacency, peer_count, @seed[..], 1u64, capacity, @mutable members[..]);
-            let bits: u64 = member_bits(@members[..], length, 0u64, 0u64);
-            match bits != 0u64 && !contains_shortage(@shortages[..], count, bits) {
-                true -> {
-                    shortages[count] = bits;
-                    collect_shortages(adjacency, peer_count, seeds, capacity, shortages, index + 1u64, count + 1u64)
-                },
-                false -> collect_shortages(adjacency, peer_count, seeds, capacity, shortages, index + 1u64, count)
-            }
-        },
-        false -> count
-    }
-}
-
-machine coverage_score(
-    shortages: @[u64],
-    count: u64,
-    capacity: u64,
-    chosen: u64,
-    bit: u64,
-    score: u64
-) -> u64
-    requires count <= shortages.length
-    terminates by count {
-    transition count > 0u64 {
-        true -> {
-            let members: u64 = shortages[count - 1u64];
-            let active: u64 = members ^ (members & chosen);
-            let covered: bool8 = popcount_u64(active) > capacity && (active & bit) != 0u64;
-            let next: u64 = match covered {
-                true -> score +| 1u64,
-                false -> score
-            };
-            coverage_score(shortages, count - 1u64, capacity, chosen, bit, next)
-        },
-        false -> score
-    }
-}
-
-machine best_cover_peer(
-    shortages: @[u64],
-    capacity: u64,
-    eligible: u64,
-    chosen: u64,
-    index: u64,
-    best: u64,
-    score: u64
-) -> u64
-    requires index <= 64u64
-    terminates by 64u64 - index {
-    transition index < 64u64 {
-        true -> {
-            let bit: u64 = 1u64 << index;
-            let next: u64 = match (eligible & bit) != 0u64 && (chosen & bit) == 0u64 {
-                true -> coverage_score(shortages, shortages.length, capacity, chosen, bit, 0u64),
-                false -> 0u64
-            };
-            match next > score {
-                true -> best_cover_peer(shortages, capacity, eligible, chosen, index + 1u64, index, next),
-                false -> best_cover_peer(shortages, capacity, eligible, chosen, index + 1u64, best, score)
-            }
-        },
-        false -> best
-    }
-}
-
-machine cover_loop(
-    shortages: @[u64],
-    capacity: u64,
-    eligible: u64,
-    chosen: u64,
-    peers: @[u32],
-    plan: @mutable [u32],
-    count: u64
-) -> u64
-    requires count <= 8u64
-    ensures result <= 8u64
-    terminates by 8u64 - count {
-    transition coverage_score(shortages, shortages.length, capacity, chosen, FRONTIER_NONE_U64, 0u64) == 0u64 {
-        true -> count,
-        false -> {
-            let peer: u64 = best_cover_peer(shortages, capacity, eligible, chosen, 0u64, 64u64, 0u64);
-            match count < 8u64 && count < plan.length && peer < peers.length && peer < 64u64 {
-                true -> {
-                    plan[count] = peers[peer];
-                    cover_loop(shortages, capacity, eligible, chosen | (1u64 << peer), peers, plan, count + 1u64)
-                },
-                false -> 0u64
-            }
-        }
-    }
-}
-
-public machine cover_shortages(
-    adjacency: @[u64],
-    peers: @[u32],
-    seeds: @[u64],
-    capacity: u64,
-    eligible: u64,
-    plan: @mutable [u32]
-) -> u64
-    ensures result <= 8u64 {
-    match seeds.length <= 8u64 && peers.length <= 64u64 {
-        true -> {
-            mutable shortages: [u64; 8];
-            let count: u64 = collect_shortages(adjacency, peers.length, seeds, capacity, @mutable shortages[..], 0u64, 0u64);
-            match count >= 2u64 {
-                true -> cover_loop(@shortages[..count], capacity, eligible, 0u64, peers, plan, 0u64),
-                false -> 0u64
-            }
-        },
-        false -> 0u64
-    }
-}
-
-machine eligible_mask(
-    indices: @[u64],
-    rows: @[FrontierDomainRow],
-    index: u64,
-    mask: u64
-) -> u64
-    requires index <= indices.length
-    terminates by indices.length - index {
-    transition index < indices.length && index < 64u64 {
-        true -> {
-            let row: u64 = indices[index];
-            let next: u64 = match row < rows.length && rows[row].is_eligible {
-                true -> mask | (1u64 << index),
-                false -> mask
-            };
-            eligible_mask(indices, rows, index + 1u64, next)
-        },
-        false -> mask
-    }
-}
-
-public machine empty_certificate(
-) -> ShortageCertificate {
-    zero_value::<ShortageCertificate>()
-}
-
-// Mirrors `frontier.rs::certify` 1:1.
-public machine certify_shortage(
-    selected: |selections|::OptimizationSelections,
-    register_count: u64,
-    domain_rows: @[FrontierDomainRow],
-    sorted_views: @[u32],
-    edges: @[FrontierEdge],
-    failures: @[u32],
-    has_consecutive_tuples: bool8
-) -> ShortageCertificate {
-    let invalid: ShortageCertificate = empty_certificate();
-    match has_consecutive_tuples || register_count > FRONTIER_MAX_REGISTERS || domain_rows.length > FRONTIER_MAX_REGISTERS || edges.length > FRONTIER_MAX_EDGES
-            || failures.length == 0u64 || failures.length > FRONTIER_MAX_STEPS {
-        true -> invalid,
-        false ->
-            match !validate_domain_rows_loop(domain_rows, sorted_views, 0u64) {
-                true -> invalid,
-                false -> {
-                    let seed_reg: u32 = failures[0u64];
-                    let seed_row_idx: u64 = find_domain_row_by_register(domain_rows, seed_reg, 0u64);
-                    match seed_row_idx >= domain_rows.length {
-                        true -> invalid,
-                        false -> {
-                            let seed_row: FrontierDomainRow = domain_rows[seed_row_idx];
-                            let palette_start: u64 = seed_row.views_start as u64;
-                            let palette_len: u64 = seed_row.views_len as u64;
-                            mutable peers: [u32; 64];
-                            mutable peer_row_indices: [u64; 64];
-                            zero_u32_array(@mutable peers[..], 0u64);
-                            zero_u64_array(@mutable peer_row_indices[..], 0u64);
-                            mutable peer_count: u64 = 0u64;
-                            let peers_ok: bool8 = collect_palette_peers_loop(
-                                domain_rows,
-                                sorted_views,
-                                palette_start,
-                                palette_len,
-                                @mutable peers[..],
-                                @mutable peer_row_indices[..],
-                                @mutable peer_count,
-                                0u64
-                            );
-                            match !peers_ok || peer_count <= palette_len || peer_count > FRONTIER_MAX_PEERS {
-                                true -> invalid,
-                                false -> {
-                                    mutable adjacency: [u64; 64];
-                                    zero_u64_array(@mutable adjacency[..], 0u64);
-                                    build_adjacency_loop(edges, @peers[..], peer_count, @mutable adjacency[..], 0u64);
-                                    mutable seeds: [u64; 8];
-                                    zero_u64_array(@mutable seeds[..], 0u64);
-                                    let seeds_ok: bool8 = map_failures_to_seeds_loop(failures, @peers[..], peer_count, @mutable seeds[..], 0u64);
-                                    match !seeds_ok {
-                                        true -> invalid,
-                                        false -> {
-                                            mutable witness_peers: [u64; 64];
-                                            zero_u64_array(@mutable witness_peers[..], 0u64);
-                                            let witness_len: u64 = find_shortage_witness(
-                                                @adjacency[..],
-                                                peer_count,
-                                                @seeds[..],
-                                                failures.length,
-                                                palette_len,
-                                                @mutable witness_peers[..]
-                                            );
-                                            match witness_len <= palette_len || witness_len > 64u64 {
-                                                true -> invalid,
-                                                false -> {
-                                                    let deficit: u64 = witness_len - palette_len;
-                                                    match deficit > FRONTIER_MAX_STEPS {
-                                                        true -> invalid,
-                                                        false -> {
-                                                            mutable cert: ShortageCertificate = empty_certificate();
-                                                            cert.capacity = palette_len;
-                                                            match |selections|::opt_selections_contains(
-                                                                    selected,
-                                                                    |catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE
-                                                                ) && peer_count <= 64u64 && failures.length <= 8u64 {
-                                                                true -> {
-                                                                    let eligible: u64 = eligible_mask(@peer_row_indices[..peer_count], domain_rows, 0u64, 0u64);
-                                                                    cert.simultaneous_count = cover_shortages(
-                                                                        @adjacency[..],
-                                                                        @peers[..peer_count],
-                                                                        @seeds[..failures.length],
-                                                                        palette_len,
-                                                                        eligible,
-                                                                        @mutable cert.simultaneous[..]
-                                                                    );
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                            cert.member_count = witness_len;
-                                                            populate_certificate_members_loop(
-                                                                @witness_peers[..],
-                                                                witness_len,
-                                                                @peers[..],
-                                                                @peer_row_indices[..],
-                                                                peer_count,
-                                                                domain_rows,
-                                                                deficit,
-                                                                @mutable cert,
-                                                                0u64
-                                                            );
-                                                            match cert.obstruction_count != deficit {
-                                                                true -> invalid,
-                                                                false -> {
-                                                                    backfill_rematerialize_loop(deficit, @mutable cert, 0u64);
-                                                                    cert.valid = true;
-                                                                    cert
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
 machine u32_arrays_equal_prefix(
     left: @[u32],
     right: @[u32],
@@ -1506,13 +603,43 @@ machine u32_arrays_equal_prefix(
     }
 }
 
+public data ShortageCertificateSummary [copy] {
+    valid: bool8;
+    capacity: u64;
+    member_count: u64;
+    obstruction_count: u64;
+    rematerialize_count: u64;
+    simultaneous_count: u64;
+}
+
+public machine empty_certificate_summary(
+) -> ShortageCertificateSummary
+    ensures !result.valid
+        && result.capacity == 0u64
+        && result.member_count == 0u64
+        && result.obstruction_count == 0u64
+        && result.rematerialize_count == 0u64
+        && result.simultaneous_count == 0u64 {
+    ShortageCertificateSummary {
+        valid: false,
+        capacity: 0u64,
+        member_count: 0u64,
+        obstruction_count: 0u64,
+        rematerialize_count: 0u64,
+        simultaneous_count: 0u64
+    }
+}
+
 machine plans_identical(
-    cert: ShortageCertificate
+    obstruction: @[u32],
+    obstruction_count: u64,
+    rematerialize: @[u32],
+    rematerialize_count: u64
 ) -> bool8 {
-    cert.obstruction_count == cert.rematerialize_count && cert.obstruction_count <= 8u64 && u32_arrays_equal_prefix(
-        @cert.obstruction[..],
-        @cert.rematerialize[..],
-        cert.obstruction_count,
+    obstruction_count == rematerialize_count && obstruction_count <= obstruction.length && rematerialize_count <= rematerialize.length && u32_arrays_equal_prefix(
+        obstruction,
+        rematerialize,
+        obstruction_count,
         0u64
     )
 }
@@ -1527,19 +654,21 @@ machine score_strictly_better(
 // Mirrors `frontier.rs::choose` 1:1.
 public machine choose_frontier_route(
     mode: u8,
-    cert: ShortageCertificate,
+    cert: ShortageCertificateSummary,
+    obstruction: @[u32],
+    rematerialize: @[u32],
     ordinary_score: RouteScore,
     obstruction_score: RouteScore,
     rematerialize_score: RouteScore
 ) -> RouteChoice {
-    match !cert.valid || mode > MODE_PREDICT {
+    match !cert.valid || mode > MODE_PREDICT || cert.obstruction_count > obstruction.length || cert.rematerialize_count > rematerialize.length {
         true -> RouteChoice {
                 winning_route: ROUTE_ORDINARY,
                 attempts: 1u64,
                 attempted_routes: [ROUTE_ORDINARY, 0u8, 0u8, 0u8]
             },
         false -> {
-            let same_plan: bool8 = plans_identical(cert);
+            let same_plan: bool8 = plans_identical(obstruction, cert.obstruction_count, rematerialize, cert.rematerialize_count);
             match mode != MODE_RETAIN {
                 true -> {
                     let primary_route: u8 = match mode == MODE_OBSTRUCTION || (mode == MODE_PREDICT && same_plan) {
@@ -1568,9 +697,21 @@ public machine choose_frontier_route(
                         |catalog|::OPT_ADVANCED_SPILL_RECOVERY,
                         |catalog|::OPT_REMATERIALIZATION_ALTERNATIVES
                     ];
+                    let empty_sim: [u32; 0] = [];
+                    let retain_cert: ShortageCertificateSummary = ShortageCertificateSummary {
+                        valid: cert.valid,
+                        capacity: cert.capacity,
+                        member_count: cert.member_count,
+                        obstruction_count: cert.obstruction_count,
+                        rematerialize_count: cert.rematerialize_count,
+                        simultaneous_count: 0u64
+                    };
                     choose_selected_frontier(
                         |selections|::opt_selections_from_tags(@tags[..]).selections,
-                        cert,
+                        retain_cert,
+                        obstruction,
+                        rematerialize,
+                        @empty_sim[..],
                         ordinary_score,
                         obstruction_score,
                         rematerialize_score,
@@ -1584,7 +725,10 @@ public machine choose_frontier_route(
 
 public machine choose_selected_frontier(
     selected: |selections|::OptimizationSelections,
-    cert: ShortageCertificate,
+    cert: ShortageCertificateSummary,
+    obstruction: @[u32],
+    rematerialize: @[u32],
+    simultaneous_plan: @[u32],
     ordinary_score: RouteScore,
     obstruction_score: RouteScore,
     rematerialize_score: RouteScore,
@@ -1595,31 +739,35 @@ public machine choose_selected_frontier(
         attempts: 1u64,
         attempted_routes: [ROUTE_ORDINARY, 0u8, 0u8, 0u8]
     };
-    match !cert.valid || !ordinary_score.completed || cert.obstruction_count > 8u64 || cert.rematerialize_count > 8u64 || cert.simultaneous_count > 8u64 {
+    match !cert.valid || !ordinary_score.completed || cert.obstruction_count > obstruction.length || cert.rematerialize_count > rematerialize.length
+            || cert.simultaneous_count > simultaneous_plan.length {
         true -> choice,
         false -> {
             mutable best: RouteScore = ordinary_score;
-            let obstruction: bool8 = cert.obstruction_count > 0u64 && |selections|::opt_selections_contains(selected, |catalog|::OPT_ADVANCED_SPILL_RECOVERY);
-            let rematerialize: bool8 = cert.rematerialize_count > 0u64 && |selections|::opt_selections_contains(
+            let use_obstruction: bool8 = cert.obstruction_count > 0u64 && |selections|::opt_selections_contains(
+                selected,
+                |catalog|::OPT_ADVANCED_SPILL_RECOVERY
+            );
+            let use_rematerialize: bool8 = cert.rematerialize_count > 0u64 && |selections|::opt_selections_contains(
                 selected,
                 |catalog|::OPT_REMATERIALIZATION_ALTERNATIVES
-            ) && !(obstruction && plans_identical(cert));
-            let duplicate: bool8 = (obstruction && cert.obstruction_count == cert.simultaneous_count && u32_arrays_equal_prefix(
-                @cert.obstruction[..],
-                @cert.simultaneous[..],
+            ) && !(use_obstruction && plans_identical(obstruction, cert.obstruction_count, rematerialize, cert.rematerialize_count));
+            let duplicate: bool8 = (use_obstruction && cert.obstruction_count == cert.simultaneous_count && u32_arrays_equal_prefix(
+                obstruction,
+                simultaneous_plan,
                 cert.simultaneous_count,
                 0u64
-            )) || (rematerialize && cert.rematerialize_count == cert.simultaneous_count && u32_arrays_equal_prefix(
-                @cert.rematerialize[..],
-                @cert.simultaneous[..],
+            )) || (use_rematerialize && cert.rematerialize_count == cert.simultaneous_count && u32_arrays_equal_prefix(
+                rematerialize,
+                simultaneous_plan,
                 cert.simultaneous_count,
                 0u64
             ));
-            let simultaneous: bool8 = cert.simultaneous_count > 0u64 && !duplicate && |selections|::opt_selections_contains(
+            let use_simultaneous: bool8 = cert.simultaneous_count > 0u64 && !duplicate && |selections|::opt_selections_contains(
                 selected,
                 |catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE
             );
-            match obstruction && choice.attempts < 4u64 {
+            match use_obstruction && choice.attempts < 4u64 {
                 true -> {
                     choice.attempted_routes[choice.attempts] = ROUTE_OBSTRUCTION;
                     choice.attempts = choice.attempts + 1u64;
@@ -1633,7 +781,7 @@ public machine choose_selected_frontier(
                 },
                 false -> {}
             };
-            match rematerialize && choice.attempts < 4u64 {
+            match use_rematerialize && choice.attempts < 4u64 {
                 true -> {
                     choice.attempted_routes[choice.attempts] = ROUTE_REMATERIALIZE;
                     choice.attempts = choice.attempts + 1u64;
@@ -1647,7 +795,7 @@ public machine choose_selected_frontier(
                 },
                 false -> {}
             };
-            match simultaneous && choice.attempts < 4u64 {
+            match use_simultaneous && choice.attempts < 4u64 {
                 true -> {
                     choice.attempted_routes[choice.attempts] = ROUTE_SIMULTANEOUS;
                     choice.attempts = choice.attempts + 1u64;
@@ -1667,16 +815,8 @@ public machine choose_selected_frontier(
 
 // ============================================================================
 // Multi-word bitset shortage clique, witness, and certification
-// (lifts FRONTIER_MAX_PEERS = 64 cap and upgrades peer sorting to O(V log V))
+// (unbounded peer count and O(V log V) peer sorting)
 // ============================================================================
-
-public data ShortageCertificateSummary [copy] {
-    valid: bool8;
-    capacity: u64;
-    member_count: u64;
-    obstruction_count: u64;
-    rematerialize_count: u64;
-}
 
 public machine frontier_bitset_words(
     peer_count: u64
@@ -2338,7 +1478,362 @@ machine build_adjacency_bitset_loop(
     }
 }
 
+machine bitset_rows_equal_loop(
+    words: @[u64],
+    left_base: u64,
+    right_base: u64,
+    row_words: u64,
+    w: u64
+) -> bool8
+    requires w <= row_words && left_base <= words.length && right_base <= words.length
+    requires row_words <= words.length - left_base && row_words <= words.length - right_base
+    terminates by row_words - w {
+    transition w < row_words {
+        false -> true,
+        true ->
+            match words[left_base + w] == words[right_base + w] {
+                false -> false,
+                true -> bitset_rows_equal_loop(words, left_base, right_base, row_words, w + 1u64)
+            }
+    }
+}
+
+machine contains_shortage_bitset_loop(
+    shortage_words: @[u64],
+    row_words: u64,
+    count: u64,
+    cand_base: u64,
+    idx: u64
+) -> bool8
+    requires row_words > 0u64 && row_words <= 1024u64 && count <= 1024u64
+    requires idx <= count && cand_base <= shortage_words.length && row_words <= shortage_words.length - cand_base
+    requires count * row_words <= shortage_words.length
+    terminates by count - idx {
+    transition idx < count {
+        false -> false,
+        true -> {
+            let row_base: u64 = idx * row_words;
+            match row_base <= shortage_words.length && row_words <= shortage_words.length - row_base {
+                false -> false,
+                true ->
+                    match bitset_rows_equal_loop(shortage_words, row_base, cand_base, row_words, 0u64) {
+                        true -> true,
+                        false -> contains_shortage_bitset_loop(shortage_words, row_words, count, cand_base, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine mark_member_bits_loop(
+    members: @[u64],
+    member_len: u64,
+    peer_count: u64,
+    row_words: u64,
+    dst_words: @mutable [u64],
+    dst_base: u64,
+    idx: u64
+) -> bool8
+    requires member_len <= members.length && idx <= member_len
+    terminates by member_len - idx {
+    transition idx < member_len {
+        false -> true,
+        true -> {
+            let peer: u64 = members[idx];
+            match peer < peer_count {
+                false -> false,
+                true -> {
+                    bitset_row_set(dst_words, dst_base, row_words, peer);
+                    mark_member_bits_loop(members, member_len, peer_count, row_words, dst_words, dst_base, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine active_shortage_popcount_loop(
+    shortage_words: @[u64],
+    row_base: u64,
+    chosen_words: @[u64],
+    row_words: u64,
+    w: u64,
+    acc: u64
+) -> u64
+    requires w <= row_words && row_words <= chosen_words.length
+    requires row_base <= shortage_words.length && row_words <= shortage_words.length - row_base
+    terminates by row_words - w {
+    transition w < row_words {
+        false -> acc,
+        true -> {
+            let active: u64 = shortage_words[row_base + w] & (chosen_words[w] ^ 0xFFFFFFFFFFFFFFFFu64);
+            active_shortage_popcount_loop(shortage_words, row_base, chosen_words, row_words, w + 1u64, acc +| popcount_u64(active))
+        }
+    }
+}
+
+machine coverage_score_bitset_loop(
+    shortage_words: @[u64],
+    row_words: u64,
+    count: u64,
+    capacity: u64,
+    chosen_words: @[u64],
+    check_peer: bool8,
+    peer_idx: u64,
+    idx: u64,
+    score: u64
+) -> u64
+    requires row_words > 0u64 && row_words <= 1024u64 && count <= 1024u64
+    requires row_words <= chosen_words.length && count * row_words <= shortage_words.length && idx <= count
+    terminates by count - idx {
+    transition idx < count {
+        false -> score,
+        true -> {
+            let row_base: u64 = idx * row_words;
+            let row_uncovered: bool8 = row_base <= shortage_words.length && row_words <= shortage_words.length - row_base && active_shortage_popcount_loop(
+                shortage_words,
+                row_base,
+                chosen_words,
+                row_words,
+                0u64,
+                0u64
+            ) > capacity;
+            let covered: bool8 = row_uncovered && (!check_peer || (bitset_row_test(shortage_words, row_base, row_words, peer_idx) && !bitset_row_test(
+                chosen_words,
+                0u64,
+                row_words,
+                peer_idx
+            )));
+            let next_score: u64 = match covered {
+                true -> score +| 1u64,
+                false -> score
+            };
+            coverage_score_bitset_loop(shortage_words, row_words, count, capacity, chosen_words, check_peer, peer_idx, idx + 1u64, next_score)
+        }
+    }
+}
+
+machine best_cover_peer_bitset_loop(
+    shortage_words: @[u64],
+    row_words: u64,
+    count: u64,
+    peer_count: u64,
+    capacity: u64,
+    eligible_words: @[u64],
+    chosen_words: @[u64],
+    peer_idx: u64,
+    best_peer: u64,
+    best_score: u64
+) -> u64
+    requires row_words > 0u64 && row_words <= 1024u64 && count <= 1024u64 && peer_count <= 65536u64
+    requires row_words <= eligible_words.length && row_words <= chosen_words.length && count * row_words <= shortage_words.length
+    requires peer_idx <= peer_count
+    terminates by peer_count - peer_idx {
+    transition peer_idx < peer_count {
+        false -> best_peer,
+        true -> {
+            let usable: bool8 = bitset_row_test(eligible_words, 0u64, row_words, peer_idx) && !bitset_row_test(chosen_words, 0u64, row_words, peer_idx);
+            let score: u64 = match usable {
+                true -> coverage_score_bitset_loop(shortage_words, row_words, count, capacity, chosen_words, true, peer_idx, 0u64, 0u64),
+                false -> 0u64
+            };
+            match score > best_score {
+                true ->
+                    best_cover_peer_bitset_loop(
+                        shortage_words,
+                        row_words,
+                        count,
+                        peer_count,
+                        capacity,
+                        eligible_words,
+                        chosen_words,
+                        peer_idx + 1u64,
+                        peer_idx,
+                        score
+                    ),
+                false ->
+                    best_cover_peer_bitset_loop(
+                        shortage_words,
+                        row_words,
+                        count,
+                        peer_count,
+                        capacity,
+                        eligible_words,
+                        chosen_words,
+                        peer_idx + 1u64,
+                        best_peer,
+                        best_score
+                    )
+            }
+        }
+    }
+}
+
+// Multi-word bitset simultaneous obstruction coverage over arbitrary peer counts.
+public machine cover_shortages_bitset(
+    adj_words: @[u64],
+    row_words: u64,
+    peers: @[u32],
+    peer_count: u64,
+    seeds: @[u64],
+    seed_count: u64,
+    capacity: u64,
+    eligible_words: @[u64],
+    degrees_scratch: @mutable [u64],
+    order_scratch: @mutable [u64],
+    chosen_words_scratch: @mutable [u64],
+    members_scratch: @mutable [u64],
+    shortage_words_scratch: @mutable [u64],
+    cover_chosen_scratch: @mutable [u64],
+    plan_out: @mutable [u32]
+) -> u64
+    ensures result <= plan_out.length {
+    match peer_count == 0u64 || peer_count > 65536u64 || peer_count > peers.length || row_words == 0u64 || row_words > 1024u64 || seed_count < 2u64
+            || seed_count > 1024u64 || seed_count > seeds.length || row_words > eligible_words.length || row_words > cover_chosen_scratch.length
+            || seed_count * row_words > shortage_words_scratch.length {
+        true -> 0u64,
+        false -> {
+            let count: u64 = collect_shortages_bitset(
+                adj_words,
+                row_words,
+                peer_count,
+                seeds,
+                seed_count,
+                capacity,
+                degrees_scratch,
+                order_scratch,
+                chosen_words_scratch,
+                members_scratch,
+                shortage_words_scratch,
+                0u64,
+                0u64
+            );
+            match count >= 2u64 && count <= seed_count {
+                false -> 0u64,
+                true -> {
+                    zero_u64_array(@mutable cover_chosen_scratch[0u64..row_words], 0u64);
+                    let max_steps: u64 = match plan_out.length < FRONTIER_MAX_STEPS {
+                        true -> plan_out.length,
+                        false -> FRONTIER_MAX_STEPS
+                    };
+                    cover_loop_bitset(
+                        @shortage_words_scratch[..],
+                        row_words,
+                        count,
+                        peers,
+                        peer_count,
+                        capacity,
+                        eligible_words,
+                        cover_chosen_scratch,
+                        plan_out,
+                        max_steps,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+
+    machine collect_shortages_bitset(
+        adj: @[u64],
+        rw: u64,
+        pc: u64,
+        seed_list: @[u64],
+        sc: u64,
+        cap: u64,
+        degs: @mutable [u64],
+        ord: @mutable [u64],
+        chosen: @mutable [u64],
+        members: @mutable [u64],
+        shortages: @mutable [u64],
+        sidx: u64,
+        count: u64
+    ) -> u64
+        requires rw > 0u64 && rw <= 1024u64 && pc > 0u64 && pc <= 65536u64
+        requires sc <= 1024u64 && sc <= seed_list.length && sc * rw <= shortages.length
+        requires sidx <= sc && count <= sidx
+        ensures result <= sc
+        terminates by sc - sidx {
+        transition sidx < sc {
+            false -> count,
+            true -> {
+                let single: [u64; 1] = [seed_list[sidx]];
+                let length: u64 = find_shortage_clique_bitset(adj, rw, pc, @single[..], 1u64, cap, degs, ord, chosen, members);
+                let cand_base: u64 = count * rw;
+                match length > 0u64 && length <= members.length && cand_base <= shortages.length && rw <= shortages.length - cand_base {
+                    false -> collect_shortages_bitset(adj, rw, pc, seed_list, sc, cap, degs, ord, chosen, members, shortages, sidx + 1u64, count),
+                    true -> {
+                        zero_u64_array(@mutable shortages[cand_base..cand_base + rw], 0u64);
+                        let marked: bool8 = mark_member_bits_loop(@members[..], length, pc, rw, shortages, cand_base, 0u64);
+                        match marked && !contains_shortage_bitset_loop(@shortages[..], rw, count, cand_base, 0u64) {
+                            true -> collect_shortages_bitset(adj, rw, pc, seed_list, sc, cap, degs, ord, chosen, members, shortages, sidx + 1u64, count + 1u64),
+                            false -> collect_shortages_bitset(adj, rw, pc, seed_list, sc, cap, degs, ord, chosen, members, shortages, sidx + 1u64, count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine cover_loop_bitset(
+        shortages: @[u64],
+        rw: u64,
+        count: u64,
+        peer_ids: @[u32],
+        pc: u64,
+        cap: u64,
+        eligible: @[u64],
+        chosen: @mutable [u64],
+        plan: @mutable [u32],
+        max_steps: u64,
+        step: u64
+    ) -> u64
+        requires rw > 0u64 && rw <= 1024u64 && count <= 1024u64 && pc <= 65536u64 && pc <= peer_ids.length
+        requires rw <= eligible.length && rw <= chosen.length && count * rw <= shortages.length
+        requires max_steps <= plan.length && step <= max_steps
+        ensures result <= plan.length
+        terminates by max_steps - step {
+        transition coverage_score_bitset_loop(shortages, rw, count, cap, @chosen[..], false, 0u64, 0u64, 0u64) == 0u64 {
+            true -> step,
+            false -> {
+                let peer: u64 = best_cover_peer_bitset_loop(shortages, rw, count, pc, cap, eligible, @chosen[..], 0u64, pc, 0u64);
+                match step < max_steps && peer < pc {
+                    true -> {
+                        plan[step] = peer_ids[peer];
+                        bitset_row_set(chosen, 0u64, rw, peer);
+                        cover_loop_bitset(shortages, rw, count, peer_ids, pc, cap, eligible, chosen, plan, max_steps, step + 1u64)
+                    },
+                    false -> 0u64
+                }
+            }
+        }
+    }
+}
+
+machine populate_eligible_words_loop(
+    peer_row_indices: @[u64],
+    peer_count: u64,
+    rows: @[FrontierDomainRow],
+    row_words: u64,
+    eligible_words: @mutable [u64],
+    idx: u64
+)
+    requires peer_count <= peer_row_indices.length && idx <= peer_count
+    terminates by peer_count - idx {
+    transition idx < peer_count {
+        false -> {},
+        true -> {
+            let ridx: u64 = peer_row_indices[idx];
+            match ridx < rows.length && rows[ridx].is_eligible {
+                true -> bitset_row_set(eligible_words, 0u64, row_words, idx),
+                false -> {}
+            };
+            populate_eligible_words_loop(peer_row_indices, peer_count, rows, row_words, eligible_words, idx + 1u64)
+        }
+    }
+}
+
 public machine certify_shortage_bitset(
+    selected: |selections|::OptimizationSelections,
     domain_rows: @[FrontierDomainRow],
     sorted_views: @[u32],
     edges: @[FrontierEdge],
@@ -2353,20 +1848,19 @@ public machine certify_shortage_bitset(
     seeds_scratch: @mutable [u64],
     witness_peers_scratch: @mutable [u64],
     cand_members_scratch: @mutable [u64],
+    eligible_words_scratch: @mutable [u64],
+    shortage_words_scratch: @mutable [u64],
+    cover_chosen_scratch: @mutable [u64],
     members_out: @mutable [u32],
     obstruction_out: @mutable [u32],
-    rematerialize_out: @mutable [u32]
+    rematerialize_out: @mutable [u32],
+    simultaneous_out: @mutable [u32]
 ) -> ShortageCertificateSummary
     ensures result.member_count <= members_out.length
     ensures result.obstruction_count <= obstruction_out.length
-    ensures result.rematerialize_count <= rematerialize_out.length {
-    let invalid: ShortageCertificateSummary = ShortageCertificateSummary {
-        valid: false,
-        capacity: 0u64,
-        member_count: 0u64,
-        obstruction_count: 0u64,
-        rematerialize_count: 0u64
-    };
+    ensures result.rematerialize_count <= rematerialize_out.length
+    ensures result.simultaneous_count <= simultaneous_out.length {
+    let invalid: ShortageCertificateSummary = empty_certificate_summary();
     match has_consecutive_tuples || failures.length == 0u64 || failures.length > seeds_scratch.length {
         true -> invalid,
         false ->
@@ -2451,7 +1945,42 @@ public machine certify_shortage_bitset(
                                                                         @mutable remat_count,
                                                                         0u64
                                                                     );
-                                                                    match obs_count <= obstruction_out.length && remat_count <= rematerialize_out.length {
+                                                                    let sim_count: u64 = match |selections|::opt_selections_contains(
+                                                                            selected,
+                                                                            |catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE
+                                                                        ) && row_words <= eligible_words_scratch.length {
+                                                                        true -> {
+                                                                            zero_u64_array(@mutable eligible_words_scratch[0u64..row_words], 0u64);
+                                                                            populate_eligible_words_loop(
+                                                                                @peer_row_indices_scratch[..],
+                                                                                peer_count,
+                                                                                domain_rows,
+                                                                                row_words,
+                                                                                eligible_words_scratch,
+                                                                                0u64
+                                                                            );
+                                                                            cover_shortages_bitset(
+                                                                                @adj_words_scratch[..],
+                                                                                row_words,
+                                                                                @peers_scratch[..],
+                                                                                peer_count,
+                                                                                @seeds_scratch[..],
+                                                                                failures.length,
+                                                                                palette_len,
+                                                                                @eligible_words_scratch[..],
+                                                                                degrees_scratch,
+                                                                                order_scratch,
+                                                                                chosen_words_scratch,
+                                                                                cand_members_scratch,
+                                                                                shortage_words_scratch,
+                                                                                cover_chosen_scratch,
+                                                                                simultaneous_out
+                                                                            )
+                                                                        },
+                                                                        false -> 0u64
+                                                                    };
+                                                                    match obs_count <= obstruction_out.length && remat_count <= rematerialize_out.length
+                                                                            && sim_count <= simultaneous_out.length {
                                                                         false -> invalid,
                                                                         true ->
                                                                             ShortageCertificateSummary {
@@ -2459,7 +1988,8 @@ public machine certify_shortage_bitset(
                                                                                 capacity: palette_len,
                                                                                 member_count: witness_len,
                                                                                 obstruction_count: obs_count,
-                                                                                rematerialize_count: remat_count
+                                                                                rematerialize_count: remat_count,
+                                                                                simultaneous_count: sim_count
                                                                             }
                                                                     }
                                                                 }

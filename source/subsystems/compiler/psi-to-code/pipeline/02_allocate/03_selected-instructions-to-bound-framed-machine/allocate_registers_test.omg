@@ -1534,14 +1534,33 @@ public machine test_post_alloc_and_recovery()
     // 3-clique adjacency (0-1, 1-2, 0-2) with capacity 2 -> 3-member shortage witness
     let adj: [u64; 3] = [6u64, 5u64, 3u64];
     let seeds: [u64; 1] = [0u64];
+    mutable degs: [u64; 3];
+    mutable ord: [u64; 3];
+    mutable chosen: [u64; 1];
+    mutable cand: [u64; 4];
     mutable witness: [u64; 4];
-    let w_len: u64 = |s3_rsr_fr|::find_shortage_witness(@adj[..], 3u64, @seeds[..], 1u64, 2u64, @mutable witness[..]);
+    let w_len: u64 = |s3_rsr_fr|::find_shortage_witness_bitset(
+        @adj[..],
+        1u64,
+        3u64,
+        @seeds[..],
+        1u64,
+        2u64,
+        @mutable degs[..],
+        @mutable ord[..],
+        @mutable chosen[..],
+        @mutable cand[..],
+        @mutable witness[..]
+    );
     require_ok(w_len == 3u64);
 
-    let cert: |s3_rsr_fr|::ShortageCertificate = |s3_rsr_fr|::empty_certificate();
+    let cert: |s3_rsr_fr|::ShortageCertificateSummary = |s3_rsr_fr|::empty_certificate_summary();
+    let empty_plan: [u32; 0] = [];
     let r_choice: |s3_rsr_fr|::RouteChoice = |s3_rsr_fr|::choose_frontier_route(
         |s3_rsr_fr|::MODE_OBSTRUCTION,
         cert,
+        @empty_plan[..],
+        @empty_plan[..],
         |s3_rsr_fr|::RouteScore { completed: true, bytes: 16u64, instruction_count: 4u64 },
         |s3_rsr_fr|::RouteScore { completed: true, bytes: 8u64, instruction_count: 2u64 },
         |s3_rsr_fr|::RouteScore { completed: false, bytes: 0u64, instruction_count: 0u64 }
