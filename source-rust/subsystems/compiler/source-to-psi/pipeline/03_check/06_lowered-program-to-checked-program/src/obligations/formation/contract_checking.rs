@@ -250,7 +250,9 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                         machine,
                         format!("invalid declared scalar qualifications: {detail}"),
                     ),
-                    other @ ScalarQualificationError::MalformedStructuralFoundation(_) | other @ ScalarQualificationError::MalformedProposition(_) | other @ ScalarQualificationError::MalformedScalarReturnFoundation { .. } => (
+                    other @ ScalarQualificationError::MalformedStructuralFoundation(_)
+                    | other @ ScalarQualificationError::MalformedProposition(_)
+                    | other @ ScalarQualificationError::MalformedScalarReturnFoundation { .. } => (
                         fallback(),
                         format!("invalid declared scalar qualifications: {other:?}"),
                     ),
@@ -266,8 +268,14 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         // Run the independent read-only write-frame check alongside generic
         // shape validation and module contract formation. Exact refusal
         // precedence is preserved below.
+        let shared_analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+            .ok()
+            .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls));
         let run_shape_and_formation = || {
-            use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships_all;
+            use terminal_semantics::structural_qualifications::{
+                validate_generic_shape_with_memberships_all,
+                validate_generic_shape_with_memberships_all_with_analyses,
+            };
             let generic_shape_result = {
                 let _sub = monitor.phase("prepare_contract_checking/structural_qualifications");
                 #[cfg(feature = "publication-profile")]
@@ -290,13 +298,24 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                         }
                     }
                 }
-                validate_generic_shape_with_memberships_all(
-                    &memberships,
-                    &elaboration.static_reach_parameters,
-                    &elaboration.witness_boundary_conformances,
-                    &elaboration.private_helpers,
-                    &review_members,
-                )
+                if let Some(analyses) = &shared_analyses {
+                    validate_generic_shape_with_memberships_all_with_analyses(
+                        analyses,
+                        &memberships,
+                        &elaboration.static_reach_parameters,
+                        &elaboration.witness_boundary_conformances,
+                        &elaboration.private_helpers,
+                        &review_members,
+                    )
+                } else {
+                    validate_generic_shape_with_memberships_all(
+                        &memberships,
+                        &elaboration.static_reach_parameters,
+                        &elaboration.witness_boundary_conformances,
+                        &elaboration.private_helpers,
+                        &review_members,
+                    )
+                }
             };
             drop(memberships);
             match generic_shape_result {
@@ -313,7 +332,11 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         };
         let run_write_frames = || {
             let _sub = monitor.phase("prepare_contract_checking/write_frames");
-            terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
+            if let Some(analyses) = &shared_analyses {
+                terminal_semantics::borrowed_storage::validate_write_frames_with_analyses(analyses)
+            } else {
+                terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
+            }
         };
         let (formation_res, write_frames_res) = (run_shape_and_formation(), run_write_frames());
         match formation_res {
