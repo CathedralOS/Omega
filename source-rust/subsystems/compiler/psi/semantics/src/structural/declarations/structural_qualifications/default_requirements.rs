@@ -523,12 +523,57 @@ impl<'a> DefaultRequirements<'a> {
         })
     }
 
+    /// The declared domain IDs at `(root, path)` validated under snapshot
+    /// demand, without allocating `DefaultRequirement` rows or cloning `path`.
+    pub fn snapshot_domains_at(
+        &self,
+        root: PlaceId,
+        path: &[StructuralPathSegment],
+        carrier: StructuralTypeId,
+    ) -> Judged<Vec<StructuralDomainId>> {
+        let demand = DefaultDemand::Snapshot(&|_, _, _| None);
+        let mut named = Vec::new();
+        if let Some((_, _, memberships)) = self.declared.row(root)
+            && !memberships.is_empty()
+        {
+            if path.is_empty() {
+                for &id in &memberships.whole {
+                    named.extend(self.domain_clauses(id, carrier, path, demand, &[])?);
+                }
+            } else if !memberships.projected.is_empty() {
+                for id in memberships.beneath(path).whole {
+                    named.extend(self.domain_clauses(id, carrier, path, demand, &[])?);
+                }
+            }
+        }
+        if named.len() > 1 && !named.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !named.is_sorted() {
+                named.sort_unstable();
+            }
+            named.dedup();
+        }
+        Ok(named)
+    }
+
     /// Whether `root` has any declared whole or projected domain membership at any path.
     #[inline]
     pub fn root_has_declared_memberships(&self, root: PlaceId) -> bool {
         self.declared
             .row(root)
             .is_some_and(|(_, _, memberships)| !memberships.is_empty())
+    }
+
+    /// Whether `root` has any declared projected membership containing `AllElements`.
+    #[inline]
+    pub fn root_has_wildcard_memberships(&self, root: PlaceId) -> bool {
+        self.declared.row(root).is_some_and(|(_, _, memberships)| {
+            memberships.projected.iter().any(|qualified| {
+                qualified
+                    .path
+                    .iter()
+                    .any(|step| matches!(step, StructuralPathSegment::AllElements))
+            })
+        })
     }
 
     pub(super) fn projected_beneath(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {

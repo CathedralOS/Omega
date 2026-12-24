@@ -1035,32 +1035,28 @@ impl Lowering<'_> {
                 seed_obs_fast.push((exact, carrier, Vec::new()));
                 continue;
             }
-            let required = requirements
-                .snapshot_at(root, &path, carrier)
-                .map_err(|error| self.internal(error.detail))?;
-            if required.is_empty() {
-                continue;
-            }
-            let mut indices = Vec::with_capacity(required.len());
+            let mut indices = Vec::new();
             let mut domain_ids = Vec::new();
             let mut all_fast = default_observations.type_observations(carrier).is_some();
-            for item in &required {
-                match item.domain() {
-                    None => {
-                        if item.carrier != carrier {
-                            all_fast = false;
-                        }
-                    }
-                    Some(id) => {
-                        if default_observations.domain_observations(id).is_some() {
-                            domain_ids.push(id);
-                        } else {
-                            all_fast = false;
-                        }
+            if all_fast {
+                domain_ids = requirements
+                    .snapshot_domains_at(root, &path, carrier)
+                    .map_err(|error| self.internal(error.detail))?;
+                for &id in &domain_ids {
+                    if default_observations.domain_observations(id).is_none() {
+                        all_fast = false;
+                        break;
                     }
                 }
             }
             if !all_fast {
+                let required = requirements
+                    .snapshot_at(root, &path, carrier)
+                    .map_err(|error| self.internal(error.detail))?;
+                if required.is_empty() {
+                    continue;
+                }
+                indices.reserve(required.len());
                 for item in required {
                     let clause = requirements
                         .clause(&item)
@@ -1084,22 +1080,34 @@ impl Lowering<'_> {
             {
                 continue;
             }
-            let (selected, resolved) = (match type_index {
-                Some(index) => {
-                    terminal_semantics::canonical_static_projection(index, *root_type, &path)
+            let exact = if path.is_empty() {
+                if *root_type != carrier {
+                    return Err(self.internal("a default clause changed its actual carrier"));
                 }
-                None => {
-                    terminal_semantics::canonical_static_projection(types.iter(), *root_type, &path)
+                self.exact_root(root)?
+            } else {
+                let (selected, resolved) = (match type_index {
+                    Some(index) => {
+                        terminal_semantics::canonical_static_projection(index, *root_type, &path)
+                    }
+                    None => terminal_semantics::canonical_static_projection(
+                        types.iter(),
+                        *root_type,
+                        &path,
+                    ),
+                })
+                .ok_or_else(|| {
+                    self.internal("a default clause has no exact canonical storage path")
+                })?;
+                if resolved.id != carrier {
+                    return Err(self.internal("a default clause changed its actual carrier"));
                 }
-            })
-            .ok_or_else(|| self.internal("a default clause has no exact canonical storage path"))?;
-            if resolved.id != carrier {
-                return Err(self.internal("a default clause changed its actual carrier"));
-            }
-            let mut exact = self.exact_root(root)?;
-            for segment in selected {
-                exact = self.project(exact, projection(segment))?;
-            }
+                let mut exact = self.exact_root(root)?;
+                for segment in selected {
+                    exact = self.project(exact, projection(segment))?;
+                }
+                exact
+            };
             if all_fast {
                 seed_obs_fast.push((exact, carrier, domain_ids));
             } else {
@@ -1113,16 +1121,13 @@ impl Lowering<'_> {
             if slot >= seed_done.len() {
                 seed_done.resize(slot + 1, false);
             }
-            if domain_ids.is_empty() {
-                if seed_done[slot] {
-                    continue;
-                }
+            if !seed_done[slot] {
                 seed_done[slot] = true;
-            }
-            if let Some(obs) = default_observations.type_observations(carrier)
-                && !obs.is_empty()
-            {
-                self.name_default_observations(subject, exact, obs)?;
+                if let Some(obs) = default_observations.type_observations(carrier)
+                    && !obs.is_empty()
+                {
+                    self.name_default_observations(subject, exact, obs)?;
+                }
             }
             for id in domain_ids {
                 if let Some(obs) = default_observations.domain_observations(id)
@@ -1308,10 +1313,10 @@ impl Lowering<'_> {
                 if root_edges.is_empty() && !may_default {
                     continue;
                 }
-                let need_lineage = !root_edges.is_empty()
-                    || (may_default
-                        && matches!(carrier_step, CarrierStep::Structural(_))
-                        && requirements.root_has_declared_memberships(root));
+                let root_has_wildcard = may_default
+                    && matches!(carrier_step, CarrierStep::Structural(_))
+                    && requirements.root_has_wildcard_memberships(root);
+                let need_lineage = !root_edges.is_empty() || root_has_wildcard;
                 if need_lineage {
                     let _ = self.lineage_into(exact, &mut segments_buf)?;
                 }
@@ -1348,8 +1353,7 @@ impl Lowering<'_> {
                 let CarrierStep::Structural(carrier) = carrier_step else {
                     continue;
                 };
-                let root_has_memberships = requirements.root_has_declared_memberships(root);
-                let has_memberships = if root_has_memberships {
+                let has_memberships = if root_has_wildcard {
                     let Some(&(_, root_type)) = self.roots.get(root) else {
                         continue;
                     };
