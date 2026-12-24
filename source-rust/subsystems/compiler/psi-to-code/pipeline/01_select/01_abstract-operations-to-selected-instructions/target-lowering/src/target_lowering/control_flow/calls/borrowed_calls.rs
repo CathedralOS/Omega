@@ -6,7 +6,6 @@ use crate::target_lowering::function_signature::PreparedFunctionSignature;
 use crate::target_lowering::scalar::element_views::is_element_view_parameter;
 use crate::target_lowering::structural_layout::reference_projection_regions;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::AbstractOperation;
 use calling_conventions::ValueShape;
 use target_operations::{
     TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralParameter,
@@ -87,14 +86,7 @@ pub(crate) fn argument(
         && live
             .structural_homes
             .get(&argument.place)
-            .and_then(|home| home.operation_result())
-            .is_some_and(|(defining_operation, home_result)| {
-                function.operations().any(|operation| {
-                    matches!(operation,
-                        AbstractOperation::EstablishPrimitiveLocal { psi_operation, result, .. }
-                        if *psi_operation == defining_operation && result == home_result)
-                })
-            });
+            .is_some_and(|home| home.primitive_local);
     let primitive = super::primitive_storage::is_primitive_reference(declaration, types)
         || primitive_local && super::primitive_storage::is_primitive_referent(declaration, types);
     if let Some(home) = live.structural_homes.get(&argument.place)
@@ -186,14 +178,10 @@ pub(crate) fn argument(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let (identity, source) = if let Some(home) = live.structural_homes.get(&argument.place) {
-        let (defining_operation, home_result) = home
+        let (defining_operation, _home_result) = home
             .operation_result()
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
-        if !function.operations().any(|operation| {
-            matches!(operation,
-        AbstractOperation::EstablishPrimitiveLocal { psi_operation, result, .. }
-        if *psi_operation == defining_operation && result == home_result)
-        }) {
+        if !home.primitive_local {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
         (

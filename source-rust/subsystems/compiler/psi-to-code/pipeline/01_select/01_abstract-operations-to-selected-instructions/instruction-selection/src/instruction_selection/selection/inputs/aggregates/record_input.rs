@@ -533,10 +533,10 @@ pub(crate) fn projected_operand(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     argument: &terminal_psi::StructuralArgument,
 ) -> Option<(semantic_vocabulary::StructuralTypeId, u32)> {
-    let signature = source.structural.as_ref()?;
+    let _signature = source.structural.as_ref()?;
     let root = projected_root(source, argument)?;
     let (_, selected) = terminal_semantics::canonical_static_projection(
-        signature.structural_types.iter(),
+        source.declarations(),
         root,
         &argument.path,
     )?;

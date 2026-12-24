@@ -308,13 +308,12 @@ pub(crate) fn backing(
             )?;
         }
         StructuralTypeShape::FixedArray { .. }
-            if function.structural.as_ref().is_some_and(|signature| {
-                terminal_semantics::fixed_byte_extent(
-                    signature.structural_types.iter(),
+            if function.structural.is_some()
+                && terminal_semantics::fixed_byte_extent(
+                    function.declarations(),
                     geometry.selected,
                 )
-                .is_some()
-            }) =>
+                .is_some() =>
         {
             let offset_prov = provenance_for(builder, row);
             builder.emit_address_offset(displacement, pointer, output, offset_prov)?;

@@ -908,22 +908,24 @@ pub(crate) fn structural_argument(
     live: &LiveDefinitions<'_>,
     operations: &[TargetUnitOperation],
 ) -> Result<TargetStructuralArgument, LoweringError> {
+    let formal_has_qualifications = !formal.qualifications.is_empty();
+    let formal_has_projected_qualifications = !formal.projected_qualifications.is_empty();
     let declaration = &StructuralParameterDeclaration {
         place: argument.place,
         position: formal.position,
         structural_type: formal.structural_type,
         multiplicity: formal.multiplicity,
         access: formal.access,
-        qualifications: formal.qualifications.to_vec(),
-        projected_qualifications: formal.projected_qualifications.to_vec(),
-        additional_input_qualifications: formal.additional_input_qualifications.to_vec(),
+        qualifications: Vec::new(),
+        projected_qualifications: Vec::new(),
+        additional_input_qualifications: Vec::new(),
     };
     let destination = &TargetStructuralParameter {
         place: argument.place,
         structural_type: formal.structural_type,
         multiplicity: formal.multiplicity,
         access: formal.access,
-        projected_qualifications: formal.projected_qualifications.to_vec(),
+        projected_qualifications: Vec::new(),
         shape: placement.shape,
         placement: placement.placement.clone(),
     };
@@ -963,6 +965,7 @@ pub(crate) fn structural_argument(
     if let Some(argument) = super::byte_arguments::shared_owner_view(
         argument,
         declaration,
+        formal_has_projected_qualifications,
         destination,
         function,
         prepared,
@@ -1099,6 +1102,8 @@ pub(crate) fn structural_argument(
     lower_structural_argument(
         argument,
         declaration,
+        formal_has_qualifications,
+        formal_has_projected_qualifications,
         destination.shape,
         &destination.placement,
         callee,

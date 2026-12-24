@@ -508,10 +508,10 @@ pub(crate) fn validate(
             terminal_psi::StructuralAccess::SharedBorrow
             | terminal_psi::StructuralAccess::MutableBorrow
             | terminal_psi::StructuralAccess::WriteOnlyBorrow => {
-                let descriptor = signature.structural_types.iter().any(|declaration| {
-                    declaration.id == projected_type
-                        && declaration.shape.is_borrowed_view_byte_sequence()
-                });
+                let descriptor = source
+                    .geometry()
+                    .declaration(projected_type)
+                    .is_ok_and(|declaration| declaration.shape.is_borrowed_view_byte_sequence());
                 if descriptor || slice {
                     let classified = if slice {
                         projected_shape

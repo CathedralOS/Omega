@@ -444,7 +444,7 @@ pub(crate) fn lower<'a>(
                 .structural_homes
                 .insert(
                     result.place,
-                    super::LiveStructuralHome::operation(*psi_operation, result, shape),
+                    super::LiveStructuralHome::primitive_local(*psi_operation, result, shape),
                 )
                 .is_some()
             {

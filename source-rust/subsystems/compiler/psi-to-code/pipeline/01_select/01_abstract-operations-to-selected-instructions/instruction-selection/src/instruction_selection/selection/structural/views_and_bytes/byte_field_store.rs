@@ -19,7 +19,7 @@ pub(crate) fn replace(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
 ) -> Result<(), SelectedInstructionError> {
-    let signature = function.structural.as_ref().ok_or_else(|| invalid())?;
+    let _signature = function.structural.as_ref().ok_or_else(|| invalid())?;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
@@ -156,9 +156,11 @@ pub(crate) fn replace(
         .ok_or_else(|| invalid())?
         .0
     } else {
-        if !signature.structural_types.iter().any(|declaration| {
-            declaration.id == destination_type && declaration.shape.is_bounded_owned_byte_sequence()
-        }) {
+        if !function
+            .geometry()
+            .declaration(destination_type)
+            .is_ok_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence())
+        {
             return Err(invalid());
         }
         0

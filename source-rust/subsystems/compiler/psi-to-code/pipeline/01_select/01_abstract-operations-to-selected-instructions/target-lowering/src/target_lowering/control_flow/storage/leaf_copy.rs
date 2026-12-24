@@ -196,52 +196,53 @@ pub(crate) fn copy_extent<'a>(
     } else {
         shape
     };
-    let quotient = matches!(path, abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty())
-        && abstract_operations::quotients::licensed_copy(
-            types.catalog(),
-            function.machine,
-            psi_operation,
-            source,
-            root_type,
-            result,
-            function.operations(),
-        );
-    let occurrence_access = match path {
-        abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty() => function
-            .arrival_parameter(source)
-            .map(|parameter| parameter.access)
-            .or_else(|| {
-                function.operations().find_map(|operation| {
-                    let declaration = operation.structural_storage()?;
-                    (declaration.place == source).then(|| {
-                        terminal_semantics::descriptor_results::descriptor_value_access_in(
-                            types.declarations(),
-                            declaration.structural_type,
-                            declaration.multiplicity,
-                        )
-                        .unwrap_or(declaration.access)
-                    })
-                })
-            }),
-        abstract_operations::StructuralCopyPath::Ordinary(_)
-        | abstract_operations::StructuralCopyPath::Case(_) => None,
-    };
     if package_storage_type.is_some_and(|storage| storage != endpoint) {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    if endpoint != result.structural_type
-        && package_storage_type.is_none()
-        && !byte_carrier
-        && !quotient
-        && !terminal_semantics::shared_descriptor_copy_matches(
-            types.declarations(),
-            endpoint,
-            occurrence_access,
-            result.structural_type,
-            result.multiplicity,
-        )
-    {
-        return Err(LoweringError::unsupported_control_flow(function.machine));
+    if endpoint != result.structural_type && package_storage_type.is_none() && !byte_carrier {
+        let quotient = matches!(path, abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty())
+            && abstract_operations::quotients::licensed_copy(
+                types.catalog(),
+                function.machine,
+                psi_operation,
+                source,
+                root_type,
+                result,
+                function.operations(),
+            );
+        if !quotient {
+            let occurrence_access = match path {
+                abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty() => {
+                    function
+                        .arrival_parameter(source)
+                        .map(|parameter| parameter.access)
+                        .or_else(|| {
+                            function.operations().find_map(|operation| {
+                                let declaration = operation.structural_storage()?;
+                                (declaration.place == source).then(|| {
+                                    terminal_semantics::descriptor_results::descriptor_value_access_in(
+                                        types.declarations(),
+                                        declaration.structural_type,
+                                        declaration.multiplicity,
+                                    )
+                                    .unwrap_or(declaration.access)
+                                })
+                            })
+                        })
+                }
+                abstract_operations::StructuralCopyPath::Ordinary(_)
+                | abstract_operations::StructuralCopyPath::Case(_) => None,
+            };
+            if !terminal_semantics::shared_descriptor_copy_matches(
+                types.declarations(),
+                endpoint,
+                occurrence_access,
+                result.structural_type,
+                result.multiplicity,
+            ) {
+                return Err(LoweringError::unsupported_control_flow(function.machine));
+            }
+        }
     }
     let indices = super::scalar_sources::runtime_indices(
         indices,

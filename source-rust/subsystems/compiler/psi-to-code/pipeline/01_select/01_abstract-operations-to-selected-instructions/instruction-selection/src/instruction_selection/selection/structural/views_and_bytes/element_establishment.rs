@@ -136,7 +136,7 @@ pub(crate) fn establish(
         source.place,
     );
     let descriptor_root = read_parameter(function, source.place).filter(|parameter| {
-        terminal_semantics::view_descriptor_parameter(parameter, signature.structural_types.iter())
+        terminal_semantics::view_descriptor_parameter(parameter, function.declarations())
             || function
                 .blocks
                 .iter()

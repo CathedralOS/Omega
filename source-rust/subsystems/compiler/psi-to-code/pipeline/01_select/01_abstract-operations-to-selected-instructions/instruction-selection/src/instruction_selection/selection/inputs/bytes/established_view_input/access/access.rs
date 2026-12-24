@@ -40,9 +40,9 @@ fn same_descriptor_presentation(
     actual: semantic_vocabulary::StructuralTypeId,
     expected: semantic_vocabulary::StructuralTypeId,
 ) -> bool {
-    function.structural.as_ref().is_some_and(|signature| {
+    function.structural.as_ref().is_some_and(|_signature| {
         terminal_semantics::borrowed_referent_presentation(
-            signature.structural_types.iter(),
+            function.declarations(),
             actual,
             expected,
         ) == Some(terminal_semantics::BorrowedReferentPresentation::Unchanged)
@@ -54,7 +54,7 @@ fn view_access_with_budget(
     mut place: PlaceId,
     budget: usize,
 ) -> Option<A> {
-    let signature = function.structural.as_ref()?;
+    let _signature = function.structural.as_ref()?;
     let mut required = A::SharedBorrow;
     let mut initial = None;
     let mut expected_type = None;
@@ -62,8 +62,8 @@ fn view_access_with_budget(
         if let Some((_, result)) = super::descriptor_result(function, place)
             .or_else(|| super::descriptor_home(function, place))
         {
-            let access = terminal_semantics::descriptor_results::descriptor_value_access(
-                signature.structural_types.iter(),
+            let access = terminal_semantics::descriptor_results::descriptor_value_access_in(
+                function.declarations(),
                 result.structural_type,
                 result.multiplicity,
             )?;
@@ -73,25 +73,12 @@ fn view_access_with_budget(
                 }))
             .then_some(initial.unwrap_or(access));
         }
-        let mut declarations = signature
-            .structural_places
-            .iter()
-            .filter(|declaration| declaration.id == place);
+        let mut declarations = function.structural_place_declarations(place);
         let declaration = declarations.next()?;
         if declarations.next().is_some() {
             return None;
         }
-        let mut parameters = signature
-            .parameters
-            .iter()
-            .map(|parameter| (None, &parameter.semantic))
-            .chain(function.blocks.iter().flat_map(|block| {
-                block
-                    .structural_parameters
-                    .iter()
-                    .map(move |parameter| (Some(block.id), parameter))
-            }))
-            .filter(|(_, parameter)| parameter.place == place);
+        let mut parameters = function.structural_parameters_for_place(place);
         if let Some((owner, parameter)) = parameters.next() {
             let expected_kind = owner.map_or(
                 StructuralPlaceKind::Parameter {
@@ -104,7 +91,7 @@ fn view_access_with_budget(
             );
             let access = terminal_semantics::descriptor_parameter_access(
                 parameter,
-                signature.structural_types.iter(),
+                function.declarations(),
             )?;
             if parameters.next().is_some()
                 || declaration.kind != expected_kind
@@ -113,11 +100,13 @@ fn view_access_with_budget(
                 })
                 || (!parameter.qualifications.is_empty()
                     && !(matches!(access, A::SharedBorrow | A::MutableBorrow)
-                        && signature.structural_types.iter().any(|row| {
-                            row.id == parameter.structural_type
-                                && (row.shape.is_borrowed_byte_carrier()
-                                    || matches!(row.shape, StructuralTypeShape::ElementView { .. }))
-                        })))
+                        && function
+                            .geometry()
+                            .declaration(parameter.structural_type)
+                            .is_ok_and(|row| {
+                                row.shape.is_borrowed_byte_carrier()
+                                    || matches!(row.shape, StructuralTypeShape::ElementView { .. })
+                            })))
                 || !supplies(access, required)
             {
                 return None;
@@ -130,8 +119,7 @@ fn view_access_with_budget(
         {
             if required != A::SharedBorrow
                 || expected_type.is_some_and(|expected| !same_descriptor_presentation(function, structural_type, expected))
-                || !signature.structural_types.iter().any(|row|
-                    row.id == structural_type && row.shape.is_borrowed_byte_view())
+                || !function.geometry().declaration(structural_type).is_ok_and(|row| row.shape.is_borrowed_byte_view())
                 || !function.instructions().any(|row|
                     matches!(&row.kind, I::EstablishByteSequenceLiteral { destination, structural_type: actual, .. }
                         if destination == declaration && actual.id == structural_type)) {
@@ -142,16 +130,17 @@ fn view_access_with_budget(
         let (producer, structural_type) = declaration.kind.as_operation_result()?;
         if expected_type.is_some_and(|identity| {
             !same_descriptor_presentation(function, structural_type, identity)
-        }) || !signature.structural_types.iter().any(|row| {
-            row.id == structural_type
-                && (matches!(row.shape, StructuralTypeShape::ElementView { .. })
-                    || row.shape.is_borrowed_byte_carrier())
-        }) {
+        }) || !function
+            .geometry()
+            .declaration(structural_type)
+            .is_ok_and(|row| {
+                matches!(row.shape, StructuralTypeShape::ElementView { .. })
+                    || row.shape.is_borrowed_byte_carrier()
+            })
+        {
             return None;
         }
-        let mut producers = function
-            .instructions()
-            .filter(|row| row.operation == producer);
+        let mut producers = function.instructions_by_operation(producer);
         let row = producers.next()?;
         if producers.next().is_some() || row.result.is_some() {
             return None;
@@ -179,8 +168,8 @@ fn view_access_with_budget(
         {
             return None;
         }
-        let access = terminal_semantics::descriptor_results::descriptor_value_access(
-            signature.structural_types.iter(),
+        let access = terminal_semantics::descriptor_results::descriptor_value_access_in(
+            function.declarations(),
             result.structural_type,
             result.multiplicity,
         )?;
@@ -241,12 +230,13 @@ fn view_access_with_budget(
                 ..
             } => {
                 if *destination != place || source.access != access
-                    || !signature.structural_types.iter().any(|row| row.id == structural_type && (
+                    || !function.geometry().declaration(structural_type).is_ok_and(|row| {
                         matches!(row.shape, StructuralTypeShape::ElementView { element: declared, .. } if declared == *element)
-                        || row.shape.is_borrowed_byte_carrier() && signature.structural_types.iter().any(|leaf|
-                            leaf.id == *element && matches!(leaf.shape,
+                        || row.shape.is_borrowed_byte_carrier() && function.geometry().declaration(*element).is_ok_and(|leaf|
+                            matches!(leaf.shape,
                                 StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(integer))
-                                if Ok(integer) == semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8))))) {
+                                if Ok(integer) == semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)))
+                    }) {
                     return None;
                 }
                 projected_source_access(function, source, access, remaining)?;
@@ -266,24 +256,20 @@ fn projected_source_access(
 ) -> Option<()> {
     use crate::instruction_selection::structural_inputs::structural_reference_input as geometry;
     use structural_storage_queries::storage_projection::StructuralStorageProjection;
-    let signature = function.structural.as_ref()?;
+    let _signature = function.structural.as_ref()?;
     let types = function.geometry();
     let mut current = crate::instruction_selection::selection::reference_input::root_type(
         function,
         source.place,
     )?;
-    let mut authority = if types.iter().any(|row| {
-        row.id == current
-            && (matches!(row.shape, StructuralTypeShape::ElementView { .. })
-                || row.shape.is_borrowed_byte_carrier())
+    let mut authority = if types.declaration(current).is_ok_and(|row| {
+        matches!(row.shape, StructuralTypeShape::ElementView { .. })
+            || row.shape.is_borrowed_byte_carrier()
     }) {
         view_access_with_budget(function, source.place, budget)?
-    } else if let Some(parameter) = signature
-        .parameters
-        .iter()
-        .map(|parameter| &parameter.semantic)
-        .chain(function.block_structural_parameters())
-        .find(|parameter| parameter.place == source.place)
+    } else if let Some((_, parameter)) = function
+        .structural_parameters_for_place(source.place)
+        .next()
     {
         parameter.access
     } else {
@@ -326,7 +312,7 @@ fn projected_source_access(
     }
     let selected =
         structural_storage_queries::storage_projection::structural_borrowed_storage_projection(
-            types.iter(),
+            function.geometry().iter(),
             current,
             &source.path[prefix_start..],
             requested,
