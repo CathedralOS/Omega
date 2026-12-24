@@ -1743,6 +1743,16 @@ public machine is_int_type(
     kind == TY_KIND_INT || kind == TY_KIND_UNTYPED_INT
 }
 
+// Mirrors Rust `row.kind == TypeKind::Int && row.data_second == 0 && row.data_third != 0`:
+// computational unbounded `i` (`data_a == 1`) and `u` (`data_a == 0`), distinct from
+// mathematical `Int`/`UInt` (`TY_KIND_MATHEMATICAL_INTEGER`) and `address` (`data_c == 0`).
+public machine is_unbounded_int_type(
+    pool: @TypePool,
+    type_id: u32
+) -> bool8 {
+    type_kind(pool, type_id) == TY_KIND_INT && type_data_b(pool, type_id) == 0u32 && type_data_c(pool, type_id) != 0u32
+}
+
 public machine is_float_type(
     pool: @TypePool,
     type_id: u32

@@ -447,10 +447,8 @@ machine integer_literal_type(
             match {
                 landed.kind == |numbers|::LANDED_ADDR -> |tside|::TYPE_ADDRESS,
                 landed.kind == |numbers|::LANDED_FIXED -> |type_declarations|::fixed_integer_type(landed.carrier, typed),
-                landed.kind == |numbers|::LANDED_UNBOUNDED_SIGNED ->
-                    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32),
-                landed.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED ->
-                    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1u32, 0u32, 0u32),
+                landed.kind == |numbers|::LANDED_UNBOUNDED_SIGNED -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 0u32, 1u32),
+                landed.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 0u32, 1u32),
                 _ -> |tside|::TYPE_UNTYPED_INT
             }
         }

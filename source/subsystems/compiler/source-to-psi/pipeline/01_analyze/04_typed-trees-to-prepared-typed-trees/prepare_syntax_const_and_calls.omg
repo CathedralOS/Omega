@@ -417,6 +417,18 @@ public machine integer_range(
                 },
                 anonymous: false
             },
+        // Unbounded computational integers `i` (data_a == 1) and `u` (data_a == 0)
+        // preserve full prepared magnitude without falling through to fixed-width masking.
+        |tside|::is_unbounded_int_type(@typed.pool, type_id) ->
+            IntegerRange {
+                width: width,
+                positive: |ps_root|::MAX_U64,
+                negative: match |tside|::type_data_a(@typed.pool, type_id) == 1u32 {
+                    true -> |ps_root|::MIN_I64_MAGNITUDE,
+                    false -> 0u64
+                },
+                anonymous: false
+            },
         kind == |tside|::TY_KIND_UNTYPED_INT ->
             IntegerRange {
                 width: width,
