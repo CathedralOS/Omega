@@ -7519,3 +7519,132 @@ public machine test_measure_projection_accepts_generic_carrier_and_unsigned_valu
     let bad_local: u32 = |embeddings|::embedding(@tables, @resolved, call_node, 1u64, 0u64, 5u64, 0u32, @mutable typed);
     require_ok(bad_local == 0u32 && typed.refusal.kind == |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
 }
+
+public trait UnqualifiedBoundaryGenericTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_direct_signature_instantiates_unqualified_generic_boundary_requirement_twins()
+    satisfies UnqualifiedBoundaryGenericTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    let trait_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_TRAIT,
+        |rside|::ROOT_SYMBOL,
+        |rside|::intern_name(@mutable resolved.names, "TestIo"),
+        true,
+        0u32,
+        0u64,
+        6u64
+    );
+    let req_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_STATE,
+        trait_sym,
+        |rside|::intern_name(@mutable resolved.names, "sysctl"),
+        true,
+        0u32,
+        0u64,
+        6u64
+    );
+    let cap_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_GENERIC_PARAM,
+        req_sym,
+        |rside|::intern_name(@mutable resolved.names, "Capacity"),
+        false,
+        0u32,
+        0u64,
+        8u64
+    );
+    let plain_state_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_STATE,
+        trait_sym,
+        |rside|::intern_name(@mutable resolved.names, "non_boundary"),
+        true,
+        1u32,
+        0u64,
+        12u64
+    );
+    require_ok(req_sym > 0u32 && (req_sym as u64) <= resolved.type_parameters.length);
+    resolved.type_parameters[(req_sym - 1u32) as u64] = make_span(0u64, 1u64);
+    resolved.generic_binders[(req_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: false, lifetimes: 0u32 };
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: make_ident(0u64, 8u64),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.type_count = 1u32;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let arr_param_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::ConstParameter { symbol: cap_sym });
+    let mut_arr_param_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arr_param_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let sig_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, mut_arr_param_ty);
+    let raw_sig: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, sig_start, 1u32, |tside|::TYPE_I32);
+    |type_declarations|::set_sym_type(@mutable typed, cap_sym, |tside|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, req_sym, raw_sig);
+    |type_declarations|::set_sym_type(@mutable typed, plain_state_sym, raw_sig);
+    typed.boundary_owner[(req_sym - 1u32) as u64] = trait_sym;
+    |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_BOUNDARY_OWNER, (req_sym - 1u32) as u64);
+
+    // Static argument 0: ConstLiteral 4096
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::ConstLiteral {
+        value: |numbers|::IntegerLiteral { magnitude: 4096u64, .. },
+        ..
+    };
+    tables.expressions.static_count = 1u32;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: make_span(0u64, 1u64),
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            |ids|::ident_missing(),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    tables.expressions.count = 2u64;
+    resolved.expr_syms[0] = req_sym;
+    typed.expr_types[0] = raw_sig;
+    let call_node: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        machine_arguments: make_span(0u64, 1u64),
+        ..
+    };
+
+    // Positive twin: unqualified const-generic boundary requirement instantiates
+    // `@mutable [u8; Capacity]` -> `@mutable [u8; 4096]` and records `inferred_calls[1]`.
+    let applied_sig: u32 = |calls|::direct_signature(@tables, @resolved, call_node, req_sym, |tside|::TYPE_I32, 1u64, 0u64, 10u64, @mutable typed);
+    let expected_arr: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4096u64 });
+    let expected_ref: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, expected_arr, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    require_ok(|tside|::is_ok(@typed) && applied_sig != raw_sig && |tside|::type_kind(@typed.pool, applied_sig) == |tside|::TY_KIND_MACHINE);
+    let p0_idx: u64 = |tside|::type_data_a(@typed.pool, applied_sig) as u64;
+    require_ok(p0_idx < typed.pool.args.length && typed.pool.args[p0_idx] == expected_ref);
+    require_ok(typed.inferred_calls[1] != |tside|::TYPE_NONE && |tside|::type_data_a(@typed.pool, typed.inferred_calls[1]) == req_sym);
+
+    // Negative twin A: too many static arguments (`2` for `1` const param) refuses ARITY_MISMATCH.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    let bad_arity_call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        machine_arguments: make_span(0u64, 2u64),
+        ..
+    };
+    let bad_sig: u32 = |calls|::direct_signature(@tables, @resolved, bad_arity_call, req_sym, |tside|::TYPE_I32, 1u64, 0u64, 10u64, @mutable typed);
+    require_ok(bad_sig == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+
+    // Negative twin B: non-boundary `KIND_STATE` symbol is NOT treated as a boundary requirement.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    typed.inferred_calls[1] = |tside|::TYPE_NONE;
+    resolved.expr_syms[0] = plain_state_sym;
+    typed.expr_types[0] = raw_sig;
+    let non_boundary_sig: u32 = |calls|::direct_signature(@tables, @resolved, call_node, plain_state_sym, |tside|::TYPE_I32, 1u64, 0u64, 10u64, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && non_boundary_sig == raw_sig && typed.inferred_calls[1] == |tside|::TYPE_NONE);
+}

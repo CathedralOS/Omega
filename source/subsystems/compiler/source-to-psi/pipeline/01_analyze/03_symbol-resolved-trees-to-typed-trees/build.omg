@@ -61,4 +61,5 @@ machine build(
     _ = builder.tests.group::<|type_tests|::CorePrimitiveAnalyzeTests::run>();
     _ = builder.tests.group::<|type_tests|::FixedBoolBuiltinTests::run>();
     _ = builder.tests.group::<|type_tests|::PolicyIntegerBindingTests::run>();
+    _ = builder.tests.group::<|type_tests|::UnqualifiedBoundaryGenericTests::run>();
 }
