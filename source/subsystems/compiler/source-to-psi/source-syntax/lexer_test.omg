@@ -41,7 +41,7 @@ public machine test_lex_into_parser_cursor()
     let name: |input|::ParserCursor = |input|::cursor_advance(@stream, first);
     check(name.pos == 6u64 && name.end == stream.token_len);
     transition stream.finished && name.pos <= name.end && name.end <= stream.token_len && stream.token_len <= |tokens_ir|::COMPACT_MAX_TOKENS {
-        true -> check(|items|::named_implementation_prefix(source, @stream, name.pos, name.end)),
+        true -> check(|items|::named_implementation_prefix(source, @stream, name.pos as u64, name.end as u64)),
         false -> {
             crash Trap;
         }

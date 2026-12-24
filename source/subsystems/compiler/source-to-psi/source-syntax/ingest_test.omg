@@ -67,7 +67,7 @@ machine word<'text>(
     cursor: |input|::ParserCursor
 ) -> @'text [u8]
     crashes? Trap {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos as u64);
     transition span.start < span.end && (span.end as u64) <= source.length {
         true -> @source[(span.start as u64)..(span.end as u64)],
         false -> {
@@ -217,7 +217,7 @@ public machine test_expected_token_describes_compact_kinds()
         _ = lex(source, stream);
         check(stream.token_len == 1);
         // Inspect the raw token before the semantic cursor skips trivia.
-        let cursor: |input|::ParserCursor = |input|::ParserCursor { end: stream.token_len, .. };
+        let cursor: |input|::ParserCursor = |input|::ParserCursor { end: |input|::bounded_pos(stream.token_len), .. };
         let error: |expected|::ParseError = |expected|::token(stream, cursor, |tokens|::KIND_IDENTIFIER);
         mutable bytes: [u8; 96];
         let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
@@ -774,7 +774,7 @@ public machine test_policy_signature_pages_across_declarations()
         let source: @[u8] = "machine f<T>(x: T in D) -> T in D requires true ensures true;";
         |parser|::clear(@mutable file.roots);
         mutable cursor: |input|::ParserCursor = lex(source, @mutable file.tokens);
-        cursor.source_owner = |owner|::owner_retain(@mutable file.roots.tables.text, 1u32, 0u32, file.tokens.source_len);
+        let _retained: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable file.roots.tables.text, 1u32, 0u32, file.tokens.source_len);
         file.roots.tables.type_references.constraint_count = constraints;
         file.roots.tables.generics.type_count = parameters as u32;
         file.roots.clauses.used = clauses as u32;
@@ -809,7 +809,7 @@ public machine test_requirement_realizations_share_the_file_page()
         let source: @[u8] = "machine f() satisfies Tests::run {}";
         |parser|::clear(@mutable file.roots);
         mutable cursor: |input|::ParserCursor = lex(source, @mutable file.tokens);
-        cursor.source_owner = |owner|::owner_retain(@mutable file.roots.tables.text, 1u32, 0u32, file.tokens.source_len);
+        let _retained: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable file.roots.tables.text, 1u32, 0u32, file.tokens.source_len);
         file.roots.clauses.realization_count = used as u32;
         parse_signature_at_cursor(source, file, cursor)
     }
