@@ -138,7 +138,7 @@ impl Batch {
             .stdin(Stdio::piped())
             .spawn()
             .expect("Lean 4 required on PATH");
-        let emit = |output: &mut dyn std::io::Write| {
+        fn emit(statements: &[String], output: &mut impl std::io::Write) {
             writeln!(
                 output,
                 "{}\n{}\nopen CopyKernel",
@@ -146,11 +146,11 @@ impl Batch {
                 include_str!("CopyKernel.lean")
             )
             .unwrap();
-            for statement in &self.statements {
+            for statement in statements {
                 writeln!(output, "{statement}").unwrap();
             }
-        };
-        emit(&mut child.stdin.take().unwrap());
+        }
+        emit(&self.statements, &mut child.stdin.take().unwrap());
         assert!(
             child.wait().unwrap().success(),
             "Lean rejected a region certificate"
@@ -158,7 +158,7 @@ impl Batch {
         if let Some(path) = std::env::var_os("OMEGA_DAG_LEAN_FILE") {
             let mut file =
                 std::fs::File::create_new(path).expect("expected a new Lean evidence file");
-            emit(&mut file);
+            emit(&self.statements, &mut file);
         }
         eprintln!(
             "DAG Lean proved={count} word_regions={} minimum_copy_writes={} changed_copies={} distinct={} outside={}",

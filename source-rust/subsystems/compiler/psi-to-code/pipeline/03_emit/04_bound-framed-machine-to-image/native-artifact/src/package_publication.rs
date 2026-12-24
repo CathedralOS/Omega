@@ -367,20 +367,22 @@ pub fn publish_apple_application_package(
         application_identifier,
         executable_bytes,
         executable_container_digest,
-        PublicationObservers::NONE,
+        PublicationObservers::none(),
     )
 }
 
-struct PublicationObservers<'a> {
-    after_staging: &'a dyn Fn(&Path),
-    after_installation: &'a dyn Fn(&Path),
+struct PublicationObservers<S, I> {
+    after_staging: S,
+    after_installation: I,
 }
 
-impl PublicationObservers<'_> {
-    const NONE: PublicationObservers<'static> = PublicationObservers {
-        after_staging: &|_| {},
-        after_installation: &|_| {},
-    };
+impl PublicationObservers<fn(&Path), fn(&Path)> {
+    fn none() -> Self {
+        Self {
+            after_staging: |_| {},
+            after_installation: |_| {},
+        }
+    }
 }
 
 fn is_valid_application_name(application_name: &str) -> bool {
@@ -397,7 +399,7 @@ fn publish_package_with_observers(
     application_identifier: &target::ApplicationIdentifier,
     executable_bytes: &[u8],
     executable_container_digest: ExecutableContainerDigest,
-    observers: PublicationObservers<'_>,
+    observers: PublicationObservers<impl Fn(&Path), impl Fn(&Path)>,
 ) -> Result<NativePackagePublicationReceipt, String> {
     if publication::executable_container_digest(executable_bytes) != executable_container_digest {
         return Err(

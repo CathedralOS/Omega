@@ -131,7 +131,7 @@ impl CanonicalCallingSignature {
         closed: &terminal_codec::ClosedTerminalModule,
         declaration: semantic_vocabulary::CallingSignatureId,
         target: target::TargetProfile,
-        extents: &dyn Fn(
+        extents: &impl Fn(
             semantic_vocabulary::ScalarApplicationId,
         ) -> Result<u64, terminal_semantics::StorageGeometryError>,
         shared_inhabitation: Option<&Inhabitation>,

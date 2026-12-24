@@ -21,7 +21,7 @@ fn resolve_import_thunk_addresses<R, const N: usize>(
     regions: &[R],
     text_address: u64,
     names: &[String; N],
-    invalid: &dyn Fn() -> Diagnostic,
+    invalid: &impl Fn() -> Diagnostic,
     fields: impl Fn(&R) -> (image::FinalExecutableRegionOrigin, &str, usize),
 ) -> Result<[u64; N], Diagnostic> {
     let mut found = [None; N];
@@ -53,7 +53,7 @@ fn resolve_import_thunk_addresses<R, const N: usize>(
 fn windows_receiver_import_addresses(
     target: target::NativeTarget,
     output: &image::EmittedImageOutput,
-    invalid: &dyn Fn() -> Diagnostic,
+    invalid: &impl Fn() -> Diagnostic,
 ) -> Result<[u64; machine_code::hosted_entry::WINDOWS_RECEIVER_IMPORTS.len()], Diagnostic> {
     let locators = machine_code::hosted_entry::windows_receiver_import_locators(target)
         .map_err(|_| invalid())?;
@@ -72,7 +72,7 @@ fn windows_receiver_import_addresses(
 fn expected_addresses(
     bss_address: u64,
     partitions: HostedEntryPartitions,
-    invalid: &dyn Fn() -> Diagnostic,
+    invalid: &impl Fn() -> Diagnostic,
 ) -> Result<(u64, u64, u64), Diagnostic> {
     Ok((
         bss_address

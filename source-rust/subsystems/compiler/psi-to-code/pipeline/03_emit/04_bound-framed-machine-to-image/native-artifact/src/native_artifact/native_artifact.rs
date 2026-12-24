@@ -1008,7 +1008,7 @@ pub struct NativeProviderExecution {
 }
 
 impl NativeProviderExecution {
-    pub fn from_evidence(evidence: &dyn ProviderExecutionEvidence) -> Self {
+    pub fn from_evidence(evidence: &(impl ProviderExecutionEvidence + ?Sized)) -> Self {
         Self {
             requirement_identity: evidence.requirement_identity().to_owned(),
             provider_plan_report_identity: evidence.provider_plan_report_identity(),

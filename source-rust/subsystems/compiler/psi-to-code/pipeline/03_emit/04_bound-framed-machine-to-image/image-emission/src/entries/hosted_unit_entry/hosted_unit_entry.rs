@@ -217,7 +217,7 @@ pub(crate) fn install_entry_shim_metadata(
     offset: usize,
     byte_len: usize,
     name: &str,
-    missing_text_section: &dyn Fn() -> Diagnostic,
+    missing_text_section: &impl Fn() -> Diagnostic,
 ) -> Result<(ObjectSymbolHandle, usize), Diagnostic> {
     let section = object
         .layout

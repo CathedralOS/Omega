@@ -373,29 +373,32 @@ impl CallingProgram {
             declaration,
         )?;
         let inhabitation = self.inhabitation()?;
-        self.with_storage_extents(&demand, target, scope, providers, |extents| {
-            CanonicalCallingSignature::materialize(
-                self.artifact.closed_module(),
-                demand.declaration().id(),
-                target,
-                extents,
-                Some(inhabitation),
-            )
-        })
+        let extents = self.storage_extents(&demand, target, scope, providers)?;
+        let lookup = |application| {
+            extents
+                .iter()
+                .find(|(identity, _)| *identity == application)
+                .map(|(_, value)| *value)
+                .ok_or(terminal_semantics::StorageGeometryError::UnresolvedExtent(
+                    application,
+                ))
+        };
+        CanonicalCallingSignature::materialize(
+            self.artifact.closed_module(),
+            demand.declaration().id(),
+            target,
+            &lookup,
+            Some(inhabitation),
+        )
     }
 
-    fn with_storage_extents<Output>(
+    fn storage_extents(
         &self,
         demand: &psi_scalar_applications::CallingAbiStorageDemand,
         target: target::TargetProfile,
         scope: CallingStorageScope<'_>,
         providers: &[build_providers::plans::ProviderPlan],
-        describe: impl FnOnce(
-            &dyn Fn(
-                semantic_vocabulary::ScalarApplicationId,
-            ) -> Result<u64, terminal_semantics::StorageGeometryError>,
-        ) -> Result<Output, String>,
-    ) -> Result<Output, String> {
+    ) -> Result<Vec<(semantic_vocabulary::ScalarApplicationId, u64)>, String> {
         let mut extents = Vec::with_capacity(demand.applications().len());
         if !demand.applications().is_empty() {
             let default_providers;
@@ -460,14 +463,6 @@ impl CallingProgram {
                 extents.push((application, value));
             }
         }
-        describe(&|application| {
-            extents
-                .iter()
-                .find(|(identity, _)| *identity == application)
-                .map(|(_, value)| *value)
-                .ok_or(terminal_semantics::StorageGeometryError::UnresolvedExtent(
-                    application,
-                ))
-        })
+        Ok(extents)
     }
 }

@@ -849,8 +849,21 @@ fn compare_production_traces() {
             coverage.require_image(image.into());
         }
         let mut failures = 0;
+        enum TraceLines {
+            Memory(std::io::Lines<std::io::Cursor<Vec<u8>>>),
+            File(std::io::Lines<BufReader<std::fs::File>>),
+        }
+        impl Iterator for TraceLines {
+            type Item = std::io::Result<String>;
+            fn next(&mut self) -> Option<Self::Item> {
+                match self {
+                    Self::Memory(lines) => lines.next(),
+                    Self::File(lines) => lines.next(),
+                }
+            }
+        }
         let file = std::fs::File::open(path).unwrap();
-        let input: Box<dyn BufRead> = if fixture {
+        let lines = if fixture {
             use std::io::Read;
             const LIMIT: u64 = 16 * 1024 * 1024;
             let mut bytes = Vec::new();
@@ -859,11 +872,11 @@ fn compare_production_traces() {
                 .read_to_end(&mut bytes)
                 .unwrap();
             assert!(bytes.len() as u64 <= LIMIT, "oversized dot product trace");
-            Box::new(std::io::Cursor::new(bytes))
+            TraceLines::Memory(std::io::Cursor::new(bytes).lines())
         } else {
-            Box::new(BufReader::new(file))
+            TraceLines::File(BufReader::new(file).lines())
         };
-        for (offset, line) in input.lines().enumerate() {
+        for (offset, line) in lines.enumerate() {
             let line = line.unwrap();
             if let Some(pair) = &mut pair {
                 pair.observe(&line);

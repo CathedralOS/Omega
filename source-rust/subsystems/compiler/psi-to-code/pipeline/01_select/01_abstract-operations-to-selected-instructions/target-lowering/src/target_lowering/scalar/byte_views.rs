@@ -766,7 +766,7 @@ fn validate_whole_operand(
     backings: super::element_views::ElementViewBackings<'_>,
     values: &crate::target_lowering::control_flow::observations::ScalarValues<'_>,
     operand: &terminal_psi::control_flow::ByteSequenceOperand,
-    invalid: &dyn Fn() -> LoweringError,
+    invalid: &impl Fn() -> LoweringError,
 ) -> Result<(), LoweringError> {
     if let terminal_psi::control_flow::ByteSequenceOperand::Whole { source, length } = operand {
         if source.access != terminal_psi::StructuralAccess::SharedBorrow {

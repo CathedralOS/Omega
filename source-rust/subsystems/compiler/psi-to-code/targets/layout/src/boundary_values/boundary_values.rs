@@ -427,11 +427,15 @@ fn align_up(value: u64, alignment: u64) -> u64 {
         .unwrap_or(u64::MAX)
 }
 
-pub struct TerminalBoundaryRecipes<'module> {
+pub struct TerminalBoundaryRecipes<
+    'module,
+    Extents,
+    ScalarProjection = fn(ScalarType) -> Option<ClosedScalarType>,
+> {
     module: &'module TerminalModule,
     target: &'module str,
-    extents: &'module dyn Fn(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
-    scalar_projection: Option<&'module dyn Fn(ScalarType) -> Option<ClosedScalarType>>, // `Some` for publication-backed modules; `None` only for standalone raw metadata.
+    extents: Extents,
+    scalar_projection: Option<ScalarProjection>, // `Some` for publication-backed modules; `None` only for standalone raw metadata.
     // Internal traversal state:
     visiting: Vec<StructuralTypeId>, // Active recursion stack to detect cyclic by-value records.
     closed: Vec<(StructuralTypeId, Handle<BoundaryValueRecipe>)>, // Memoized recipes per structural type.
@@ -439,12 +443,11 @@ pub struct TerminalBoundaryRecipes<'module> {
     recipes: BoundaryValueRecipes,
 }
 
-impl<'module> TerminalBoundaryRecipes<'module> {
-    pub fn new(
-        module: &'module TerminalModule,
-        target: &'module str,
-        extents: &'module dyn Fn(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
-    ) -> Self {
+impl<'module, Extents> TerminalBoundaryRecipes<'module, Extents>
+where
+    Extents: Fn(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
+{
+    pub fn new(module: &'module TerminalModule, target: &'module str, extents: Extents) -> Self {
         Self {
             module,
             target,
@@ -456,18 +459,31 @@ impl<'module> TerminalBoundaryRecipes<'module> {
             recipes: BoundaryValueRecipes::default(),
         }
     }
+}
 
+impl<'module, Extents, ScalarProjection> TerminalBoundaryRecipes<'module, Extents, ScalarProjection>
+where
+    Extents: Fn(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
+    ScalarProjection: Fn(ScalarType) -> Option<ClosedScalarType>,
+{
     /// Actual publication-backed recipes borrow their owner's closed catalog.
     /// A missing descriptor refuses; only independent raw metadata uses `new`.
     pub fn with_closed_scalars(
         module: &'module TerminalModule,
         target: &'module str,
-        extents: &'module dyn Fn(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
-        scalar_projection: &'module dyn Fn(ScalarType) -> Option<ClosedScalarType>,
+        extents: Extents,
+        scalar_projection: ScalarProjection,
     ) -> Self {
-        let mut recipes = Self::new(module, target, extents);
-        recipes.scalar_projection = Some(scalar_projection);
-        recipes
+        Self {
+            module,
+            target,
+            extents,
+            scalar_projection: Some(scalar_projection),
+            visiting: Vec::new(),
+            closed: Vec::new(),
+            fields: Vec::new(),
+            recipes: BoundaryValueRecipes::default(),
+        }
     }
 
     pub fn recipes(&self) -> &BoundaryValueRecipes {
@@ -490,7 +506,7 @@ impl<'module> TerminalBoundaryRecipes<'module> {
     }
 
     pub fn scalar(&mut self, scalar: ScalarType) -> Result<Handle<BoundaryValueRecipe>, String> {
-        let closed = match self.scalar_projection {
+        let closed = match &self.scalar_projection {
             Some(project) => {
                 project(scalar).ok_or("boundary scalar is not retained by its closed module")?
             }
