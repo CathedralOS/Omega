@@ -7932,8 +7932,13 @@ machine retain_linear_relation(
     let is_ge: bool8 = test.operator in |exprs|::BinaryOperator::GreaterOrEqual;
     let is_lt: bool8 = test.operator in |exprs|::BinaryOperator::Less;
     let is_gt: bool8 = test.operator in |exprs|::BinaryOperator::Greater;
-    transition !is_requires || !test.valid || (!is_eq && !is_le && !is_ge && !is_lt && !is_gt) || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length
-            || typed.expr_types[test.left] != |tside|::TYPE_U64 || typed.expr_types[test.right] != |tside|::TYPE_U64 {
+    let left_u64: bool8 = test.left < typed.expr_types.length && typed.expr_types[test.left] == |tside|::TYPE_U64;
+    let right_u64: bool8 = test.right < typed.expr_types.length && typed.expr_types[test.right] == |tside|::TYPE_U64;
+    let left_nat: i128 = linear_const(tables, typed, prepared, test.left);
+    let right_nat: i128 = linear_const(tables, typed, prepared, test.right);
+    let left_ok: bool8 = left_u64 || (left_nat >= 0i128 && left_nat <= 18446744073709551615i128);
+    let right_ok: bool8 = right_u64 || (right_nat >= 0i128 && right_nat <= 18446744073709551615i128);
+    transition !is_requires || !test.valid || (!is_eq && !is_le && !is_ge && !is_lt && !is_gt) || !(left_u64 || right_u64) || !left_ok || !right_ok {
         true -> false,
         false -> {
             let left_bin: bool8 = test.left < tables.expressions.nodes.length && tables.expressions.nodes[test.left] in |exprs|::ExpressionNode::Binary;

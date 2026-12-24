@@ -2259,7 +2259,8 @@ machine check_instruction(
                 _ -> op
             };
             |projection_bounds|::record(@mutable workspace.history, inst_slot, history_op);
-            match (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_INDEX_READ || op == |lpir|::OP_DEREF) && |lowered_types|::type_kind(
+            let mut_local_load: bool8 = op == |lpir|::OP_LOAD_LOCAL && inst.arg_a > 0u32 && (inst.arg_a as u64) <= program.locals.length && program.locals[(inst.arg_a as u64) - 1u64].is_mutable;
+            match (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_INDEX_READ || op == |lpir|::OP_DEREF || mut_local_load) && |lowered_types|::type_kind(
                     @facts.pool,
                     inst.type_id
                 ) == |lowered_types|::TY_KIND_INT {
