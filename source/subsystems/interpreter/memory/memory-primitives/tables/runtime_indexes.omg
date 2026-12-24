@@ -3,10 +3,6 @@
 // Mirrors `source-rust/subsystems/interpreter/memory/primitives/runtime_indexes.rs`.
 
 public const MAX_PROJECTION_SEGMENTS: u64 = 8u64;
-public const MAX_OPERATION_OPERANDS: u64 = 4u64;
-public const MAX_SCALAR_BINDINGS: u64 = 16u64;
-public const MAX_RUNTIME_SHAPES: u64 = 16u64;
-public const MAX_ACTIVE_CASES: u64 = 16u64;
 
 // Operation kinds matching `operation_has_no_structural_projections`.
 public const OP_KIND_ESTABLISH_PRIMITIVE_LOCAL: u8 = 0u8;
@@ -61,12 +57,6 @@ public data OperationOperand [copy] {
     path: ProjectionPath;
 }
 
-public data OperationProjectionSet [copy] {
-    operation_kind: u8;
-    operands: [OperationOperand; 4];
-    operand_count: u64;
-}
-
 public data RuntimeScalarBinding [copy] {
     place_id: u64;
     is_signed: bool8;
@@ -90,15 +80,6 @@ public data RuntimeActiveCaseRow [copy] {
     active: bool8;
 }
 
-public data RuntimeProjectionContext [copy] {
-    scalars: [RuntimeScalarBinding; 16];
-    scalar_count: u64;
-    shapes: [RuntimeShapeRow; 16];
-    shape_count: u64;
-    active_cases: [RuntimeActiveCaseRow; 16];
-    active_case_count: u64;
-}
-
 public data IndexSelectionOutcome [copy] {
     status: u8;
     selected_element: u64;
@@ -111,112 +92,10 @@ public data OperandProjectionOutcome [copy] {
     has_deferred_case_error: bool8;
 }
 
-public data OperationProjectionOutcome [copy] {
-    status: u8;
-    was_owned: bool8;
-    operation: OperationProjectionSet;
-}
-
 public machine empty_projection_path(
 ) -> ProjectionPath {
     mutable path: ProjectionPath;
     path
-}
-
-public machine runtime_projection_context_new(
-) -> RuntimeProjectionContext {
-    mutable context: RuntimeProjectionContext;
-    context
-}
-
-public machine context_bind_unsigned_scalar(
-    context: @mutable RuntimeProjectionContext,
-    place_id: u64,
-    value: u64
-) -> bool8 {
-    match context.scalar_count >= MAX_SCALAR_BINDINGS {
-        true -> false,
-        false -> {
-            let slot_index: u64 = context.scalar_count;
-            context.scalars[slot_index] = RuntimeScalarBinding {
-                place_id: place_id,
-                is_signed: false,
-                signed_value: 0i64,
-                unsigned_value: value,
-                active: true
-            };
-            context.scalar_count = slot_index + 1u64;
-            true
-        }
-    }
-}
-
-public machine context_bind_signed_scalar(
-    context: @mutable RuntimeProjectionContext,
-    place_id: u64,
-    value: i64
-) -> bool8 {
-    match context.scalar_count >= MAX_SCALAR_BINDINGS {
-        true -> false,
-        false -> {
-            let slot_index: u64 = context.scalar_count;
-            context.scalars[slot_index] = RuntimeScalarBinding {
-                place_id: place_id,
-                is_signed: true,
-                signed_value: value,
-                unsigned_value: 0u64,
-                active: true
-            };
-            context.scalar_count = slot_index + 1u64;
-            true
-        }
-    }
-}
-
-public machine context_bind_shape(
-    context: @mutable RuntimeProjectionContext,
-    root_place: u64,
-    prefix: ProjectionPath,
-    shape_kind: u8,
-    element_length: u64
-) -> bool8 {
-    match context.shape_count >= MAX_RUNTIME_SHAPES {
-        true -> false,
-        false -> {
-            let slot_index: u64 = context.shape_count;
-            context.shapes[slot_index] = RuntimeShapeRow {
-                root_place: root_place,
-                prefix: prefix,
-                shape_kind: shape_kind,
-                element_length: element_length,
-                active: true
-            };
-            context.shape_count = slot_index + 1u64;
-            true
-        }
-    }
-}
-
-public machine context_bind_active_case(
-    context: @mutable RuntimeProjectionContext,
-    root_place: u64,
-    prefix: ProjectionPath,
-    active_case_id: u64
-) -> bool8 {
-    match context.active_case_count >= MAX_ACTIVE_CASES {
-        true -> false,
-        false -> {
-            let slot_index: u64 = context.active_case_count;
-            context.active_cases[slot_index] = RuntimeActiveCaseRow {
-                root_place: root_place,
-                prefix: prefix,
-                active_case_id: active_case_id,
-                active: true
-            };
-            context.active_case_count = slot_index + 1u64;
-            true
-        }
-    }
 }
 
 // Mirrors `operation_has_no_structural_projections`: pure scalar, call, fence,
@@ -436,25 +315,6 @@ public machine select_runtime_index_slices(
     }
 }
 
-// Mirrors `select_runtime_index`: resolves integer index, checks non-negative and
-// supported array/view shape length, and enforces `0 <= index < element_length`.
-public machine select_runtime_index(
-    context: @RuntimeProjectionContext,
-    root_place: u64,
-    declared_prefix: @ProjectionPath,
-    index_place: u64
-) -> IndexSelectionOutcome {
-    let clamped_scalars: u64 = match context.scalar_count <= MAX_SCALAR_BINDINGS {
-        true -> context.scalar_count,
-        false -> MAX_SCALAR_BINDINGS
-    };
-    let clamped_shapes: u64 = match context.shape_count <= MAX_RUNTIME_SHAPES {
-        true -> context.shape_count,
-        false -> MAX_RUNTIME_SHAPES
-    };
-    select_runtime_index_slices(@context.scalars[..], clamped_scalars, @context.shapes[..], clamped_shapes, root_place, declared_prefix, index_place)
-}
-
 machine append_segment(
     path: ProjectionPath,
     segment: PathSegment
@@ -636,35 +496,6 @@ public machine select_runtime_projection_slices(
     )
 }
 
-// Mirrors `select_runtime_projection`: replaces all `RuntimeIndex` segments with
-// `FixedIndex`, reporting whether any segment had to be rewritten (`was_owned`).
-public machine select_runtime_projection(
-    context: @RuntimeProjectionContext,
-    operand: @OperationOperand
-) -> OperandProjectionOutcome {
-    let clamped_scalars: u64 = match context.scalar_count <= MAX_SCALAR_BINDINGS {
-        true -> context.scalar_count,
-        false -> MAX_SCALAR_BINDINGS
-    };
-    let clamped_shapes: u64 = match context.shape_count <= MAX_RUNTIME_SHAPES {
-        true -> context.shape_count,
-        false -> MAX_RUNTIME_SHAPES
-    };
-    let clamped_cases: u64 = match context.active_case_count <= MAX_ACTIVE_CASES {
-        true -> context.active_case_count,
-        false -> MAX_ACTIVE_CASES
-    };
-    select_runtime_projection_slices(
-        @context.scalars[..],
-        clamped_scalars,
-        @context.shapes[..],
-        clamped_shapes,
-        @context.active_cases[..],
-        clamped_cases,
-        operand
-    )
-}
-
 machine copy_operands_slice_loop(
     source_operands: @[OperationOperand],
     out_operands: @mutable [OperationOperand],
@@ -802,48 +633,5 @@ public machine select_operation_projections_slices(
                 false,
                 false
             )
-    }
-}
-
-// Mirrors `select_operation_projections`: returns borrowed immediately for operations
-// without structural projections; otherwise resolves all runtime indexes first so
-// index errors take precedence over case-mismatch errors across all operands.
-public machine select_operation_projections(
-    context: @RuntimeProjectionContext,
-    operation: @OperationProjectionSet
-) -> OperationProjectionOutcome {
-    let clamped_scalars: u64 = match context.scalar_count <= MAX_SCALAR_BINDINGS {
-        true -> context.scalar_count,
-        false -> MAX_SCALAR_BINDINGS
-    };
-    let clamped_shapes: u64 = match context.shape_count <= MAX_RUNTIME_SHAPES {
-        true -> context.shape_count,
-        false -> MAX_RUNTIME_SHAPES
-    };
-    let clamped_cases: u64 = match context.active_case_count <= MAX_ACTIVE_CASES {
-        true -> context.active_case_count,
-        false -> MAX_ACTIVE_CASES
-    };
-    let clamped_operands: u64 = match operation.operand_count <= MAX_OPERATION_OPERANDS {
-        true -> operation.operand_count,
-        false -> MAX_OPERATION_OPERANDS
-    };
-    mutable updated_operation: OperationProjectionSet = $operation;
-    let outcome: SliceOperationProjectionOutcome = select_operation_projections_slices(
-        @context.scalars[..],
-        clamped_scalars,
-        @context.shapes[..],
-        clamped_shapes,
-        @context.active_cases[..],
-        clamped_cases,
-        operation.operation_kind,
-        @operation.operands[..],
-        clamped_operands,
-        @mutable updated_operation.operands[..]
-    );
-    OperationProjectionOutcome {
-        status: outcome.status,
-        was_owned: outcome.was_owned,
-        operation: updated_operation
     }
 }
