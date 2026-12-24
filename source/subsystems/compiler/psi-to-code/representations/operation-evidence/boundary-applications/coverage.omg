@@ -8,10 +8,6 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use opaque_applications.omg as oa;
 use realization.omg as real;
 
-public const COV_MAX_DEMANDS: u64 = 32u64;
-public const COV_MAX_ARGS: u64 = 64u64;
-public const COV_MAX_POOL: u64 = 2048u64;
-
 public const APP_EMPTY: u8 = 0u8;
 public const APP_EXACT: u8 = 1u8;
 
@@ -24,11 +20,6 @@ public const COV_ERR_DEMAND_MISMATCH: u8 = 2u8;
 public const COV_ERR_REPLAY_MISMATCH: u8 = 3u8;
 public const COV_ERR_CAPACITY: u8 = 4u8;
 public const COV_ERR_INVALID_DATA: u8 = 5u8;
-
-public data TextPushResult [copy] {
-    ok: bool8;
-    span: |oa|::TextSpan;
-}
 
 public data BoundaryApplicationArgument [copy] {
     kind: u8;
@@ -47,84 +38,10 @@ public data TerminalBoundaryApplicationDemand [copy] {
     args_len: u32;
 }
 
-public data TerminalBoundaryApplicationDemands {
-    terminal_psi: |real|::TerminalPsiIdentity;
-    count: u64;
-    rows: [TerminalBoundaryApplicationDemand; 32];
-    ops: [u64; 32];
-    arg_count: u64;
-    args: [BoundaryApplicationArgument; 64];
-    pool_len: u64;
-    pool: [u8; 2048];
-}
-
 public data OperatorApplicationCoverageRef [copy] {
     terminal: |real|::TerminalPsiIdentity;
     terminal_operation: u64;
     coverage: [u8; 32];
-}
-
-public data TerminalBoundaryApplicationCoverage {
-    demands: TerminalBoundaryApplicationDemands;
-    realizations: |real|::TerminalBoundaryApplicationRealizations;
-    ref_count: u64;
-    references: [OperatorApplicationCoverageRef; 32];
-    opaque_applications: |oa|::BoundaryOpaqueRepresentationApplications;
-}
-
-public machine demands_init(
-    d: @mutable TerminalBoundaryApplicationDemands,
-    terminal_psi: |real|::TerminalPsiIdentity
-) {
-    d.terminal_psi = terminal_psi;
-    d.count = 0u64;
-    d.arg_count = 0u64;
-    d.pool_len = 0u64;
-}
-
-public machine demands_push_text(
-    d: @mutable TerminalBoundaryApplicationDemands,
-    bytes: @[u8]
-) -> TextPushResult {
-    let res: |oa|::OpaqueTextPushResult = |oa|::opaque_apps_push_text_slice(@mutable d.pool[..], d.pool_len, bytes);
-    match res.ok {
-        true -> {
-            d.pool_len = res.next_pool_len;
-            TextPushResult { ok: true, span: res.span }
-        },
-        false -> TextPushResult { ok: false, span: |oa|::TextSpan { start: 0u32, len: 0u32 } }
-    }
-}
-
-public machine demands_push_arg(
-    d: @mutable TerminalBoundaryApplicationDemands,
-    arg: BoundaryApplicationArgument
-) -> bool8 {
-    let n: u64 = d.arg_count;
-    match n < COV_MAX_ARGS {
-        true -> {
-            d.args[n] = arg;
-            d.arg_count = n + 1u64;
-            true
-        },
-        false -> false
-    }
-}
-
-public machine demands_push_row(
-    d: @mutable TerminalBoundaryApplicationDemands,
-    row: TerminalBoundaryApplicationDemand
-) -> bool8 {
-    let n: u64 = d.count;
-    match n < COV_MAX_DEMANDS {
-        true -> {
-            d.rows[n] = row;
-            d.ops[n] = row.terminal_operation;
-            d.count = n + 1u64;
-            true
-        },
-        false -> false
-    }
 }
 
 machine hash_u32_le_bytes(
@@ -266,18 +183,6 @@ public machine coverage_identity_slices(
     |dde|::dde_finish(enc)
 }
 
-public machine coverage_identity(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    terminal: |real|::TerminalPsiIdentity,
-    demands: @TerminalBoundaryApplicationDemands,
-    demand_idx: u64,
-    companion: @|real|::BoundaryApplicationRealizationCompanion
-) -> [u8; 32]
-    requires demand_idx < COV_MAX_DEMANDS {
-    let demand: TerminalBoundaryApplicationDemand = demands.rows[demand_idx];
-    coverage_identity_slices(enc, terminal, @demand, @demands.args[..], @demands.pool[..], companion)
-}
-
 machine span_valid_pool_len(
     span: |oa|::TextSpan,
     pool_len: u64
@@ -413,46 +318,6 @@ public machine coverage_build_references_slices(
     }
 }
 
-// Compute coverage references into `cov.references` after verifying demands <-> realizations.
-public machine coverage_build_references(
-    cov: @mutable TerminalBoundaryApplicationCoverage,
-    enc: @mutable |dde|::DomainDigestEncoder
-) -> u8 {
-    cov.ref_count = 0u64;
-    let dc: u64 = cov.demands.count;
-    let ac: u64 = cov.demands.arg_count;
-    let pl: u64 = cov.demands.pool_len;
-    let rc: u64 = cov.realizations.count;
-    match dc <= COV_MAX_DEMANDS {
-        false -> COV_ERR_CAPACITY,
-        true ->
-            match ac <= COV_MAX_ARGS && pl <= COV_MAX_POOL && rc <= |real|::REAL_MAX_ROWS {
-                false -> COV_ERR_INVALID_DATA,
-                true -> {
-                    let st: u8 = coverage_build_references_slices(
-                        cov.demands.terminal_psi,
-                        @cov.demands.rows[0u64..dc],
-                        @cov.demands.ops[0u64..dc],
-                        @cov.demands.args[0u64..ac],
-                        @cov.demands.pool[..],
-                        pl,
-                        @cov.realizations.terminal_psi,
-                        @cov.realizations.rows[0u64..rc],
-                        @mutable cov.references[..],
-                        enc
-                    );
-                    match st == COV_OK {
-                        true -> {
-                            cov.ref_count = dc;
-                            COV_OK
-                        },
-                        false -> st
-                    }
-                }
-            }
-    }
-}
-
 // Unbounded zero-allocation streaming replay check against `terminal`.
 public machine coverage_validate_for_terminal_slices(
     demand_terminal: @|real|::TerminalPsiIdentity,
@@ -524,49 +389,6 @@ public machine coverage_validate_for_terminal_slices(
                 }
             },
             false -> true
-        }
-    }
-}
-
-// Zero-allocation streaming replay check against `terminal`.
-public machine coverage_validate_for_terminal(
-    cov: @TerminalBoundaryApplicationCoverage,
-    enc: @mutable |dde|::DomainDigestEncoder,
-    terminal: |real|::TerminalPsiIdentity
-) -> u8 {
-    match !|real|::psi_identity_eq(@cov.demands.terminal_psi, @terminal) {
-        true -> COV_ERR_TERMINAL_MISMATCH,
-        false -> {
-            let dc: u64 = cov.demands.count;
-            let ac: u64 = cov.demands.arg_count;
-            let pl: u64 = cov.demands.pool_len;
-            let rc: u64 = cov.realizations.count;
-            let refc: u64 = cov.ref_count;
-            match dc <= COV_MAX_DEMANDS {
-                false -> COV_ERR_CAPACITY,
-                true ->
-                    match ac <= COV_MAX_ARGS && pl <= COV_MAX_POOL && rc <= |real|::REAL_MAX_ROWS {
-                        false -> COV_ERR_INVALID_DATA,
-                        true ->
-                            match refc <= COV_MAX_DEMANDS {
-                                false -> COV_ERR_REPLAY_MISMATCH,
-                                true ->
-                                    coverage_validate_for_terminal_slices(
-                                        @cov.demands.terminal_psi,
-                                        @cov.demands.rows[0u64..dc],
-                                        @cov.demands.ops[0u64..dc],
-                                        @cov.demands.args[0u64..ac],
-                                        @cov.demands.pool[..],
-                                        pl,
-                                        @cov.realizations.terminal_psi,
-                                        @cov.realizations.rows[0u64..rc],
-                                        @cov.references[0u64..refc],
-                                        enc,
-                                        terminal
-                                    )
-                            }
-                    }
-            }
         }
     }
 }

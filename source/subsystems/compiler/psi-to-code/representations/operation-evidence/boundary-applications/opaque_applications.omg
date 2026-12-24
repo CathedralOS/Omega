@@ -1,9 +1,6 @@
 // Strong selected-application custody for by-value opaque boundary edges.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence/boundary-applications/opaque_applications.rs` 1:1.
 
-public const OPAQUE_MAX_ROWS: u64 = 32u64;
-public const OPAQUE_MAX_POOL: u64 = 2048u64;
-
 public const OPAQUE_OK: u8 = 0u8;
 public const OPAQUE_ERR_INVALID_ABI: u8 = 1u8;
 public const OPAQUE_ERR_CONFLICT: u8 = 2u8;
@@ -21,20 +18,6 @@ public data BoundaryOpaqueRepresentationApplication [copy] {
     shape_root: u16;
     application_report_fingerprint: u64;
     selected_application_commitment: [u8; 32];
-}
-
-public data BoundaryOpaqueRepresentationApplications {
-    count: u64;
-    rows: [BoundaryOpaqueRepresentationApplication; 32];
-    pool_len: u64;
-    pool: [u8; 2048];
-}
-
-public machine opaque_apps_init(
-    a: @mutable BoundaryOpaqueRepresentationApplications
-) {
-    a.count = 0u64;
-    a.pool_len = 0u64;
 }
 
 public data OpaqueTextPushResult [copy] {
@@ -84,20 +67,6 @@ public machine opaque_apps_push_text_slice(
             },
             false -> {}
         }
-    }
-}
-
-public machine opaque_apps_push_text(
-    a: @mutable BoundaryOpaqueRepresentationApplications,
-    bytes: @[u8]
-) -> TextSpan {
-    let res: OpaqueTextPushResult = opaque_apps_push_text_slice(@mutable a.pool[..], a.pool_len, bytes);
-    match res.ok {
-        true -> {
-            a.pool_len = res.next_pool_len;
-            res.span
-        },
-        false -> TextSpan { start: 0u32, len: 0u32 }
     }
 }
 
@@ -680,23 +649,5 @@ public machine opaque_apps_canonicalize_slices(
             },
             false -> OPAQUE_OK
         }
-    }
-}
-
-// Validate ABI fields, canonicalize/deduplicate rows, and reject conflicting
-// commitments for the same `(abi, shape_root)` even across different requirement indices.
-public machine opaque_apps_canonicalize(
-    a: @mutable BoundaryOpaqueRepresentationApplications,
-    input: @[BoundaryOpaqueRepresentationApplication]
-) -> u8 {
-    a.count = 0u64;
-    mutable scratch_roots: [u16; 32];
-    let res: OpaqueCanonicalizeResult = opaque_apps_canonicalize_slices(@a.pool[..], a.pool_len, input, @mutable a.rows[..], @mutable scratch_roots[..]);
-    match res.status == OPAQUE_OK {
-        true -> {
-            a.count = res.count;
-            OPAQUE_OK
-        },
-        false -> res.status
     }
 }
