@@ -5,9 +5,11 @@ use optimization_unit_semantics.omg as ouse;
 use unit_flow_operations_and_calls.omg as ufoc;
 
 public data OusTestBufs {
-    memo: |sa|::LoanFreedomMemo;
-    trace: |rc|::CaseTraceScratch;
-    kv: |rc|::SortedKvTable;
+    loan_free: [bool8; 16];
+    worklist: [|rc|::CaseWorkItem; 32];
+    visited: [|rc|::CaseWorkItem; 32];
+    kv_out: [|rc|::KvPair; 16];
+    kv_scratch: [|rc|::KvPair; 16];
 }
 
 public data OusTestFn = machine(bufs: @mutable OusTestBufs) crashes? Trap;
@@ -196,15 +198,15 @@ public machine test_loan_freedom_and_structural_access_lattice(
     ];
     let cases: [|sa|::LoanCaseDecl; 1] = [|sa|::LoanCaseDecl { field_offset: 6u64, field_count: 1u64 }];
 
-    |sa|::clear_loan_freedom_memo(@mutable bufs.memo);
-    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 1u64, @mutable bufs.memo));
-    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 2u64, @mutable bufs.memo));
-    require_ok(!|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 3u64, @mutable bufs.memo));
-    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 4u64, @mutable bufs.memo));
-    require_ok(!|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 5u64, @mutable bufs.memo));
-    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 6u64, @mutable bufs.memo));
-    require_ok(|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 7u64, @mutable bufs.memo));
-    require_ok(!|sa|::storage_cannot_retain_loan(@types[..], @fields[..], @cases[..], 8u64, @mutable bufs.memo));
+    require_ok(|sa|::compute_loan_freedom_slices(@types[..], @fields[..], @cases[..], @mutable bufs.loan_free[..]));
+    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 1u64));
+    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 2u64));
+    require_ok(!|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 3u64));
+    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 4u64));
+    require_ok(!|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 5u64));
+    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 6u64));
+    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 7u64));
+    require_ok(!|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 8u64));
 
     // View recipe chain validation.
     let view_nodes: [|sa|::ViewNode; 5] = [
@@ -273,7 +275,7 @@ public machine test_access_results_derive_agree_and_reconcile(
 )
     satisfies OptimizationUnitSemanticsTests::run
     crashes? Trap {
-    require_ok(bufs.kv.count == 0u64);
+    require_ok(bufs.kv_out.length == 16u64);
     let unanimous: [|rc|::OptU64; 3] = [
         |rc|::OptU64 { some: true, value: 42u64 },
         |rc|::OptU64 { some: true, value: 42u64 },
@@ -396,15 +398,42 @@ public machine test_case_conditions_and_sorted_kv_tables(
     let with_mut: [|rc|::CaseMutatingNode; 1] = [|rc|::CaseMutatingNode { block_id: 10u64, node_idx: 1u64 }];
 
     // Trace through BlockParam -> BooleanNot -> StructuralCaseMembership.
-    let res_ok: |rc|::CapturedCaseTest = |rc|::trace_case_condition(@defs[..], @edges[..], @no_mut[..], 3u64, 20u64, 0u64, @mutable bufs.trace);
+    let res_ok: |rc|::CapturedCaseTest = |rc|::trace_case_condition_slices(
+        @defs[..],
+        @edges[..],
+        @no_mut[..],
+        3u64,
+        20u64,
+        0u64,
+        @mutable bufs.worklist[..],
+        @mutable bufs.visited[..]
+    );
     require_ok(res_ok.found && res_ok.obs_block == 10u64 && res_ok.obs_node == 0u64 && res_ok.subject_id == 77u64 && res_ok.case_id == 3u64 && !res_ok.truth);
 
     // Intervening mutation between node 0 and node 2 blocks tracing of value 1 at node 2.
-    let res_mut: |rc|::CapturedCaseTest = |rc|::trace_case_condition(@defs[..], @edges[..], @with_mut[..], 1u64, 10u64, 2u64, @mutable bufs.trace);
+    let res_mut: |rc|::CapturedCaseTest = |rc|::trace_case_condition_slices(
+        @defs[..],
+        @edges[..],
+        @with_mut[..],
+        1u64,
+        10u64,
+        2u64,
+        @mutable bufs.worklist[..],
+        @mutable bufs.visited[..]
+    );
     require_ok(!res_mut.found);
 
     // Self-looping block param terminates cleanly and refuses via cycle stack.
-    let res_cyc: |rc|::CapturedCaseTest = |rc|::trace_case_condition(@defs[..], @edges[..], @no_mut[..], 4u64, 30u64, 1u64, @mutable bufs.trace);
+    let res_cyc: |rc|::CapturedCaseTest = |rc|::trace_case_condition_slices(
+        @defs[..],
+        @edges[..],
+        @no_mut[..],
+        4u64,
+        30u64,
+        1u64,
+        @mutable bufs.worklist[..],
+        @mutable bufs.visited[..]
+    );
     require_ok(!res_cyc.found);
 
     // First-wins vs last-wins sorted lookup tables.
@@ -414,16 +443,16 @@ public machine test_case_conditions_and_sorted_kv_tables(
         |rc|::KvPair { key: 20u64, value: 9u64 },
         |rc|::KvPair { key: 5u64, value: 3u64 }
     ];
-    require_ok(|rc|::build_kv_table(@pairs[..], false, @mutable bufs.kv));
-    require_ok(bufs.kv.count == 3u64);
-    let f20: |rc|::OptU64 = |rc|::lookup_kv(@bufs.kv, 20u64);
+    let built_first: |rc|::KvBuildResult = |rc|::build_kv_slices(@pairs[..], false, @mutable bufs.kv_out[..], @mutable bufs.kv_scratch[..]);
+    require_ok(built_first.ok && built_first.count == 3u64);
+    let f20: |rc|::OptU64 = |rc|::lookup_kv_slices(@bufs.kv_out[..], built_first.count, 20u64);
     require_ok(f20.some && f20.value == 1u64);
 
-    require_ok(|rc|::build_kv_table(@pairs[..], true, @mutable bufs.kv));
-    require_ok(bufs.kv.count == 3u64);
-    let l20: |rc|::OptU64 = |rc|::lookup_kv(@bufs.kv, 20u64);
-    let l10: |rc|::OptU64 = |rc|::lookup_kv(@bufs.kv, 10u64);
-    let l99: |rc|::OptU64 = |rc|::lookup_kv(@bufs.kv, 99u64);
+    let built_last: |rc|::KvBuildResult = |rc|::build_kv_slices(@pairs[..], true, @mutable bufs.kv_out[..], @mutable bufs.kv_scratch[..]);
+    require_ok(built_last.ok && built_last.count == 3u64);
+    let l20: |rc|::OptU64 = |rc|::lookup_kv_slices(@bufs.kv_out[..], built_last.count, 20u64);
+    let l10: |rc|::OptU64 = |rc|::lookup_kv_slices(@bufs.kv_out[..], built_last.count, 10u64);
+    let l99: |rc|::OptU64 = |rc|::lookup_kv_slices(@bufs.kv_out[..], built_last.count, 99u64);
     require_ok(l20.some && l20.value == 9u64);
     require_ok(l10.some && l10.value == 2u64);
     require_ok(!l99.some);
@@ -551,7 +580,7 @@ public machine test_wired_all_optimization_unit_semantics_entrypoints(
 )
     satisfies OptimizationUnitSemanticsTests::run
     crashes? Trap {
-    let _k: @mutable |rc|::SortedKvTable = @mutable bufs.kv;
+    require_ok(bufs.kv_out.length == 16u64);
 
     // 1. cleanup_and_callable_contracts.omg
     require_ok(|ouse|::ous_classify_callable_definition_kind(true, false, false, false) == |ccc|::CALLABLE_DEF_CONSTRUCTED);
@@ -588,7 +617,7 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
 )
     satisfies OptimizationUnitSemanticsTests::run
     crashes? Trap {
-    require_ok(bufs.kv.count <= 1000000u64);
+    require_ok(bufs.kv_out.length == 16u64);
     // 1. 80-type DAG + cycle (> legacy MAX_TYPES = 64):
     //    - type 1: primitive scalar (loan-free)
     //    - types 2..78: FixedArray wrapping type (id - 1) -> all 78 loan-free!

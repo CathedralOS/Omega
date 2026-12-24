@@ -24,8 +24,6 @@ public const FIELD_BYTE_SEQUENCE: u8 = 1u8;
 public const FIELD_STRUCTURAL: u8 = 2u8;
 public const FIELD_ERASED: u8 = 3u8;
 
-public const MAX_TYPES: u64 = 64u64;
-
 public data LoanTypeDecl [copy] {
     type_id: u64;
     shape_kind: u8;
@@ -47,11 +45,6 @@ public data LoanFieldDecl [copy] {
 public data LoanCaseDecl [copy] {
     field_offset: u64;
     field_count: u64;
-}
-
-public data LoanFreedomMemo {
-    computed: bool8;
-    loan_free: [bool8; 64];
 }
 
 // View recipe provenance nodes mirroring `structural_access.rs::view_access`.
@@ -96,29 +89,6 @@ public machine structural_access_can_supply(
                     }
             }
     }
-}
-
-machine clear_memo_loop(
-    memo: @mutable LoanFreedomMemo,
-    i: u64
-)
-    requires i <= MAX_TYPES
-    terminates by MAX_TYPES - i {
-    transition i < MAX_TYPES {
-        true -> {
-            memo.loan_free[i] = false;
-            clear_memo_loop(memo, i + 1u64)
-        },
-        false -> {
-            memo.computed = false;
-        }
-    }
-}
-
-public machine clear_loan_freedom_memo(
-    memo: @mutable LoanFreedomMemo
-) {
-    clear_memo_loop(memo, 0u64);
 }
 
 machine find_type_idx_loop(
@@ -203,212 +173,6 @@ public machine find_sorted_machine_index(
     match target_machine_id > 0u64 && target_machine_id - 1u64 < machine_count && machine_ids[target_machine_id - 1u64] == target_machine_id {
         true -> target_machine_id - 1u64,
         false -> find_sorted_machine_span(machine_ids, machine_count, target_machine_id, 0u64, machine_count)
-    }
-}
-
-machine check_fields_ready(
-    types: @[LoanTypeDecl],
-    fields: @[LoanFieldDecl],
-    offset: u64,
-    count: u64,
-    i: u64,
-    memo: @LoanFreedomMemo
-) -> bool8
-    requires offset <= fields.length && count <= fields.length - offset && i <= count
-    terminates by count - i {
-    transition i < count {
-        true -> {
-            let f: LoanFieldDecl = fields[offset + i];
-            let ok: bool8 = match f.field_kind == FIELD_SCALAR_OR_ATOMIC {
-                true -> true,
-                false ->
-                    match f.field_kind == FIELD_BYTE_SEQUENCE {
-                        true -> !f.is_borrowed,
-                        false ->
-                            match f.field_kind == FIELD_ERASED {
-                                true -> f.is_erased_relevance,
-                                false ->
-                                    match f.field_kind == FIELD_STRUCTURAL {
-                                        true -> {
-                                            let c_idx: u64 = find_type_idx(types, f.child_type_id);
-                                            match c_idx < types.length && c_idx < MAX_TYPES {
-                                                true -> memo.loan_free[c_idx],
-                                                false -> false
-                                            }
-                                        },
-                                        false -> false
-                                    }
-                            }
-                    }
-            };
-            match ok {
-                true -> check_fields_ready(types, fields, offset, count, i + 1u64, memo),
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine check_cases_ready(
-    types: @[LoanTypeDecl],
-    fields: @[LoanFieldDecl],
-    cases: @[LoanCaseDecl],
-    offset: u64,
-    count: u64,
-    i: u64,
-    memo: @LoanFreedomMemo
-) -> bool8
-    requires offset <= cases.length && count <= cases.length - offset && i <= count
-    terminates by count - i {
-    transition i < count {
-        true -> {
-            let c: LoanCaseDecl = cases[offset + i];
-            let ok: bool8 = match c.field_offset <= fields.length && c.field_count <= fields.length - c.field_offset {
-                true -> check_fields_ready(types, fields, c.field_offset, c.field_count, 0u64, memo),
-                false -> false
-            };
-            match ok {
-                true -> check_cases_ready(types, fields, cases, offset, count, i + 1u64, memo),
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine eval_type_loan_free_step(
-    types: @[LoanTypeDecl],
-    fields: @[LoanFieldDecl],
-    cases: @[LoanCaseDecl],
-    decl: LoanTypeDecl,
-    memo: @LoanFreedomMemo
-) -> bool8 {
-    match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
-        true -> true,
-        false ->
-            match decl.shape_kind == SHAPE_BYTE_SEQUENCE {
-                true -> !decl.is_borrowed,
-                false ->
-                    match decl.shape_kind == SHAPE_RECORD {
-                        true ->
-                            match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
-                                true -> check_fields_ready(types, fields, decl.field_offset, decl.field_count, 0u64, memo),
-                                false -> false
-                            },
-                        false ->
-                            match decl.shape_kind == SHAPE_FIXED_ARRAY {
-                                true -> {
-                                    let e_idx: u64 = find_type_idx(types, decl.element_type_id);
-                                    match e_idx < types.length && e_idx < MAX_TYPES {
-                                        true -> memo.loan_free[e_idx],
-                                        false -> false
-                                    }
-                                },
-                                false ->
-                                    match decl.shape_kind == SHAPE_SUM {
-                                        true ->
-                                            match decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
-                                                true -> check_cases_ready(types, fields, cases, decl.case_offset, decl.case_count, 0u64, memo),
-                                                false -> false
-                                            },
-                                        false ->
-                                            match decl.shape_kind == SHAPE_MIXED {
-                                                true -> {
-                                                    let f_ok: bool8 = match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
-                                                        true -> check_fields_ready(types, fields, decl.field_offset, decl.field_count, 0u64, memo),
-                                                        false -> false
-                                                    };
-                                                    match f_ok && decl.case_offset <= cases.length && decl.case_count <= cases.length - decl.case_offset {
-                                                        true -> check_cases_ready(types, fields, cases, decl.case_offset, decl.case_count, 0u64, memo),
-                                                        false -> false
-                                                    }
-                                                },
-                                                false -> false
-                                            }
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-machine loan_free_sweep_types(
-    types: @[LoanTypeDecl],
-    fields: @[LoanFieldDecl],
-    cases: @[LoanCaseDecl],
-    n: u64,
-    i: u64,
-    changed: bool8,
-    memo: @mutable LoanFreedomMemo
-) -> bool8
-    requires n <= MAX_TYPES && n <= types.length && i <= n
-    terminates by n - i {
-    transition i < n {
-        true -> {
-            let next_changed: bool8 = match !memo.loan_free[i] {
-                true ->
-                    match eval_type_loan_free_step(types, fields, cases, types[i], memo) {
-                        true -> {
-                            memo.loan_free[i] = true;
-                            true
-                        },
-                        false -> changed
-                    },
-                false -> changed
-            };
-            loan_free_sweep_types(types, fields, cases, n, i + 1u64, next_changed, memo)
-        },
-        false -> changed
-    }
-}
-
-machine loan_free_fixpoint(
-    types: @[LoanTypeDecl],
-    fields: @[LoanFieldDecl],
-    cases: @[LoanCaseDecl],
-    n: u64,
-    rem: u64,
-    memo: @mutable LoanFreedomMemo
-)
-    requires n <= MAX_TYPES && n <= types.length
-    terminates by rem {
-    transition rem > 0u64 {
-        true ->
-            match loan_free_sweep_types(types, fields, cases, n, 0u64, false, memo) {
-                true -> loan_free_fixpoint(types, fields, cases, n, rem - 1u64, memo),
-                false -> {}
-            },
-        false -> {}
-    }
-}
-
-// Least-fixed-point loan-freedom analysis mirroring
-// `current_ownership/storage_regions.rs::storage_cannot_retain_loan`:
-// cycles stay `false` (fail closed), and every finite loan-free DAG converges
-// in at most `types.length` passes with zero recursion.
-public machine storage_cannot_retain_loan(
-    types: @[LoanTypeDecl],
-    fields: @[LoanFieldDecl],
-    cases: @[LoanCaseDecl],
-    type_id: u64,
-    memo: @mutable LoanFreedomMemo
-) -> bool8 {
-    let n: u64 = match types.length <= MAX_TYPES {
-        true -> types.length,
-        false -> MAX_TYPES
-    };
-    match !memo.computed {
-        true -> {
-            loan_free_fixpoint(types, fields, cases, n, n + 1u64, memo);
-            memo.computed = true;
-        },
-        false -> {}
-    };
-    let idx: u64 = find_type_idx(types, type_id);
-    match idx < n {
-        true -> memo.loan_free[idx],
-        false -> false
     }
 }
 

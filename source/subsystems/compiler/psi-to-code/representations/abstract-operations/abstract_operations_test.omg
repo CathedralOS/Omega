@@ -21,7 +21,10 @@ use semantics/quotients.omg as quot;
 use semantics/storage_mutations.omg as sm;
 
 public data AoTestBufs {
-    ws: |ac|::AtomicWorkspace;
+    visited_block: [bool8; 16];
+    pending_block: [u64; 17];
+    reached: [|ac|::ReachingWrite; 32];
+    covered: [u8; 32];
 }
 
 public data AoTestFn = machine(bufs: @mutable AoTestBufs) crashes? Trap;
@@ -114,10 +117,22 @@ public machine test_linear_write_read_and_overwritten_refusal(
     let dom: [bool8; 1] = [true];
     let alts: [|ac|::AtomicResidencySource; 0] = [];
 
-    let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 0u64, 2u64, 1u32, @mutable bufs.ws);
-    require_ok(reached_len == 1u64);
-    require_ok(bufs.ws.reached[0u64].kind == |ac|::WRITE_ATOMIC);
-    require_ok(bufs.ws.reached[0u64].position == 1u32);
+    let reached_out: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+        @blocks[..],
+        @ops[..],
+        @preds[..],
+        0u64,
+        0u64,
+        2u64,
+        1u32,
+        @mutable bufs.visited_block[..],
+        @mutable bufs.pending_block[..],
+        @mutable bufs.reached[..]
+    );
+    require_ok(!reached_out.capacity_exceeded && reached_out.count == 1u64);
+    let reached_len: u64 = reached_out.count;
+    require_ok(bufs.reached[0u64].kind == |ac|::WRITE_ATOMIC);
+    require_ok(bufs.reached[0u64].position == 1u32);
 
     // Claiming write op=11 passes.
     let edge_ok: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
@@ -126,10 +141,38 @@ public machine test_linear_write_read_and_overwritten_refusal(
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation(true, 0u32, 2u32, 1u32, edge_ok, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_NONE);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        true,
+        0u32,
+        2u32,
+        1u32,
+        edge_ok,
+        @events[..],
+        @alts[..],
+        @dom[..],
+        1u64,
+        @bufs.reached[..],
+        reached_len,
+        false,
+        @mutable bufs.covered[..]
+    ) == |ac|::VIOL_NONE);
     let missing_id: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge { kind: |ac|::EDGE_WRITE, .. };
     let invalid: [|ac|::AtomicEventInfo; 1] = [|ac|::AtomicEventInfo { position: 1u32, location_id: 1u32, joins_modification_order: true,.. }];
-    require_ok(|ac|::residency_edge_violation(true, 0u32, 2u32, 1u32, missing_id, @invalid[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_UNRESOLVED);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        true,
+        0u32,
+        2u32,
+        1u32,
+        missing_id,
+        @invalid[..],
+        @alts[..],
+        @dom[..],
+        1u64,
+        @bufs.reached[..],
+        reached_len,
+        false,
+        @mutable bufs.covered[..]
+    ) == |ac|::VIOL_UNRESOLVED);
 
     // Claiming overwritten write op=10 fails with VIOL_OVERWRITTEN.
     let edge_stale: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
@@ -138,7 +181,21 @@ public machine test_linear_write_read_and_overwritten_refusal(
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation(true, 0u32, 2u32, 1u32, edge_stale, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_OVERWRITTEN);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        true,
+        0u32,
+        2u32,
+        1u32,
+        edge_stale,
+        @events[..],
+        @alts[..],
+        @dom[..],
+        1u64,
+        @bufs.reached[..],
+        reached_len,
+        false,
+        @mutable bufs.covered[..]
+    ) == |ac|::VIOL_OVERWRITTEN);
 
     // Claiming InitialResidency after a write fails with VIOL_INITIAL_AFTER_WRITE.
     let edge_init: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
@@ -147,7 +204,21 @@ public machine test_linear_write_read_and_overwritten_refusal(
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation(true, 0u32, 2u32, 1u32, edge_init, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_INITIAL_AFTER_WRITE);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        true,
+        0u32,
+        2u32,
+        1u32,
+        edge_init,
+        @events[..],
+        @alts[..],
+        @dom[..],
+        1u64,
+        @bufs.reached[..],
+        reached_len,
+        false,
+        @mutable bufs.covered[..]
+    ) == |ac|::VIOL_INITIAL_AFTER_WRITE);
 }
 
 public machine test_diamond_path_alternatives_and_incomplete_frontier(
@@ -226,8 +297,20 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
         true, true, true, true, false, true, false, false, false, false, true, false, false, false, false, true
     ];
 
-    let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 3u64, 0u64, 1u32, @mutable bufs.ws);
-    require_ok(reached_len == 2u64);
+    let reached_out: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+        @blocks[..],
+        @ops[..],
+        @preds[..],
+        0u64,
+        3u64,
+        0u64,
+        1u32,
+        @mutable bufs.visited_block[..],
+        @mutable bufs.pending_block[..],
+        @mutable bufs.reached[..]
+    );
+    require_ok(!reached_out.capacity_exceeded && reached_out.count == 2u64);
+    let reached_len: u64 = reached_out.count;
 
     // Exact PathAlternatives([Initial, Write(20)]) passes.
     let alts_ok: [|ac|::AtomicResidencySource; 2] = [
@@ -240,7 +323,21 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
         alt_start: 0u64,
         alt_count: 2u64
     };
-    require_ok(|ac|::residency_edge_violation(true, 3u32, 0u32, 1u32, edge_alt, @events[..], @alts_ok[..], @dom[..], 4u64, @bufs.ws, reached_len) == |ac|::VIOL_NONE);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        true,
+        3u32,
+        0u32,
+        1u32,
+        edge_alt,
+        @events[..],
+        @alts_ok[..],
+        @dom[..],
+        4u64,
+        @bufs.reached[..],
+        reached_len,
+        false,
+        @mutable bufs.covered[..]
+    ) == |ac|::VIOL_NONE);
 
     // Claiming direct Write(20) from non-dominating block 1 fails with VIOL_NOT_HAPPENS_BEFORE.
     let edge_direct: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
@@ -249,7 +346,21 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation(true, 3u32, 0u32, 1u32, edge_direct, @events[..], @alts_ok[..], @dom[..], 4u64, @bufs.ws, reached_len) == |ac|::VIOL_NOT_HAPPENS_BEFORE);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        true,
+        3u32,
+        0u32,
+        1u32,
+        edge_direct,
+        @events[..],
+        @alts_ok[..],
+        @dom[..],
+        4u64,
+        @bufs.reached[..],
+        reached_len,
+        false,
+        @mutable bufs.covered[..]
+    ) == |ac|::VIOL_NOT_HAPPENS_BEFORE);
 }
 
 public machine test_residency_claim_order_and_exact_coverage(
@@ -258,28 +369,28 @@ public machine test_residency_claim_order_and_exact_coverage(
     satisfies AbstractOperationsTests::run
     crashes? Trap {
     let events: [|ac|::AtomicEventInfo; 1] = [|ac|::AtomicEventInfo { psi_operation: 2u32, block_idx: 0u32, position: 0u32, location_id: 1u32, joins_modification_order: true }];
-    buffers.ws.reached[0] = |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 0u32, position: 0u32 };
-    buffers.ws.reached[1] = |ac|::ReachingWrite { kind: |ac|::WRITE_EFFECT, block_or_op: 1u32, position: 0u32 };
+    buffers.reached[0] = |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 0u32, position: 0u32 };
+    buffers.reached[1] = |ac|::ReachingWrite { kind: |ac|::WRITE_EFFECT, block_or_op: 1u32, position: 0u32 };
     let writer: |ac|::AtomicResidencySource = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 2u32 };
     let effect: |ac|::AtomicResidencySource = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_AFTER_EFFECT, operation: 1u32 };
     let mixed: [|ac|::AtomicResidencySource; 3] = [effect, writer, effect];
-    require_ok(check(@buffers.ws, 2u64, @events[..], @mixed[1..3]) == |ac|::VIOL_NONE);
-    require_ok(check(@buffers.ws, 2u64, @events[..], @mixed[0..2]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @mixed[1..3]) == |ac|::VIOL_NONE);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @mixed[0..2]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
     let duplicate: [|ac|::AtomicResidencySource; 3] = [writer, writer, effect];
-    require_ok(check(@buffers.ws, 2u64, @events[..], @duplicate[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @duplicate[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
     let malformed: [|ac|::AtomicResidencySource; 2] = [
         effect,
         |ac|::AtomicResidencySource { kind: 3u8, operation: 2u32 }
     ];
-    require_ok(check(@buffers.ws, 2u64, @events[..], @malformed[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @malformed[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
     let unresolved: [|ac|::AtomicResidencySource; 2] = [
         |ac|::AtomicResidencySource { kind: |ac|::SOURCE_INITIAL, operation: 0u32 },
         |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 99u32 }
     ];
-    require_ok(check(@buffers.ws, 2u64, @events[..], @unresolved[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @events[..], @unresolved[..]) == |ac|::VIOL_UNRESOLVED);
 
     // Claims increase by operation ID even when writer positions run backwards.
-    buffers.ws.reached[1] = |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 0u32, position: 1u32 };
+    buffers.reached[1] = |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 0u32, position: 1u32 };
     let first: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo {
         psi_operation: 2u32,
         position: 1u32,
@@ -299,42 +410,43 @@ public machine test_residency_claim_order_and_exact_coverage(
         |ac|::AtomicResidencySource { kind: |ac|::SOURCE_WRITE, operation: 4u32 }
     ];
     let ordered: [|ac|::AtomicEventInfo; 6] = [first, first, middle, middle, last, last];
-    require_ok(check(@buffers.ws, 2u64, @ordered[1..5], @claims[..]) == |ac|::VIOL_NONE);
-    require_ok(check(@buffers.ws, 2u64, @ordered[0..5], @claims[..]) == |ac|::VIOL_UNRESOLVED);
-    require_ok(check(@buffers.ws, 2u64, @ordered[1..6], @claims[..]) == |ac|::VIOL_UNRESOLVED);
-    require_ok(check(@buffers.ws, 2u64, @ordered[2..5], @claims[..]) == |ac|::VIOL_UNRESOLVED);
-    require_ok(check(@buffers.ws, 2u64, @ordered[1..4], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[1..5], @claims[..]) == |ac|::VIOL_NONE);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[0..5], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[1..6], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[2..5], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @ordered[1..4], @claims[..]) == |ac|::VIOL_UNRESOLVED);
     let beyond: |ac|::AtomicEventInfo = |ac|::AtomicEventInfo { psi_operation: 5u32, .. };
     let gap: [|ac|::AtomicEventInfo; 2] = [first, beyond];
-    require_ok(check(@buffers.ws, 2u64, @gap[..], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @gap[..], @claims[..]) == |ac|::VIOL_UNRESOLVED);
     let interior: [|ac|::AtomicEventInfo; 3] = [first, last, beyond];
-    require_ok(check(@buffers.ws, 2u64, @interior[..], @claims[..]) == |ac|::VIOL_NONE);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @interior[..], @claims[..]) == |ac|::VIOL_NONE);
     let unordered: [|ac|::AtomicEventInfo; 4] = [last, middle, first, last];
-    require_ok(check(@buffers.ws, 2u64, @unordered[0..3], @claims[..]) == |ac|::VIOL_NONE);
-    require_ok(check(@buffers.ws, 2u64, @unordered[..], @claims[..]) == |ac|::VIOL_UNRESOLVED);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @unordered[0..3], @claims[..]) == |ac|::VIOL_NONE);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 2u64, @unordered[..], @claims[..]) == |ac|::VIOL_UNRESOLVED);
 
     // A 33rd distinct claim must remain visible even when all 32 slots match.
     mutable effects: [|ac|::AtomicResidencySource; 33];
-    fill_effects(@mutable buffers.ws.reached[..], @mutable effects[..], 0u64);
-    require_ok(check(@buffers.ws, 32u64, @events[..], @effects[0..32]) == |ac|::VIOL_NONE);
-    require_ok(check(@buffers.ws, 32u64, @events[..], @effects[0..31]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
-    require_ok(check(@buffers.ws, 32u64, @events[..], @effects[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
-    require_ok(check(@buffers.ws, 32u64, @events[..], @effects[1..33]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    fill_effects(@mutable buffers.reached[..], @mutable effects[..], 0u64);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[0..32]) == |ac|::VIOL_NONE);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[0..31]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[..]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
+    require_ok(check(@buffers.reached[..], @mutable buffers.covered[..], 32u64, @events[..], @effects[1..33]) == |ac|::VIOL_INVALID_PATH_ALTERNATIVES);
 
     machine check(
-        workspace: @|ac|::AtomicWorkspace,
+        reached: @[|ac|::ReachingWrite],
+        covered: @mutable [u8],
         reached_count: u64,
         events: @[|ac|::AtomicEventInfo],
         sources: @[|ac|::AtomicResidencySource]
     ) -> u32
-        requires reached_count <= |ac|::MAX_REACHED {
+        requires reached_count <= reached.length {
         let edge: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
             kind: |ac|::EDGE_PATH_ALTERNATIVES,
             alt_count: sources.length,
             ..
         };
         let dominance: [bool8; 1] = [true];
-        |ac|::residency_edge_violation(true, 0u32, 1u32, 1u32, edge, events, sources, @dominance[..], 1u64, workspace, reached_count)
+        |ac|::residency_edge_violation_with_scratch(true, 0u32, 1u32, 1u32, edge, events, sources, @dominance[..], 1u64, reached, reached_count, false, covered)
     }
 
     machine fill_effects(
@@ -374,33 +486,102 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
     // A missing predecessor must neither mask the entry nor allow a
     // singleton InitialResidency claim to pass.
     let missing: [u64; 2] = [2u64, 0u64];
-    let partial: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @missing[..], 0u64, 1u64, 0u64, 1u32, @mutable buffers.ws);
-    require_ok(partial == 2u64);
-    require_ok(buffers.ws.reached[0].kind == |ac|::WRITE_INITIAL && buffers.ws.reached[1].kind == |ac|::WRITE_UNKNOWN);
+    let partial: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+        @blocks[..],
+        @operations[..],
+        @missing[..],
+        0u64,
+        1u64,
+        0u64,
+        1u32,
+        @mutable buffers.visited_block[..],
+        @mutable buffers.pending_block[..],
+        @mutable buffers.reached[..]
+    );
+    require_ok(!partial.capacity_exceeded && partial.count == 2u64);
+    require_ok(buffers.reached[0].kind == |ac|::WRITE_INITIAL && buffers.reached[1].kind == |ac|::WRITE_UNKNOWN);
     let initial: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge { kind: |ac|::EDGE_INITIAL_RESIDENCY, .. };
     let events: [|ac|::AtomicEventInfo; 0] = [];
     let alternatives: [|ac|::AtomicResidencySource; 0] = [];
     let dominance: [bool8; 4] = [true, true, false, true];
-    require_ok(|ac|::residency_edge_violation(true, 1u32, 0u32, 1u32, initial, @events[..], @alternatives[..], @dominance[..], 2u64, @buffers.ws, partial) == |ac|::VIOL_INITIAL_AFTER_WRITE);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        true,
+        1u32,
+        0u32,
+        1u32,
+        initial,
+        @events[..],
+        @alternatives[..],
+        @dominance[..],
+        2u64,
+        @buffers.reached[..],
+        partial.count,
+        false,
+        @mutable buffers.covered[..]
+    ) == |ac|::VIOL_INITIAL_AFTER_WRITE);
 
     let incoming: [u64; 2] = [0u64, 1u64];
-    let truncated: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @incoming[0..1], 0u64, 1u64, 0u64, 1u32, @mutable buffers.ws);
-    require_ok(truncated == 2u64 && buffers.ws.reached[0].kind == |ac|::WRITE_INITIAL && buffers.ws.reached[1].kind == |ac|::WRITE_UNKNOWN);
+    let truncated: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+        @blocks[..],
+        @operations[..],
+        @incoming[0..1],
+        0u64,
+        1u64,
+        0u64,
+        1u32,
+        @mutable buffers.visited_block[..],
+        @mutable buffers.pending_block[..],
+        @mutable buffers.reached[..]
+    );
+    require_ok(!truncated.capacity_exceeded && truncated.count == 2u64 && buffers.reached[0].kind == |ac|::WRITE_INITIAL && buffers.reached[1].kind == |ac|::WRITE_UNKNOWN);
 
     // Reusing the workspace must clear the missing edge. Only the backedge
     // scans the whole reader block and sees the previous iteration's write.
-    let complete: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @incoming[..], 0u64, 1u64, 0u64, 1u32, @mutable buffers.ws);
-    require_ok(complete == 2u64 && buffers.ws.reached[0].kind == |ac|::WRITE_INITIAL && buffers.ws.reached[1].kind == |ac|::WRITE_ATOMIC);
-    require_ok(buffers.ws.reached[1].block_or_op == 1u32 && buffers.ws.reached[1].position == 0u32);
+    let complete: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+        @blocks[..],
+        @operations[..],
+        @incoming[..],
+        0u64,
+        1u64,
+        0u64,
+        1u32,
+        @mutable buffers.visited_block[..],
+        @mutable buffers.pending_block[..],
+        @mutable buffers.reached[..]
+    );
+    require_ok(!complete.capacity_exceeded && complete.count == 2u64 && buffers.reached[0].kind == |ac|::WRITE_INITIAL && buffers.reached[1].kind == |ac|::WRITE_ATOMIC);
+    require_ok(buffers.reached[1].block_or_op == 1u32 && buffers.reached[1].position == 0u32);
 
     // A cycle with no entry or writer for the requested location is unresolved.
     let cycle: [u64; 2] = [1u64, 1u64];
-    let closed: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @cycle[..], 0u64, 1u64, 0u64, 2u32, @mutable buffers.ws);
-    require_ok(closed == 1u64 && buffers.ws.reached[0].kind == |ac|::WRITE_UNKNOWN);
+    let closed: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+        @blocks[..],
+        @operations[..],
+        @cycle[..],
+        0u64,
+        1u64,
+        0u64,
+        2u32,
+        @mutable buffers.visited_block[..],
+        @mutable buffers.pending_block[..],
+        @mutable buffers.reached[..]
+    );
+    require_ok(!closed.capacity_exceeded && closed.count == 1u64 && buffers.reached[0].kind == |ac|::WRITE_UNKNOWN);
 
     // The empty entry block cannot read an operation from its neighbor.
-    let past_end: u64 = |ac|::compute_reaching_writes(@blocks[..], @operations[..], @incoming[..], 0u64, 0u64, 1u64, 1u32, @mutable buffers.ws);
-    require_ok(past_end == 1u64 && buffers.ws.reached[0].kind == |ac|::WRITE_UNKNOWN);
+    let past_end: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+        @blocks[..],
+        @operations[..],
+        @incoming[..],
+        0u64,
+        0u64,
+        1u64,
+        1u32,
+        @mutable buffers.visited_block[..],
+        @mutable buffers.pending_block[..],
+        @mutable buffers.reached[..]
+    );
+    require_ok(!past_end.capacity_exceeded && past_end.count == 1u64 && buffers.reached[0].kind == |ac|::WRITE_UNKNOWN);
 
     // The initial prefix plus all 16 full blocks must fit. The only writer
     // is on the last backedge, after all 15 paths from the entry.
@@ -426,9 +607,20 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
     let all_blocks: [u64; 16] = [
         0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64
     ];
-    let at_capacity: u64 = |ac|::compute_reaching_writes(@full[..], @operations[..], @all_blocks[..], 0u64, 15u64, 0u64, 1u32, @mutable buffers.ws);
-    require_ok(at_capacity == 2u64 && buffers.ws.reached[0].kind == |ac|::WRITE_INITIAL);
-    require_ok(buffers.ws.reached[1].kind == |ac|::WRITE_ATOMIC && buffers.ws.reached[1].block_or_op == 15u32);
+    let at_capacity: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+        @full[..],
+        @operations[..],
+        @all_blocks[..],
+        0u64,
+        15u64,
+        0u64,
+        1u32,
+        @mutable buffers.visited_block[..],
+        @mutable buffers.pending_block[..],
+        @mutable buffers.reached[..]
+    );
+    require_ok(!at_capacity.capacity_exceeded && at_capacity.count == 2u64 && buffers.reached[0].kind == |ac|::WRITE_INITIAL);
+    require_ok(buffers.reached[1].kind == |ac|::WRITE_ATOMIC && buffers.reached[1].block_or_op == 15u32);
 }
 
 public machine test_after_effect_and_membership_refusals(
@@ -461,10 +653,22 @@ public machine test_after_effect_and_membership_refusals(
     let alts: [|ac|::AtomicResidencySource; 0] = [];
     let dom: [bool8; 1] = [true];
 
-    let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 0u64, 1u64, 2u32, @mutable bufs.ws);
-    require_ok(reached_len == 1u64);
-    require_ok(bufs.ws.reached[0u64].kind == |ac|::WRITE_EFFECT);
-    require_ok(bufs.ws.reached[0u64].block_or_op == 77u32);
+    let reached_out: |ac|::ReachingWritesOutcome = |ac|::compute_reaching_writes_with_scratch(
+        @blocks[..],
+        @ops[..],
+        @preds[..],
+        0u64,
+        0u64,
+        1u64,
+        2u32,
+        @mutable bufs.visited_block[..],
+        @mutable bufs.pending_block[..],
+        @mutable bufs.reached[..]
+    );
+    require_ok(!reached_out.capacity_exceeded && reached_out.count == 1u64);
+    let reached_len: u64 = reached_out.count;
+    require_ok(bufs.reached[0u64].kind == |ac|::WRITE_EFFECT);
+    require_ok(bufs.reached[0u64].block_or_op == 77u32);
 
     let edge_eff: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
         kind: |ac|::EDGE_AFTER_EFFECT,
@@ -472,17 +676,59 @@ public machine test_after_effect_and_membership_refusals(
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation(true, 0u32, 1u32, 2u32, edge_eff, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_NONE);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        true,
+        0u32,
+        1u32,
+        2u32,
+        edge_eff,
+        @events[..],
+        @alts[..],
+        @dom[..],
+        1u64,
+        @bufs.reached[..],
+        reached_len,
+        false,
+        @mutable bufs.covered[..]
+    ) == |ac|::VIOL_NONE);
 
     // Non-member with an edge fails with VIOL_NON_MEMBER_EDGE; member without edge fails with VIOL_MISSING_EDGE.
-    require_ok(|ac|::residency_edge_violation(false, 0u32, 1u32, 2u32, edge_eff, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_NON_MEMBER_EDGE);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        false,
+        0u32,
+        1u32,
+        2u32,
+        edge_eff,
+        @events[..],
+        @alts[..],
+        @dom[..],
+        1u64,
+        @bufs.reached[..],
+        reached_len,
+        false,
+        @mutable bufs.covered[..]
+    ) == |ac|::VIOL_NON_MEMBER_EDGE);
     let edge_none: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
         kind: |ac|::EDGE_NONE,
         operation: 0u32,
         alt_start: 0u64,
         alt_count: 0u64
     };
-    require_ok(|ac|::residency_edge_violation(true, 0u32, 1u32, 2u32, edge_none, @events[..], @alts[..], @dom[..], 1u64, @bufs.ws, reached_len) == |ac|::VIOL_MISSING_EDGE);
+    require_ok(|ac|::residency_edge_violation_with_scratch(
+        true,
+        0u32,
+        1u32,
+        2u32,
+        edge_none,
+        @events[..],
+        @alts[..],
+        @dom[..],
+        1u64,
+        @bufs.reached[..],
+        reached_len,
+        false,
+        @mutable bufs.covered[..]
+    ) == |ac|::VIOL_MISSING_EDGE);
 }
 
 public machine test_calls_and_control_flow(
@@ -1043,10 +1289,10 @@ public machine test_sort_dedup_reaching_writes_heapsort(
 )
     satisfies AbstractOperationsTests::run
     crashes? Trap {
-    fill_unsorted_writes(@mutable bufs.ws.reached[..], 0u64);
-    let unique_count: u64 = |ac|::sort_dedup_writes(@mutable bufs.ws.reached[..], 32u64);
+    fill_unsorted_writes(@mutable bufs.reached[..], 0u64);
+    let unique_count: u64 = |ac|::sort_dedup_writes(@mutable bufs.reached[..], 32u64);
     require_ok(unique_count == 8u64);
-    verify_sorted_writes(@bufs.ws.reached[..], 0u64, 8u64);
+    verify_sorted_writes(@bufs.reached[..], 0u64, 8u64);
 
     machine fill_unsorted_writes(
         buf: @mutable [|ac|::ReachingWrite],
@@ -1240,7 +1486,7 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
     // Invalid spans conservatively invalidate the location.
     require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 13u64, 0u64, 0u64, 2u64));
     require_ok(|sm|::same_root_mutation_invalidates_location(|sm|::OP_ATOMIC_EVENT, @segments[..], 0u64, 2u64, 11u64, 2u64));
-    bufs.ws.visited_block[0u64] = false;
+    bufs.visited_block[0u64] = false;
 }
 
 public machine test_integer_result_types(
@@ -1283,7 +1529,7 @@ public machine test_wired_semantics_and_verified_input_entrypoints(
 )
     satisfies AbstractOperationsTests::run
     crashes? Trap {
-    let _ws_ptr: @mutable |ac|::AtomicWorkspace = @mutable bufs.ws;
+    require_ok(bufs.reached.length == 32u64);
     // Positive + fail-closed negative twin for optimization-unit-semantics slot kinds.
     require_ok(|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_VIEWS));
     require_ok(|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_REFERENCES));
@@ -1557,7 +1803,7 @@ public machine test_wired_all_direct_abstract_operations_entrypoints(
     // 4. storage_mutations.omg (exclusive mutable borrow vs shared borrow)
     require_ok(|aoe|::ao_access_is_exclusive_borrow(|sm|::ACCESS_MUTABLE_BORROW));
     require_ok(!|aoe|::ao_access_is_exclusive_borrow(|sm|::ACCESS_SHARED_BORROW));
-    require_ok(bufs.ws.reached.length > 0u64);
+    require_ok(bufs.reached.length > 0u64);
 }
 
 machine fill_atomic_fan_in_graph(
@@ -1620,7 +1866,7 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
     crashes? Trap {
     // 72 blocks (0 = entry, 1..70 = 70 distinct atomic writer blocks, 71 = join reader block).
     // Exceeds legacy MAX_BLOCKS (16), MAX_REACHED (32), and the 64-bit bitmask ceiling simultaneously.
-    require_ok(bufs.ws.reached.length == 32u64);
+    require_ok(bufs.reached.length == 32u64);
     mutable blocks: [|ac|::BlockSpan; 72];
     mutable ops: [|ac|::AtomicOpRow; 71];
     mutable preds: [u64; 140];

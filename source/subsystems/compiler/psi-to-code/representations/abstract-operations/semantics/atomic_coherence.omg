@@ -26,11 +26,6 @@ public const VIOL_OVERWRITTEN: u32 = 6u32;
 public const VIOL_INITIAL_AFTER_WRITE: u32 = 7u32;
 public const VIOL_INVALID_PATH_ALTERNATIVES: u32 = 8u32;
 
-public const MAX_BLOCKS: u64 = 16u64;
-public const MAX_REACHED: u64 = 32u64;
-// One initial prefix and at most one full scan per block, including a backedge.
-const MAX_PENDING: u64 = MAX_BLOCKS + 1u64;
-
 public data ReachingWrite [copy] {
     kind: u8;
     block_or_op: u32;
@@ -76,14 +71,6 @@ public data AtomicEventInfo [copy] {
     position: u32;
     location_id: u32;
     joins_modification_order: bool8;
-}
-
-public data AtomicWorkspace {
-    visited_block: [bool8; 16];
-    pending_block: [u64; MAX_PENDING];
-    initial_end: u64;
-    unresolved_predecessor: bool8;
-    reached: [ReachingWrite; 32];
 }
 
 machine write_lt(
@@ -682,44 +669,6 @@ public machine compute_reaching_writes_with_scratch(
     }
 }
 
-// Compute the canonical sorted deduplicated set of reaching writes for
-// `(block_index, operation_index)` on `location_id` into `workspace.reached[0..result]`.
-public machine compute_reaching_writes(
-    blocks: @[BlockSpan],
-    operations: @[AtomicOpRow],
-    predecessors: @[u64],
-    entry_block: u64,
-    block_index: u64,
-    operation_index: u64,
-    location_id: u32,
-    workspace: @mutable AtomicWorkspace
-) -> u64
-    requires
-    blocks.length <= MAX_BLOCKS
-    ensures result <= MAX_REACHED {
-    workspace.initial_end = operation_index;
-    workspace.unresolved_predecessor = false;
-    let outcome: ReachingWritesOutcome = compute_reaching_writes_with_scratch(
-        blocks,
-        operations,
-        predecessors,
-        entry_block,
-        block_index,
-        operation_index,
-        location_id,
-        @mutable workspace.visited_block[..],
-        @mutable workspace.pending_block[..],
-        @mutable workspace.reached[..]
-    );
-    match outcome.capacity_exceeded {
-        true -> {
-            workspace.reached[0u64] = ReachingWrite { kind: WRITE_UNKNOWN, .. };
-            1u64
-        },
-        false -> outcome.count
-    }
-}
-
 // =========================================================================
 // Residency edge verification (`residency_edge_violation`)
 // =========================================================================
@@ -1037,40 +986,6 @@ public machine residency_edge_violation_with_scratch(
             }
         }
     }
-}
-
-// Mirrors residency_edge_violation in atomic.rs. The dominance matrix is
-// row-major, with one row per potential writer block.
-public machine residency_edge_violation(
-    is_member: bool8,
-    reader_block: u32,
-    reader_position: u32,
-    reader_location: u32,
-    edge: AtomicResidencyEdge,
-    events: @[AtomicEventInfo],
-    alternatives: @[AtomicResidencySource],
-    dominance: @[bool8],
-    block_count: u64,
-    workspace: @AtomicWorkspace,
-    reached_count: u64
-) -> u32
-    requires reached_count <= MAX_REACHED && block_count <= MAX_BLOCKS {
-    mutable covered: [u8; 32];
-    residency_edge_violation_with_scratch(
-        is_member,
-        reader_block,
-        reader_position,
-        reader_location,
-        edge,
-        events,
-        alternatives,
-        dominance,
-        block_count,
-        @workspace.reached[..],
-        reached_count,
-        false,
-        @mutable covered[..]
-    )
 }
 
 public const PUB_EVENT_OTHER: u8 = 0u8;

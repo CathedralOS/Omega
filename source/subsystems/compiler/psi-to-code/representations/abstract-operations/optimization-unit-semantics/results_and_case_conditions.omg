@@ -176,8 +176,6 @@ public const DEF_CASE_MEMBERSHIP: u8 = 1u8;
 public const DEF_BOOL_NOT: u8 = 2u8;
 public const DEF_BLOCK_PARAM: u8 = 3u8;
 
-public const MAX_CASE_STACK: u64 = 32u64;
-
 public data CaseValueDef [copy] {
     value_id: u64;
     kind: u8;
@@ -216,11 +214,6 @@ public data CaseWorkItem [copy] {
     block_id: u64;
     node_idx: u64;
     flip: bool8;
-}
-
-public data CaseTraceScratch {
-    worklist: [CaseWorkItem; 32];
-    visited: [CaseWorkItem; 32];
 }
 
 data PushEdgesResult [copy] {
@@ -583,61 +576,11 @@ public machine trace_case_condition_slices(
     }
 }
 
-public machine trace_case_condition(
-    defs: @[CaseValueDef],
-    edges: @[CaseIncomingEdge],
-    mutating: @[CaseMutatingNode],
-    cond_value: u64,
-    block_id: u64,
-    node_idx: u64,
-    scratch: @mutable CaseTraceScratch
-) -> CapturedCaseTest {
-    trace_case_condition_slices(defs, edges, mutating, cond_value, block_id, node_idx, @mutable scratch.worklist[..], @mutable scratch.visited[..])
-}
-
 // Flat sorted key-value tables mirroring `scalar_expressions.rs`
 // (`build_first_wins`, in-place `build_last_wins`, and binary-search `lookup`).
-public const MAX_KV_ROWS: u64 = 64u64;
-
 public data KvPair [copy] {
     key: u64;
     value: u64;
-}
-
-public data SortedKvTable {
-    count: u64;
-    rows: [KvPair; 64];
-}
-
-public machine build_kv_table(
-    src: @[KvPair],
-    last_wins: bool8,
-    out: @mutable SortedKvTable
-) -> bool8 {
-    match src.length <= MAX_KV_ROWS {
-        true -> {
-            mutable scratch: [KvPair; 64];
-            let res: KvBuildResult = build_kv_slices(src, last_wins, @mutable out.rows[..], @mutable scratch[..]);
-            match res.ok {
-                true -> {
-                    out.count = res.count;
-                    true
-                },
-                false -> false
-            }
-        },
-        false -> false
-    }
-}
-
-public machine lookup_kv(
-    table: @SortedKvTable,
-    key: u64
-) -> OptU64 {
-    match table.count <= MAX_KV_ROWS {
-        true -> lookup_kv_slices(@table.rows[..], table.count, key),
-        false -> OptU64 { some: false, value: 0u64 }
-    }
 }
 
 // =========================================================================
