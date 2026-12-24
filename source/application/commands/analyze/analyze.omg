@@ -79,6 +79,7 @@ use commands/analyze/render.omg;
 use commands/analyze/timings.omg;
 use {system}/time/time_host.omg;
 use {omega_source}/source.omg as src;
+use project_build/slab_views.omg;
 
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const OP_ESTABLISH_ACTIVATION_CLAIM: u8 = 127;
@@ -4143,7 +4144,7 @@ machine compile_and_analyze_source(
                             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
                             mutable page_loan: |page_slabs|::ProjectLoan = |page_slabs|::ProjectLoan::Idle;
                             |page_slabs|::borrow_project(@mutable owned_pages, @mutable page_loan);
-                            mutable slabs: |page_slabs|::ProjectSlabs = match page_loan {
+                            mutable slabs: |slab_views|::ProjectSlabs = match page_loan {
                                 |page_slabs|::ProjectLoan::Active { pages as table } -> move table,
                                 |page_slabs|::ProjectLoan::Idle -> {
                                     crash Trap;
@@ -4172,13 +4173,13 @@ machine compile_and_analyze_source(
                     }
                 },
                 _ -> {
-                    transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
+                    transition |page_slabs|::allocate(|slab_views|::DEFAULT_PAGE_CAPACITY) {
                         |page_slabs|::Allocation::Failed -> 1i32,
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
                             mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
                             |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
-                            mutable slabs: |page_slabs|::PageSlabs = match page_loan {
+                            mutable slabs: |slab_views|::PageSlabs = match page_loan {
                                 |page_slabs|::Loan::Active { pages as table } -> move table,
                                 |page_slabs|::Loan::Idle -> {
                                     crash Trap;
@@ -4245,7 +4246,7 @@ machine analyze_build_with_slabs(
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs
 ) -> i32
     reaches |time_host|::TimeHost + |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?

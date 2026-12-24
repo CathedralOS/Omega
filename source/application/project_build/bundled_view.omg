@@ -1,0 +1,31 @@
+// Pure borrowed view over a verified bundled-library snapshot.
+// Kept separate from `bundled_input.omg` so standalone Alpha code can pass
+// snapshot views without importing hosted package/filesystem modules.
+use commands/packages/toolchain_snapshot.omg as snapshot;
+use {build_entry}/host/successor_libraries.omg as libraries;
+use {pm_bundled_build_store}/member.omg;
+
+// The per-issuer batch can have been reused. Only the verified snapshot
+// and its original inventory live for the whole command.
+public data View<'library> [copy] {
+    snapshot: |snapshot|::Snapshot;
+    bytes: @'library [u8];
+    records: @'library [|member|::Entry];
+}
+
+public machine lookup<'library>(
+    view: View<'library>,
+    key: @[u8; 32],
+    directory: u64,
+    name: @[u8],
+    path: @[u8]
+) -> |member|::FileLookup {
+    transition view.snapshot {
+        |snapshot|::Snapshot::Verified { count, used, identity } ->
+            match count <= view.records.length && used <= view.bytes.length {
+                true -> |libraries|::lookup(key, identity, directory, name, @view.bytes[..used], @view.records[..count], path),
+                false -> |member|::FileLookup::Invalid
+            },
+        _ -> |member|::FileLookup::Invalid
+    }
+}

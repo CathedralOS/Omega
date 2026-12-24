@@ -13,14 +13,7 @@ use {system}/filesystem/filesystem_host.omg as paths;
 use {wire}/codec_bytes.omg as wire;
 use {wire}/record_views.omg as views;
 use {pm_bundled_build_store}/member.omg;
-
-public data Snapshot [copy] {
-    case Unavailable;
-    case RelativeRoot;
-    case MissingCore;
-    case InvalidDigest;
-    case Verified(count: u64, used: u64, identity: [u8; 32]);
-}
+use commands/packages/toolchain_snapshot.omg as snapshot;
 
 data Location [copy] {
     case Missing;
@@ -361,12 +354,12 @@ machine verify_captured(
     expected: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
-) -> Snapshot
+) -> |snapshot|::Snapshot
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
     transition !is_absolute_path(root, windows) {
-        true -> Snapshot::RelativeRoot,
+        true -> |snapshot|::Snapshot::RelativeRoot,
         false -> {
             let prefix: u64 = match windows {
                 true -> extended_drive_prefix_length(root),
@@ -377,14 +370,14 @@ machine verify_captured(
             transition result {
                 |capture|::FrozenLibrary::Captured { count, used, identity } -> {
                     transition {
-                        used > payload.length || count > scratch.records.length -> Snapshot::Unavailable,
-                        !has_core(@payload[..used], @scratch.records[..count], 0) -> Snapshot::MissingCore,
+                        used > payload.length || count > scratch.records.length -> |snapshot|::Snapshot::Unavailable,
+                        !has_core(@payload[..used], @scratch.records[..count], 0) -> |snapshot|::Snapshot::MissingCore,
                         expected.length != 0 && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
-                            Snapshot::InvalidDigest,
-                        _ -> Snapshot::Verified { count: count, used: used, identity: identity }
+                            |snapshot|::Snapshot::InvalidDigest,
+                        _ -> |snapshot|::Snapshot::Verified { count: count, used: used, identity: identity }
                     }
                 },
-                _ -> Snapshot::Unavailable
+                _ -> |snapshot|::Snapshot::Unavailable
             }
         }
     }
@@ -396,7 +389,7 @@ public machine capture_linux(
     expected: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
-) -> Snapshot
+) -> |snapshot|::Snapshot
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -404,7 +397,7 @@ public machine capture_linux(
     let environment: @[u8] = "/proc/self/environ";
     let executable: @[u8] = "/proc/self/exe";
     transition {
-        expected.length != 0 && expected.length != 32 -> Snapshot::InvalidDigest,
+        expected.length != 0 && expected.length != 32 -> |snapshot|::Snapshot::InvalidDigest,
         _ -> {
             let configured: Location = blocks? explicit_root(environment, @mutable path[..]);
             let selected: Location = match configured {
@@ -414,11 +407,11 @@ public machine capture_linux(
             transition selected {
                 Location::Root { length } -> {
                     transition length >= path.length {
-                        true -> Snapshot::Unavailable,
+                        true -> |snapshot|::Snapshot::Unavailable,
                         false -> blocks? verify_captured(@path[..length], false, expected, payload, scratch)
                     }
                 },
-                _ -> Snapshot::Unavailable
+                _ -> |snapshot|::Snapshot::Unavailable
             }
         }
     }
@@ -429,13 +422,13 @@ machine capture_environment(
     expected: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
-) -> Snapshot
+) -> |snapshot|::Snapshot
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
     mutable path: [u8; 4096];
     transition {
-        expected.length != 0 && expected.length != 32 -> Snapshot::InvalidDigest,
+        expected.length != 0 && expected.length != 32 -> |snapshot|::Snapshot::InvalidDigest,
         _ -> {
             let configured: Location = match |argv|::ProcessEnvironmentReader::read_variable("OMEGA_LIBRARY_ROOT", @mutable path[..]) {
                 |argv|::EnvironmentRead::Ok { length } -> Location::Root { length: length },
@@ -459,11 +452,11 @@ machine capture_environment(
             transition selected {
                 Location::Root { length } -> {
                     transition length >= path.length {
-                        true -> Snapshot::Unavailable,
+                        true -> |snapshot|::Snapshot::Unavailable,
                         false -> blocks? verify_captured(@path[..length], windows, expected, payload, scratch)
                     }
                 },
-                _ -> Snapshot::Unavailable
+                _ -> |snapshot|::Snapshot::Unavailable
             }
         }
     }
@@ -473,7 +466,7 @@ public machine capture_windows(
     expected: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
-) -> Snapshot
+) -> |snapshot|::Snapshot
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -484,7 +477,7 @@ public machine capture_darwin(
     expected: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
-) -> Snapshot
+) -> |snapshot|::Snapshot
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -496,7 +489,7 @@ public machine capture_host(
     expected: @[u8],
     payload: @mutable [u8],
     scratch: @mutable |capture|::PackageAuditScratch
-) -> Snapshot
+) -> |snapshot|::Snapshot
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
     terminates? {
@@ -504,6 +497,6 @@ public machine capture_host(
         profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> blocks? capture_linux(expected, payload, scratch),
         profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 -> blocks? capture_windows(expected, payload, scratch),
         profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 -> blocks? capture_darwin(expected, payload, scratch),
-        _ -> Snapshot::Unavailable
+        _ -> |snapshot|::Snapshot::Unavailable
     }
 }

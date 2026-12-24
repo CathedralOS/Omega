@@ -1,0 +1,570 @@
+use {compiler_facade}/build_publication.omg;
+// Pure bundled-query evaluation shared by standalone Alpha builds and hosted builds.
+use project_build/activation.omg;
+use project_build/query_handoff.omg as tracked;
+use project_build/build_sources.omg as sources;
+use project_build/slab_views.omg as slabs;
+use project_build/query_pages.omg as pages;
+use project_build/local_build_imports.omg as local;
+use project_build/query_inputs.omg as lookup;
+use project_build/queried_product.omg as queried;
+use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/host/bundled_consumption.omg as consumed;
+use {build_entry}/host/query_product.omg as named;
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {source_admission}/custody.omg;
+use {build_inputs_build_execution_inputs}/local_sources.omg;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_bundled_build_store}/member.omg as members;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {omega_interpreter}/engine.omg;
+
+// Use page-backed command storage. The Build's own bindings and syntax
+// must remain live while the Product gets checked in its own scope.
+public data Workspace {
+    trace: |tracked|::Trace;
+    consumption: |consumed|::Workspace;
+    capture: |consumed|::Start;
+    resolution: |resolver|::ModuleResult;
+    typing_result: |typing|::ModuleResult;
+    selected: |authored|::EntryImports;
+    captured: |local|::Captured;
+    inputs: |sources|::Workspace;
+    encoded: [u8; 65536];
+    payload: [u8; 65536];
+}
+
+public machine stop(
+    execution: @mutable |activation|::InterpreterWorkspace,
+    why: |receiver|::Invocation
+) -> |receiver|::Invocation {
+    execution.vm.waiting.call.available = false;
+    |installed|::clear(@mutable execution.dependencies);
+    why
+}
+
+// The selected pair and issuing span belong to one suspended call.
+data Query [copy] {
+    id: u64;
+    build: |custody|::SourceFile;
+    member: |custody|::SourceFile;
+    used: u64;
+    name: |custody|::TextSpan;
+}
+
+public data Progress [copy] {
+    case Finished(result: |receiver|::Invocation);
+    case Grow(paused: |receiver|::Invocation);
+}
+
+// Alpha owns fixed storage. Exhaustion must leave no usable paused call.
+public machine answer_captured<'bytes, 'members>(
+    paused: |receiver|::Invocation,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slabs|::PageSlabs,
+    directory: |pages|::Directory<'bytes, 'members>,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work_slabs: @mutable |slabs|::PageSlabs
+) -> |receiver|::Invocation
+    terminates?
+    crashes? Trap {
+    // Keep the query workspace in a separate frame from its backing pages.
+    mutable work: Workspace;
+    mutable product: |frontend|::Stage03Workspace;
+    transition drive(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, @mutable work, work_slabs, @mutable product) {
+        Progress::Finished { result } -> result,
+        Progress::Grow { .. } -> stop(execution, |receiver|::Invocation::Capacity)
+    }
+}
+
+public machine drive<'bytes, 'members>(
+    paused: |receiver|::Invocation,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slabs|::PageSlabs,
+    directory: |pages|::Directory<'bytes, 'members>,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable Workspace,
+    work_slabs: @mutable |slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> Progress
+    terminates?
+    crashes? Trap {
+    transition paused {
+        |receiver|::Invocation::Query { activation as owner, serial, variant, length } -> {
+            transition select_query(owner, serial, variant, length, entry, publication, roots, inputs, input_slabs, directory, execution, work) {
+                Selection::Failed { reason } -> Progress::Finished { result: stop(execution, reason) },
+                Selection::Selected { query } -> {
+                    let name: |custody|::TextSpan = query.name;
+                    transition {
+                        name.len == 0 || name.start > inputs.pool.length || name.len > inputs.pool.length - name.start ->
+                            Progress::Finished {
+                                result: stop(execution, |receiver|::Invocation::InvalidPublication)
+                            },
+                        _ -> {
+                            transition check_once(
+                                    directory,
+                                    query.member,
+                                    query.used,
+                                    @inputs.pool[name.start..name.start + name.len],
+                                    work,
+                                    work_slabs,
+                                    product
+                                ) {
+                                Attempt::Capacity -> Progress::Grow { paused: paused },
+                                Attempt::Refused -> Progress::Finished {
+                                        result: stop(execution, |receiver|::Invocation::InvalidPublication)
+                                    },
+                                Attempt::Complete -> {
+                                    let next: |receiver|::Invocation = reply_checked(
+                                        paused,
+                                        query,
+                                        entry,
+                                        artifact,
+                                        publication,
+                                        roots,
+                                        @input_slabs.additional[..],
+                                        execution,
+                                        work,
+                                        work_slabs,
+                                        product
+                                    );
+                                    drive(next, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, work, work_slabs, product)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> Progress::Finished { result: paused }
+    }
+}
+
+data Selection [copy] {
+    case Failed(reason: |receiver|::Invocation);
+    case Selected(query: Query);
+}
+
+machine select_query<'bytes, 'members>(
+    owner: u64,
+    serial: u64,
+    variant: u8,
+    length: u64,
+    entry: u64,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @|sources|::Workspace,
+    input_slabs: @|slabs|::PageSlabs,
+    directory: |pages|::Directory<'bytes, 'members>,
+    execution: @|activation|::InterpreterWorkspace,
+    work: @mutable Workspace
+) -> Selection {
+    let invalid: Selection = Selection::Failed { reason: |receiver|::Invocation::InvalidPublication };
+    transition {
+        serial == 0 || serial != execution.dependencies.query_serial || owner == 0 || owner != execution.dependencies.last_activation -> invalid,
+        length == 0 || length > execution.dependencies.query_name.length || length != execution.dependencies.query_length || variant != execution.dependencies.query_variant ->
+            invalid,
+        _ ->
+            match |lookup|::request(entry, publication, execution, roots, inputs, input_slabs, @mutable work.selected) {
+                |lookup|::Request::Local { serial as issued, source_id as id, owner_name,.. } ->
+                    match serial == issued && id < inputs.files.length {
+                        false -> invalid,
+                        true -> {
+                            let joined: |pages|::Pages = |pages|::join_pages(
+                                directory,
+                                variant,
+                                @execution.dependencies.query_name[..length],
+                                @work.selected,
+                                inputs.files[id],
+                                @inputs.pool[..],
+                                @mutable work.inputs.pool[..],
+                                @mutable work.captured
+                            );
+                            match joined {
+                                |pages|::Pages::Capacity -> Selection::Failed { reason: |receiver|::Invocation::Capacity },
+                                |pages|::Pages::Refused -> Selection::Failed { reason: |receiver|::Invocation::MissingQueryProduct },
+                                |pages|::Pages::Joined { build, member, used } ->
+                                    Selection::Selected {
+                                        query: Query {
+                                            id: id,
+                                            build: build,
+                                            member: member,
+                                            used: used,
+                                            name: owner_name
+                                        }
+                                    }
+                            }
+                        }
+                    },
+                _ -> invalid
+            }
+    }
+}
+
+machine reply_checked(
+    paused: |receiver|::Invocation,
+    query: Query,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    input_additional: @[|batch|::ParsedSource],
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable Workspace,
+    work_slabs: @|slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> |receiver|::Invocation
+    terminates? {
+    let id: u64 = query.id;
+    let build: |custody|::SourceFile = query.build;
+    let member: |custody|::SourceFile = query.member;
+    let used: u64 = query.used;
+    let next: |receiver|::Invocation = match id == 0 {
+        true -> {
+            |tracked|::observe(entry, publication, execution, @mutable work.trace);
+            retain_pages(work, work_slabs, product);
+            reply(entry, artifact, publication, roots, build, member, used, execution, work, work_slabs, product)
+        },
+        false -> reply_from_additional(id, entry, artifact, publication, input_additional, build, member, used, execution, work, work_slabs, product)
+    };
+    transition next {
+        |receiver|::Invocation::Query { activation as issued, serial,.. } ->
+            match paused {
+                |receiver|::Invocation::Query { activation as prior, serial as consumed,.. } ->
+                    match issued == prior && serial > consumed {
+                        true -> next,
+                        false -> stop(execution, |receiver|::Invocation::InvalidPublication)
+                    },
+                _ -> stop(execution, |receiver|::Invocation::InvalidPublication)
+            },
+        _ -> next
+    }
+}
+
+machine reply_from_additional(
+    id: u64,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    input_additional: @[|batch|::ParsedSource],
+    build: |custody|::SourceFile,
+    member: |custody|::SourceFile,
+    used: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable Workspace,
+    work_slabs: @|slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> |receiver|::Invocation
+    terminates? {
+    let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication;
+    mutable restored: |syntax|::ParsedText;
+    transition id == 0 || !|packed|::read(input_additional, id - 1, @mutable restored) {
+        true -> stop(execution, invalid),
+        false -> reply(entry, artifact, publication, @restored.roots, build, member, used, execution, work, work_slabs, product)
+    }
+}
+
+// A subsequent answer can overwrite all the pages, even when its
+// import ordinal differs. Only the checked prefix belongs to this batch.
+machine retain_pages(
+    work: @mutable Workspace,
+    work_slabs: @|slabs|::PageSlabs,
+    product: @|frontend|::Stage03Workspace
+) {
+    let count: u64 = work.inputs.prepared.file_count;
+    let extent: u64 = work.inputs.prepared.byte_count;
+    transition {
+        work.trace.invalid || !(work.capture in |consumed|::Start::Open) -> {},
+        !|tracked|::checked_pages(@product.parsed, @work.inputs, work_slabs) -> {
+            work.trace.invalid = true;
+        },
+        count == 0 || count > work.inputs.files.length || extent == 0 || extent > work.inputs.pool.length -> {
+            work.capture = |consumed|::Start::Invalid;
+        },
+        !|consumed|::absorb(@work.inputs.files[..count], @work.inputs.pool[..extent], @mutable work.consumption) -> {
+            work.capture = |consumed|::Start::Invalid;
+        },
+        work.consumption.build_files != 0 || work.consumption.toolchain_files != |prelude|::PRELUDE_UNIT_COUNT -> {
+            // The leaf receipt covers the base prelude and Product queries only.
+            work.capture = |consumed|::Start::Pending;
+        },
+        _ -> {}
+    }
+}
+
+public data Attempt [copy] {
+    case Complete;
+    case Refused;
+    case Capacity;
+}
+
+// Reuse the selected issuer/member pair. Any further local import must
+// come from the same verified directory. The installed suffix is supplied
+// separately by the compiler's Product import selection.
+public machine check_once<'bytes, 'members>(
+    directory: |pages|::Directory<'bytes, 'members>,
+    file: |custody|::SourceFile,
+    used: u64,
+    name: @[u8],
+    work: @mutable Workspace,
+    work_slabs: @mutable |slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> Attempt
+    crashes? Trap {
+    let start: u64 = file.source.start;
+    let size: u64 = file.source.len;
+    let path: |custody|::TextSpan = file.path;
+    transition {
+        start != 0 || used > work.inputs.pool.length || size > used -> Attempt::Refused,
+        path.start > used || path.len > used - path.start -> Attempt::Refused,
+        _ -> {
+            work.inputs.source_length = size;
+            work.inputs.files[0] = file;
+            work.inputs.captured.used = used;
+            work.inputs.captured.product = true;
+            work.inputs.requests = |authored|::EntryImports { .. };
+            work.inputs.prepared = |prelude|::PreparedSources { .. };
+            transition {
+                !|local_sources|::begin(@work.inputs.pool[path.start..path.start + path.len], @mutable work.inputs.requests) -> Attempt::Refused,
+                !(|syntax|::parse_page(@work.inputs.pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) ->
+                    Attempt::Refused,
+                !|sources|::page_imports(@work.inputs.pool[start..start + size], @product.parsed, 0, 1, |sources|::Origin::Product, @work.inputs.packages, @mutable work.inputs.requests, 0) ->
+                    Attempt::Refused,
+                _ ->
+                    match discover(directory.bytes, directory.files, directory.owner, @mutable work.inputs, work_slabs, 0) {
+                        |batch|::BatchResult::PageCapacity -> Attempt::Capacity,
+                        |batch|::BatchResult::InvalidSource -> Attempt::Refused,
+                        |batch|::BatchResult::Refused { .. } -> Attempt::Refused,
+                        |batch|::BatchResult::Complete { .. } -> {
+                            // Native selection reads all declarations. A named query
+                            // selects one owner. Both keep the refusing page for report_child.
+                            work.resolution = match name.length == 0 {
+                                true -> |sources|::resolve_selected(@product.parsed.roots, @mutable work.inputs, work_slabs, @mutable product.resolved, true),
+                                false -> resolve_member(name, @mutable work.inputs, work_slabs, product)
+                            };
+                            transition work.resolution in |resolver|::ModuleResult::Complete {
+                                false -> Attempt::Refused,
+                                true -> {
+                                    work.typing_result = |sources|::type_selected(
+                                        @product.parsed.roots,
+                                        @mutable work.inputs,
+                                        work_slabs,
+                                        @mutable product.resolved,
+                                        @mutable product.typed,
+                                        true
+                                    );
+                                    match work.typing_result in |typing|::ModuleResult::Complete {
+                                        true -> Attempt::Complete,
+                                        false -> Attempt::Refused
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// The query sees a Product module with a single owning entry. Build
+// preludes and shared namespaces belong to a different selection. Check
+// the requested owner without demanding unrelated record fields or machine bodies.
+machine resolve_member(
+    name: @[u8],
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> |resolver|::ModuleResult {
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    let count: u64 = |sources|::additional_count(inputs);
+    let edges: u64 = inputs.prepared.import_count;
+    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable slabs.additional_bindings[..];
+    transition {
+        !inputs.captured.product || inputs.prepared.file_count == 0 || inputs.prepared.file_count > inputs.files.length ->
+            |resolver|::ModuleResult::InvalidPage { index: 0 },
+        length > used || used > inputs.pool.length || (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
+            |resolver|::ModuleResult::InvalidPage { index: 0 },
+        edges > inputs.prepared.imports.length || (count != 0 && edges == 0) -> |resolver|::ModuleResult::InvalidPage { index: 0 },
+        inputs.prepared.units.count != 0 || inputs.prepared.units.has_alias || inputs.prepared.roots.namespace_count != 0 || inputs.prepared.roots.shared_count != 0 ->
+            |resolver|::ModuleResult::InvalidPage { index: 0 },
+        // An empty name would select every declaration.
+        name.length == 0 -> |resolver|::ModuleResult::InvalidPage { index: 0 },
+        slabs.scratch.length == 0 -> |resolver|::ModuleResult::Capacity,
+        _ ->
+            |resolver|::resolve_imports(
+                @inputs.pool[..length],
+                inputs.files[0],
+                @product.parsed.roots,
+                @inputs.pool[..used],
+                |packed|::prefix(additional, count),
+                inputs.prepared.roots,
+                @inputs.prepared.imports[..edges],
+                @mutable inputs.entry_binding,
+                additional_bindings,
+                @mutable product.resolved,
+                true,
+                name,
+                @mutable slabs.scratch[0].parsed
+            )
+    }
+}
+
+machine discover(
+    bytes: @[u8],
+    files: @[|members|::Entry],
+    key: |provenance|::PackageKeyIdentity,
+    inputs: @mutable |sources|::Workspace,
+    slabs: @mutable |slabs|::PageSlabs,
+    cursor: u64
+) -> |batch|::BatchResult
+    requires cursor <= |authored|::IMPORT_CAPACITY
+    terminates by |authored|::IMPORT_CAPACITY - cursor
+    crashes? Trap {
+    let count: u64 = inputs.requests.local_count;
+    let index: u64 = cursor + 1;
+    transition {
+        cursor > count || count > |authored|::IMPORT_CAPACITY -> |batch|::BatchResult::InvalidSource,
+        cursor == count -> {
+            transition {
+                !|local_sources|::assemble_package(key, @inputs.requests, @mutable inputs.files[..], index, @mutable inputs.pool[..], inputs.captured.used, @mutable inputs.prepared) ->
+                    |batch|::BatchResult::InvalidSource,
+                _ -> {
+                    let length: u64 = inputs.prepared.file_count;
+                    let total: u64 = inputs.prepared.byte_count;
+                    |sources|::parse_range(inputs, slabs, index, length, total)
+                }
+            }
+        },
+        cursor >= inputs.requests.local_paths.length || index >= inputs.files.length -> |batch|::BatchResult::InvalidSource,
+        _ -> {
+            let path: |custody|::TextSpan = inputs.requests.local_paths[cursor];
+            let used: u64 = inputs.requests.used;
+            transition {
+                used > inputs.requests.paths.length || path.start > used || path.len > used - path.start -> |batch|::BatchResult::InvalidSource,
+                _ -> {
+                    let name: @[u8] = @inputs.requests.paths[path.start..path.start + path.len];
+                    transition |members|::file(bytes, files, name) {
+                        |members|::FileLookup::Found { file } -> {
+                            transition {
+                                file.body > file.limit || file.limit > bytes.length -> |batch|::BatchResult::InvalidSource,
+                                !(|local|::store(name, @bytes[file.body..file.limit], @mutable inputs.pool[..], @mutable inputs.captured, cursor) in |local|::Stored::Present) ->
+                                    |batch|::BatchResult::InvalidSource,
+                                // The Product installer assigns each page its final source ID
+                                // after checking the captured origin and scope.
+                                index > inputs.captured.files.length || cursor >= index -> |batch|::BatchResult::InvalidSource,
+                                !|prelude|::install_product_locals(@inputs.captured.files[..index], @mutable inputs.files[..], cursor) ->
+                                    |batch|::BatchResult::InvalidSource,
+                                _ -> {
+                                    inputs.files[index].has_package_identity = true;
+                                    inputs.files[index].package_identity = key;
+                                    let end: u64 = inputs.captured.used;
+                                    let parsed: |batch|::BatchResult = |sources|::parse_range(inputs, slabs, index, index + 1, end);
+                                    transition {
+                                        !(parsed in |batch|::BatchResult::Complete) -> parsed,
+                                        !|sources|::scan_pages(|sources|::Origin::Product, inputs, slabs, index, index + 1) ->
+                                            |batch|::BatchResult::InvalidSource,
+                                        _ -> discover(bytes, files, key, inputs, slabs, cursor + 1)
+                                    }
+                                }
+                            }
+                        },
+                        _ -> |batch|::BatchResult::InvalidSource
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine reply(
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    author: @|parser|::ParsedRootItems,
+    build: |custody|::SourceFile,
+    member: |custody|::SourceFile,
+    used: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable Workspace,
+    work_slabs: @|slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> |receiver|::Invocation
+    terminates? {
+    let typed_pages: @[|typing|::TypedPage] = @work_slabs.typed_pages[..];
+    reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, work, typed_pages, product)
+}
+
+machine reply_with_typed_pages(
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    author: @|parser|::ParsedRootItems,
+    build: |custody|::SourceFile,
+    member: |custody|::SourceFile,
+    used: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable Workspace,
+    typed_pages: @[|typing|::TypedPage],
+    product: @mutable |frontend|::Stage03Workspace
+) -> |receiver|::Invocation
+    terminates? {
+    transition used <= work.inputs.pool.length && typed_pages.length > 0 {
+        false -> stop(execution, |receiver|::Invocation::Capacity),
+        true -> {
+            mutable source: |named|::NamedSource;
+            source.activation = execution.dependencies.last_activation;
+            source.root = execution.vm.waiting.call.receiver_root;
+            source.variant = execution.dependencies.query_variant;
+            source.owner = member.package_identity;
+            source.length = execution.dependencies.query_length;
+            source.name = execution.dependencies.query_name;
+            let serial: u64 = execution.dependencies.query_serial;
+            let step: |engine|::RecordStart = |queried|::resume(
+                @source,
+                artifact,
+                entry,
+                publication,
+                @build,
+                author,
+                @member,
+                @work.inputs.pool[..used],
+                @work.inputs.entry_binding,
+                @typed_pages[0],
+                product,
+                @mutable work.encoded[..],
+                @mutable work.payload[..],
+                execution
+            );
+            |receiver|::after_query(
+                artifact,
+                |build_publication|::sites(publication),
+                @mutable execution.dependencies,
+                source.activation,
+                serial,
+                step,
+                @execution.identities[..],
+                @execution.tables,
+                @mutable execution.vm,
+                @mutable execution.product_text[..]
+            )
+        }
+    }
+}

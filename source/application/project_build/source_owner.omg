@@ -15,6 +15,7 @@ use {omega_source}/source.omg as src;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
+use commands/packages/toolchain_snapshot.omg;
 
 public data Workspace {
     snapshot: |selected|::Selection;
@@ -118,14 +119,14 @@ machine begin(
     terminates? {
     workspace.snapshot.count = 0;
     workspace.revisions.count = 0;
-    let opened: |toolchain|::Snapshot = blocks? |toolchain|::capture_host(
+    let opened: |toolchain_snapshot|::Snapshot = blocks? |toolchain|::capture_host(
         |hosted|::HostTarget::profile(),
         "",
         @mutable library.bytes[..],
         @mutable library.audit
     );
     transition opened {
-        |toolchain|::Snapshot::Verified { count, used,.. } -> {
+        |toolchain_snapshot|::Snapshot::Verified { count, used,.. } -> {
             transition {
                 used > library.bytes.length || count > library.audit.records.length -> false,
                 !core_entries(@library.bytes[..used], @library.audit.records[..count], @mutable workspace.snapshot, 0) -> false,

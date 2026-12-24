@@ -60,7 +60,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as semantic;
 use project_build/bound_product.omg as bound;
 use project_build/child_selections.omg;
 use {build_entry}/product/local_product.omg as local;
-use commands/packages/toolchain.omg;
+use commands/packages/toolchain_snapshot.omg as toolchain;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use project_build/provider_declarations.omg as providers;
@@ -116,6 +116,9 @@ use {system}/console/stderr.omg as err;
 use {system}/console/console.omg as out;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use project_build/slab_views.omg;
+use project_build/bundled_view.omg;
+use project_build/standalone_query.omg;
 
 public data SourceCheck [copy] {
     case Pending;
@@ -144,7 +147,7 @@ public data Project {
 // preparing stage's parsed pages, checked program and receiver intact
 // while a child uses its own compiler and interpreter. Siblings reuse it.
 public data ChildWorkspace {
-    query: |bundled_query|::Workspace;
+    query: |standalone_query|::Workspace;
     selections: |child_selections|::Retained;
     native_queue: |requirements|::Queue;
     measured: |measurement|::Workspace;
@@ -379,7 +382,7 @@ public machine load(
     checking: bool8,
     project: @mutable Project,
     workspace: @mutable |frontend|::Stage06Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -480,7 +483,7 @@ public machine retain_build(
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -527,7 +530,7 @@ public machine check_product<'stage, 'library>(
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> SourceCheck
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -577,7 +580,7 @@ machine retry_check_product<'stage, 'library>(
                     mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
                     mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
                     |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
-                    mutable scaled: |page_slabs|::PageSlabs = match page_loan {
+                    mutable scaled: |slab_views|::PageSlabs = match page_loan {
                         |page_slabs|::Loan::Active { pages as table } -> move table,
                         |page_slabs|::Loan::Idle -> {
                             crash Trap;
@@ -643,7 +646,7 @@ machine resolve_retained_product(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers
 ) -> ProductPass {
@@ -685,7 +688,7 @@ machine resolve_product<'stage, 'library>(
     inventory: @|capture|::Inventory,
     retained_children: @|child_selections|::Retained,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     parsed: @|syntax|::ParsedText,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     extras: @mutable |build_sources|::ExtraMembers,
@@ -740,7 +743,7 @@ machine lower_product<'stage, 'library>(
     inventory: @|capture|::Inventory,
     retained_children: @|child_selections|::Retained,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> SourceCheck
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -916,7 +919,7 @@ data ProductStep [copy] {
 
 machine lower_resolved(
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> ProductStep
     terminates?
@@ -956,7 +959,7 @@ machine check_lowered_product(
     source: @[u8],
     logical_path: @[u8],
     inputs: @|build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> SourceCheck
     reaches |process|::StandardError + |vm|::OsPageMemory
@@ -1089,7 +1092,7 @@ machine unused_imports(
 
 machine warn_pages(
     inputs: @|build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     index: u64
 )
     requires index <= inputs.files.length
@@ -1497,7 +1500,7 @@ public machine evaluate_build(
     logical_path: @[u8],
     inventory: @|capture|::Inventory,
     inputs: @mutable |build_sources|::Workspace,
-    root_slabs: @mutable |page_slabs|::PageSlabs,
+    root_slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1507,8 +1510,8 @@ public machine evaluate_build(
     root: @[u8],
     library: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> BuildInputResult
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -1609,7 +1612,7 @@ public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'candidates
     chain: @mutable |successor|::ClosedChain,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1677,7 +1680,7 @@ machine follow(
     chain: @mutable |successor|::ClosedChain,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    root_slabs: @mutable |page_slabs|::PageSlabs,
+    root_slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1687,8 +1690,8 @@ machine follow(
     root: @[u8],
     library: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> BuildInputResult
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -1824,7 +1827,7 @@ public machine evaluate_child(
     target: u8,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1859,7 +1862,7 @@ machine evaluate_retained<'library, 'entries, 'plan, 'candidates>(
     supply: Supply<'library, 'entries, 'plan, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1882,7 +1885,7 @@ machine evaluate_captured<'library, 'entries, 'plan, 'candidates>(
     supply: Supply<'library, 'entries, 'plan, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1912,7 +1915,7 @@ machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
     supply: Supply<'library, 'entries, 'plan, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -1961,7 +1964,7 @@ data Analysis [copy] {
 machine analyze_stage(
     plan: @|planner|::SelectedStage,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> Analysis {
     let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(
@@ -2000,7 +2003,7 @@ data BuildCompilation [copy] {
 machine prepare_selected(
     entry: |execution|::BuildMachineSelectResult,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8]
@@ -2027,7 +2030,7 @@ data BatchStep [copy] {
 // Both must lower the same pages that were parsed, resolved and typed.
 machine lower_batch(
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> BatchStep
     terminates?
@@ -2038,7 +2041,7 @@ machine lower_batch(
 
 machine lower_with_adapters(
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     adapters: @[|adapter_requests|::Request]
 ) -> BatchStep
@@ -2079,7 +2082,7 @@ machine lower_pages(
     prepared_pages: @mutable [|preparation|::PreparedPage],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     adapters: @[|adapter_requests|::Request],
-    scratch: @mutable |page_slabs|::Scratch
+    scratch: @mutable |slab_views|::Scratch
 ) -> BatchStep
     terminates?
     crashes? Trap {
@@ -2143,7 +2146,7 @@ machine evaluate_child_in_scratch(
     target: u8,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -2180,7 +2183,7 @@ machine evaluate_retained_in_scratch<'library, 'entries, 'plan, 'candidates>(
     supply: Supply<'library, 'entries, 'plan, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -2205,7 +2208,7 @@ machine evaluate_captured_in_scratch<'library, 'entries, 'plan, 'candidates>(
     supply: Supply<'library, 'entries, 'plan, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -2237,7 +2240,7 @@ machine evaluate_stage_in_scratch<'library, 'entries, 'plan, 'candidates>(
     supply: Supply<'library, 'entries, 'plan, 'candidates>,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
@@ -2282,7 +2285,7 @@ machine evaluate_stage_in_scratch<'library, 'entries, 'plan, 'candidates>(
 machine prepare_selected_in_scratch(
     entry: |execution|::BuildMachineSelectResult,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8]
@@ -3036,7 +3039,7 @@ machine bind_libraries<'library, 'entries, 'plan, 'candidates>(
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    slabs: @mutable |slab_views|::PageSlabs
 ) -> Libraries
     crashes? Trap {
     transition supply {
@@ -3054,7 +3057,7 @@ machine bind_installed(
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    slabs: @mutable |slab_views|::PageSlabs
 ) -> Libraries
     crashes? Trap {
     transition library.library {
@@ -3088,7 +3091,7 @@ machine bind_catalog(
     host: @|requests|::Host,
     parsed: @|syntax|::ParsedText,
     inputs: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    slabs: @mutable |slab_views|::PageSlabs
 ) -> Libraries
     crashes? Trap {
     let count: u64 = inputs.requests.package_count;
@@ -3165,8 +3168,8 @@ machine evaluate_selected(
     library: @|bundled|::Workspace,
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> BuildInputResult
     reaches |vm|::OsPageMemory
     terminates?
@@ -3382,8 +3385,8 @@ machine retain_leaf(
     result: |initial|::Invocation,
     child: @mutable ChildWorkspace,
     child_workspace: @|frontend|::Stage06Workspace,
-    child_slabs: @|page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    child_slabs: @|slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> |leaf|::Result
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -3630,8 +3633,8 @@ machine visit_children_with_workspace(
     library: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
     slots: @mutable [|frontend|::Stage06Workspace],
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -3655,8 +3658,8 @@ machine visit_children(
     library: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -3758,7 +3761,7 @@ machine select_child(
     library: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
+    child_slabs: @mutable |slab_views|::PageSlabs,
     slot: u64
 ) -> |acquisition|::Result
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
@@ -3823,8 +3826,8 @@ machine evaluate_and_accept_child(
     library: @|bundled|::Workspace,
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory
     terminates?
@@ -3862,8 +3865,8 @@ machine retry_bundled_child_with_capacity(
     library: @|bundled|::Workspace,
     child: @mutable ChildWorkspace,
     child_workspace: @mutable |frontend|::Stage06Workspace,
-    fallback_slabs: @|page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    fallback_slabs: @|slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory
     terminates?
@@ -3879,7 +3882,7 @@ machine retry_bundled_child_with_capacity(
                     mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
                     mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
                     |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
-                    mutable scaled: |page_slabs|::PageSlabs = match page_loan {
+                    mutable scaled: |slab_views|::PageSlabs = match page_loan {
                         |page_slabs|::Loan::Active { pages as table } -> move table,
                         |page_slabs|::Loan::Idle -> {
                             crash Trap;
@@ -3924,7 +3927,7 @@ machine accept_child(
     outcome: BuildInputResult,
     child: @mutable ChildWorkspace,
     child_workspace: @|frontend|::Stage06Workspace,
-    child_slabs: @|page_slabs|::PageSlabs
+    child_slabs: @|slab_views|::PageSlabs
 ) -> bool8
     reaches |process|::StandardError {
     let depth: u64 = child.scopes.depth;
@@ -4132,8 +4135,8 @@ machine acquire_children(
     target: u8,
     root: @[u8],
     child: @mutable ChildWorkspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -4227,8 +4230,8 @@ machine continue_build(
     target: u8,
     root: @[u8],
     child: @mutable ChildWorkspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs
 ) -> Continuation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
     blocks?
@@ -4278,7 +4281,7 @@ machine continue_build(
 
 machine check_named_product_pending(
     project: @mutable Project,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
+    child_slabs: @mutable |slab_views|::PageSlabs,
     slots: @mutable [|frontend|::Stage06Workspace],
     command: SourceCommand,
     check_only: bool8,
@@ -4359,7 +4362,7 @@ machine check_named_product_pending(
 // need no program entry. A named Application gets no implicit main binding.
 machine check_named_product(
     project: @mutable Project,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
+    child_slabs: @mutable |slab_views|::PageSlabs,
     check_only: bool8,
     verbose: bool8,
     inventory: @|capture|::Inventory
@@ -4660,7 +4663,7 @@ public machine prepare_application(
     request: |planner|::BuildPlanRequest,
     outcome: BuildInputResult,
     inputs: @|build_sources|::Workspace,
-    root_slabs: @|page_slabs|::PageSlabs,
+    root_slabs: @|slab_views|::PageSlabs,
     parsed: @|syntax|::ParsedText,
     execution: @mutable |activation|::InterpreterWorkspace,
     publication: @|frontend|::ApplicationPublicationWorkspace,
@@ -4670,8 +4673,8 @@ public machine prepare_application(
     children: @mutable |bundled|::Workspace,
     root: @[u8],
     child: @mutable ChildWorkspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs,
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs,
     product: @mutable |bound|::Workspace
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
@@ -4741,7 +4744,7 @@ machine prepare_after_admission(
     request: |planner|::BuildPlanRequest,
     outcome: BuildInputResult,
     inputs: @|build_sources|::Workspace,
-    root_slabs: @|page_slabs|::PageSlabs,
+    root_slabs: @|slab_views|::PageSlabs,
     parsed: @|syntax|::ParsedText,
     execution: @mutable |activation|::InterpreterWorkspace,
     admission: |local|::Admission,
@@ -4751,8 +4754,8 @@ machine prepare_after_admission(
     children: @mutable |bundled|::Workspace,
     root: @[u8],
     child: @mutable ChildWorkspace,
-    child_slabs: @mutable |page_slabs|::PageSlabs,
-    query_slabs: @mutable |page_slabs|::PageSlabs,
+    child_slabs: @mutable |slab_views|::PageSlabs,
+    query_slabs: @mutable |slab_views|::PageSlabs,
     product: @mutable |bound|::Workspace
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
@@ -4868,7 +4871,7 @@ machine prepare_after_admission(
                         author: author,
                         access: |build_sources|::Access::Application {
                             registered: registered,
-                            library: |bundled|::View {
+                            library: |bundled_view|::View {
                                 snapshot: match registered && children.opened {
                                     true -> children.library,
                                     false -> |toolchain|::Snapshot::Unavailable
@@ -5067,7 +5070,7 @@ machine admit_reach(
 // inputs live for the binding and for the successor capture checks.
 machine bind_services(
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_slabs: @|slab_views|::PageSlabs,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     index: u64,
     count: u64
@@ -5171,7 +5174,7 @@ public machine check_snapshot(
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
     target: u8,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
     product: @mutable |bound|::Workspace
@@ -5192,7 +5195,7 @@ machine prepare_snapshot(
     bytes: @[u8],
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     pages: @mutable |build_sources|::Workspace,
     children: @|child_selections|::Retained,
     product: @mutable |bound|::Workspace
@@ -5244,7 +5247,7 @@ machine resolve_snapshot(
     used: u64,
     product: @mutable |bound|::Workspace,
     pages: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     children: @|child_selections|::Retained,
     extras: @mutable |build_sources|::ExtraMembers,
     remaining: u64
@@ -5280,7 +5283,7 @@ machine retain_bound_snapshot(
     used: u64,
     product: @|bound|::Workspace,
     pages: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     extras: @|build_sources|::ExtraMembers
 ) -> |batch|::BatchResult
     terminates?
@@ -5326,7 +5329,7 @@ machine prepare_bound_member<'stage, 'library>(
     target: u8,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    page_slabs: @mutable |slab_views|::PageSlabs,
     frozen: bool8,
     origin: |build_sources|::Origin<'stage, 'library>,
     product: @mutable |bound|::Workspace
@@ -5372,7 +5375,7 @@ machine lower_bound_member<'stage, 'library>(
     prefix: @[u8],
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    page_slabs: @mutable |slab_views|::PageSlabs,
     origin: |build_sources|::Origin<'stage, 'library>,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
@@ -5407,7 +5410,7 @@ machine finish_bound_member(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    page_slabs: @mutable |slab_views|::PageSlabs,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
@@ -5434,7 +5437,7 @@ machine check_bound_member_in_scratch(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    page_slabs: @mutable |slab_views|::PageSlabs,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
@@ -5469,7 +5472,7 @@ machine check_bound_member(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    page_slabs: @mutable |slab_views|::PageSlabs,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
     used: u64,
@@ -5501,7 +5504,7 @@ machine bind_bound_member(
     roots: @|parser|::ParsedRootItems,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @|page_slabs|::PageSlabs,
+    page_slabs: @|slab_views|::PageSlabs,
     planning: @|local|::Planning,
     checked: @mutable |frontend|::Stage06Workspace
 ) {
@@ -5543,7 +5546,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     target: u8,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    page_slabs: @mutable |slab_views|::PageSlabs,
     origin: |build_sources|::Origin<'stage, 'library>,
     path: |custody|::TextSpan,
     body: |custody|::TextSpan,
@@ -5612,7 +5615,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
                     mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
                     mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
                     |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
-                    mutable scaled: |page_slabs|::PageSlabs = match page_loan {
+                    mutable scaled: |slab_views|::PageSlabs = match page_loan {
                         |page_slabs|::Loan::Active { pages as table } -> move table,
                         |page_slabs|::Loan::Idle -> {
                             crash Trap;
@@ -5688,7 +5691,7 @@ machine finish_application<'stage, 'library>(
     target: u8,
     retained_children: @|child_selections|::Retained,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    page_slabs: @mutable |slab_views|::PageSlabs,
     frozen: bool8,
     origin: |build_sources|::Origin<'stage, 'library>,
     product: @mutable |bound|::Workspace
@@ -5884,7 +5887,7 @@ machine prepare_test_sources<'a>(
     execution: @mutable |activation|::InterpreterWorkspace,
     children: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |slab_views|::ProjectSlabs,
     product: @mutable |bound|::Workspace
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
@@ -5914,7 +5917,7 @@ machine prepare_test_sources<'a>(
             // graph may enable reads from non-local owners.
             let access: |build_sources|::Access = |build_sources|::Access::Application {
                 registered: registered,
-                library: |bundled|::View {
+                library: |bundled_view|::View {
                     snapshot: match registered && children.opened {
                         true -> children.library,
                         false -> |toolchain|::Snapshot::Unavailable
@@ -6043,7 +6046,7 @@ machine prepare_registered_test_product<'library>(
     frozen: bool8,
     access: |build_sources|::Access<'library>,
     pages: @mutable |build_sources|::Workspace,
-    page_slabs: @mutable |page_slabs|::PageSlabs,
+    page_slabs: @mutable |slab_views|::PageSlabs,
     product: @mutable |bound|::Workspace
 ) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -6171,7 +6174,7 @@ machine prepare_test_run<'a>(
     execution: @mutable |activation|::InterpreterWorkspace,
     children: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |slab_views|::ProjectSlabs,
     product: @mutable |bound|::Workspace
 ) -> TestStart
     reaches |process|::ProcessArguments + |auth|::DirectoryEnumeration + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -6285,7 +6288,7 @@ machine prepare_test_run<'a>(
 machine prepare_adapters(
     plan: @|roster|::Plan,
     pages: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs,
+    slabs: @mutable |slab_views|::PageSlabs,
     product: @mutable |bound|::Workspace
 ) -> bool8
     terminates?
@@ -6331,7 +6334,7 @@ public machine run_registered_test_groups<'a>(
     artifact: @mutable [u8],
     children: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |slab_views|::ProjectSlabs,
     product: @mutable |bound|::Workspace
 ) -> TestGroupOutcome
     reaches |process|::ProcessArguments + |auth|::DirectoryEnumeration + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
@@ -6393,7 +6396,7 @@ machine build_registered_test_groups<'a>(
     directory: @|output|::Directory,
     children: @mutable |bundled|::Workspace,
     child: @mutable ChildWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |slab_views|::ProjectSlabs,
     product: @mutable |bound|::Workspace
 ) -> TestGroupOutcome
     reaches |process|::ProcessArguments + |auth|::DirectoryEnumeration + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -6447,7 +6450,7 @@ public machine plan_target(
     project: @mutable Project,
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |slab_views|::ProjectSlabs,
     display_path: @[u8],
     root: @[u8],
     manifest_path: @[u8],
@@ -6637,7 +6640,7 @@ machine build_returned_product(
     project: @mutable Project,
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |slab_views|::ProjectSlabs,
     display_path: @[u8],
     root: @[u8],
     logical_path: @[u8],

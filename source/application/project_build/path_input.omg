@@ -13,7 +13,7 @@ use {wire}/record_views.omg as views;
 use arguments/build_inputs.omg as capture;
 use project_build/build_inputs.omg as inventory;
 use project_build/build_sources.omg as sources;
-use project_build/page_slabs.omg;
+use project_build/slab_views.omg as page_slabs;
 use project_build/staged_entry.omg as staged;
 use read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;

@@ -3,7 +3,7 @@
 // Capturing a source neither prepares a registration nor admits a provider.
 use arguments/build_inputs.omg as capture_inputs;
 use project_build/build_sources.omg as sources;
-use project_build/page_slabs.omg;
+use project_build/slab_views.omg as page_slabs;
 use project_build/bundled_input.omg as bundled;
 use project_build/path_input.omg as local;
 use {build_entry}/activation/receiver_inputs.omg as receiver;

@@ -31,6 +31,7 @@ use {system}/console/console.omg as out;
 use {system}/time/time_host.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use project_build/source_diagnostics.omg as diagnostics;
+use project_build/slab_views.omg;
 
 public machine list_profiles(
     root_arg_index: u64,
@@ -576,7 +577,7 @@ machine prepare_batch_with_slabs(
     mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
     mutable page_loan: |page_slabs|::ProjectLoan = |page_slabs|::ProjectLoan::Idle;
     |page_slabs|::borrow_project(@mutable owned_pages, @mutable page_loan);
-    mutable slabs: |page_slabs|::ProjectSlabs = match page_loan {
+    mutable slabs: |slab_views|::ProjectSlabs = match page_loan {
         |page_slabs|::ProjectLoan::Active { pages as table } -> move table,
         |page_slabs|::ProjectLoan::Idle -> {
             crash Trap;
@@ -594,7 +595,7 @@ machine prepare_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -651,7 +652,7 @@ machine prepare_indexed(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -674,7 +675,7 @@ machine prepare_snapshot(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -715,7 +716,7 @@ machine prepare_snapshot_with_emission(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     batch: @mutable BatchWorkspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |slab_views|::ProjectSlabs,
     emissions: @mutable [|executable|::Workspace]
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -811,7 +812,7 @@ machine compile_batch(
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -867,7 +868,7 @@ machine compile_batch_with_workspaces(
     project: @mutable |build|::Project,
     workspaces: @mutable [|frontend|::Stage06Workspace],
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -998,7 +999,7 @@ machine plan_targets(
     project: @mutable |build|::Project,
     workspace: @mutable |frontend|::Stage06Workspace,
     emission: @mutable |executable|::Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs,
+    slabs: @mutable |slab_views|::ProjectSlabs,
     failed: @mutable [bool8],
     index: u64,
     failures: u64

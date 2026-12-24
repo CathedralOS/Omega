@@ -50,6 +50,7 @@ use {system}/console/stderr.omg as err;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use commands/inspect/inspection_error.omg;
+use project_build/slab_views.omg;
 
 const REPORT_BUF_BYTES: u64 = 8388608u64;
 const OBS_BUF_BYTES: u64 = 524288u64;
@@ -568,7 +569,7 @@ machine inspect_build_with_slabs(
     request: |invocation|::InspectSourceRequest,
     scratch: @mutable SourceInspectScratch,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
-    slabs: @mutable |page_slabs|::ProjectSlabs
+    slabs: @mutable |slab_views|::ProjectSlabs
 ) -> bool8
     reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
@@ -745,7 +746,7 @@ machine compile_and_inspect_source(
                             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
                             mutable page_loan: |page_slabs|::ProjectLoan = |page_slabs|::ProjectLoan::Idle;
                             |page_slabs|::borrow_project(@mutable owned_pages, @mutable page_loan);
-                            mutable slabs: |page_slabs|::ProjectSlabs = match page_loan {
+                            mutable slabs: |slab_views|::ProjectSlabs = match page_loan {
                                 |page_slabs|::ProjectLoan::Active { pages as table } -> move table,
                                 |page_slabs|::ProjectLoan::Idle -> {
                                     crash Trap;
@@ -774,13 +775,13 @@ machine compile_and_inspect_source(
                     }
                 },
                 _ -> {
-                    transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
+                    transition |page_slabs|::allocate(|slab_views|::DEFAULT_PAGE_CAPACITY) {
                         |page_slabs|::Allocation::Failed -> false,
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
                             mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
                             |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
-                            mutable slabs: |page_slabs|::PageSlabs = match page_loan {
+                            mutable slabs: |slab_views|::PageSlabs = match page_loan {
                                 |page_slabs|::Loan::Active { pages as table } -> move table,
                                 |page_slabs|::Loan::Idle -> {
                                     crash Trap;

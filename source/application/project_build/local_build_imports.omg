@@ -1,6 +1,6 @@
 // Capture newly discovered files relative to their selected Build roots.
 use {build_entry}/host/package_closure.omg as packages;
-use project_build/bundled_input.omg as bundled;
+use project_build/bundled_view.omg as bundled;
 use {pm_bundled_build_store}/member.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/filesystem/filesystem.omg as fs;
