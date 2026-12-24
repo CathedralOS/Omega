@@ -244,6 +244,7 @@ public machine capture(
                             match {
                                 depth == 0 -> blocks? capture_path(host, requester, root, base_dir, inventory, cursor, parsed, inputs, slabs),
                                 depth > scopes.frames.length -> Result::InvalidRequest,
+                                scopes.frames[depth - 1].bundled -> Result::NeedsCatalogRelative,
                                 _ -> {
                                     let directory: |views|::FieldSpan = scopes.frames[depth - 1].directory;
                                     let start: u64 = directory.offset;
@@ -422,11 +423,62 @@ public machine descend(
     scopes: @mutable |scope|::Stack,
     packages: @mutable |closure|::Closure
 ) -> |scope|::Step {
-    let start: u64 = directory_start(cursor);
-    let end: u64 = cursor.member_end;
-    transition {
-        !(cursor.selected in |requests|::Source::Path) || start >= end || end > cursor.path.length -> |scope|::Step::Invalid,
-        _ -> |scope|::enter(issuer, @cursor.path[start..end], result, product, siblings, scopes, packages)
+    transition cursor.selected {
+        |requests|::Source::Path -> {
+            let start: u64 = directory_start(cursor);
+            let end: u64 = cursor.member_end;
+            transition {
+                start >= end || end > cursor.path.length -> |scope|::Step::Invalid,
+                _ -> |scope|::enter(issuer, @cursor.path[start..end], result, product, siblings, scopes, packages)
+            }
+        },
+        |requests|::Source::Bundled ->
+            match cursor.member {
+                |children|::Member::Installed { directory, package_key,.. } -> {
+                    mutable sentinel: [u8; 72];
+                    let prefix: [u8; 8] = "bundled:";
+                    sentinel[0] = prefix[0];
+                    sentinel[1] = prefix[1];
+                    sentinel[2] = prefix[2];
+                    sentinel[3] = prefix[3];
+                    sentinel[4] = prefix[4];
+                    sentinel[5] = prefix[5];
+                    sentinel[6] = prefix[6];
+                    sentinel[7] = prefix[7];
+                    encode_hex(@package_key, @mutable sentinel[8..], 0);
+                    |scope|::enter_bundled(issuer, @sentinel[..], directory, package_key, result, product, siblings, scopes, packages)
+                },
+                _ -> |scope|::Step::Invalid
+            },
+        _ -> |scope|::Step::Invalid
+    }
+
+    machine hex_nibble(
+        value: u8
+    ) -> u8 {
+        match value < 10u8 {
+            true -> 48u8 +| value,
+            false -> 87u8 +| value
+        }
+    }
+
+    machine encode_hex(
+        digest: @[u8; 32],
+        output: @mutable [u8],
+        index: u64
+    )
+        requires index <= 32
+        terminates by 32 - index {
+        transition {
+            index == 32 -> {},
+            index *| 2 +| 1 >= output.length -> {},
+            _ -> {
+                let byte: u8 = digest[index];
+                output[index *| 2] = hex_nibble(byte >> 4u8);
+                output[index *| 2 +| 1] = hex_nibble(byte & 15u8);
+                encode_hex(digest, output, index + 1)
+            }
+        }
     }
 }
 

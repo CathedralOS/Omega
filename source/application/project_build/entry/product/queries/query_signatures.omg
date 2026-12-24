@@ -91,6 +91,11 @@ machine encode(
 // identity_context.rs::normalize_type_identity. Ordinary callable keys
 // retain reference access. A descriptive type records the declared region
 // as well. A named lifetime needs its own verified owner and ordinal.
+data ParamOut [copy] {
+    span: |records|::ByteSpan;
+    err: u8;
+}
+
 machine parameter_type(
     file: @|custody|::SourceFile,
     source: @[u8],
@@ -103,30 +108,31 @@ machine parameter_type(
     expected: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> |records|::ByteSpan {
+) -> ParamOut {
     let reference: |syntax|::PageHandle = parameter.type_reference;
     let slot: u64 = (reference.arena_index as u64) -| 1;
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
     transition {
         reference.arena_index == 0 || reference.generation != generation || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
-            empty,
-        slot >= typed.type_ref_types.length || typed.type_ref_types[slot] != expected -> empty,
+            ParamOut { span: empty, err: 1u8 },
+        slot >= typed.type_ref_types.length || typed.type_ref_types[slot] != expected -> ParamOut { span: empty, err: 2u8 },
         _ ->
             match tables.type_references.nodes[slot] {
                 |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
                     let mode: u32 = access as u32;
                     transition {
-                        lifetime.kind != |ids|::IDENT_KIND_MISSING || (mode != |typing|::REF_ACCESS_SHARED && mode != |typing|::REF_ACCESS_MUTABLE) -> empty,
-                        mode == |typing|::REF_ACCESS_MUTABLE && !parameter.is_mutable -> empty,
+                        lifetime.kind != |ids|::IDENT_KIND_MISSING || (mode != |typing|::REF_ACCESS_SHARED && mode != |typing|::REF_ACCESS_MUTABLE) ->
+                            ParamOut { span: empty, err: 3u8 },
+                        mode == |typing|::REF_ACCESS_MUTABLE && !parameter.is_mutable -> ParamOut { span: empty, err: 4u8 },
                         |typing|::type_kind(@typed.pool, expected) != |typing|::TY_KIND_REFERENCE || |typing|::type_data_b(@typed.pool, expected) != mode || |typing|::type_data_c(@typed.pool, expected) != 0 ->
-                            empty,
+                            ParamOut { span: empty, err: 5u8 },
                         _ -> {
                             let start: u64 = writer.length;
                             match mode == |typing|::REF_ACCESS_MUTABLE {
                                 true -> |encoding|::append(output, writer, "ref-mut("),
                                 false -> |encoding|::append(output, writer, "ref(")
                             };
-                            let inner: |records|::ByteSpan = |applications|::parameter(
+                            let inner: |applications|::ParamResult = |applications|::parameter_reason(
                                 file,
                                 source,
                                 referee,
@@ -143,14 +149,36 @@ machine parameter_type(
                                 true -> |encoding|::append(output, writer, ",elided-region)"),
                                 false -> |encoding|::append(output, writer, ")")
                             };
-                            transition inner.len != 0 && writer.ok {
-                                false -> empty,
-                                true -> |records|::ByteSpan { start: start, len: writer.length -| start }
+                            transition {
+                                inner.span.len == 0 -> ParamOut { span: empty, err: 20u8 +| inner.err },
+                                !writer.ok -> ParamOut { span: empty, err: 7u8 },
+                                _ -> ParamOut {
+                                        span: |records|::ByteSpan { start: start, len: writer.length -| start },
+                                        err: 0u8
+                                    }
                             }
                         }
                     }
                 },
-                _ -> |applications|::parameter(file, source, reference, generation, qualified, tables, product, typed, expected, output, writer)
+                _ -> {
+                    let plain: |records|::ByteSpan = |applications|::parameter(
+                        file,
+                        source,
+                        reference,
+                        generation,
+                        qualified,
+                        tables,
+                        product,
+                        typed,
+                        expected,
+                        output,
+                        writer
+                    );
+                    match plain.len == 0 {
+                        true -> ParamOut { span: empty, err: 8u8 },
+                        false -> ParamOut { span: plain, err: 0u8 }
+                    }
+                }
             }
     }
 }
@@ -168,24 +196,24 @@ machine signature_parameters(
     remaining: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
-) -> bool8
+) -> u8
     terminates by remaining {
     let offset: u32 = span.count -| remaining;
     let at: u64 = ((span.start.arena_index as u64) -| 1) + (offset as u64);
     let arg: u64 = (first as u64) + (offset as u64);
     transition {
-        !writer.ok || remaining > span.count -> false,
-        remaining == 0 -> true,
-        at >= (parameters.used as u64) || at >= parameters.items.length || arg >= (typed.pool.args_count as u64) || arg >= typed.pool.args.length -> false,
+        !writer.ok || remaining > span.count -> 1u8,
+        remaining == 0 -> 0u8,
+        at >= (parameters.used as u64) || at >= parameters.items.length || arg >= (typed.pool.args_count as u64) || arg >= typed.pool.args.length -> 2u8,
         _ -> {
             let parameter: |machines|::StateParameterNode = parameters.items[at];
             let symbol: u32 = |symbols|::find_child_by_decl_and_kind(product, requirement, at as u32, |symbols|::KIND_PARAMETER);
             let slot: u64 = (symbol as u64) -| 1;
             let expected: u32 = typed.pool.args[arg];
             transition {
-                parameter.is_erased || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
-                typed.sym_types[slot] != expected || !|identities|::authored(parameter.name, file, source, span.start.generation, @product.names, product.symbol_name[slot]) ->
-                    false,
+                parameter.is_erased || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length -> 3u8,
+                typed.sym_types[slot] != expected -> 4u8,
+                !|identities|::authored(parameter.name, file, source, span.start.generation, @product.names, product.symbol_name[slot]) -> 5u8,
                 _ -> {
                     match offset != 0 {
                         true -> |encoding|::append(output, writer, ","),
@@ -200,22 +228,10 @@ machine signature_parameters(
                         true -> |encoding|::append(output, writer, "const(yes),"),
                         false -> |encoding|::append(output, writer, "const(no),")
                     };
-                    let name: |records|::ByteSpan = parameter_type(
-                        file,
-                        source,
-                        parameter,
-                        span.start.generation,
-                        false,
-                        tables,
-                        product,
-                        typed,
-                        expected,
-                        output,
-                        writer
-                    );
+                    let name: ParamOut = parameter_type(file, source, parameter, span.start.generation, false, tables, product, typed, expected, output, writer);
                     |encoding|::append(output, writer, ")");
-                    transition name.len != 0 {
-                        false -> false,
+                    transition name.span.len != 0 {
+                        false -> 10u8 +| name.err,
                         true -> signature_parameters(file, source, product, typed, tables, parameters, requirement, span, first, remaining - 1, output, writer)
                     }
                 }
@@ -272,6 +288,24 @@ public machine prepare(
     output: @mutable [u8]
 ) -> bool8
     requires 3 <= rows.length {
+    prepare_reason(file, source_pool, product, typed, tables, definition, signatures, parameters, members, selected, rows, output) == 0u8
+}
+
+public machine prepare_reason(
+    file: @|custody|::SourceFile,
+    source_pool: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |machines|::TraitDefinition,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    members: @[|ids|::Identifier],
+    selected: u32,
+    rows: @mutable [|answers|::Declaration],
+    output: @mutable [u8]
+) -> u8
+    requires 3 <= rows.length {
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
     rows[2] = |answers|::Declaration { .. };
@@ -286,41 +320,38 @@ public machine prepare(
     let page: |retained|::RetainedSourceEntry = |retained|::owner_lookup(@tables.text, handle);
     transition {
         !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length ->
-            false,
+            1u8,
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) ->
-            false,
-        file.source.start > source_pool.length || file.source.len > source_pool.length - file.source.start -> false,
-        first.arena_index == 0 || first.generation == 0 || page.generation != first.generation || (page.text_len as u64) != file.source.len -> false,
-        !definition.is_boundary || definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> false,
-        limit >(signatures.used as u64) || limit > signatures.items.length || product.symbol_kind[slot] != |symbols|::KIND_PARAMETER -> false,
+            2u8,
+        file.source.start > source_pool.length || file.source.len > source_pool.length - file.source.start -> 3u8,
+        first.arena_index == 0 || first.generation == 0 || page.generation != first.generation || (page.text_len as u64) != file.source.len -> 4u8,
+        !definition.is_boundary || definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> 5u8,
+        limit >(signatures.used as u64) || limit > signatures.items.length || product.symbol_kind[slot] != |symbols|::KIND_PARAMETER -> 6u8,
         _ -> {
             let requirement: u32 = product.symbol_parent[slot];
             let index: u64 = (requirement as u64) -| 1;
             let at: u64 = product.symbol_decl_index[slot] as u64;
             let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
             transition {
-                requirement == 0 || requirement > product.symbol_count || index >= |symbols|::MAX_SYMBOLS || index >= typed.sym_types.length -> false,
+                requirement == 0 || requirement > product.symbol_count || index >= |symbols|::MAX_SYMBOLS || index >= typed.sym_types.length -> 7u8,
                 product.symbol_kind[index] != |symbols|::KIND_STATE || product.type_parameters[index].count != 0 || product.generic_binders[index].lifetimes != 0 ->
-                    false,
+                    8u8,
                 at >= (parameters.used as u64) || at >= parameters.items.length || |symbols|::find_child_by_decl_and_kind(product, requirement, at as u32, |symbols|::KIND_PARAMETER) != selected ->
-                    false,
+                    9u8,
                 _ -> {
                     let owner: u32 = product.symbol_parent[index];
                     let outer: u64 = (owner as u64) -| 1;
                     let entry: u64 = product.symbol_decl_index[index] as u64;
                     let header: u32 = typed.sym_types[index];
                     transition {
-                        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
-                        // Reflection needs the exact declared requirement. The typed
-                        // boundary_owner table selects executable calls and can omit
-                        // a checked signature, for example one with a stack clause.
-                        |symbols|::find_child_by_decl_and_kind(product, owner, product.symbol_decl_index[index], |symbols|::KIND_STATE) != requirement -> false,
+                        owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> 10u8,
+                        |symbols|::find_child_by_decl_and_kind(product, owner, product.symbol_decl_index[index], |symbols|::KIND_STATE) != requirement -> 11u8,
                         product.symbol_kind[outer] != |symbols|::KIND_TRAIT || !product.symbol_is_boundary_trait[outer] || product.symbol_parent[outer] != |symbols|::ROOT_SYMBOL || product.symbol_is_public[outer] != definition.is_public ->
-                            false,
+                            12u8,
                         product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 || !|identities|::authored(definition.name, file, source, first.generation, @product.names, product.symbol_name[outer]) ->
-                            false,
+                            13u8,
                         entry < base || entry >= limit || entry >= signatures.items.length || |typing|::type_kind(@typed.pool, header) != |typing|::TY_KIND_MACHINE ->
-                            false,
+                            14u8,
                         _ -> {
                             let signature: |machines|::Machine = signatures.items[entry];
                             let leaf: u64 = (signature.path.start.arena_index as u64) -| 1;
@@ -331,51 +362,73 @@ public machine prepare(
                             mutable names: |encoding|::Writer = |encoding|::start();
                             transition {
                                 !signature.bodyless || signature.native_callback_parameters.count != 0 || signature.generics.type_parameters.count != 0 || signature.generics.lifetime_parameters.count != 0 ->
-                                    false,
+                                    15u8,
                                 signature.path.count != 1 || signature.path.start.arena_index == 0 || signature.path.start.generation != first.generation || leaf >= members.length ->
-                                    false,
+                                    16u8,
                                 product.machine_name_spans[index].source_id != file.source_id.index || product.machine_name_spans[index].span.start != members[leaf].source_span.span.start || product.machine_name_spans[index].span.end != members[leaf].source_span.span.end ->
-                                    false,
+                                    17u8,
                                 product.machine_overloads[index].parameters != span.start.arena_index || product.machine_overloads[index].parameter_count != span.count ->
-                                    false,
-                                !|identities|::authored(members[leaf], file, source, first.generation, @product.names, product.symbol_name[index]) -> false,
+                                    18u8,
+                                !|identities|::authored(members[leaf], file, source, first.generation, @product.names, product.symbol_name[index]) -> 19u8,
                                 span.start.arena_index == 0 || span.start.generation != first.generation || at < start || at >= start + (span.count as u64) || span.count != |typing|::type_data_b(@typed.pool, header) ->
-                                    false,
+                                    20u8,
                                 !plain_return(tables, product, typed, signature.return_type, first.generation, |typing|::type_data_c(@typed.pool, header)) ->
-                                    false,
-                                !signature_parameters(file, source, product, typed, tables, parameters, requirement, span, |typing|::type_data_a(@typed.pool, header), span.count, @mutable text[..], @mutable names) ->
-                                    false,
-                                !names.ok || names.length > text.length -> false,
+                                    21u8,
                                 _ -> {
-                                    mutable writer: |encoding|::Writer = |encoding|::start();
-                                    mutable parent: |answers|::Declaration = |answers|::Declaration { symbol: requirement, name: members[leaf].source_span, .. };
-                                    mutable child: |answers|::Declaration = |answers|::Declaration {
-                                        symbol: selected,
-                                        position: at - start,
-                                        name: parameter.name.source_span,
-                                        ..
-                                    };
-                                    child.qualified_type = parameter_type(
+                                    let sp_err: u8 = signature_parameters(
                                         file,
                                         source,
-                                        parameter,
-                                        first.generation,
-                                        true,
-                                        tables,
                                         product,
                                         typed,
-                                        typed.sym_types[slot],
-                                        output,
-                                        @mutable writer
+                                        tables,
+                                        parameters,
+                                        requirement,
+                                        span,
+                                        |typing|::type_data_a(@typed.pool, header),
+                                        span.count,
+                                        @mutable text[..],
+                                        @mutable names
                                     );
                                     transition {
-                                        child.qualified_type.len == 0 || !encode(file, source_pool, |executed|::path(@product.names, product.symbol_name[outer]), |executed|::path(@product.names, product.symbol_name[index]), |executed|::path(@product.names, product.symbol_name[slot]), @text[..names.length], @mutable parent, @mutable child, output, @mutable writer) ->
-                                            false,
+                                        sp_err != 0u8 -> 30u8 +| sp_err,
+                                        !names.ok || names.length > text.length -> 23u8,
                                         _ -> {
-                                            rows[0] = |answers|::Declaration { symbol: owner, name: definition.name.source_span, .. };
-                                            rows[1] = parent;
-                                            rows[2] = child;
-                                            true
+                                            mutable writer: |encoding|::Writer = |encoding|::start();
+                                            mutable parent: |answers|::Declaration = |answers|::Declaration {
+                                                symbol: requirement,
+                                                name: members[leaf].source_span,
+                                                ..
+                                            };
+                                            mutable child: |answers|::Declaration = |answers|::Declaration {
+                                                symbol: selected,
+                                                position: at - start,
+                                                name: parameter.name.source_span,
+                                                ..
+                                            };
+                                            child.qualified_type = parameter_type(
+                                                file,
+                                                source,
+                                                parameter,
+                                                first.generation,
+                                                true,
+                                                tables,
+                                                product,
+                                                typed,
+                                                typed.sym_types[slot],
+                                                output,
+                                                @mutable writer
+                                            ).span;
+                                            transition {
+                                                child.qualified_type.len == 0 -> 24u8,
+                                                !encode(file, source_pool, |executed|::path(@product.names, product.symbol_name[outer]), |executed|::path(@product.names, product.symbol_name[index]), |executed|::path(@product.names, product.symbol_name[slot]), @text[..names.length], @mutable parent, @mutable child, output, @mutable writer) ->
+                                                    25u8,
+                                                _ -> {
+                                                    rows[0] = |answers|::Declaration { symbol: owner, name: definition.name.source_span, .. };
+                                                    rows[1] = parent;
+                                                    rows[2] = child;
+                                                    0u8
+                                                }
+                                            }
                                         }
                                     }
                                 }
