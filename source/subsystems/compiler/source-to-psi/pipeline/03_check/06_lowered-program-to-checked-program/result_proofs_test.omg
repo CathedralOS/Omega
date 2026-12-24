@@ -1053,7 +1053,7 @@ public machine test_linear_relation_single_shift_tightens_param_range()
     let m_pos: u32 = |ir|::append_local(@mutable program, 303u32, u64_ty, true, false);
     let m_len: u32 = |ir|::append_local(@mutable program, 304u32, u64_ty, true, false);
     require_ok(m_pos == 3u32 && m_len == 4u32);
-    program.locals[2].entry_range = |ir|::EntryRange::Bounded { minimum: 4i128, maximum: 65536i128 };
+    |ir|::set_local_entry_range(@mutable program, 2u64, |ir|::EntryRange::Bounded { minimum: 4i128, maximum: 65536i128 });
 
     let b_c: u32 = |ir|::append_block(@mutable program);
     _ = |ir|::append_inst(@mutable program, b_c, |ir|::OP_PARAM, u64_ty, c_start, 0u32, 0u64);
@@ -1147,7 +1147,7 @@ public machine test_linear_relation_single_shift_tightens_param_range()
         right_const: 4u64,
         equal: true
     };
-    program.locals[2].entry_range = |ir|::EntryRange::Bounded { minimum: 4i128, maximum: 65537i128 };
+    |ir|::set_local_entry_range(@mutable program, 2u64, |ir|::EntryRange::Bounded { minimum: 4i128, maximum: 65537i128 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }

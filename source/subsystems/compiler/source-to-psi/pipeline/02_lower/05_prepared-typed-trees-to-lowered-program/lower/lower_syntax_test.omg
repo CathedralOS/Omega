@@ -7457,7 +7457,7 @@ public machine test_service_ceilings_reports_missing_callee_caller_symbol()
     };
     program.machine_count = 1u32;
     program.reach.counts[0] = 1u64;
-    program.reach.symbols[0] = 3u64;
+    _ = |lpir|::set_service_row_symbol(@mutable program.reach, 0u64, 0u64, 3u64);
     |lowerer|::finish_callable_projection(@resolved, @typed, @mutable program);
     require_ok(!|lpir|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL && program.refusal.related_symbol == 2u32);
 }
