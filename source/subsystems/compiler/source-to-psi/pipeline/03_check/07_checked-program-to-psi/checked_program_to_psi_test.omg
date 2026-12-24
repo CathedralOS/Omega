@@ -11,6 +11,7 @@ use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as bounda
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use production/build_requests.omg as requests;
+use production/product_queries.omg as queries;
 use publish_canonical_psiart.omg as publisher;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use machine_summary_v2.omg as summary_v2;
@@ -731,4 +732,38 @@ public machine test_stage07_machine_summary_v2_body_edit_isolation_and_refusals(
         @mutable decoded_rows[..]
     );
     require_ok(truncated.status != |sec6|::SUMMARY_OK);
+}
+
+public machine test_author_of_accepts_nested_machine_bodies_and_refuses_bodyless_states()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    mutable resolved: |declarations|::Publication;
+    resolved.symbol_count = 3u32;
+    let span_machine: |declarations|::Origin = |declarations|::Origin {
+        source_id: 1u64,
+        span: |declarations|::Range { start: 10u64, end: 18u64 }
+    };
+    let span_nested: |declarations|::Origin = |declarations|::Origin {
+        source_id: 1u64,
+        span: |declarations|::Range { start: 20u64, end: 36u64 }
+    };
+    let span_trait_state: |declarations|::Origin = |declarations|::Origin {
+        source_id: 1u64,
+        span: |declarations|::Range { start: 40u64, end: 52u64 }
+    };
+    resolved.symbol_kind[0] = |declarations|::KIND_MACHINE;
+    resolved.symbol_kind[1] = |declarations|::KIND_STATE;
+    resolved.symbol_kind[2] = |declarations|::KIND_STATE;
+    _ = |declarations|::set_has_body(@mutable resolved, 1u64, true);
+    _ = |declarations|::set_has_body(@mutable resolved, 2u64, false);
+    _ = |declarations|::set_machine_origin(@mutable resolved, 0u64, span_machine);
+    _ = |declarations|::set_machine_origin(@mutable resolved, 1u64, span_nested);
+    _ = |declarations|::set_machine_origin(@mutable resolved, 2u64, span_trait_state);
+
+    let top: |declarations|::Origin = |queries|::author_of(@resolved, 1u32);
+    require_ok(top.source_id == 1u64 && top.span.start == 10u64 && top.span.end == 18u64);
+    let nested: |declarations|::Origin = |queries|::author_of(@resolved, 2u32);
+    require_ok(nested.source_id == 1u64 && nested.span.start == 20u64 && nested.span.end == 36u64);
+    let bodyless: |declarations|::Origin = |queries|::author_of(@resolved, 3u32);
+    require_ok(bodyless.source_id == 0u64 && bodyless.span.start == 0u64 && bodyless.span.end == 0u64);
 }
