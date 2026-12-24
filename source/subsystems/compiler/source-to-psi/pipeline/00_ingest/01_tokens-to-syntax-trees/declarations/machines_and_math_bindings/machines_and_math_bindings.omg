@@ -245,11 +245,12 @@ public machine machines_math_parse_satisfies_traits(
 }
 
 public machine machines_math_publish_effects(
-    pending: @mutable |effects|::Pending,
+    handles: @mutable [|spans|::PageHandle],
+    state: @mutable |effects|::ServiceState,
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> bool8 {
-    |effects|::publish(pending, item, table)
+    |effects|::publish_slice(handles, state, item, table)
 }
 
 public machine machines_math_facts_row_span(

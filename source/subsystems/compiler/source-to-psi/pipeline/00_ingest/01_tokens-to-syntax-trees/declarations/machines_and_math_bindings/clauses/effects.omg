@@ -19,15 +19,6 @@ public data Clause [copy] {
     case Refinement;
 }
 
-public data Pending {
-    // Reaches grow from the front and invokes from the back. Both rows
-    // must fit together on the same type argument page.
-    handles: |args|::HandleList;
-    invoke_count: u64;
-    explicit: bool8;
-    bound: bool8;
-}
-
 public data ServiceState [copy] {
     reaches_count: u64;
     invoke_count: u64;
@@ -52,24 +43,6 @@ public data Result [copy] {
     case Incomplete;
 }
 
-machine push_effect(
-    pending: @mutable Pending,
-    clause: Clause,
-    handle: |spans|::PageHandle
-) -> bool8 {
-    let invokes: u64 = pending.invoke_count;
-    let capacity: u64 = pending.handles.arguments.length;
-    transition {
-        handle.arena_index == 0 || invokes >= capacity || pending.handles.argument_count >= capacity - invokes -> false,
-        clause in Clause::Invokes -> {
-            pending.handles.arguments[capacity - invokes - 1] = handle;
-            pending.invoke_count = invokes + 1;
-            true
-        },
-        _ -> |args|::push_argument(@mutable pending.handles, handle)
-    }
-}
-
 machine publish_invokes(
     source: @[|spans|::PageHandle],
     destination: @mutable [|spans|::PageHandle],
@@ -82,129 +55,6 @@ machine publish_invokes(
         true -> {
             destination[index] = source[source.length - 1 - index];
             publish_invokes(source, destination, index + 1)
-        }
-    }
-}
-
-public machine publish(
-    pending: @mutable Pending,
-    item: @mutable |syntax|::Machine,
-    table: @mutable |trees|::SyntaxTreeTables
-) -> bool8 {
-    let generation: u32 = item.path.start.generation;
-    let reaches: u64 = pending.handles.argument_count;
-    let invokes: u64 = pending.invoke_count;
-    let first: u64 = table.type_references.argument_count;
-    let capacity: u64 = table.type_references.arguments.length;
-    transition {
-        first > capacity || reaches > capacity || invokes > capacity -> false,
-        first + reaches + invokes > capacity -> false,
-        reaches > 0 && pending.handles.arguments[reaches - 1].arena_index == 0 -> false,
-        _ -> {
-            let invoke_start: u64 = first + reaches;
-            let end: u64 = invoke_start + invokes;
-            item.service_reaches = |args|::finish_arguments(@mutable pending.handles, 0, @mutable table.type_references, generation);
-            publish_invokes(@pending.handles.arguments[capacity - invokes..], @mutable table.type_references.arguments[invoke_start..end], 0);
-            table.type_references.argument_count = end;
-            item.invokes = |args|::span(invoke_start, invokes, generation);
-            item.service_reach_is_explicit = pending.explicit;
-            item.service_reach_is_installation_bound = pending.bound;
-            pending.invoke_count = 0;
-            true
-        }
-    }
-}
-
-public machine parse(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    generation: u32,
-    table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
-    pending: @mutable Pending,
-    clause: Clause
-) -> Result {
-    transition {
-        pending.handles.argument_count > pending.handles.arguments.length -> Result::Incomplete,
-        clause in Clause::Invokes -> members(source, stream, cursor, generation, table, stack, pending, clause, 1),
-        _ -> {
-            let bound: bool8 = |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS_EQUAL;
-            let none: bool8 = !bound && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "none");
-            let first: |input|::ParserCursor = match bound || none {
-                true -> |input|::cursor_advance(stream, cursor),
-                false -> cursor
-            };
-            let boundary: bool8 = |facts|::clause_boundary(source, stream, first, clause in Clause::Refinement);
-            let count: u32 = pending.handles.argument_count as u32;
-            let status: u32 = |checks|::validate_reaches_clause_transition(pending.bound, count, bound, none, boundary, boundary);
-            pending.explicit = true;
-            transition {
-                status == |checks|::REACHES_CHECK_DUPLICATE_INSTALLATION_BOUND -> Result::Invalid { issue: Issue::DuplicateBound, site: cursor },
-                status == |checks|::REACHES_CHECK_COMBINED_WITH_BOUND -> Result::Invalid { issue: Issue::Combined, site: cursor },
-                status == |checks|::REACHES_CHECK_NONE_WITH_TRAILING -> Result::Invalid { issue: Issue::Trailing, site: first },
-                status == |checks|::REACHES_CHECK_EMPTY_CLAUSE ->
-                    Result::Invalid {
-                        issue: match bound {
-                            true -> Issue::EmptyBound,
-                            false -> Issue::Missing
-                        },
-                        site: first
-                    },
-                none -> Result::Parsed { kind: |syntax|::ClauseKind::ReachesNone, rest: first },
-                _ -> {
-                    pending.bound = bound;
-                    let capacity: u64 = pending.handles.arguments.length;
-                    members(source, stream, first, generation, table, stack, pending, clause, capacity)
-                }
-            }
-        }
-    }
-}
-
-machine members(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    generation: u32,
-    table: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
-    pending: @mutable Pending,
-    clause: Clause,
-    remaining: u64
-) -> Result
-    terminates by remaining {
-    let head: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-    let replacement: u32 = |checks|::classify_retired_operational_reach(|text|::spelling(source, head));
-    transition {
-        remaining == 0 -> Result::Incomplete,
-        !(clause in Clause::Invokes) && replacement != |checks|::RETIRED_REACH_NONE ->
-            Result::Invalid {
-                issue: Issue::Retired { name: head, replacement: replacement },
-                site: |input|::cursor_advance(stream, cursor)
-            },
-        _ -> {
-            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Effect, table, stack) {
-                |refs|::TypeResult::Incomplete -> Result::Incomplete,
-                |refs|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
-                |refs|::TypeResult::Parsed { handle, rest } -> {
-                    transition {
-                        rest.pos <= cursor.pos || !push_effect(pending, clause, handle) -> Result::Incomplete,
-                        clause in Clause::Invokes -> Result::Parsed { kind: |syntax|::ClauseKind::Invokes, rest: rest },
-                        _ -> {
-                            let code: u8 = |input|::cursor_code(stream, rest);
-                            let next: |input|::ParserCursor = match code == |input|::PUNCT_COMMA || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PLUS {
-                                true -> |input|::cursor_advance(stream, rest),
-                                false -> rest
-                            };
-                            transition |facts|::clause_boundary(source, stream, next, clause in Clause::Refinement) {
-                                true -> Result::Parsed { kind: |syntax|::ClauseKind::Reaches, rest: next },
-                                false -> members(source, stream, next, generation, table, stack, pending, clause, remaining - 1)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }

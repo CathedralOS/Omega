@@ -1638,7 +1638,8 @@ machine expression_statement(
                         |dispatch|::StatementTail::Assign -> set_need(stack, rest, handle, Assignment::Direct),
                         |dispatch|::StatementTail::Semicolon -> expression_or_call(stream, rest, table, stack, handle, cursor, false),
                         |dispatch|::StatementTail::Compound { infix } -> {
-                            transition |compound|::copy_target(@mutable table.expressions, handle) {
+                            mutable copy_stack: [|compound|::Frame; 128];
+                            transition |compound|::copy_target_with_scratch(@mutable table.expressions, handle, @mutable copy_stack[..]) {
                                 |compound|::CopyResult::Full -> set_incomplete(stack),
                                 |compound|::CopyResult::NotPlace -> set_refused(stack, Issue::InvalidCompoundTarget, rest),
                                 |compound|::CopyResult::Copied { read } -> set_need(stack, rest, handle, Assignment::Compound { left: read, infix: infix })
