@@ -38,6 +38,7 @@ pub struct CompiledFunctionMeta {
     pub sig: FuncType,          // Params order: `[scalars..., struct_ptrs..., optional sret_ptr]`.
     pub sret_size: Option<u64>, // `Some` iff the function has an inhabited structural return.
     pub result_scalar: Option<ScalarType>,
+    pub shadow_stack_frame_bytes: u64,
 }
 
 /// Lowers all functions in `AbstractOperationPlan` into Wasm `DefinedFunction`s plus
@@ -183,6 +184,7 @@ pub(crate) fn lower_plan_functions(
         && selections.contains(optimization_core::Optimization::AutoVectorize))
     .then_some(plan);
     let mut defined_funcs = Vec::with_capacity(plan.functions.len() + worker_step_defs.len());
+    let mut lowered_frame_sizes: Vec<(MachineId, u64)> = Vec::with_capacity(plan.functions.len());
     for func in &plan.functions {
         let meta = &fn_metas[&func.machine];
         if worker_step_fn_indices.contains_key(&func.machine) {
@@ -195,7 +197,7 @@ pub(crate) fn lower_plan_functions(
             });
             continue;
         }
-        let def = lower_single_function(
+        let (def, frame_size) = lower_single_function(
             func,
             vector_plan.map(|body| &**body),
             meta,
@@ -214,7 +216,13 @@ pub(crate) fn lower_plan_functions(
             addr_ty,
             types,
         )?;
+        lowered_frame_sizes.push((func.machine, frame_size));
         defined_funcs.push(def);
+    }
+    for (machine_id, frame_size) in lowered_frame_sizes {
+        if let Some(meta) = fn_metas.get_mut(&machine_id) {
+            meta.shadow_stack_frame_bytes = frame_size;
+        }
     }
     defined_funcs.extend(worker_step_defs);
     if selections.contains(optimization_core::Optimization::WasmPostLoweringOptimizations) {
@@ -302,6 +310,7 @@ pub(in crate::wasm::lower) fn compute_function_meta(
         sig,
         sret_size,
         result_scalar,
+        shadow_stack_frame_bytes: 0,
     }
 }
 
@@ -901,7 +910,7 @@ pub(in crate::wasm::lower) fn lower_single_function(
     is_memory64: bool,
     addr_ty: ValType,
     types: &mut Vec<FuncType>,
-) -> Result<DefinedFunction, Vec<Diagnostic>> {
+) -> Result<(DefinedFunction, u64), Vec<Diagnostic>> {
     let param_count = meta.sig.params.len() as u32;
     let mut ctx = FnLowerCtx {
         meta,
@@ -1085,12 +1094,15 @@ pub(in crate::wasm::lower) fn lower_single_function(
         final_body.push(Instruction::Unreachable);
     }
 
-    Ok(DefinedFunction {
-        type_idx: meta.type_idx,
-        name: Some(format!("fn_{}", func.machine.get())),
-        locals: ctx.extra_locals,
-        body: final_body,
-    })
+    Ok((
+        DefinedFunction {
+            type_idx: meta.type_idx,
+            name: Some(format!("fn_{}", func.machine.get())),
+            locals: ctx.extra_locals,
+            body: final_body,
+        },
+        frame_size,
+    ))
 }
 
 pub(in crate::wasm::lower) fn copy_structural_bindings(

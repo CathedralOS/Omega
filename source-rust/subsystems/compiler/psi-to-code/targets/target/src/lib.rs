@@ -79,11 +79,11 @@ pub use explicit_target_set::ExplicitTargetSet;
 pub use machine_model::MachineModel;
 pub use target_profile::{
     Architecture, CASE_TAG_BYTE_ALIGNMENT, CASE_TAG_BYTE_SIZE, HostedIntrinsicBundle,
-    LOADER_STACK_HEADROOM_BYTES, MachoPlatform, NativeTarget, ObjectFormat, ProgramEntryArgument,
-    ProgramEntryCallingConvention, ProgramEntryPhysicalContractPackage, ProgramEntrySchema,
-    ProgramEntrySlotDeclaration, ProgramEntrySlots, ProgramStorageEntryRootRole,
-    TargetPlatformFamily, TargetProfile, TargetWireIdentityError, WASM_SHADOW_STACK_RESERVE_BYTES,
-    WINDOWS_LOADER_STACK_RESERVE_BYTES,
+    IOS_LOADER_STACK_LIMIT_BYTES, LOADER_STACK_HEADROOM_BYTES, MachoPlatform, NativeTarget,
+    ObjectFormat, ProgramEntryArgument, ProgramEntryCallingConvention,
+    ProgramEntryPhysicalContractPackage, ProgramEntrySchema, ProgramEntrySlotDeclaration,
+    ProgramEntrySlots, ProgramStorageEntryRootRole, TargetPlatformFamily, TargetProfile,
+    TargetWireIdentityError, WASM_SHADOW_STACK_RESERVE_BYTES, WINDOWS_LOADER_STACK_RESERVE_BYTES,
 };
 pub use target_semantics::{
     SymbolicTargetObservationApplication, TargetEntryStackGuarantee, TargetSemantics, UefiX86_64,

@@ -72,6 +72,7 @@ pub(crate) fn emit_wasm_module(
         &mut types,
         request.selections,
     )?;
+    verify_wasm_shadow_stack_wcsu(request.plan, &fn_metas)?;
 
     let imported_count = import_plan.imports.len() as u32;
     let foreign_exports = collect_foreign_exports(request.image_request);
@@ -451,6 +452,104 @@ fn plan_uses_shared_memory(plan: &target_lowering::stack::StackBodyPlan<'_>) -> 
                 .any(|op| matches!(op, AbstractOperation::AtomicEvent { .. }))
         })
     })
+}
+
+/// Verifies at compile time that worst-case static shadow-stack usage across the
+/// Wasm call graph does not exceed `WASM_SHADOW_STACK_RESERVE_BYTES`
+/// (`wiki/spec/build/entry_roots.md`).
+fn verify_wasm_shadow_stack_wcsu(
+    plan: &target_lowering::stack::StackBodyPlan<'_>,
+    fn_metas: &crate::wasm::id_table::FlatIdMap<
+        MachineId,
+        crate::wasm::lower::CompiledFunctionMeta,
+    >,
+) -> Result<(), Vec<Diagnostic>> {
+    use crate::wasm::id_table::FlatIdMap;
+    use abstract_operations::AbstractCallTarget;
+    use target::WASM_SHADOW_STACK_RESERVE_BYTES;
+
+    let mut callees_by_machine: FlatIdMap<MachineId, Vec<MachineId>> = FlatIdMap::new();
+    for func in &plan.functions {
+        let mut callees = Vec::new();
+        for block in &func.blocks {
+            for op in &block.operations {
+                if let AbstractOperation::Call { callee, .. } = op {
+                    callees.push(*callee);
+                } else if let AbstractOperation::CallStructural {
+                    callee: AbstractCallTarget::Machine(callee),
+                    ..
+                } = op
+                {
+                    callees.push(*callee);
+                }
+            }
+        }
+        callees.sort_unstable();
+        callees.dedup();
+        callees_by_machine.insert(func.machine, callees);
+    }
+
+    // 0 = unvisited, 1 = visiting (on active stack), 2 = finished.
+    let mut visit_state: FlatIdMap<MachineId, u8> = FlatIdMap::new();
+    let mut best_wcsu: FlatIdMap<MachineId, u64> = FlatIdMap::new();
+
+    fn compute_wcsu(
+        machine: MachineId,
+        fn_metas: &FlatIdMap<MachineId, crate::wasm::lower::CompiledFunctionMeta>,
+        callees_by_machine: &FlatIdMap<MachineId, Vec<MachineId>>,
+        visit_state: &mut FlatIdMap<MachineId, u8>,
+        best_wcsu: &mut FlatIdMap<MachineId, u64>,
+    ) -> Result<u64, Diagnostic> {
+        if let Some(&done) = best_wcsu.get(&machine) {
+            return Ok(done);
+        }
+        let frame_bytes = fn_metas
+            .get(&machine)
+            .map_or(0, |meta| meta.shadow_stack_frame_bytes);
+        if visit_state.get(&machine).copied() == Some(1) {
+            if frame_bytes > 0 {
+                return Err(Diagnostic::error(format!(
+                    "WebAssembly shadow-stack demand has unbounded recursion through machine {}",
+                    machine.get()
+                )));
+            }
+            return Ok(0);
+        }
+        visit_state.insert(machine, 1);
+        let mut max_child = 0u64;
+        if let Some(callees) = callees_by_machine.get(&machine) {
+            for &callee in callees {
+                let child =
+                    compute_wcsu(callee, fn_metas, callees_by_machine, visit_state, best_wcsu)?;
+                if child > max_child {
+                    max_child = child;
+                }
+            }
+        }
+        visit_state.insert(machine, 2);
+        let total = frame_bytes.checked_add(max_child).ok_or_else(|| {
+            Diagnostic::error("WebAssembly shadow-stack demand overflows 64-bit byte count")
+        })?;
+        best_wcsu.insert(machine, total);
+        Ok(total)
+    }
+
+    for func in &plan.functions {
+        let wcsu = compute_wcsu(
+            func.machine,
+            fn_metas,
+            &callees_by_machine,
+            &mut visit_state,
+            &mut best_wcsu,
+        )
+        .map_err(|diagnostic| vec![diagnostic])?;
+        if wcsu > WASM_SHADOW_STACK_RESERVE_BYTES {
+            return Err(vec![Diagnostic::error(format!(
+                "WebAssembly shadow-stack demand ({wcsu} bytes) exceeds reserve ({WASM_SHADOW_STACK_RESERVE_BYTES} bytes)"
+            ))]);
+        }
+    }
+    Ok(())
 }
 
 fn pre_intern_static_constants(plan: &AbstractOperationPlan, arena: &mut MemoryArena) {
@@ -905,6 +1004,7 @@ mod tests {
                 },
                 sret_size: None,
                 result_scalar: None,
+                shadow_stack_frame_bytes: 0,
             };
             let mut locals = Vec::new();
             let mut body = Vec::new();
@@ -1019,6 +1119,7 @@ mod tests {
                 },
                 sret_size: Some(16),
                 result_scalar: None,
+                shadow_stack_frame_bytes: 0,
             };
             let declared_order = [
                 BoundaryParameterKind::Structural,
@@ -1090,6 +1191,7 @@ mod tests {
             },
             sret_size: None,
             result_scalar: None,
+            shadow_stack_frame_bytes: 0,
         };
         let declared_order = [
             BoundaryParameterKind::Scalar,

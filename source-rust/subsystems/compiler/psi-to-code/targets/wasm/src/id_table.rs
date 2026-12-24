@@ -52,6 +52,13 @@ impl<K: Copy + Ord, V> FlatIdMap<K, V> {
             .map(|entry_index| &self.entries[entry_index].1)
     }
 
+    pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.entries
+            .binary_search_by_key(key, |(k, _)| *k)
+            .ok()
+            .map(|entry_index| &mut self.entries[entry_index].1)
+    }
+
     pub(crate) fn contains_key(&self, key: &K) -> bool {
         self.entries.binary_search_by_key(key, |(k, _)| *k).is_ok()
     }

@@ -1879,6 +1879,32 @@ pub(super) fn declarations(
             .map(issuers)
             .collect::<Checked<Vec<_>>>()?;
         let auto_cleanup = if let Some(cleanup_expr) = plan.auto_cleanup {
+            if let Some(sources) = context.sources
+                && let Some(domain_file) = sources.file_at(definition.name.source_span())
+                && let Some(carrier_symbol) = target
+                && let Some(carrier_item) = context.item_for_symbol(carrier_symbol)
+                && let Some(carrier_span) = match syntax.items.item(carrier_item) {
+                    Item::Data(data) => Some(data.name.source_span()),
+                    Item::Domain(domain) => Some(domain.name.source_span()),
+                    Item::TypeAlias(alias) => Some(alias.name.source_span()),
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Use(_)
+                    | Item::Machine(_)
+                    | Item::Trait(_) => None,
+                }
+                && let Some(carrier_file) = sources.file_at(carrier_span)
+                && domain_file.package_identity != carrier_file.package_identity
+            {
+                return Err(crate::reject(
+                    machine,
+                    crate::SourceOrigin::of(definition.name.source_span()),
+                    "auto_cleanup may only be selected by the carrier's owning package",
+                ));
+            }
             let mut entries =
                 issuer(context, cleanup_expr, application).ok_or_else(|| unsupported(machine))?;
             if entries.len() != 1 {

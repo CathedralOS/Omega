@@ -468,9 +468,10 @@ mod tests {
         emit_shadow_stack_prologue(32, 1040, false, 7, &mut ops32);
         assert_eq!(ops32.len(), 11);
         assert_eq!(ops32[0], Instruction::GlobalGet(GLOBAL_STACK_POINTER));
-        assert_eq!(ops32[1], Instruction::I32Const(32));
-        assert_eq!(ops32[2], Instruction::I32Sub);
-        assert_eq!(ops32[5], Instruction::I32LtU);
+        assert_eq!(ops32[1], Instruction::I32Const(1072));
+        assert_eq!(ops32[2], Instruction::I32LtU);
+        assert_eq!(ops32[7], Instruction::I32Const(32));
+        assert_eq!(ops32[8], Instruction::I32Sub);
 
         let mut epi64 = Vec::new();
         emit_shadow_stack_epilogue(32, true, &mut epi64);
