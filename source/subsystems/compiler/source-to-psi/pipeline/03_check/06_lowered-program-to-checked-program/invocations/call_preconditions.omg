@@ -474,7 +474,8 @@ machine check_preconditions(
         transition {
             id <= start || id > start + (target.param_count as u64) || id > program.locals.length || id >(program.local_count as u64) -> |lpir|::VALUE_NONE,
             id == 0 || !program.locals[id - 1].is_param -> |lpir|::VALUE_NONE,
-            !is_length && program.locals[id - 1].type_id != carrier -> |lpir|::VALUE_NONE,
+            !is_length && program.locals[id - 1].type_id != carrier && !(carrier == |lowered_types|::TYPE_U64 && |lowered_types|::type_kind(@facts.pool, program.locals[id - 1].type_id as u32) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, program.locals[id - 1].type_id as u32) == 0u32 && |lowered_types|::type_data_b(@facts.pool, program.locals[id - 1].type_id as u32) > 0u32 && |lowered_types|::type_data_b(@facts.pool, program.locals[id - 1].type_id as u32) <= 64u32) ->
+                |lpir|::VALUE_NONE,
             is_length && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[id - 1].type_id as u32)) != |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[id - 1].type_id as u32)) != |lowered_types|::TY_KIND_ARRAY ->
                 |lpir|::VALUE_NONE,
             _ -> {
@@ -503,7 +504,14 @@ machine check_preconditions(
                     true ->
                         match is_length {
                             false ->
-                                match program.insts[slot].type_id == carrier {
+                                match program.insts[slot].type_id == carrier || (carrier == |lowered_types|::TYPE_U64 && |lowered_types|::type_kind(
+                                        @facts.pool,
+                                        program.insts[slot].type_id as u32
+                                    ) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, program.insts[slot].type_id as u32) == 0u32
+                                        && |lowered_types|::type_data_b(@facts.pool, program.insts[slot].type_id as u32) > 0u32 && |lowered_types|::type_data_b(
+                                        @facts.pool,
+                                        program.insts[slot].type_id as u32
+                                    ) <= 64u32) {
                                     true -> value,
                                     false -> |lpir|::VALUE_NONE
                                 },
