@@ -307,25 +307,12 @@ public machine follow_owned_origin(
 // --- returned.rs: inline-to-open-addressed lender interner ---
 public const LENDER_INLINE_LIMIT: u64 = 8u64;
 public const LENDER_MAX_ENTRIES: u64 = 16u64;
-public const LENDER_SLOT_COUNT: u64 = 32u64;
 const LENDER_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data LenderKey [copy] {
     machine_id: u64;
     field_id: u64;
     input_id: u64;
-}
-
-public data LenderInterner [copy] {
-    entries: [LenderKey; 16];
-    len: u64;
-    using_open_slots: bool8;
-    slots: [u64; 32];
-}
-
-public data LenderInternOutcome [copy] {
-    ok: bool8;
-    entry_index: u64;
 }
 
 public data LenderInternSliceOutcome [copy] {
@@ -609,21 +596,4 @@ public machine lender_interner_intern_slices(
             }
         }
     }
-}
-
-// Mirrors `returned.rs::LenderInterner::intern`: assigns a stable dense index per unique lender.
-public machine lender_interner_intern(
-    interner: @mutable LenderInterner,
-    key: LenderKey
-) -> LenderInternOutcome {
-    let outcome: LenderInternSliceOutcome = lender_interner_intern_slices(
-        @mutable interner.entries[..],
-        interner.len,
-        interner.using_open_slots,
-        @mutable interner.slots[..],
-        key
-    );
-    interner.len = outcome.next_len;
-    interner.using_open_slots = outcome.next_using_open_slots;
-    LenderInternOutcome { ok: outcome.ok, entry_index: outcome.entry_index }
 }

@@ -7,6 +7,13 @@ public trait SupplyPackagesAndIssuanceTests {
         crashes? Trap;
 }
 
+data TestLenderInterner [copy] {
+    entries: [|pro|::LenderKey; 16];
+    len: u64;
+    using_open_slots: bool8;
+    slots: [u64; 32];
+}
+
 machine assert_true(
     cond: bool8
 )
@@ -149,14 +156,14 @@ public machine test_owned_origin_chain_and_cycle()
     assert_true(!cyc.found);
 
     // LenderInterner: inline-8 -> open-addressed slot promotion and stable index reuse.
-    mutable interner: |pro|::LenderInterner;
+    mutable interner: TestLenderInterner;
     intern_sequence(@mutable interner, 1u64, 12u64);
     assert_true(interner.using_open_slots && interner.len == 12u64);
-    let rehit_first: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(
+    let rehit_first: |pro|::LenderInternSliceOutcome = intern_for_test(
         @mutable interner,
         |pro|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 }
     );
-    let rehit_last: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(
+    let rehit_last: |pro|::LenderInternSliceOutcome = intern_for_test(
         @mutable interner,
         |pro|::LenderKey { machine_id: 12u64, field_id: 120u64, input_id: 0u64 }
     );
@@ -165,28 +172,44 @@ public machine test_owned_origin_chain_and_cycle()
     assert_true(interner.len == 12u64);
 
     // Corrupted open-addressed table with an out-of-range slot index fails closed without mutation.
-    mutable bad_index_interner: |pro|::LenderInterner = interner;
+    mutable bad_index_interner: TestLenderInterner = interner;
     bad_index_interner.slots[0u64] = 15u64;
-    let bad_index_res: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(
+    let bad_index_res: |pro|::LenderInternSliceOutcome = intern_for_test(
         @mutable bad_index_interner,
         |pro|::LenderKey { machine_id: 99u64, field_id: 990u64, input_id: 1u64 }
     );
     assert_true(!bad_index_res.ok && bad_index_interner.len == 12u64);
 
     // Corrupted open-addressed table with zero empty slots fails closed without mutating entries/len.
-    mutable full_slots_interner: |pro|::LenderInterner;
+    mutable full_slots_interner: TestLenderInterner;
     full_slots_interner.entries[0u64] = |pro|::LenderKey { machine_id: 1u64, field_id: 10u64, input_id: 1u64 };
     full_slots_interner.len = 1u64;
     full_slots_interner.using_open_slots = true;
     // Default-initialized slots are all 0u64 (valid index < 1u64, no empty slot).
-    let full_res: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(
+    let full_res: |pro|::LenderInternSliceOutcome = intern_for_test(
         @mutable full_slots_interner,
         |pro|::LenderKey { machine_id: 2u64, field_id: 20u64, input_id: 2u64 }
     );
     assert_true(!full_res.ok && full_slots_interner.len == 1u64 && full_slots_interner.entries[1u64].machine_id == 0u64);
 
+    machine intern_for_test(
+        interner: @mutable TestLenderInterner,
+        key: |pro|::LenderKey
+    ) -> |pro|::LenderInternSliceOutcome {
+        let outcome: |pro|::LenderInternSliceOutcome = |pro|::lender_interner_intern_slices(
+            @mutable interner.entries[..],
+            interner.len,
+            interner.using_open_slots,
+            @mutable interner.slots[..],
+            key
+        );
+        interner.len = outcome.next_len;
+        interner.using_open_slots = outcome.next_using_open_slots;
+        outcome
+    }
+
     machine intern_sequence(
-        interner: @mutable |pro|::LenderInterner,
+        interner: @mutable TestLenderInterner,
         step: u64,
         limit: u64
     )
@@ -201,8 +224,8 @@ public machine test_owned_origin_chain_and_cycle()
                     field_id: step * 10u64,
                     input_id: step & 3u64
                 };
-                let first: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(interner, key);
-                let second: |pro|::LenderInternOutcome = |pro|::lender_interner_intern(interner, key);
+                let first: |pro|::LenderInternSliceOutcome = intern_for_test(interner, key);
+                let second: |pro|::LenderInternSliceOutcome = intern_for_test(interner, key);
                 assert_true(first.ok && second.ok && first.entry_index == second.entry_index);
                 assert_true(first.entry_index == step - 1u64);
                 intern_sequence(interner, step + 1u64, limit)

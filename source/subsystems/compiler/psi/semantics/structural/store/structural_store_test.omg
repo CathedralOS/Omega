@@ -113,12 +113,68 @@ public machine discardable_store_value_and_cycle_rejection_test()
         structural_type_id: 3u32
     };
 
-    expect(|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 2u32, |ss|::MULT_UNRESTRICTED, false));
-    expect(!|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 2u32, |ss|::MULT_UNRESTRICTED, true));
-    expect(!|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 2u32, |ss|::MULT_LINEAR, false));
-    expect(!|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 3u32, |ss|::MULT_UNRESTRICTED, false));
-    expect(!|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 5u32, |ss|::MULT_UNRESTRICTED, false));
-    expect(|ss|::discardable_store_value(@types[..], 6u64, @fields[..], 6u32, |ss|::MULT_AFFINE, false));
+    mutable frames: [|ss|::WalkFrame; 32];
+    mutable visit_marks: [u8; 128];
+    expect(|ss|::discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        2u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(!|ss|::discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        2u32,
+        |ss|::MULT_UNRESTRICTED,
+        true,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(!|ss|::discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        2u32,
+        |ss|::MULT_LINEAR,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(!|ss|::discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        3u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(!|ss|::discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        5u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(|ss|::discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        6u32,
+        |ss|::MULT_AFFINE,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
 
     mutable decls: [|ss|::PlaceDeclRow; 2];
     decls[0u64] = |ss|::PlaceDeclRow {
@@ -163,7 +219,16 @@ public machine discardable_store_value_and_cycle_rejection_test()
 
     // Unknown type shape fails closed (non-discardable even with fields_len == 0).
     let bad_shape_types: [|ss|::StructuralTypeRow; 1] = [|ss|::StructuralTypeRow { type_id: 99u32, shape: 99u8, no_code_affine_cleanup: true, descriptor_cleanup: true, is_copyable: true, element_type_id: 0u32, fields_start: 0u64, fields_len: 0u64 }];
-    expect(!|ss|::discardable_store_value(@bad_shape_types[..], 1u64, @fields[..], 99u32, |ss|::MULT_UNRESTRICTED, false));
+    expect(!|ss|::discardable_store_value_with_scratch(
+        @bad_shape_types[..],
+        1u64,
+        @fields[..],
+        99u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
 }
 
 public machine structural_claim_overlap_and_return_matching_test()
@@ -314,10 +379,24 @@ public machine test_wired_structural_store_entrypoints()
     expect(|sse|::st_claim_paths_equal(@empty_segs[..], cpr, cpr));
     let empty_st: [|ss|::StructuralTypeRow; 0] = [];
     let empty_sf: [|ss|::StructuralFieldRow; 0] = [];
-    expect(!|sse|::st_discardable_store_value(@empty_st[..], 0u64, @empty_sf[..], 1u32, 0u8, true));
+    mutable frames: [|ss|::WalkFrame; 1];
+    mutable visit_marks: [u8; 1];
+    expect(!|sse|::st_discardable_store_value_with_scratch(@empty_st[..], 0u64, @empty_sf[..], 1u32, 0u8, true, @mutable frames[..], @mutable visit_marks[..]));
     let empty_decls: [|ss|::PlaceDeclRow; 0] = [];
     let empty_stores: [|ss|::StoreOpRow; 0] = [];
-    expect(|sse|::st_validate_structural_store_values(@empty_st[..], 0u64, @empty_sf[..], @empty_decls[..], 0u64, @empty_u32[..], 0u64, @empty_stores[..], 0u64) == |ss|::STORE_OK);
+    expect(|sse|::st_validate_structural_store_values_with_scratch(
+        @empty_st[..],
+        0u64,
+        @empty_sf[..],
+        @empty_decls[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @empty_stores[..],
+        0u64,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ) == |ss|::STORE_OK);
 }
 
 machine fill_dirty_store_marks(
@@ -608,8 +687,46 @@ public machine target_sum_disposable_store_test()
         }
     ];
 
-    expect(|sse|::st_discardable_store_value(@types[..], 6u64, @fields[..], 3u32, |ss|::MULT_UNRESTRICTED, false));
-    expect(!|sse|::st_discardable_store_value(@types[..], 6u64, @fields[..], 4u32, |ss|::MULT_UNRESTRICTED, false));
-    expect(!|sse|::st_discardable_store_value(@types[..], 6u64, @fields[..], 5u32, |ss|::MULT_UNRESTRICTED, false));
-    expect(!|sse|::st_discardable_store_value(@types[..], 6u64, @fields[..], 6u32, |ss|::MULT_UNRESTRICTED, false));
+    mutable frames: [|ss|::WalkFrame; 32];
+    mutable visit_marks: [u8; 128];
+    expect(|sse|::st_discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        3u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(!|sse|::st_discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        4u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(!|sse|::st_discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        5u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
+    expect(!|sse|::st_discardable_store_value_with_scratch(
+        @types[..],
+        6u64,
+        @fields[..],
+        6u32,
+        |ss|::MULT_UNRESTRICTED,
+        false,
+        @mutable frames[..],
+        @mutable visit_marks[..]
+    ));
 }

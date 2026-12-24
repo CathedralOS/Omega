@@ -464,21 +464,6 @@ public machine discardable_store_value_with_scratch(
     }
 }
 
-// Mirrors `discardable_store_value(types, identity, multiplicity, has_claims)`.
-public machine discardable_store_value(
-    types: @[StructuralTypeRow],
-    types_len: u64,
-    fields: @[StructuralFieldRow],
-    root_type_id: u32,
-    multiplicity: u8,
-    has_claims: bool8
-) -> bool8
-    requires types_len <= types.length {
-    mutable frames: [WalkFrame; 32];
-    mutable visit_marks: [u8; 128];
-    discardable_store_value_with_scratch(types, types_len, fields, root_type_id, multiplicity, has_claims, @mutable frames[..], @mutable visit_marks[..])
-}
-
 machine find_unique_place_step(
     decls: @[PlaceDeclRow],
     decl_cursor: u64,

@@ -106,16 +106,18 @@ public machine test_same_storage_and_ancestry_relation()
         o0
     ];
 
+    mutable left_chain: [u64; 8];
+    mutable right_chain: [u64; 8];
     // obs[0] (home 10) vs obs[2] (home 20 -> copied from obs[1] home 10): related with requires_copy=true!
-    assert_true(|pso|::ancestry_related(@obs[..], true, false, false, 0u64, 2u64, true));
+    assert_true(|pso|::ancestry_related_with_scratch(@obs[..], true, false, false, 0u64, 2u64, true, @mutable left_chain[..], @mutable right_chain[..]));
     // obs[0] vs obs[1] share the same home (10): allowed when requires_copy=false, rejected when requires_copy=true!
-    assert_true(|pso|::ancestry_related(@obs[..], true, false, false, 0u64, 1u64, false));
-    assert_true(!|pso|::ancestry_related(@obs[..], true, false, false, 0u64, 1u64, true));
+    assert_true(|pso|::ancestry_related_with_scratch(@obs[..], true, false, false, 0u64, 1u64, false, @mutable left_chain[..], @mutable right_chain[..]));
+    assert_true(!|pso|::ancestry_related_with_scratch(@obs[..], true, false, false, 0u64, 1u64, true, @mutable left_chain[..], @mutable right_chain[..]));
     // Non-unrestricted record or runtime index -> rejected
-    assert_true(!|pso|::ancestry_related(@obs[..], false, false, false, 0u64, 2u64, true));
-    assert_true(!|pso|::ancestry_related(@obs[..], true, true, false, 0u64, 2u64, true));
+    assert_true(!|pso|::ancestry_related_with_scratch(@obs[..], false, false, false, 0u64, 2u64, true, @mutable left_chain[..], @mutable right_chain[..]));
+    assert_true(!|pso|::ancestry_related_with_scratch(@obs[..], true, true, false, 0u64, 2u64, true, @mutable left_chain[..], @mutable right_chain[..]));
     // Self-cycle on unrelated home 30 terminates cleanly and returns false
-    assert_true(!|pso|::ancestry_related(@obs[..], true, false, false, 0u64, 3u64, true));
+    assert_true(!|pso|::ancestry_related_with_scratch(@obs[..], true, false, false, 0u64, 3u64, true, @mutable left_chain[..], @mutable right_chain[..]));
 }
 
 public machine test_owned_write_classification()
