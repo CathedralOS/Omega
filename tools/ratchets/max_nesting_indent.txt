@@ -625,7 +625,6 @@
 64 source/subsystems/compiler/psi-to-code/verification/installation-admission/resources/cpu.omg
 64 source/subsystems/compiler/psi-to-code/verification/installation-admission/resources/ram.omg
 84 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_control_and_spills/selected_control_and_spills.omg
-112 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_expressions/selected_expressions.omg
 76 source/subsystems/compiler/psi-to-code/verification/isa-conformance/checks/float_result_policy.omg
 92 source/subsystems/compiler/psi-to-code/verification/isa-conformance/checks/narrow_load.omg
 92 source/subsystems/compiler/psi-to-code/verification/isa-conformance/checks/system_call.omg
