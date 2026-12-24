@@ -89,7 +89,7 @@ public machine opt_selections_contains(
 ) -> bool8 {
     match tag >= 1u8 && tag <= 77u8 {
         true -> (sel.mask & |cat|::opt_bit(tag)) != 0u128,
-        _ -> false
+        false -> false
     }
 }
 
@@ -125,7 +125,7 @@ public machine opt_selections_count(
         terminates by 77u64 - step_index {
         transition mask != 0u128 && step_index < 77u64 {
             true -> count_loop(mask & (mask - 1u128), step_index + 1u64, acc + 1u64),
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -140,9 +140,9 @@ machine first_set_opt_tag(
         true ->
             match (mask & |cat|::opt_bit(tag)) != 0u128 {
                 true -> tag,
-                _ -> first_set_opt_tag(mask, tag + 1u8)
+                false -> first_set_opt_tag(mask, tag + 1u8)
             },
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -167,18 +167,18 @@ public machine opt_selections_from_tags(
                         let bit: u128 = |cat|::opt_bit(tag);
                         let next_dups: u128 = match (mask & bit) != 0u128 {
                             true -> dups | bit,
-                            _ -> dups
+                            false -> dups
                         };
                         scan(tags, tag_index + 1u64, mask | bit, next_dups)
                     },
-                    _ -> OptimizationSelectionsBuildResult {
+                    false -> OptimizationSelectionsBuildResult {
                             status: OPT_SEL_ERR_UNKNOWN_TAG,
                             bad_tag: tag,
                             selections: opt_selections_empty()
                         }
                 }
             },
-            _ ->
+            false ->
                 match dups != 0u128 {
                     true ->
                         OptimizationSelectionsBuildResult {
@@ -186,7 +186,7 @@ public machine opt_selections_from_tags(
                             bad_tag: first_set_opt_tag(dups, 1u8),
                             selections: opt_selections_empty()
                         },
-                    _ -> OptimizationSelectionsBuildResult {
+                    false -> OptimizationSelectionsBuildResult {
                             status: OPT_SEL_OK,
                             bad_tag: 0u8,
                             selections: OptimizationSelections { mask: mask }
@@ -222,9 +222,9 @@ public machine opt_selections_to_tags(
                         out[pos] = tag;
                         emit(mask, tag + 1u8, out, pos + 1u64)
                     },
-                    _ -> emit(mask, tag + 1u8, out, pos)
+                    false -> emit(mask, tag + 1u8, out, pos)
                 },
-            _ -> pos
+            false -> pos
         }
     }
 }
@@ -255,11 +255,11 @@ public machine opt_selections_identity(
             true -> {
                 match (mask & |cat|::opt_bit(tag)) != 0u128 {
                     true -> |cat|::opt_feed_name_to_digest(enc, tag),
-                    _ -> {}
+                    false -> {}
                 };
                 feed_loop(enc, mask, tag + 1u8)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -288,7 +288,7 @@ public machine opt_phase_require_phase(
                 actual: proj.phase,
                 selected: proj.selected
             },
-        _ -> OptimizationPhaseRequireResult {
+        false -> OptimizationPhaseRequireResult {
                 ok: false,
                 expected: expected,
                 actual: proj.phase,
@@ -317,7 +317,7 @@ public machine opt_selections_psi_mask(
     let psi_bits: u128 = sel.mask & |cat|::OPT_PHASE_MASK_PSI;
     match psi_bits == 0u128 {
         true -> 0u16,
-        _ -> {
+        false -> {
             let low_six: u16 = (psi_bits & 126u128) as u16;
             let bit_state: u16 = match (psi_bits & |cat|::opt_bit(|cat|::OPT_STATE_SPECIALIZATION)) != 0u128 {
                 true -> |psi|::psi_opt_bit(|psi|::PSI_OPT_STATE_SPECIALIZATION),
@@ -347,7 +347,7 @@ public machine post_terminal_selections_new(
                 bad_tag: first_set_opt_tag(pre, 1u8),
                 selections: PostTerminalOptimizationSelections { selected: opt_selections_empty() }
             },
-        _ -> PostTerminalBuildResult {
+        false -> PostTerminalBuildResult {
                 status: POST_TERM_OK,
                 bad_tag: 0u8,
                 selections: PostTerminalOptimizationSelections { selected: sel }

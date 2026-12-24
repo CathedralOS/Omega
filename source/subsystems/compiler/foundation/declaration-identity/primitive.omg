@@ -94,7 +94,7 @@ public machine prim_fixed_integer(
                 found: true,
                 carrier: |bi|::FixedInteger { width: ty.int_width, signed: ty.int_signed }
             },
-        _ -> |bi|::ParseFixedInt {
+        false -> |bi|::ParseFixedInt {
                 found: false,
                 carrier: |bi|::FixedInteger { width: 0u16, signed: false }
             }
@@ -195,7 +195,7 @@ public machine prim_format_name(
         reaches none {
         transition out.length >= 8u64 {
             true -> wr_sel(out),
-            _ -> 0u64
+            false -> 0u64
         }
     }
 

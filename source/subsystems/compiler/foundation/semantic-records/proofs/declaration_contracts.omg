@@ -52,13 +52,15 @@ public data DeferredSliceRange [copy] {
     end: u64;
 }
 
+const EXT_BINDING_IDENTITY_TAG_NONE: u8 = 0u8;
+
 public machine ext_binding_identity_tag(
     mechanism: u8
 ) -> u8 {
     match mechanism {
         0u8 -> 2u8,
         1u8 -> 3u8,
-        _ -> 0u8
+        _ -> EXT_BINDING_IDENTITY_TAG_NONE
     }
 }
 
@@ -68,7 +70,7 @@ machine bytes_eq(
 ) -> bool8 {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine cmp_loop(
@@ -82,9 +84,9 @@ machine bytes_eq(
             true ->
                 match a[byte_index] == b[byte_index] {
                     true -> cmp_loop(a, b, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -94,16 +96,16 @@ public machine ranking_view_from_canonical_path(
 ) -> u32 {
     match bytes_eq(path, @PATH_NAT_DESCENDING[..]) {
         true -> RANKING_VIEW_NAT_DESCENDING,
-        _ ->
+        false ->
             match bytes_eq(path, @PATH_NAT_BOUNDED_DISTANCE[..]) {
                 true -> RANKING_VIEW_NAT_BOUNDED_DISTANCE,
-                _ ->
+                false ->
                     match bytes_eq(path, @PATH_SLICE_LENGTH[..]) {
                         true -> RANKING_VIEW_SLICE_LENGTH,
-                        _ ->
+                        false ->
                             match bytes_eq(path, @PATH_NAT_INCREASING_TO[..]) {
                                 true -> RANKING_VIEW_NAT_INCREASING_TO,
-                                _ -> RANKING_VIEW_NULL
+                                false -> RANKING_VIEW_NULL
                             }
                     }
             }
@@ -145,13 +147,13 @@ public machine ranking_view_from_catalog_declaration(
         true ->
             match bytes_eq(name, @NAME_DESCENDING[..]) {
                 true -> ranking_view_catalog_row(RANKING_VIEW_NAT_DESCENDING),
-                _ ->
+                false ->
                     match bytes_eq(name, @NAME_BOUNDED_DISTANCE[..]) {
                         true -> ranking_view_catalog_row(RANKING_VIEW_NAT_BOUNDED_DISTANCE),
-                        _ ->
+                        false ->
                             match bytes_eq(name, @NAME_INCREASING_TO[..]) {
                                 true -> ranking_view_catalog_row(RANKING_VIEW_NAT_INCREASING_TO),
-                                _ -> RankingViewCatalogRow { valid: false, view_id: 0u32, subject_count: 0u64 }
+                                false -> RankingViewCatalogRow { valid: false, view_id: 0u32, subject_count: 0u64 }
                             }
                     }
             }
@@ -183,10 +185,10 @@ machine write_u64_decimal(
                 let next: u64 = rem / 10u64;
                 match next == 0u64 {
                     true -> digit_count + 1u64,
-                    _ -> extract_digits(next, buf, digit_count + 1u64)
+                    false -> extract_digits(next, buf, digit_count + 1u64)
                 }
             },
-            _ -> digit_count
+            false -> digit_count
         }
     }
 
@@ -204,10 +206,10 @@ machine write_u64_decimal(
                 let wr: |cb|::WriteResult = |cb|::write_byte(out, pos, rev[digit_index]);
                 match wr.ok && wr.next_pos <= out.length {
                     true -> write_reversed(rev, digit_index, out, wr.next_pos),
-                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: pos }
         }
     }
 }
@@ -244,10 +246,10 @@ public machine format_invocation_path(
                 };
                 match wr.ok && wr.next_pos <= out.length {
                     true -> loop_steps(steps, step_index + 1u64, names, out, wr.next_pos),
-                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
                 }
             },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: pos }
         }
     }
 
@@ -275,11 +277,11 @@ public machine format_invocation_path(
         requires pos <= out.length && step.name_start <= names.length && step.name_len <= names.length - step.name_start {
         let p_res: |cb|::WriteResult = match is_case {
             true -> write_double_colon(out, pos),
-            _ -> |cb|::write_byte(out, pos, 46u8) // '.'
+            false -> |cb|::write_byte(out, pos, 46u8) // '.'
         };
         match p_res.ok && p_res.next_pos <= out.length {
             true -> |cb|::write_bytes(out, p_res.next_pos, @names[step.name_start..(step.name_start + step.name_len)]),
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+            false -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
 
@@ -314,7 +316,7 @@ public machine format_invocation_path(
         let w2: |cb|::WriteResult = write_u64_decimal(fixed_index, out, pos);
         match w2.ok && w2.next_pos <= out.length {
             true -> |cb|::write_byte(out, w2.next_pos, 93u8), // ']'
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+            false -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
 
@@ -346,7 +348,7 @@ public machine strip_deferred_service_path(
         true ->
             match service[service.length - 1u64] == 41u8 && bytes_eq(@service[..25u64], @DEFERRED_PREFIX[..]) {
                 true -> DeferredSliceRange { some: true, start: 25u64, end: service.length - 1u64 },
-                _ -> DeferredSliceRange { some: false, start: 0u64, end: 0u64 }
+                false -> DeferredSliceRange { some: false, start: 0u64, end: 0u64 }
             }
     }
 }

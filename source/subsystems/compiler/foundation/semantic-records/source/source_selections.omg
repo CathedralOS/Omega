@@ -45,90 +45,18 @@ public const SEL_PURPOSE_PRODUCT: u8 = 1u8;
 
 const TARGET_NAME_POOL: [u8; 258] = "linux_arm64linux_x86_64macos_arm64macos_x86_64windows_x86_64uefi_x86_64cross_platform_clilocal_uncheckedalpha_bootstrapwindows_arm64interpreterwasm32_wasiwasm32_freestandingwasm32_wasi_p2wasm64_wasiwasm64_freestandinglinux_riscv64ios_arm64ios_arm64_simulator";
 const TARGET_NAME_START: [u64; 19] = [
-    0u64,
-    11u64,
-    23u64,
-    34u64,
-    46u64,
-    60u64,
-    71u64,
-    89u64,
-    104u64,
-    119u64,
-    132u64,
-    143u64,
-    154u64,
-    173u64,
-    187u64,
-    198u64,
-    217u64,
-    230u64,
-    239u64
+    0u64, 11u64, 23u64, 34u64, 46u64, 60u64, 71u64, 89u64, 104u64, 119u64, 132u64, 143u64, 154u64, 173u64, 187u64, 198u64, 217u64, 230u64, 239u64
 ];
 const TARGET_NAME_LEN: [u64; 19] = [
-    11u64,
-    12u64,
-    11u64,
-    12u64,
-    14u64,
-    11u64,
-    18u64,
-    15u64,
-    15u64,
-    13u64,
-    11u64,
-    11u64,
-    19u64,
-    14u64,
-    11u64,
-    19u64,
-    13u64,
-    9u64,
-    19u64
+    11u64, 12u64, 11u64, 12u64, 14u64, 11u64, 18u64, 15u64, 15u64, 13u64, 11u64, 11u64, 19u64, 14u64, 11u64, 19u64, 13u64, 9u64, 19u64
 ];
 
 const TARGET_CASE_POOL: [u8; 237] = "LinuxArm64LinuxX86_64MacosArm64MacosX86_64WindowsX86_64UefiX86_64CrossPlatformCliLocalUncheckedAlphaBootstrapWindowsArm64InterpreterWasm32WasiWasm32FreestandingWasm32WasiP2Wasm64WasiWasm64FreestandingLinuxRiscv64IosArm64IosArm64Simulator";
 const TARGET_CASE_START: [u64; 19] = [
-    0u64,
-    10u64,
-    21u64,
-    31u64,
-    42u64,
-    55u64,
-    65u64,
-    81u64,
-    95u64,
-    109u64,
-    121u64,
-    132u64,
-    142u64,
-    160u64,
-    172u64,
-    182u64,
-    200u64,
-    212u64,
-    220u64
+    0u64, 10u64, 21u64, 31u64, 42u64, 55u64, 65u64, 81u64, 95u64, 109u64, 121u64, 132u64, 142u64, 160u64, 172u64, 182u64, 200u64, 212u64, 220u64
 ];
 const TARGET_CASE_LEN: [u64; 19] = [
-    10u64,
-    11u64,
-    10u64,
-    11u64,
-    13u64,
-    10u64,
-    16u64,
-    14u64,
-    14u64,
-    12u64,
-    11u64,
-    10u64,
-    18u64,
-    12u64,
-    10u64,
-    18u64,
-    12u64,
-    8u64,
-    17u64
+    10u64, 11u64, 10u64, 11u64, 13u64, 10u64, 16u64, 14u64, 14u64, 12u64, 11u64, 10u64, 18u64, 12u64, 10u64, 18u64, 12u64, 8u64, 17u64
 ];
 
 const WF_READABLE: [u8; 8] = "Readable";
@@ -146,7 +74,7 @@ machine pool_eq(
     requires start <= pool.length && len <= pool.length - start {
     match name.length == len {
         true -> loop_cmp(pool, start, name, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine loop_cmp(
@@ -161,9 +89,9 @@ machine pool_eq(
             true ->
                 match pool[start + byte_index] == name[byte_index] {
                     true -> loop_cmp(pool, start, name, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -173,7 +101,7 @@ public machine product_target_from_code(
 ) -> u8 {
     match code < (TARGET_COUNT as u64) {
         true -> code as u8,
-        _ -> TARGET_NONE
+        false -> TARGET_NONE
     }
 }
 
@@ -274,19 +202,19 @@ public machine wire_compat_fact_from_name(
 ) -> u8 {
     match pool_eq(@WF_READABLE[..], 0u64, 8u64, name) {
         true -> WIRE_FACT_READABLE,
-        _ ->
+        false ->
             match pool_eq(@WF_WRITABLE[..], 0u64, 8u64, name) {
                 true -> WIRE_FACT_WRITABLE,
-                _ ->
+                false ->
                     match pool_eq(@WF_PRESERVE_UNKNOWN[..], 0u64, 15u64, name) {
                         true -> WIRE_FACT_PRESERVE_UNKNOWN,
-                        _ ->
+                        false ->
                             match pool_eq(@WF_CANONICAL[..], 0u64, 9u64, name) {
                                 true -> WIRE_FACT_CANONICAL,
-                                _ ->
+                                false ->
                                     match pool_eq(@WF_COMPLETE_MIGRATION[..], 0u64, 17u64, name) {
                                         true -> WIRE_FACT_COMPLETE_MIGRATION,
-                                        _ -> WIRE_FACT_NONE
+                                        false -> WIRE_FACT_NONE
                                     }
                             }
                     }
@@ -302,7 +230,7 @@ public machine selection_purpose_for_declaring_package(
 ) -> u8 {
     match has_build_root && build_root_id == declaring_id {
         true -> purpose,
-        _ -> SEL_PURPOSE_PRODUCT
+        false -> SEL_PURPOSE_PRODUCT
     }
 }
 

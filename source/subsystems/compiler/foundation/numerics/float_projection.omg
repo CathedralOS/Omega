@@ -37,7 +37,7 @@ machine bytes_eq(
 ) -> bool8 {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine cmp_loop(
@@ -51,9 +51,9 @@ machine bytes_eq(
             true ->
                 match a[byte_index] == b[byte_index] {
                     true -> cmp_loop(a, b, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -66,13 +66,13 @@ public machine float_proj_from_source_identity(
         true ->
             match bytes_eq(name, @NAME_M32[..]) {
                 true -> FLOAT_PROJ_MEANING32,
-                _ ->
+                false ->
                     match bytes_eq(name, @NAME_M64[..]) {
                         true -> FLOAT_PROJ_MEANING64,
-                        _ -> FLOAT_PROJ_NONE
+                        false -> FLOAT_PROJ_NONE
                     }
             },
-        _ -> FLOAT_PROJ_NONE
+        false -> FLOAT_PROJ_NONE
     }
 }
 
@@ -83,11 +83,11 @@ public machine float_proj_contract_identity(
     let is64: bool8 = op == FLOAT_PROJ_MEANING64;
     let format: u16 = match is64 {
         true -> 64u16,
-        _ -> 32u16
+        false -> 32u16
     };
     let op_byte: u8 = match is64 {
         true -> 2u8,
-        _ -> 1u8
+        false -> 1u8
     };
     |dde|::dde_init(enc, @FLOAT_PROJ_DOMAIN[..]);
     let fmt_bytes: [u8; 2] = |cb|::u16_to_le_bytes(format);
@@ -100,12 +100,12 @@ public machine float_proj_contract_identity(
     |dde|::dde_bytes(enc, @MEANING_SOURCE[..]);
     match is64 {
         true -> |dde|::dde_bytes(enc, @OP_ID_64[..]),
-        _ -> |dde|::dde_bytes(enc, @OP_ID_32[..])
+        false -> |dde|::dde_bytes(enc, @OP_ID_32[..])
     };
     |dde|::dde_bytes(enc, @SHAPE_TAG[..]);
     match is64 {
         true -> |dde|::dde_bytes(enc, @CARRIER_F64[..]),
-        _ -> |dde|::dde_bytes(enc, @CARRIER_F32[..])
+        false -> |dde|::dde_bytes(enc, @CARRIER_F32[..])
     };
     |dde|::dde_bytes(enc, @RESULT_ID[..]);
     FloatProjectionContractIdentity {

@@ -22,7 +22,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        false -> cmp(a, b, 0u64)
     }
 
     machine cmp(
@@ -162,7 +162,7 @@ machine parse_small_reg_num(
     reaches none {
     transition start >= bytes.length {
         true -> 999u64,
-        _ -> {
+        false -> {
             let d0: u8 = bytes[start];
             let i1: u64 = start + 1u64;
             transition i1 >= bytes.length {
@@ -172,27 +172,27 @@ machine parse_small_reg_num(
                             let v: u64 = (d0 - 48u8) as u64;
                             transition v <= max_val {
                                 true -> v,
-                                _ -> 999u64
+                                false -> 999u64
                             }
                         },
-                        _ -> 999u64
+                        false -> 999u64
                     }
                 },
-                _ -> {
+                false -> {
                     let i2: u64 = i1 + 1u64;
                     transition i2 != bytes.length {
                         true -> 999u64,
-                        _ -> {
+                        false -> {
                             let d1: u8 = bytes[i1];
                             transition d0 >= 48u8 && d0 <= 57u8 && d1 >= 48u8 && d1 <= 57u8 {
                                 true -> {
                                     let v: u64 = ((d0 - 48u8) as u64) * 10u64 + ((d1 - 48u8) as u64);
                                     transition v <= max_val {
                                         true -> v,
-                                        _ -> 999u64
+                                        false -> 999u64
                                     }
                                 },
-                                _ -> 999u64
+                                false -> 999u64
                             }
                         }
                     }
@@ -209,7 +209,7 @@ public machine scratch_register(
     let miss: ScratchRegisterResult = ScratchRegisterResult { found: false, slot: 0u64, target: ASM_TARGET_X86_64 };
     transition name.length < 2u64 || name.length > 4u64 {
         true -> miss,
-        _ ->
+        false ->
             match name[0] {
                 101u8 -> {
                     // 'e': eax, ebx, ecx, edx, esi, edi (length 3)
@@ -219,17 +219,17 @@ public machine scratch_register(
                                 97u8 ->
                                     match name[2] == 120u8 {
                                         true -> ScratchRegisterResult { found: true, slot: 0u64, target: ASM_TARGET_X86_64 },
-                                        _ -> miss
+                                        false -> miss
                                     },
                                 98u8 ->
                                     match name[2] == 120u8 {
                                         true -> ScratchRegisterResult { found: true, slot: 1u64, target: ASM_TARGET_X86_64 },
-                                        _ -> miss
+                                        false -> miss
                                     },
                                 99u8 ->
                                     match name[2] == 120u8 {
                                         true -> ScratchRegisterResult { found: true, slot: 2u64, target: ASM_TARGET_X86_64 },
-                                        _ -> miss
+                                        false -> miss
                                     },
                                 100u8 ->
                                     match name[2] {
@@ -240,11 +240,11 @@ public machine scratch_register(
                                 115u8 ->
                                     match name[2] == 105u8 {
                                         true -> ScratchRegisterResult { found: true, slot: 4u64, target: ASM_TARGET_X86_64 },
-                                        _ -> miss
+                                        false -> miss
                                     },
                                 _ -> miss
                             },
-                        _ -> miss
+                        false -> miss
                     }
                 },
                 114u8 -> {
@@ -258,9 +258,9 @@ public machine scratch_register(
                                         57u8 -> ScratchRegisterResult { found: true, slot: 7u64, target: ASM_TARGET_X86_64 },
                                         _ -> miss
                                     },
-                                _ -> miss
+                                false -> miss
                             },
-                        _ -> {
+                        false -> {
                             transition name.length == 4u64 && name[1] == 49u8 && name[3] == 100u8 {
                                 true ->
                                     match name[2] {
@@ -272,7 +272,7 @@ public machine scratch_register(
                                         53u8 -> ScratchRegisterResult { found: true, slot: 13u64, target: ASM_TARGET_X86_64 },
                                         _ -> miss
                                     },
-                                _ -> miss
+                                false -> miss
                             }
                         }
                     }
@@ -289,10 +289,10 @@ public machine scratch_register(
                                         slot: ASM_ARM_REGISTER_START + reg_num,
                                         target: ASM_TARGET_AARCH64
                                     },
-                                _ -> miss
+                                false -> miss
                             }
                         },
-                        _ -> miss
+                        false -> miss
                     }
                 },
                 _ -> miss

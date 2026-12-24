@@ -29,7 +29,7 @@ public machine pred_is_valid_utf8(
         terminates by bytes.length - idx {
         transition idx >= bytes.length {
             true -> true,
-            _ -> {
+            false -> {
                 let b0: u8 = bytes[idx];
                 let i1: u64 = idx + 1u64;
                 transition {
@@ -39,10 +39,10 @@ public machine pred_is_valid_utf8(
                             true -> {
                                 transition is_cont(bytes[i1]) {
                                     true -> check_at(bytes, i1 + 1u64),
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
                     b0 >= 0xE0u8 && b0 <= 0xEFu8 -> {
@@ -60,13 +60,13 @@ public machine pred_is_valid_utf8(
                                         };
                                         transition valid_b1 && is_cont(b2) {
                                             true -> check_at(bytes, i2 + 1u64),
-                                            _ -> false
+                                            false -> false
                                         }
                                     },
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
                     b0 >= 0xF0u8 && b0 <= 0xF4u8 -> {
@@ -88,16 +88,16 @@ public machine pred_is_valid_utf8(
                                                 };
                                                 transition valid_b1 && is_cont(b2) && is_cont(b3) {
                                                     true -> check_at(bytes, i3 + 1u64),
-                                                    _ -> false
+                                                    false -> false
                                                 }
                                             },
-                                            _ -> false
+                                            false -> false
                                         }
                                     },
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
                     _ -> false
@@ -185,6 +185,8 @@ public machine pred_implies(
     a == b || (a == PRED_ASCII_ONLY && b == PRED_VALID_UTF8)
 }
 
+const PRED_MASK_NONE: u8 = 0u8;
+
 public machine pred_mask_bit(
     predicate: u8
 ) -> u8
@@ -194,7 +196,7 @@ public machine pred_mask_bit(
         predicate == PRED_NO_NUL -> 2u8,
         predicate == PRED_ASCII_ONLY -> 4u8,
         predicate == PRED_NON_EMPTY -> 8u8,
-        _ -> 0u8
+        _ -> PRED_MASK_NONE
     }
 }
 

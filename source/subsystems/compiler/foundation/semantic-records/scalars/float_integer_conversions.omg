@@ -71,9 +71,9 @@ machine digest_eq_32(
             true ->
                 match a[byte_index] == b[byte_index] {
                     true -> loop_eq(a, b, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -85,16 +85,17 @@ public machine fixed_integer_type(
     let fallback: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 8u64 };
     match scalar.kind != |sc|::SCALAR_TYPE_INTEGER {
         true -> FixedIntegerResult { status: FIC_ERR_RESULT_NOT_INTEGER, carrier: fallback },
-        _ ->
+        false ->
             match scalar.int_carrier == |sc|::INT_CARRIER_ADDRESS {
                 true -> FixedIntegerResult { status: FIC_ERR_ADDRESS_CARRIER, carrier: fallback },
-                _ ->
+                false ->
                     match scalar.int_carrier != |sc|::INT_CARRIER_FIXED || scalar.int_bits == 0u16 {
                         true -> FixedIntegerResult { status: FIC_ERR_UNBOUNDED_INTEGER, carrier: fallback },
-                        _ ->
+                        false ->
                             match scalar.int_sign != |ic|::SIGN_SIGNED && scalar.int_sign != |ic|::SIGN_UNSIGNED {
                                 true -> FixedIntegerResult { status: FIC_ERR_RESULT_NOT_INTEGER, carrier: fallback },
-                                _ -> FixedIntegerResult {
+                                false ->
+                                    FixedIntegerResult {
                                         status: FIC_OK,
                                         carrier: |ic|::FixedInteger { sign: scalar.int_sign, width: scalar.int_bits as u64 }
                                     }
@@ -110,7 +111,7 @@ public machine projection_op_for_scalar(
 ) -> OptFloatProjectionOp {
     match scalar.kind != |sc|::SCALAR_TYPE_IEEE_FLOAT {
         true -> OptFloatProjectionOp { some: false, op: |fp|::FLOAT_PROJ_NONE },
-        _ ->
+        false ->
             match scalar.float_format {
                 1u8 -> OptFloatProjectionOp { some: true, op: |fp|::FLOAT_PROJ_MEANING32 },
                 2u8 -> OptFloatProjectionOp { some: true, op: |fp|::FLOAT_PROJ_MEANING64 },
@@ -125,7 +126,7 @@ machine projection_contract_eq(
 ) -> bool8 {
     match a.format == b.format && a.operation == b.operation && a.declaration == b.declaration && a.catalog_version == b.catalog_version {
         true -> digest_eq_32(@a.commitment, @b.commitment),
-        _ -> false
+        false -> false
     }
 }
 
@@ -136,7 +137,7 @@ machine semantic_contract_eq(
     match a.catalog_version == b.catalog_version && a.operation.tag == b.operation.tag && a.operation.fixed_row == b.operation.fixed_row && a.operation.carrier.sign == b.operation.carrier.sign
             && a.operation.carrier.width == b.operation.carrier.width {
         true -> digest_eq_32(@a.commitment, @b.commitment),
-        _ -> false
+        false -> false
     }
 }
 
@@ -149,32 +150,32 @@ public machine validate_float_integer_conversion(
 ) -> u8 {
     match !conv.source_valid {
         true -> FIC_ERR_INVALID_SOURCE,
-        _ ->
+        false ->
             match !conv.result_valid {
                 true -> FIC_ERR_INVALID_RESULT,
-                _ -> {
+                false -> {
                     let proj_op: OptFloatProjectionOp = projection_op_for_scalar(conv.source_scalar);
                     match !proj_op.some {
                         true -> FIC_ERR_SOURCE_NOT_FLOAT,
-                        _ -> {
+                        false -> {
                             let expected_proj: |fp|::FloatProjectionContractIdentity = |fp|::float_proj_contract_identity(enc, proj_op.op);
                             match !projection_contract_eq(@conv.projection, @expected_proj) {
                                 true -> FIC_ERR_PROJECTION_MISMATCH,
-                                _ -> {
+                                false -> {
                                     let target: FixedIntegerResult = fixed_integer_type(conv.result_scalar);
                                     match target.status != FIC_OK {
                                         true -> target.status,
-                                        _ ->
+                                        false ->
                                             match !|fs|::float_semantic_op_is_valid(conv.operation.operation) {
                                                 true -> FIC_ERR_CONTRACT_MISMATCH,
-                                                _ -> {
+                                                false -> {
                                                     let expected_sem: |fs|::FloatSemanticContractIdentity = |fs|::float_semantic_contract_identity(
                                                         enc,
                                                         conv.operation.operation
                                                     );
                                                     match !semantic_contract_eq(@conv.operation, @expected_sem) {
                                                         true -> FIC_ERR_CONTRACT_MISMATCH,
-                                                        _ -> {
+                                                        false -> {
                                                             let sig: |fs|::FloatSemanticSignature = |fs|::operation_signature(conv.operation.operation);
                                                             let want_param: |fs|::FloatSemanticValueKind = |fs|::value_kind_simple(|fs|::VALUE_KIND_MEANING);
                                                             let want_res: |fs|::FloatSemanticValueKind = |fs|::value_kind_integer(target.carrier);
@@ -183,7 +184,7 @@ public machine validate_float_integer_conversion(
                                                                     want_res
                                                                 ) {
                                                                 true -> FIC_OK,
-                                                                _ -> FIC_ERR_SIGNATURE_MISMATCH
+                                                                false -> FIC_ERR_SIGNATURE_MISMATCH
                                                             }
                                                         }
                                                     }
@@ -253,13 +254,13 @@ public machine validate_scalar_refinement(
 ) -> u8 {
     match !complete || visited_nodes > SCALAR_REFINEMENT_NODE_BUDGET {
         true -> REFINEMENT_ERR_NOT_CLOSED,
-        _ ->
+        false ->
             match all_subject(referenced_values, 0u64) {
                 false -> REFINEMENT_ERR_NOT_CLOSED,
                 true ->
                     match predicate_valid {
                         true -> REFINEMENT_OK,
-                        _ -> REFINEMENT_ERR_INVALID_PREDICATE
+                        false -> REFINEMENT_ERR_INVALID_PREDICATE
                     }
             }
     }
@@ -274,9 +275,9 @@ public machine validate_scalar_refinement(
             true ->
                 match vals[value_index] == SCALAR_REFINEMENT_SUBJECT {
                     true -> all_subject(vals, value_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -300,7 +301,7 @@ public machine instantiate_scalar_refinement_values(
                 vals[value_index] = target;
                 remap_loop(vals, target, value_index + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
 
         machine done() {

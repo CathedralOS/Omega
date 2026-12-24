@@ -385,13 +385,11 @@ fn eq_integer_math_iterative(left: &IntegerMathTerm, right: &IntegerMathTerm) ->
     loop {
         let (left, right) = current;
         if std::ptr::eq(left, right) {
-            match pending.pop() {
-                Some(pair) => {
-                    current = pair;
-                    continue;
-                }
-                None => return true,
-            }
+            let Some(pair) = pending.pop() else {
+                return true;
+            };
+            current = pair;
+            continue;
         }
         let equal = match (left, right) {
             (IntegerLiteral(a), IntegerLiteral(b)) => a == b,
@@ -430,10 +428,10 @@ fn eq_integer_math_iterative(left: &IntegerMathTerm, right: &IntegerMathTerm) ->
         if !equal {
             return false;
         }
-        match pending.pop() {
-            Some(pair) => current = pair,
-            None => return true,
-        }
+        let Some(pair) = pending.pop() else {
+            return true;
+        };
+        current = pair;
     }
 }
 
@@ -1907,10 +1905,10 @@ fn eq_scalar_term_iterative(left: &ScalarTerm, right: &ScalarTerm) -> bool {
         if !equal {
             return false;
         }
-        match pending.pop() {
-            Some(pair) => current = pair,
-            None => return true,
-        }
+        let Some(pair) = pending.pop() else {
+            return true;
+        };
+        current = pair;
     }
 }
 

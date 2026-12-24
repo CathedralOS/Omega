@@ -191,7 +191,7 @@ public machine opt_from_psi_tag(
 ) -> u8 {
     match psi_tag >= 1u8 && psi_tag <= 9u8 {
         true -> PSI_TO_OPT_TABLE[psi_tag as u64],
-        _ -> OPT_NONE
+        false -> OPT_NONE
     }
 }
 
@@ -211,7 +211,7 @@ public machine opt_name_copy(
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
     match start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN && len <= out.length {
         true -> copy_loop(start, len, 0u64, out),
-        _ -> 0u64
+        false -> 0u64
     }
 
     machine copy_loop(
@@ -228,7 +228,7 @@ public machine opt_name_copy(
                 out[byte_index] = OPT_NAME_POOL[start + byte_index];
                 copy_loop(start, len, byte_index + 1u64, out)
             },
-            _ -> len
+            false -> len
         }
     }
 }
@@ -242,7 +242,7 @@ public machine opt_name_matches(
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
     match name.length == len && start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN {
         true -> cmp_loop(start, len, 0u64, name),
-        _ -> false
+        false -> false
     }
 
     machine cmp_loop(
@@ -258,9 +258,9 @@ public machine opt_name_matches(
             true ->
                 match OPT_NAME_POOL[start + byte_index] == name[byte_index] {
                     true -> cmp_loop(start, len, byte_index + 1u64, name),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -280,9 +280,9 @@ public machine opt_from_build_case_name(
             true ->
                 match opt_name_matches(tag, name) {
                     true -> tag,
-                    _ -> find_loop(name, tag + 1u8)
+                    false -> find_loop(name, tag + 1u8)
                 },
-            _ -> OPT_NONE
+            false -> OPT_NONE
         }
     }
 }
@@ -296,6 +296,6 @@ public machine opt_feed_name_to_digest(
     let len: u64 = OPT_NAME_LEN[tag as u64] as u64;
     match start <= OPT_NAME_POOL_LEN && len <= OPT_NAME_POOL_LEN && start + len <= OPT_NAME_POOL_LEN {
         true -> |dde|::dde_bytes(enc, @OPT_NAME_POOL[start..(start + len)]),
-        _ -> {}
+        false -> {}
     }
 }

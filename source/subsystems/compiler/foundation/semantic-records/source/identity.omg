@@ -68,7 +68,7 @@ public machine invocation_site_from_tagged(
                 some: true,
                 site: InvocationSite { kind: tag, id: identity, action_ordinal: 0u32 }
             },
-        _ -> OptInvocationSite {
+        false -> OptInvocationSite {
                 some: false,
                 site: InvocationSite { kind: 0u8, id: 0u64, action_ordinal: 0u32 }
             }
@@ -80,7 +80,7 @@ public machine invocation_site_operation_id(
 ) -> u64 {
     match site.kind == INVOC_SITE_OPERATION {
         true -> site.id,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -120,7 +120,7 @@ public machine invocation_site_encode_identity(
             true ->
                 match site.kind == INVOC_SITE_CLEANUP {
                     true -> |cb|::write_u32(out, w2.next_pos, site.action_ordinal),
-                    _ -> w2
+                    false -> w2
                 }
         }
     }
@@ -134,7 +134,7 @@ public machine calling_abi_validate(
 ) -> bool8 {
     match requirement.length == 0u64 || declaring_application.length == 0u64 {
         true -> false,
-        _ -> check_ops(operands, pool, 0u64, false, 0u32)
+        false -> check_ops(operands, pool, 0u64, false, 0u32)
     }
 
     machine check_ops(
@@ -153,10 +153,10 @@ public machine calling_abi_validate(
                 let ord_ok: bool8 = !has_prev || op.ordinal > prev_ord;
                 match range_ok && ord_ok {
                     true -> check_ops(operands, pool, operand_index + 1u64, true, op.ordinal),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -192,11 +192,11 @@ public machine calling_signature_id_for_application(
                 |fnv|::fnv1a_bytes_framed(h, @tag_bytes[..]);
                 match op.id_start <= pool.length && op.id_len <= pool.length - op.id_start {
                     true -> |fnv|::fnv1a_bytes_framed(h, @pool[op.id_start..(op.id_start + op.id_len)]),
-                    _ -> done()
+                    false -> done()
                 };
                 hash_ops(h, operands, pool, operand_index + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 

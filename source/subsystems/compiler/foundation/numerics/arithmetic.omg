@@ -17,7 +17,7 @@ machine bytes_eq(
 ) -> bool8 {
     match a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine cmp_loop(
@@ -31,9 +31,9 @@ machine bytes_eq(
             true ->
                 match a[byte_index] == b[byte_index] {
                     true -> cmp_loop(a, b, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -43,17 +43,19 @@ public machine arith_from_name(
 ) -> u8 {
     match bytes_eq(name, @NAME_WRAPPING[..]) {
         true -> ARITH_WRAPPING,
-        _ ->
+        false ->
             match bytes_eq(name, @NAME_SATURATING[..]) {
                 true -> ARITH_SATURATING,
-                _ ->
+                false ->
                     match bytes_eq(name, @NAME_TRAPPING[..]) {
                         true -> ARITH_TRAPPING,
-                        _ -> ARITH_NONE
+                        false -> ARITH_NONE
                     }
             }
     }
 }
+
+const ARITH_OPERATOR_SUFFIX_NONE: u8 = 0u8;
 
 // Returns the single-byte operator suffix (0 for Exact, '%' for Wrapping, '|' for Saturating, '!' for Trapping).
 public machine arith_operator_suffix_byte(
@@ -63,7 +65,7 @@ public machine arith_operator_suffix_byte(
         2u8 -> 37u8, // '%'
         3u8 -> 124u8, // '|'
         4u8 -> 33u8, // '!'
-        _ -> 0u8
+        _ -> ARITH_OPERATOR_SUFFIX_NONE
     }
 }
 

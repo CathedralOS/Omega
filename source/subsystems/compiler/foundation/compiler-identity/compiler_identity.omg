@@ -64,10 +64,10 @@ public machine compiler_identity_equals(
             true -> {
                 transition x[byte_index] != y[byte_index] {
                     true -> false,
-                    _ -> cmp_bytes(x, y, byte_index + 1u64)
+                    false -> cmp_bytes(x, y, byte_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -87,10 +87,10 @@ public machine compiler_identity_is_zero(
             true -> {
                 transition x[byte_index] != 0u8 {
                     true -> false,
-                    _ -> all_zero(x, byte_index + 1u64)
+                    false -> all_zero(x, byte_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -114,11 +114,11 @@ public machine normalize_relative_path_separators_slice(
                     true -> {
                         buf[byte_index] = 47u8;
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 replace_slashes(buf, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -132,13 +132,13 @@ public machine cargo_outputs_contains(
 ) -> bool8 {
     match probe.matches_dedicated || probe.matches_profile {
         true -> true,
-        _ ->
+        false ->
             match probe.under_target_root {
                 false -> false,
-                _ ->
+                true ->
                     match probe.is_rustc_info_json {
                         true -> true,
-                        _ -> (probe.relative_depth == 1u64 || probe.relative_depth == 2u64) && probe.has_cargo_lock_file && probe.has_build_dir
+                        false -> (probe.relative_depth == 1u64 || probe.relative_depth == 2u64) && probe.has_cargo_lock_file && probe.has_build_dir
                     }
             }
     }
@@ -151,29 +151,29 @@ public machine classify_compiler_input_entry(
     let skip_recycling: bool8 = probe.tree != INPUT_TREE_OTHER && probe.kind == ENTRY_KIND_DIR && probe.is_recycling_name;
     match probe.is_git_name || skip_recycling || probe.in_cargo_outputs {
         true -> ENTRY_ACTION_SKIP,
-        _ ->
+        false ->
             match probe.kind == ENTRY_KIND_SYMLINK {
                 true -> ENTRY_ACTION_REJECT_SYMLINK,
-                _ ->
+                false ->
                     match probe.kind == ENTRY_KIND_DIR {
                         true -> {
                             let child_tree: u8 = match probe.parent_is_cargo_package && probe.is_tests_name {
                                 true -> INPUT_TREE_INTEGRATION_TESTS,
-                                _ -> probe.tree
+                                false -> probe.tree
                             };
                             match child_tree == INPUT_TREE_RUST {
                                 true -> ENTRY_ACTION_DESCEND_RUST,
-                                _ ->
+                                false ->
                                     match child_tree == INPUT_TREE_INTEGRATION_TESTS {
                                         true -> ENTRY_ACTION_DESCEND_INTEGRATION_TESTS,
-                                        _ -> ENTRY_ACTION_DESCEND_OTHER
+                                        false -> ENTRY_ACTION_DESCEND_OTHER
                                     }
                             }
                         },
-                        _ ->
+                        false ->
                             match probe.tree == INPUT_TREE_INTEGRATION_TESTS && probe.is_rs_extension {
                                 true -> ENTRY_ACTION_SKIP,
-                                _ -> ENTRY_ACTION_INCLUDE
+                                false -> ENTRY_ACTION_INCLUDE
                             }
                     }
             }

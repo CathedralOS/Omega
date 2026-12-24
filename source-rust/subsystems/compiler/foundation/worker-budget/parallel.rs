@@ -242,13 +242,13 @@ pub trait ParallelIterator: Sized {
                 }
             },
         );
-        match earliest_error
+        if let Some((_, item_error)) = earliest_error
             .into_inner()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
         {
-            Some((_, item_error)) => Err(item_error),
-            None => Ok(()),
+            return Err(item_error);
         }
+        Ok(())
     }
 
     fn collect<C>(self) -> C

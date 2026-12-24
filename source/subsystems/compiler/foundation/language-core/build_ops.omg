@@ -103,7 +103,7 @@ machine bytes_eq(
     reaches none {
     transition a.length != b.length {
         true -> false,
-        _ -> cmp(a, b, 0u64)
+        false -> cmp(a, b, 0u64)
     }
 
     machine cmp(

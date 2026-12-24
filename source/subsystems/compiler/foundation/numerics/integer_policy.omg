@@ -61,32 +61,32 @@ public machine integer_policy_bridge(
         true ->
             match is_add_sub_mul {
                 true -> FORM_RESULT_REPRESENTABLE,
-                _ ->
+                false ->
                     match is_div_rem {
                         true -> FORM_EXACT_DIVIDE,
-                        _ ->
+                        false ->
                             match primitive == PRIM_SHIFT_LEFT {
                                 true -> FORM_EXACT_SHIFT,
-                                _ ->
+                                false ->
                                     match primitive == PRIM_SHIFT_RIGHT {
                                         true -> FORM_SHIFT_COUNT_WITHIN_WIDTH,
-                                        _ -> FORM_NONE
+                                        false -> FORM_NONE
                                     }
                             }
                     }
             },
-        _ ->
+        false ->
             match policy == |arith|::ARITH_WRAPPING || policy == |arith|::ARITH_SATURATING {
                 true ->
                     match is_div_rem {
                         true -> FORM_NONZERO_DIVISOR,
-                        _ ->
+                        false ->
                             match policy == |arith|::ARITH_SATURATING && is_shift {
                                 true -> FORM_SHIFT_COUNT_WITHIN_WIDTH,
-                                _ -> FORM_NONE
+                                false -> FORM_NONE
                             }
                     },
-                _ -> FORM_NONE
+                false -> FORM_NONE
             }
     };
 
@@ -94,21 +94,21 @@ public machine integer_policy_bridge(
         true ->
             match is_add_sub_mul {
                 true -> TRAP_RESULT_OUTSIDE_CARRIER,
-                _ ->
+                false ->
                     match is_div_rem {
                         true -> TRAP_DIVIDE,
-                        _ ->
+                        false ->
                             match primitive == PRIM_SHIFT_LEFT {
                                 true -> TRAP_SHIFT,
-                                _ ->
+                                false ->
                                     match primitive == PRIM_SHIFT_RIGHT {
                                         true -> TRAP_SHIFT_COUNT_OUT_OF_RANGE,
-                                        _ -> TRAP_NONE
+                                        false -> TRAP_NONE
                                     }
                             }
                     }
             },
-        _ -> TRAP_NONE
+        false -> TRAP_NONE
     };
 
     let shift_count_law: u8 = match is_shift {
@@ -120,7 +120,7 @@ public machine integer_policy_bridge(
                 4u8 -> SHIFT_LAW_TRAPS_WHEN_OUT_OF_RANGE,
                 _ -> SHIFT_LAW_NOT_APPLICABLE
             },
-        _ -> SHIFT_LAW_NOT_APPLICABLE
+        false -> SHIFT_LAW_NOT_APPLICABLE
     };
 
     IntegerPolicyBridge {

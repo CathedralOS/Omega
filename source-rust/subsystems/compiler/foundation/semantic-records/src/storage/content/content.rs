@@ -188,13 +188,11 @@ fn eq_content_projection_scalar_iterative(
     loop {
         let (left, right) = current;
         if std::ptr::eq(left, right) {
-            match pending.pop() {
-                Some(pair) => {
-                    current = pair;
-                    continue;
-                }
-                None => return true,
-            }
+            let Some(pair) = pending.pop() else {
+                return true;
+            };
+            current = pair;
+            continue;
         }
         let equal = match (left, right) {
             (SubjectField(a), SubjectField(b))
@@ -216,10 +214,10 @@ fn eq_content_projection_scalar_iterative(
         if !equal {
             return false;
         }
-        match pending.pop() {
-            Some(pair) => current = pair,
-            None => return true,
-        }
+        let Some(pair) = pending.pop() else {
+            return true;
+        };
+        current = pair;
     }
 }
 

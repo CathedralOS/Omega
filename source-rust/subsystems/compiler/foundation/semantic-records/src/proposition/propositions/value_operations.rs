@@ -683,10 +683,10 @@ fn eq_proposition_iterative(left: &Proposition, right: &Proposition) -> bool {
         if !equal {
             return false;
         }
-        match pending.pop() {
-            Some(pair) => current = pair,
-            None => return true,
-        }
+        let Some(pair) = pending.pop() else {
+            return true;
+        };
+        current = pair;
     }
 }
 

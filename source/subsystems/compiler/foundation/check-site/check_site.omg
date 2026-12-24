@@ -30,10 +30,10 @@ machine equal_file_bytes(
         true -> {
             transition a[byte_index] != b[byte_index] {
                 true -> false,
-                _ -> equal_file_bytes(a, b, byte_index + 1u64, n)
+                false -> equal_file_bytes(a, b, byte_index + 1u64, n)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -51,7 +51,7 @@ machine append_bytes_slice(
             out[pos] = src[src_index];
             append_bytes_slice(out, pos + 1u64, src, src_index + 1u64)
         },
-        _ -> pos
+        false -> pos
     }
 }
 
@@ -67,7 +67,7 @@ machine append_byte_slice(
             out[pos] = b;
             pos + 1u64
         },
-        _ -> pos
+        false -> pos
     }
 }
 
@@ -85,7 +85,7 @@ machine extract_u32_decimal_digits(
             digits[count] = (48u32 + d) as u8;
             extract_u32_decimal_digits(rem / 10u32, digits, count + 1u64)
         },
-        _ -> count
+        false -> count
     }
 }
 
@@ -104,7 +104,7 @@ machine append_reverse_digits_slice(
             out[pos] = digits[digit_index];
             append_reverse_digits_slice(out, pos + 1u64, digits, digit_index)
         },
-        _ -> pos
+        false -> pos
     }
 }
 
@@ -120,7 +120,7 @@ public machine check_site_equals_slices(
 ) -> bool8 {
     transition a_line != b_line || a_column != b_column || a_file.length != b_file.length {
         true -> false,
-        _ -> equal_file_bytes(a_file, b_file, 0u64, a_file.length)
+        false -> equal_file_bytes(a_file, b_file, 0u64, a_file.length)
     }
 }
 

@@ -535,13 +535,11 @@ fn eq_proof_term_iterative(left: &ProofTerm, right: &ProofTerm) -> bool {
     loop {
         let (left, right) = current;
         if std::ptr::eq(left, right) {
-            match pending.pop() {
-                Some(pair) => {
-                    current = pair;
-                    continue;
-                }
-                None => return true,
-            }
+            let Some(pair) = pending.pop() else {
+                return true;
+            };
+            current = pair;
+            continue;
         }
         if proof_term_rank(left) != proof_term_rank(right) {
             return false;
@@ -634,10 +632,10 @@ fn eq_proof_term_iterative(left: &ProofTerm, right: &ProofTerm) -> bool {
         if !equal {
             return false;
         }
-        match pending.pop() {
-            Some(pair) => current = pair,
-            None => return true,
-        }
+        let Some(pair) = pending.pop() else {
+            return true;
+        };
+        current = pair;
     }
 }
 

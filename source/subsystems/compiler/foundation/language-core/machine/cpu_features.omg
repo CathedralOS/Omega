@@ -142,7 +142,7 @@ machine bytes_equal(
     reaches none {
     transition left_bytes.length != right_bytes.length {
         true -> false,
-        _ -> compare_from(left_bytes, right_bytes, 0u64)
+        false -> compare_from(left_bytes, right_bytes, 0u64)
     }
 
     machine compare_from(
@@ -177,10 +177,10 @@ machine count_set_bits_u32(
         terminates by 32u64 - bit_index {
         transition bit_index >= 32u64 {
             true -> total_count,
-            _ -> {
+            false -> {
                 let next_count: u64 = match (remaining_bits & 1u32) != 0u32 {
                     true -> total_count + 1u64,
-                    _ -> total_count
+                    false -> total_count
                 };
                 step(remaining_bits >> 1u32, bit_index + 1u64, next_count)
             }
@@ -377,7 +377,7 @@ public machine x86_feature_set_from_slice(
         terminates by features.length - feature_index {
         transition feature_index >= features.length {
             true -> X86FeatureSet { bits: accumulated_bits },
-            _ -> collect(features, feature_index + 1u64, accumulated_bits | x86_feature_bit(features[feature_index]))
+            false -> collect(features, feature_index + 1u64, accumulated_bits | x86_feature_bit(features[feature_index]))
         }
     }
 }
@@ -435,41 +435,41 @@ public machine x86_feature_set_with_implied(
     let avx512_extensions: u32 = x86_feature_bit(X86_FEATURE_AVX512BW) | x86_feature_bit(X86_FEATURE_AVX512DQ) | x86_feature_bit(X86_FEATURE_AVX512_VNNI) | x86_feature_bit(X86_FEATURE_AVX512VL);
     let after_avx512f: u32 = match (feature_set.bits & avx512_extensions) != 0u32 {
         true -> feature_set.bits | x86_feature_bit(X86_FEATURE_AVX512F),
-        _ -> feature_set.bits
+        false -> feature_set.bits
     };
     let after_avx_vnni: u32 = match (after_avx512f & x86_feature_bit(X86_FEATURE_AVX_VNNI)) != 0u32 {
         true -> after_avx512f | x86_feature_bit(X86_FEATURE_AVX2),
-        _ -> after_avx512f
+        false -> after_avx512f
     };
     let after_avx512_base: u32 = match (after_avx_vnni & x86_feature_bit(X86_FEATURE_AVX512F)) != 0u32 {
         true -> after_avx_vnni | x86_feature_bit(X86_FEATURE_AVX2) | x86_feature_bit(X86_FEATURE_FMA3),
-        _ -> after_avx_vnni
+        false -> after_avx_vnni
     };
     let avx_dependents: u32 = x86_feature_bit(X86_FEATURE_AVX2) | x86_feature_bit(X86_FEATURE_FMA3) | x86_feature_bit(X86_FEATURE_F16C);
     let after_avx: u32 = match (after_avx512_base & avx_dependents) != 0u32 {
         true -> after_avx512_base | x86_feature_bit(X86_FEATURE_AVX),
-        _ -> after_avx512_base
+        false -> after_avx512_base
     };
     let after_sse4_2: u32 = match (after_avx & x86_feature_bit(X86_FEATURE_AVX)) != 0u32 {
         true -> after_avx | x86_feature_bit(X86_FEATURE_SSE4_2),
-        _ -> after_avx
+        false -> after_avx
     };
     let after_sse4_1: u32 = match (after_sse4_2 & x86_feature_bit(X86_FEATURE_SSE4_2)) != 0u32 {
         true -> after_sse4_2 | x86_feature_bit(X86_FEATURE_SSE4_1),
-        _ -> after_sse4_2
+        false -> after_sse4_2
     };
     let after_ssse3: u32 = match (after_sse4_1 & x86_feature_bit(X86_FEATURE_SSE4_1)) != 0u32 {
         true -> after_sse4_1 | x86_feature_bit(X86_FEATURE_SSSE3),
-        _ -> after_sse4_1
+        false -> after_sse4_1
     };
     let after_sse3: u32 = match (after_ssse3 & x86_feature_bit(X86_FEATURE_SSSE3)) != 0u32 {
         true -> after_ssse3 | x86_feature_bit(X86_FEATURE_SSE3),
-        _ -> after_ssse3
+        false -> after_ssse3
     };
     let sse2_dependents: u32 = x86_feature_bit(X86_FEATURE_SSE3) | x86_feature_bit(X86_FEATURE_PCLMULQDQ);
     let after_sse2: u32 = match (after_sse3 & sse2_dependents) != 0u32 {
         true -> after_sse3 | x86_feature_bit(X86_FEATURE_SSE2),
-        _ -> after_sse3
+        false -> after_sse3
     };
     X86FeatureSet { bits: after_sse2 }
 }
@@ -524,6 +524,8 @@ public machine aarch64_feature_name(
     }
 }
 
+const AARCH64_FEATURE_TAG_NONE: u8 = 0u8;
+
 public machine aarch64_feature_tag(
     feature: u8
 ) -> u8
@@ -534,7 +536,7 @@ public machine aarch64_feature_tag(
         2u8 -> 3u8,
         3u8 -> 4u8,
         4u8 -> 5u8,
-        _ -> 0u8
+        _ -> AARCH64_FEATURE_TAG_NONE
     }
 }
 
@@ -545,7 +547,7 @@ public machine aarch64_feature_bit(
     let feature_tag: u8 = aarch64_feature_tag(feature);
     transition feature_tag >= 1u8 && feature_tag <= 5u8 {
         true -> (1u32 << ((feature_tag - 1u8) as u32)),
-        _ -> 0u32
+        false -> 0u32
     }
 }
 
@@ -636,7 +638,7 @@ public machine aarch64_feature_set_from_slice(
         terminates by features.length - feature_index {
         transition feature_index >= features.length {
             true -> Aarch64FeatureSet { bits: accumulated_bits },
-            _ -> collect(features, feature_index + 1u64, accumulated_bits | aarch64_feature_bit(features[feature_index]))
+            false -> collect(features, feature_index + 1u64, accumulated_bits | aarch64_feature_bit(features[feature_index]))
         }
     }
 }
@@ -695,7 +697,7 @@ public machine aarch64_feature_set_with_implied(
         true -> Aarch64FeatureSet {
                 bits: feature_set.bits | aarch64_feature_bit(AARCH64_FEATURE_NEON)
             },
-        _ -> feature_set
+        false -> feature_set
     }
 }
 
@@ -751,7 +753,7 @@ public machine cpu_feature_tags(
                 architecture_tag: 0u8,
                 feature_tag: x86_feature_tag(cpu_feature.feature)
             },
-        _ -> CpuFeatureTags {
+        false -> CpuFeatureTags {
                 architecture_tag: 1u8,
                 feature_tag: aarch64_feature_tag(cpu_feature.feature)
             }
@@ -768,14 +770,14 @@ public machine cpu_feature_from_tags(
             let x86_lookup: CpuFeatureCodeResult = x86_feature_from_tag(feature_tag);
             transition x86_lookup.found {
                 true -> CpuFeatureResult { found: true, value: cpu_feature_x86_64(x86_lookup.feature) },
-                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+                false -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
             }
         },
         1u8 -> {
             let arm_lookup: CpuFeatureCodeResult = aarch64_feature_from_tag(feature_tag);
             transition arm_lookup.found {
                 true -> CpuFeatureResult { found: true, value: cpu_feature_aarch64(arm_lookup.feature) },
-                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+                false -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
             }
         },
         _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
@@ -791,7 +793,7 @@ public machine cpu_feature_implied(
                 architecture: CPU_ARCH_X86_64,
                 bits: x86_feature_set_with_implied(x86_feature_set_from_feature(cpu_feature.feature)).bits
             },
-        _ ->
+        false ->
             CpuFeatureSet {
                 architecture: CPU_ARCH_AARCH64,
                 bits: aarch64_feature_set_with_implied(aarch64_feature_set_from_feature(cpu_feature.feature)).bits
@@ -809,14 +811,14 @@ public machine cpu_feature_from_source_case(
             let x86_lookup: CpuFeatureCodeResult = x86_feature_from_source_case(source_case_name);
             transition x86_lookup.found {
                 true -> CpuFeatureResult { found: true, value: cpu_feature_x86_64(x86_lookup.feature) },
-                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+                false -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
             }
         },
         architecture == CPU_ARCH_AARCH64 -> {
             let arm_lookup: CpuFeatureCodeResult = aarch64_feature_from_source_case(source_case_name);
             transition arm_lookup.found {
                 true -> CpuFeatureResult { found: true, value: cpu_feature_aarch64(arm_lookup.feature) },
-                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+                false -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
             }
         },
         _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
@@ -833,14 +835,14 @@ public machine cpu_feature_from_name(
             let x86_lookup: CpuFeatureCodeResult = x86_feature_from_name(feature_name);
             transition x86_lookup.found {
                 true -> CpuFeatureResult { found: true, value: cpu_feature_x86_64(x86_lookup.feature) },
-                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+                false -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
             }
         },
         architecture == CPU_ARCH_AARCH64 -> {
             let arm_lookup: CpuFeatureCodeResult = aarch64_feature_from_name(feature_name);
             transition arm_lookup.found {
                 true -> CpuFeatureResult { found: true, value: cpu_feature_aarch64(arm_lookup.feature) },
-                _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
+                false -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
             }
         },
         _ -> CpuFeatureResult { found: false, value: cpu_feature_x86_64(0u8) }
@@ -853,7 +855,7 @@ public machine cpu_feature_name(
     reaches none {
     transition cpu_feature.architecture == CPU_ARCH_X86_64 {
         true -> x86_feature_name(cpu_feature.feature),
-        _ -> aarch64_feature_name(cpu_feature.feature)
+        false -> aarch64_feature_name(cpu_feature.feature)
     }
 }
 
@@ -863,7 +865,7 @@ public machine cpu_feature_source_case(
     reaches none {
     transition cpu_feature.architecture == CPU_ARCH_X86_64 {
         true -> x86_feature_source_case(cpu_feature.feature),
-        _ -> aarch64_feature_source_case(cpu_feature.feature)
+        false -> aarch64_feature_source_case(cpu_feature.feature)
     }
 }
 
@@ -978,14 +980,14 @@ public machine target_cpu_policies_supports(
     let policy_lookup: CpuFeaturePolicyResult = target_cpu_policies_policy(policies, cpu_feature);
     transition !policy_lookup.found {
         true -> CpuFeatureSupportResult { resolved: false, supported: false },
-        _ -> {
+        false -> {
             match policy_lookup.policy {
                 1u8 -> CpuFeatureSupportResult { resolved: true, supported: true },
                 2u8 -> CpuFeatureSupportResult { resolved: true, supported: false },
                 _ -> {
                     transition has_runtime {
                         true -> cpu_feature_set_supports(runtime_features, cpu_feature),
-                        _ -> CpuFeatureSupportResult { resolved: false, supported: false }
+                        false -> CpuFeatureSupportResult { resolved: false, supported: false }
                     }
                 }
             }

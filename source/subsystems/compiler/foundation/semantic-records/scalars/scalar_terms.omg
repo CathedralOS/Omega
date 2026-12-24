@@ -951,11 +951,17 @@ machine validate_float_representation(
     node: @FullScalarNode,
     format: u8
 ) -> u8 {
-    transition {
-        format == |scalars|::IEEE_FMT_BINARY64 -> SCALAR_OK,
-        format != |scalars|::IEEE_FMT_BINARY32 -> SCALAR_ERR_INVALID_KIND,
-        node.kind == SCALAR_KIND_IEEE_FLOAT_LITERAL && node.float_bits > 0xffffffffu64 -> SCALAR_ERR_LITERAL_OUTSIDE_TYPE,
-        _ -> SCALAR_OK
+    match format == |scalars|::IEEE_FMT_BINARY64 {
+        true -> SCALAR_OK,
+        false ->
+            match format == |scalars|::IEEE_FMT_BINARY32 {
+                false -> SCALAR_ERR_INVALID_KIND,
+                true ->
+                    match node.kind == SCALAR_KIND_IEEE_FLOAT_LITERAL && node.float_bits > 0xffffffffu64 {
+                        true -> SCALAR_ERR_LITERAL_OUTSIDE_TYPE,
+                        false -> SCALAR_OK
+                    }
+            }
     }
 }
 
@@ -2254,48 +2260,79 @@ public machine eval_full_scalar_arena_into(
         let compact: ScalarOptTypedInt = out_integers[node_index];
         let kind: u8 = nodes[node_index].kind;
         out_magnitudes[node_index] = EvaluatedMagnitude { negative: false, start: 0u16, length: 0u16 };
-        transition {
-            compact.some && |integer_types|::int_type_admits_val(compact.integer_type, compact.value) ->
-                record_compact(out_magnitudes, out_limbs, node_index, compact.value),
-            kind == SCALAR_KIND_WIDE_INTEGER && (nodes[node_index].child_start as u64) < source_limbs.length && limit + (nodes[node_index].child_start as u64) <= 65535u64 && valid_wide_literal_slice(source_limbs, @nodes[node_index]) -> {
-                let start: u64 = limit + nodes[node_index].child_start as u64;
-                out_magnitudes[node_index] = EvaluatedMagnitude {
-                    negative: nodes[node_index].wide_is_negative,
-                    start: start as u16,
-                    length: nodes[node_index].child_len
-                };
-            },
-            kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST ->
-                record_conversion(
-                    nodes,
-                    projections,
-                    path_segments,
-                    arguments,
-                    source_limbs,
-                    out_integers,
-                    out_magnitudes,
-                    @out_limbs[..],
-                    $out_limb_len,
-                    node_index
-                ),
-            full_scalar_is_shift_kind(kind) || kind == SCALAR_KIND_INTEGER_BITWISE_AND || kind == SCALAR_KIND_INTEGER_BITWISE_OR || kind == SCALAR_KIND_INTEGER_BITWISE_XOR || kind == SCALAR_KIND_INTEGER_BITWISE_NOT ->
-                eval_wide_word(
-                    nodes,
-                    projections,
-                    path_segments,
-                    arguments,
-                    source_limbs,
-                    out_integers,
-                    out_magnitudes,
-                    out_limbs,
-                    out_limb_len,
-                    tmp_limbs,
-                    overflowed,
-                    node_index
-                ),
-            ((kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_SATURATING_REMAINDER) || (kind >= SCALAR_KIND_WRAPPING_ADD && kind <= SCALAR_KIND_SATURATING_MULTIPLY)) && validate_full_scalar_node_slice(nodes, projections, path_segments, arguments, source_limbs, node_index) == SCALAR_OK ->
-                eval_wide_arithmetic(nodes, out_integers, out_magnitudes, out_limbs, out_limb_len, tmp_limbs, tmp_scratch, overflowed, node_index),
-            _ -> {}
+        match compact.some && |integer_types|::int_type_admits_val(compact.integer_type, compact.value) {
+            true -> record_compact(out_magnitudes, out_limbs, node_index, compact.value),
+            false ->
+                match kind == SCALAR_KIND_WIDE_INTEGER && (nodes[node_index].child_start as u64) < source_limbs.length && limit + (nodes[node_index].child_start as u64) <= 65535u64
+                        && valid_wide_literal_slice(source_limbs, @nodes[node_index]) {
+                    true -> {
+                        let start: u64 = limit + nodes[node_index].child_start as u64;
+                        out_magnitudes[node_index] = EvaluatedMagnitude {
+                            negative: nodes[node_index].wide_is_negative,
+                            start: start as u16,
+                            length: nodes[node_index].child_len
+                        };
+                    },
+                    false ->
+                        match kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST {
+                            true ->
+                                record_conversion(
+                                    nodes,
+                                    projections,
+                                    path_segments,
+                                    arguments,
+                                    source_limbs,
+                                    out_integers,
+                                    out_magnitudes,
+                                    @out_limbs[..],
+                                    $out_limb_len,
+                                    node_index
+                                ),
+                            false ->
+                                match full_scalar_is_shift_kind(kind) || kind == SCALAR_KIND_INTEGER_BITWISE_AND || kind == SCALAR_KIND_INTEGER_BITWISE_OR
+                                        || kind == SCALAR_KIND_INTEGER_BITWISE_XOR || kind == SCALAR_KIND_INTEGER_BITWISE_NOT {
+                                    true ->
+                                        eval_wide_word(
+                                            nodes,
+                                            projections,
+                                            path_segments,
+                                            arguments,
+                                            source_limbs,
+                                            out_integers,
+                                            out_magnitudes,
+                                            out_limbs,
+                                            out_limb_len,
+                                            tmp_limbs,
+                                            overflowed,
+                                            node_index
+                                        ),
+                                    false ->
+                                        match ((kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_SATURATING_REMAINDER) || (kind >= SCALAR_KIND_WRAPPING_ADD
+                                                && kind <= SCALAR_KIND_SATURATING_MULTIPLY)) && validate_full_scalar_node_slice(
+                                                nodes,
+                                                projections,
+                                                path_segments,
+                                                arguments,
+                                                source_limbs,
+                                                node_index
+                                            ) == SCALAR_OK {
+                                            true ->
+                                                eval_wide_arithmetic(
+                                                    nodes,
+                                                    out_integers,
+                                                    out_magnitudes,
+                                                    out_limbs,
+                                                    out_limb_len,
+                                                    tmp_limbs,
+                                                    tmp_scratch,
+                                                    overflowed,
+                                                    node_index
+                                                ),
+                                            false -> {}
+                                        }
+                                }
+                        }
+                }
         }
     }
 
@@ -2331,15 +2368,18 @@ public machine eval_full_scalar_arena_into(
                     magnitude.negative,
                     evaluated_limbs_slice(magnitude, eval_limbs, eval_limb_len)
                 );
-                transition {
-                    compact.some -> {
+                match compact.some {
+                    true -> {
                         out_integers[node_index] = ScalarOptTypedInt { some: true, integer_type: dst_type, value: compact.value };
                         out_magnitudes[node_index] = magnitude;
                     },
-                    wide_ok -> {
-                        out_magnitudes[node_index] = magnitude;
-                    },
-                    _ -> {}
+                    false ->
+                        match wide_ok {
+                            true -> {
+                                out_magnitudes[node_index] = magnitude;
+                            },
+                            false -> {}
+                        }
                 }
             }
         }
