@@ -670,7 +670,7 @@ public machine result_projection(
     }
 }
 
-machine result_call(
+public machine result_call(
     program: @|ir|::LoweredProgram,
     record_arg: u32
 ) -> u32 {

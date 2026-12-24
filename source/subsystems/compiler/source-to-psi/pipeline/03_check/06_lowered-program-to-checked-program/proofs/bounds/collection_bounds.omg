@@ -469,7 +469,8 @@ public machine window(
         true
     ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
     let returned: ReturnedOrder = result_order(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32, length.local);
-    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || scalar_result_bounded(
+    let guarded_fields: ReturnedOrder = param_field_order(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32, length.local);
+    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || guarded_fields.bounded || scalar_result_bounded(
         program,
         facts,
         machine_idx,
@@ -558,8 +559,14 @@ public machine window(
                     ),
                 false -> raw_maximum
             };
-            let proven: bool8 = returned.ordered || ordered(relation) || start_sub_at_most_stop(program, facts, verdict, instruction.arg_b, stop, stop_length)
-                || start_sum_at_most_stop(program, facts, verdict, machine_idx, instruction.arg_b, stop, stop_length, history, branches, positive, negative)
+            let proven: bool8 = returned.ordered || guarded_fields.ordered || ordered(relation) || start_sub_at_most_stop(
+                program,
+                facts,
+                verdict,
+                instruction.arg_b,
+                stop,
+                stop_length
+            ) || start_sum_at_most_stop(program, facts, verdict, machine_idx, instruction.arg_b, stop, stop_length, history, branches, positive, negative)
                 || (stop_length && stop.local == length.local && stop.delta == 0 && fits_window(program, machine_idx, start, length.local, 0))
                 || start_le_call_result_lower_bound(program, instruction.arg_b, stop_unwrapped as u32) || |projection_order|::at_most(
                 program,
@@ -841,6 +848,134 @@ machine scalar_result_bounded(
                 false -> program.result_upper_bounds.length
             };
             primary || scan_scalar_result_bounds(program, facts, machine_idx, owner, call, callee_row, collection, limit)
+        }
+    }
+}
+
+data ParamFieldRef [copy] {
+    local: u32;
+    field: u32;
+}
+
+machine immutable_param_record_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    id: u32
+) -> ParamFieldRef {
+    let read_id: u32 = |bounds|::unique_immutable_init(program, id);
+    let read: |ir|::LoweredInst = |records|::instruction(program, read_id);
+    transition read.op != |ir|::OP_FIELD_READ || read.imm_u64 != 0u64 || read.type_id != |types|::TYPE_U64 || read.arg_b == 4294967295u32 {
+        true -> ParamFieldRef { .. },
+        false -> {
+            let local: u32 = |bounds|::stable_local(program, read.arg_a);
+            let slot: u64 = local as u64;
+            transition slot == 0u64 || slot > program.locals.length {
+                true -> ParamFieldRef { .. },
+                false -> {
+                    let row: |ir|::LoweredLocal = program.locals[slot - 1u64];
+                    let kind: u8 = |types|::type_kind(@facts.pool, row.type_id);
+                    let immutable_carrier: bool8 = kind == |types|::TY_KIND_DATA || (kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
+                        @facts.pool,
+                        row.type_id
+                    ) == |types|::REF_ACCESS_SHARED && |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, row.type_id)) == |types|::TY_KIND_DATA);
+                    match row.is_param && !row.is_mutable && immutable_carrier {
+                        true -> ParamFieldRef { local: local, field: read.arg_b + 1u32 },
+                        false -> ParamFieldRef { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine param_field_order(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    start_id: u32,
+    stop_id: u32,
+    collection: u32
+) -> ReturnedOrder {
+    let start_field: ParamFieldRef = match start_id != 0u32 {
+        true -> immutable_param_record_field(program, facts, start_id),
+        false -> ParamFieldRef { .. }
+    };
+    let stop_field: ParamFieldRef = match stop_id != 0u32 {
+        true -> immutable_param_record_field(program, facts, stop_id),
+        false -> ParamFieldRef { .. }
+    };
+    let start_scalar: u32 = match start_id != 0u32 && start_field.local == 0u32 {
+        true -> |bounds|::stable_local(program, start_id),
+        false -> 0u32
+    };
+    let stop_scalar: u32 = match stop_id != 0u32 && stop_field.local == 0u32 {
+        true -> |bounds|::stable_local(program, stop_id),
+        false -> 0u32
+    };
+    let limit: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    transition (start_field.local == 0u32 && stop_field.local == 0u32) || limit == 0u64 {
+        true -> ReturnedOrder { .. },
+        false -> scan(program, machine_idx, start_field, start_scalar, stop_field, stop_scalar, collection, ReturnedOrder { .. }, 0u64, limit)
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        start_field: ParamFieldRef,
+        start_scalar: u32,
+        stop_field: ParamFieldRef,
+        stop_scalar: u32,
+        collection: u32,
+        proof: ReturnedOrder,
+        index: u64,
+        limit: u64
+    ) -> ReturnedOrder
+        requires index <= limit && limit <= program.guards.length
+        terminates by limit - index {
+        transition index >= limit || (proof.ordered && (proof.bounded || collection == 0u32)) {
+            true -> proof,
+            false -> {
+                let guard: |ir|::EntryGuard = program.guards[index];
+                let hit_bounded: bool8 = !
+                proof.bounded && stop_field.local != 0u32 && collection != 0u32 && guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
+                    |ir|::ScalarGuard::LengthBound { value, collection as col } -> !value.is_length && value.local == stop_field.local && value.field == stop_field.field
+                        && !col.is_length && col.field == 0u32 && (col.local == collection || ordered(parameter_order(
+                        program,
+                        machine_idx,
+                        col.local,
+                        true,
+                        collection,
+                        true
+                    ))), |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } if upper_prefix == 0u32 -> !lower.is_length && lower.local == stop_field.local
+                        && lower.field == stop_field.field && upper.field == 0u32 && ((upper.is_length && upper.local == collection) || ordered(parameter_order(
+                        program,
+                        machine_idx,
+                        upper.local,
+                        upper.is_length,
+                        collection,
+                        true
+                    ))), _ -> false
+                }
+                ;
+                let hit_ordered: bool8 = !
+                proof.ordered && guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } if upper_prefix == 0u32 -> !lower.is_length && !upper.is_length
+                        && ((start_field.local != 0u32 && stop_field.local != 0u32 && lower.local == start_field.local && lower.field == start_field.field
+                        && upper.local == stop_field.local && upper.field == stop_field.field) || (start_scalar != 0u32 && stop_field.local != 0u32
+                        && lower.local == start_scalar && lower.field == 0u32 && upper.local == stop_field.local && upper.field == stop_field.field)
+                        || (start_field.local != 0u32 && stop_scalar != 0u32 && lower.local == start_field.local && lower.field == start_field.field
+                        && upper.local == stop_scalar && upper.field == 0u32)), _ -> false
+                }
+                ;
+                let next: ReturnedOrder = ReturnedOrder {
+                    ordered: proof.ordered || hit_ordered,
+                    bounded: proof.bounded || hit_bounded
+                };
+                scan(program, machine_idx, start_field, start_scalar, stop_field, stop_scalar, collection, next, index + 1u64, limit)
+            }
         }
     }
 }

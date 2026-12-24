@@ -2900,3 +2900,258 @@ public machine test_nested_call_result_field_identity_unbounded_field_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
 }
+
+machine build_ordered_record_span_program(
+    program: @mutable |ir|::LoweredProgram,
+    has_peer_ensures: bool8,
+    has_order_guard: bool8,
+    has_upper_guard: bool8,
+    mutable_ref_param: bool8
+)
+    crashes? Trap {
+    // Models declarations-edit/identity.omg::{read_named_package, check_package_key}:
+    //   read_span(limit) -> Span ensures result.start <= result.end && result.end <= limit
+    //   check_span(req: @[u8], span: Span, limit: u64) -> u64
+    //       requires limit <= req.length && span.start <= span.end && span.end <= limit
+    //       { @req[span.start..span.end].length }
+    //   read_named(req: @[u8], limit: u64) -> u64 requires limit <= req.length
+    //       { let s = read_span(limit); check_span(req, s, limit) }
+    |fixture_types|::seed(@mutable program.types);
+    let span_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
+    let span_mut_ref_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, span_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+    let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_u8_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        slice_u8_ty,
+        |types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let span_param_ty: u32 = match mutable_ref_param {
+        true -> span_mut_ref_ty,
+        false -> span_ty
+    };
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 0u64, |ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
+    program.types.sym_types[9] = |types|::TYPE_U64;
+    program.types.sym_types[10] = |types|::TYPE_U64;
+    program.fields[0] = |ir|::SourceField { symbol: 10u32, type_id: |types|::TYPE_U64, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 11u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 2u64;
+
+    // Machine 0 (`read_span`): (limit: u64) -> Span { start: 0, end: limit }
+    let m0_lim: u32 = |ir|::append_local(program, 201u32, |types|::TYPE_U64, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, m0_lim, 0u32, 0u64);
+    let z0: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let p0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_lim, 0u32, 0u64);
+    let s0_base: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, z0) && |ir|::append_arg(program, p0));
+    let mk0: u32 = |ir|::append_inst(program, b0, |ir|::OP_STRUCT_INIT, span_ty, s0_base, 2u32, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, mk0, 0u32, 0u32, 0u32);
+
+    // Machine 1 (`check_span`): (req: @[u8], span: Span/@mutable Span, limit: u64) -> u64
+    let m1_req: u32 = |ir|::append_local(program, 202u32, ref_slice_u8_ty, true, false);
+    let m1_span: u32 = |ir|::append_local(program, 203u32, span_param_ty, true, false);
+    let m1_lim: u32 = |ir|::append_local(program, 204u32, |types|::TYPE_U64, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, ref_slice_u8_ty, m1_req, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, span_param_ty, m1_span, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, |types|::TYPE_U64, m1_lim, 0u32, 0u64);
+    let l1_req: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, ref_slice_u8_ty, m1_req, 0u32, 0u64);
+    let l1_span_a: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, span_param_ty, m1_span, 0u32, 0u64);
+    let start_val: u32 = |ir|::append_inst(program, b1, |ir|::OP_FIELD_READ, |types|::TYPE_U64, l1_span_a, 0u32, 0u64);
+    let l1_span_b: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, span_param_ty, m1_span, 0u32, 0u64);
+    let end_val: u32 = |ir|::append_inst(program, b1, |ir|::OP_FIELD_READ, |types|::TYPE_U64, l1_span_b, 1u32, 0u64);
+    let win: u32 = |ir|::append_inst(program, b1, |ir|::OP_COLLECTION_WINDOW, ref_slice_u8_ty, l1_req, start_val, end_val as u64);
+    let wlen: u32 = |ir|::append_inst(program, b1, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, win, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, wlen, 0u32, 0u32, 0u32);
+
+    // Machine 2 (`read_named`): (req: @[u8], limit: u64) -> u64
+    let m2_req: u32 = |ir|::append_local(program, 205u32, ref_slice_u8_ty, true, false);
+    let m2_lim: u32 = |ir|::append_local(program, 206u32, |types|::TYPE_U64, true, false);
+    let m2_s: u32 = |ir|::append_local(program, 207u32, span_ty, false, mutable_ref_param);
+    let b2: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, ref_slice_u8_ty, m2_req, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, |types|::TYPE_U64, m2_lim, 0u32, 0u64);
+    let l2_lim0: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m2_lim, 0u32, 0u64);
+    let c0_base: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, l2_lim0));
+    let sp_call: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, span_ty, 601u32, c0_base, 1u64);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_STORE_LOCAL, span_ty, m2_s, sp_call, 0u64);
+    let l2_req: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, ref_slice_u8_ty, m2_req, 0u32, 0u64);
+    let l2_s_arg: u32 = match mutable_ref_param {
+        true -> |ir|::append_inst(program, b2, |ir|::OP_BORROW, span_mut_ref_ty, m2_s, 1u32, 0u64),
+        false -> |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, span_ty, m2_s, 0u32, 0u64)
+    };
+    let l2_lim1: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m2_lim, 0u32, 0u64);
+    let c1_base: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, l2_req) && |ir|::append_arg(program, l2_s_arg) && |ir|::append_arg(program, l2_lim1));
+    let out_len: u32 = |ir|::append_inst(program, b2, |ir|::OP_CALL, |types|::TYPE_U64, 602u32, c1_base, 3u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, out_len, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 601u32,
+        spec_id: 601u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32,
+        return_type: span_ty,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 602u32,
+        spec_id: 602u32,
+        param_start: 1u32,
+        param_count: 3u32,
+        local_start: 1u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b1,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[2] = |ir|::LoweredMachine {
+        sym_id: 603u32,
+        spec_id: 603u32,
+        param_start: 4u32,
+        param_count: 2u32,
+        local_start: 4u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b2,
+        block_start: 2u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 3u32;
+
+    // Machine 1 & 2: requires limit <= req.length
+    program.comparisons[0] = |ir|::ParameterComparison {
+        owner: 1u64,
+        carrier: |types|::TYPE_U64,
+        left: m1_lim,
+        left_length: false,
+        right: m1_req,
+        right_length: true,
+        relation: |ir|::ParameterRelation::LessOrEqual
+    };
+    program.comparisons[1] = |ir|::ParameterComparison {
+        owner: 2u64,
+        carrier: |types|::TYPE_U64,
+        left: m2_lim,
+        left_length: false,
+        right: m2_req,
+        right_length: true,
+        relation: |ir|::ParameterRelation::LessOrEqual
+    };
+    program.comparison_count = 2u64;
+
+    // Machine 0 ensures: result.end <= limit (+ optional result.start <= result.end)
+    program.ensures_field_bounds[0] = |ir|::EnsuresFieldBound {
+        owner: 0u64,
+        prefix_depth: 1u64,
+        prefix_offsets: [1u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32],
+        upper: true,
+        value_param: m0_lim,
+        ..
+    };
+    match has_peer_ensures {
+        true -> {
+            program.ensures_field_bounds[1] = |ir|::EnsuresFieldBound {
+                owner: 0u64,
+                prefix_depth: 1u64,
+                upper: true,
+                result_peer: 2u32,
+                ..
+            };
+            program.ensures_field_bound_count = 2u64;
+        },
+        false -> {
+            program.ensures_field_bound_count = 1u64;
+        }
+    };
+
+    // Machine 1 entry guards: span.start <= span.end, span.end <= limit
+    match has_order_guard {
+        true -> {
+            program.guards[0] = |ir|::EntryGuard {
+                machine_id: 2u32,
+                carrier: |types|::TYPE_U64,
+                predicate: |ir|::ScalarGuard::Ordered {
+                    lower: |ir|::GuardSubject { local: m1_span, field: 1u32, is_length: false },
+                    upper: |ir|::GuardSubject { local: m1_span, field: 2u32, is_length: false },
+                    upper_prefix: 0u32
+                }
+            };
+        },
+        false -> {}
+    };
+    let upper_slot: u64 = match has_order_guard {
+        true -> 1u64,
+        false -> 0u64
+    };
+    match has_upper_guard {
+        true -> {
+            program.guards[upper_slot] = |ir|::EntryGuard {
+                machine_id: 2u32,
+                carrier: |types|::TYPE_U64,
+                predicate: |ir|::ScalarGuard::Ordered {
+                    lower: |ir|::GuardSubject { local: m1_span, field: 2u32, is_length: false },
+                    upper: |ir|::GuardSubject { local: m1_lim, field: 0u32, is_length: false },
+                    upper_prefix: 0u32
+                }
+            };
+        },
+        false -> {}
+    };
+    program.guard_count = upper_slot + match has_upper_guard {
+        true -> 1u64,
+        false -> 0u64
+    };
+}
+
+public machine test_ordered_record_span_call_and_window_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_ordered_record_span_program(@mutable program, true, true, true, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_ordered_record_span_missing_peer_ensures_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_ordered_record_span_program(@mutable program, false, true, true, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_ordered_record_span_missing_order_guard_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_ordered_record_span_program(@mutable program, true, false, true, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_ordered_record_span_mutable_ref_param_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_ordered_record_span_program(@mutable program, true, true, true, true);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
