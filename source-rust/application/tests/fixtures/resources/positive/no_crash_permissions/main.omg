@@ -22,7 +22,8 @@ public machine acquire(
 
 public machine mask()
     reaches |assembly|::InterruptControl {
-    let guard: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active = |interrupt|::InterruptMaskControl::save_and_mask();
+    let controller: |interrupt|::InterruptMaskController in |interrupt|::InterruptMaskController::Authorized = |interrupt|::InterruptMaskAuthority::controller();
+    let guard: |interrupt|::InterruptMaskGuard in |interrupt|::InterruptMaskGuard::Active = |interrupt|::InterruptMaskControl::save_and_mask(@controller);
     |interrupt|::InterruptMaskRestore::restore(move guard);
 }
 

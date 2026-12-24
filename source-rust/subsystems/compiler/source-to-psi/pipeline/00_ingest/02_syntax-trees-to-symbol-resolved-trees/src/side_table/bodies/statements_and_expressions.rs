@@ -90,11 +90,7 @@ fn resolve_statement_inner(
                 && local_name_text != "_"
                 && !local_name_text.starts_with("__")
                 && !local.name.source_span().span.is_empty()
-                && let Some(existing) = symbols.find_direct_child_by_name_and_kind(
-                    scope,
-                    local_name_id,
-                    SideTableSymbolKind::Local,
-                )
+                && let Some(existing) = symbols.find_visible_runtime_binding(scope, local_name_id)
             {
                 sink.side_table.record_refusal(ResolveRefusal {
                     kind: ResolveRefusalKind::DuplicateDeclaration,
@@ -113,20 +109,6 @@ fn resolve_statement_inner(
                 None,
             );
             sink.bind_local_symbol(handle, local_symbol);
-
-            for field in ast.expressions.match_fields(local.pattern_fields) {
-                if let MatchFieldAction::Bind(bound_ident) = &field.action {
-                    let bound_name = symbols.intern_identifier(ast, bound_ident);
-                    symbols.insert_symbol(
-                        SideTableSymbolKind::PatternBinding,
-                        Some(scope),
-                        bound_name,
-                        source_id,
-                        false,
-                        None,
-                    );
-                }
-            }
         }
         StatementNode::Assignment(assign) => {
             if !is_discard_assignment_target(ast, assign.target) {

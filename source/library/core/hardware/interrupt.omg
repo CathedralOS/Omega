@@ -17,15 +17,27 @@ use types/reflect.omg;
 // acknowledgements come only from installed `InterruptEntry::enter` handlers;
 // user code cannot forge either from fields.
 
+public boundary data InterruptMaskController [copy];
 public boundary data InterruptMaskGuard [linear];
 public boundary data InterruptAcknowledgement [linear];
 
+public domain InterruptMaskController::Authorized access |layout|::IssuedBy<|reflect|::callable(InterruptMaskAuthority::controller)>;
+
 public domain InterruptMaskGuard::Active access |layout|::IssuedBy<|reflect|::callable(InterruptMaskControl::save_and_mask)>;
+
+// Acquires explicit controller authority required before masking interrupts.
+public boundary trait InterruptMaskAuthority {
+    machine controller(
+    ) -> InterruptMaskController in InterruptMaskController::Authorized
+        reaches |assembly|::InterruptControl
+        ensures result in InterruptMaskController::Authorized;
+}
 
 // Saves and masks the current activation's interrupts, returning the linear
 // guard needed to restore the prior state.
 public boundary trait InterruptMaskControl {
     machine save_and_mask(
+        controller: @InterruptMaskController in InterruptMaskController::Authorized
     ) -> InterruptMaskGuard in Active
         reaches |assembly|::InterruptControl
         ensures result in InterruptMaskGuard::Active;
