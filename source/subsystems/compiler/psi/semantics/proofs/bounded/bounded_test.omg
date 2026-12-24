@@ -1279,10 +1279,11 @@ public machine test_wrapping_forbidden_root_and_truth_bounds()
         |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 0u16, right: 3u16, val: 0i64 }, // 7: x + 1
         |wft|::WrapRingNode { kind: |wft|::WRAP_SUB, left: 1u16, right: 0u16, val: 0i64 } // 8: y - x
     ];
-    require_true(|wft|::decide_wrapping_equality(@nodes[..], 5u16, 6u16, 8u16));
-    require_true(!|wft|::decide_wrapping_equality(@nodes[..], 4u16, 6u16, 8u16));
-    require_true(|wft|::decide_wrapping_implication(@nodes[..], 7u16, 1u16, 8u16, 3u16, 8u16));
-    require_true(!|wft|::decide_wrapping_implication(@nodes[..], 7u16, 1u16, 8u16, 2u16, 8u16));
+    mutable wtable: [|wft|::ModPoly4; 9];
+    require_true(|wft|::decide_wrapping_equality_into(@nodes[..], 5u16, 6u16, 8u16, @mutable wtable[..]));
+    require_true(!|wft|::decide_wrapping_equality_into(@nodes[..], 4u16, 6u16, 8u16, @mutable wtable[..]));
+    require_true(|wft|::decide_wrapping_implication_into(@nodes[..], 7u16, 1u16, 8u16, 3u16, 8u16, @mutable wtable[..]));
+    require_true(!|wft|::decide_wrapping_implication_into(@nodes[..], 7u16, 1u16, 8u16, 2u16, 8u16, @mutable wtable[..]));
 
     // 2. Correlated division forbidden-root analysis:
     // Compose dividend = (x * 2) - 4 -> 2*x - 4, divisor = x + 3 -> 1*x + 3.
@@ -1727,7 +1728,8 @@ public machine test_root_modules_fail_closed_on_unknown_tags()
         |wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 1i64 },
         |wft|::WrapRingNode { kind: 99u8, left: 0u16, right: 0u16, val: 0i64 }
     ];
-    require_true(!|wft|::project_wrap_ring_poly(@bad_wrap_nodes[..], 1u16, 8u16).ok);
+    mutable bad_wrap_table: [|wft|::ModPoly4; 2];
+    require_true(!|wft|::project_wrap_ring_poly_into(@bad_wrap_nodes[..], 1u16, 8u16, @mutable bad_wrap_table[..]).ok);
     let bad_branch: [|wft|::AffineBranchStep; 1] = [|wft|::AffineBranchStep { op: 99u8, literal: 1i64 }];
     require_true(!|wft|::compose_affine_branch(@bad_branch[..]).ok);
     let bad_truth: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: 99u8, value: 0i64 }];
@@ -1995,7 +1997,8 @@ public machine test_bounded_proof_rules()
     require_true(|bd|::accepted_rule_foundation(|bd|::RULE_SEMANTIC_AXIOM) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
 
     let wnodes: [|wft|::WrapRingNode; 1] = [|wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 5i64 }];
-    require_true(|wft|::decide_wrapping_equality(@wnodes[..], 0u16, 0u16, 64u16));
+    mutable wtable: [|wft|::ModPoly4; 1];
+    require_true(|wft|::decide_wrapping_equality_into(@wnodes[..], 0u16, 0u16, 64u16, @mutable wtable[..]));
 
     require_true(|fmd|::is_finite_nonzero_f32(0x3f800000u32));
     require_true(!|fmd|::is_finite_nonzero_f32(0u32));
@@ -2060,7 +2063,6 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
     wnodes[71u64] = |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 0u16, right: 70u16, val: 0i64 };
 
     mutable wtable: [|wft|::ModPoly4; 72];
-    require_true(!|wft|::decide_wrapping_equality(@wnodes[..], 69u16, 71u16, 64u16));
     require_true(!|wft|::decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[0u64..71u64]));
     require_true(|wft|::decide_wrapping_equality_into(@wnodes[..], 69u16, 71u16, 64u16, @mutable wtable[..]));
     require_true(!|wft|::decide_wrapping_equality_into(@wnodes[..], 68u16, 71u16, 64u16, @mutable wtable[..]));
@@ -3106,9 +3108,10 @@ public machine test_long_shift_chain_and_full_i64_truth_bounds()
         |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 2u16, right: 1u16, val: 0i64 }, // 5: I64_MIN + I64_MAX == -1 != 0
         |wft|::WrapRingNode { kind: |wft|::WRAP_ADD, left: 2u16, right: 2u16, val: 0i64 } // 6: I64_MIN + I64_MIN == 0 (mod 2^64)
     ];
-    require_true(|wft|::decide_wrapping_equality(@wnodes[..], 4u16, 3u16, 64u16));
-    require_true(!|wft|::decide_wrapping_equality(@wnodes[..], 5u16, 3u16, 64u16));
-    require_true(|wft|::decide_wrapping_equality(@wnodes[..], 6u16, 3u16, 64u16));
+    mutable wtable: [|wft|::ModPoly4; 7];
+    require_true(|wft|::decide_wrapping_equality_into(@wnodes[..], 4u16, 3u16, 64u16, @mutable wtable[..]));
+    require_true(!|wft|::decide_wrapping_equality_into(@wnodes[..], 5u16, 3u16, 64u16, @mutable wtable[..]));
+    require_true(|wft|::decide_wrapping_equality_into(@wnodes[..], 6u16, 3u16, 64u16, @mutable wtable[..]));
 
     // 4. Full-i64 compose_affine_branch & analyze_correlated_forbidden_roots (past i32::MAX cap).
     let big_steps: [|wft|::AffineBranchStep; 2] = [

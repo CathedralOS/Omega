@@ -402,21 +402,6 @@ public machine project_wrap_ring_poly_into(
     }
 }
 
-// Convenience wrapper with a 64-node stack scratch table.
-public machine project_wrap_ring_poly(
-    nodes: @[WrapRingNode],
-    root: u16,
-    bits: u16
-) -> ModPoly4 {
-    match nodes.length > 64u64 {
-        true -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 },
-        false -> {
-            mutable table: [ModPoly4; 64];
-            project_wrap_ring_poly_into(nodes, root, bits, @mutable table[..])
-        }
-    }
-}
-
 // Wrapping equality & implication mod `2^bits`, mirroring `wrapping_equality.rs::{equal, implies}`.
 public machine decide_wrapping_equality_into(
     nodes: @[WrapRingNode],
@@ -431,21 +416,6 @@ public machine decide_wrapping_equality_into(
             let lp: ModPoly4 = project_wrap_ring_poly_into(nodes, left, bits, table);
             let rp: ModPoly4 = table[right as u64];
             poly_eq(lp, rp)
-        }
-    }
-}
-
-public machine decide_wrapping_equality(
-    nodes: @[WrapRingNode],
-    left: u16,
-    right: u16,
-    bits: u16
-) -> bool8 {
-    match nodes.length > 64u64 {
-        true -> false,
-        false -> {
-            mutable table: [ModPoly4; 64];
-            decide_wrapping_equality_into(nodes, left, right, bits, @mutable table[..])
         }
     }
 }
@@ -471,23 +441,6 @@ public machine decide_wrapping_implication_into(
             let diff: ModPoly4 = poly_sub(a, b, mask);
             let goal: ModPoly4 = poly_sub(c, d, mask);
             poly_eq(diff, goal) || poly_eq(diff, poly_neg(goal, mask))
-        }
-    }
-}
-
-public machine decide_wrapping_implication(
-    nodes: @[WrapRingNode],
-    prem_l: u16,
-    prem_r: u16,
-    conc_l: u16,
-    conc_r: u16,
-    bits: u16
-) -> bool8 {
-    match nodes.length > 64u64 {
-        true -> false,
-        false -> {
-            mutable table: [ModPoly4; 64];
-            decide_wrapping_implication_into(nodes, prem_l, prem_r, conc_l, conc_r, bits, @mutable table[..])
         }
     }
 }
