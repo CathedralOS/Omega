@@ -66,17 +66,48 @@ public machine test_aggregate_view_translation_and_fragments()
         addressable_cell: false,
         stored_byte_width: 2u64
     };
-    let ef: |av|::ScalarFragment = |av|::empty_fragment();
+    let single_frags: [|av|::ScalarFragment; 1] = [f_direct];
+    let split_frags: [|av|::ScalarFragment; 2] = [f_lo, f_hi];
+    let gap_frags: [|av|::ScalarFragment; 1] = [f_lo];
 
-    let single_frags: [|av|::ScalarFragment; 8] = [f_direct, ef, ef, ef, ef, ef, ef, ef];
-    let split_frags: [|av|::ScalarFragment; 8] = [f_lo, f_hi, ef, ef, ef, ef, ef, ef];
-    let gap_frags: [|av|::ScalarFragment; 8] = [f_lo, ef, ef, ef, ef, ef, ef, ef];
-
-    let t_direct: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, false, single_frags, 1u64);
-    let t_split: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, false, split_frags, 2u64);
-    let t_gap: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, false, gap_frags, 1u64);
-    let t_case: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, true, gap_frags, 0u64);
-    let t_agg: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path(region, 16u64, 32u64, 8u64, 8u64, false, 12u64, false, single_frags, 0u64);
+    let t_direct: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path_slice(
+        region,
+        16u64,
+        32u64,
+        4u64,
+        4u64,
+        true,
+        11u64,
+        false,
+        @single_frags[..],
+        1u64
+    );
+    let t_split: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path_slice(
+        region,
+        16u64,
+        32u64,
+        4u64,
+        4u64,
+        true,
+        11u64,
+        false,
+        @split_frags[..],
+        2u64
+    );
+    let t_gap: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path_slice(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, false, @gap_frags[..], 1u64);
+    let t_case: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path_slice(region, 16u64, 32u64, 4u64, 4u64, true, 11u64, true, @gap_frags[..], 0u64);
+    let t_agg: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path_slice(
+        region,
+        16u64,
+        32u64,
+        8u64,
+        8u64,
+        false,
+        12u64,
+        false,
+        @single_frags[..],
+        0u64
+    );
 
     assert_true(t_direct.kind == |av|::TIP_SCALAR && t_direct.path_tag == 77u64 && t_direct.byte_offset == 12u64);
     assert_true(t_split.kind == |av|::TIP_SCALAR_REGION && t_split.byte_offset == 12u64 && t_split.byte_length == 4u64);
@@ -902,58 +933,18 @@ public machine test_fragment_coverage_rejects_overlaps_and_trailing_fragments()
     };
 
     // Valid sub-slice starting inside a wider initial backing scalar ([88..112] + [112..128] for [96..128]).
-    let wide_prefix_fragments: [|av|::ScalarFragment; 8] = [
-        wide_initial,
-        upper_half,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty
-    ];
-    assert_true(|av|::verify_fragment_coverage(wide_prefix_fragments, 2u64, 12u64, 4u64));
+    let wide_prefix_fragments: [|av|::ScalarFragment; 2] = [wide_initial, upper_half];
     assert_true(|av|::verify_fragment_coverage_slice(@wide_prefix_fragments[..], 2u64, 12u64, 4u64));
 
     // Valid disjoint two-fragment coverage ([96..112] + [112..128]).
-    let disjoint_fragments: [|av|::ScalarFragment; 8] = [
-        lower_half,
-        upper_half,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty
-    ];
-    assert_true(|av|::verify_fragment_coverage(disjoint_fragments, 2u64, 12u64, 4u64));
+    let disjoint_fragments: [|av|::ScalarFragment; 2] = [lower_half, upper_half];
     assert_true(|av|::verify_fragment_coverage_slice(@disjoint_fragments[..], 2u64, 12u64, 4u64));
 
     // Overlapping subsequent fragment ([96..116] + [112..128]) must fail closed.
-    let overlapping_fragments: [|av|::ScalarFragment; 8] = [
-        overlapping_first,
-        upper_half,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty
-    ];
-    assert_true(!|av|::verify_fragment_coverage(overlapping_fragments, 2u64, 12u64, 4u64));
+    let overlapping_fragments: [|av|::ScalarFragment; 2] = [overlapping_first, upper_half];
     assert_true(!|av|::verify_fragment_coverage_slice(@overlapping_fragments[..], 2u64, 12u64, 4u64));
 
     // Trailing fragment after full coverage ([96..128] + [128..144]) must fail closed.
-    let trailing_fragments: [|av|::ScalarFragment; 8] = [
-        full_window,
-        trailing_extra,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty
-    ];
-    assert_true(!|av|::verify_fragment_coverage(trailing_fragments, 2u64, 12u64, 4u64));
+    let trailing_fragments: [|av|::ScalarFragment; 2] = [full_window, trailing_extra];
     assert_true(!|av|::verify_fragment_coverage_slice(@trailing_fragments[..], 2u64, 12u64, 4u64));
 }

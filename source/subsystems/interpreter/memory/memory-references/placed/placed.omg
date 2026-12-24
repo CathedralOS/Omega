@@ -9,10 +9,7 @@ use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geomet
 use views/capture.omg;
 use views/origin_backings.omg;
 
-public const PLACED_MAX_SLOTS: u64 = 8u64;
-public const PLACED_MAX_RAM_FIELDS: u64 = 8u64;
 public const PLACED_MAX_PROJECTION: u64 = 4u64;
-public const PLACED_MAX_PRIVATE_ENTRIES: u64 = 4u64;
 public const PLACED_U64_MAX: u64 = 18446744073709551615u64;
 
 public const ACCESS_STORAGE_RAM: u8 = 0u8;
@@ -408,35 +405,6 @@ public machine validate_private_entry_ram_recipe_slice(
     }
 }
 
-public machine validate_private_entry_ram_recipe(
-    recipe_terminal_matches: bool8,
-    recipe_machine_matches: bool8,
-    establishment_found: bool8,
-    referent_type: u64,
-    recipe_schema: u64,
-    referent_path_is_empty: bool8,
-    referent_qualifications_empty: bool8,
-    referent_identity: u64,
-    existing_entries: [PrivateEntryRecord; 4],
-    existing_entry_count: u64,
-    all_fields_scalar_and_unique: bool8
-) -> u8
-    requires existing_entry_count <= PLACED_MAX_PRIVATE_ENTRIES {
-    validate_private_entry_ram_recipe_slice(
-        recipe_terminal_matches,
-        recipe_machine_matches,
-        establishment_found,
-        referent_type,
-        recipe_schema,
-        referent_path_is_empty,
-        referent_qualifications_empty,
-        referent_identity,
-        @existing_entries[..],
-        existing_entry_count,
-        all_fields_scalar_and_unique
-    )
-}
-
 // Mirrors `capture_access_ram_home` allocation geometry and alignment validation.
 public machine validate_capture_ram_home_geometry(
     allocation_contains_access_carrier: bool8,
@@ -674,32 +642,6 @@ public machine project_access_presentation_slice(
     }
 }
 
-public machine project_access_presentation(
-    captured: AccessReference,
-    backing_valid: bool8,
-    slots: [AccessViewPlanSlot; 8],
-    slot_count: u64,
-    prefix: [|capture|::PathSegmentEntry; 4],
-    prefix_length: u64,
-    presentation_type: u64,
-    presentation_identity: u64,
-    resolved_tip_matches_presentation: bool8
-) -> ProjectPresentationResult
-    requires slot_count <= PLACED_MAX_SLOTS
-    requires prefix_length <= PLACED_MAX_PROJECTION {
-    project_access_presentation_slice(
-        captured,
-        backing_valid,
-        @slots[..],
-        slot_count,
-        @prefix[..],
-        prefix_length,
-        presentation_type,
-        presentation_identity,
-        resolved_tip_matches_presentation
-    )
-}
-
 machine count_boundary_slot_matches_slice_loop(
     slots: @[AccessViewPlanSlot],
     slot_count: u64,
@@ -756,16 +698,6 @@ public machine find_ram_field_by_slot_slice(
             }
         }
     }
-}
-
-public machine find_ram_field_by_slot(
-    ram_fields: [AccessRamFieldRow; 8],
-    ram_field_count: u64,
-    field_index: u64,
-    access_slot: u32
-) -> u64
-    requires ram_field_count <= PLACED_MAX_RAM_FIELDS && field_index <= ram_field_count {
-    find_ram_field_by_slot_slice(@ram_fields[..], ram_field_count, field_index, access_slot)
 }
 
 // Mirrors `execute_access_boundary` lookup, validation, and dispatch routing over caller slices.
@@ -974,44 +906,4 @@ public machine dispatch_access_boundary_slice(
             }
         }
     }
-}
-
-public machine dispatch_access_boundary(
-    slots: [AccessViewPlanSlot; 8],
-    slot_count: u64,
-    boundary_id: u64,
-    structural_argument_count: u64,
-    scalar_argument_count: u64,
-    has_structural_result: bool8,
-    completion_receipt_count: u64,
-    has_captured_reference: bool8,
-    captured: AccessReference,
-    backing_valid: bool8,
-    first_argument_access: u8,
-    presentation_type: u64,
-    has_first_parameter: bool8,
-    first_parameter_type: u64,
-    ram_fields: [AccessRamFieldRow; 8],
-    ram_field_count: u64
-) -> AccessBoundaryDispatchResult
-    requires slot_count <= PLACED_MAX_SLOTS
-    requires ram_field_count <= PLACED_MAX_RAM_FIELDS {
-    dispatch_access_boundary_slice(
-        @slots[..],
-        slot_count,
-        boundary_id,
-        structural_argument_count,
-        scalar_argument_count,
-        has_structural_result,
-        completion_receipt_count,
-        has_captured_reference,
-        captured,
-        backing_valid,
-        first_argument_access,
-        presentation_type,
-        has_first_parameter,
-        first_parameter_type,
-        @ram_fields[..],
-        ram_field_count
-    )
 }
