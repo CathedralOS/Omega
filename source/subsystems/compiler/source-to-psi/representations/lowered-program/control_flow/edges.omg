@@ -1,10 +1,6 @@
 // Edges and invocations for lowered-program checking, ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/edges.rs`.
 
-public const EDGE_MAX_DISPOSITIONS: u64 = 16u64;
-public const INVOCATION_MAX_ACTUALS: u64 = 16u64;
-public const INVOCATION_MAX_REQUIREMENTS: u64 = 16u64;
-
 public const DEST_BLOCK: u8 = 0u8;
 public const DEST_RETURN: u8 = 1u8;
 public const DEST_NO_NORMAL: u8 = 2u8;
@@ -36,13 +32,6 @@ public data Disposition [copy] {
     fate: Fate;
 }
 
-public data EdgeRow {
-    source: u64;
-    destination: Destination;
-    disposition_len: u64;
-    dispositions: [Disposition; 16];
-}
-
 public data Callee [copy] {
     kind: u8;
     id: u64;
@@ -51,18 +40,6 @@ public data Callee [copy] {
 public data Actual [copy] {
     kind: u8;
     id: u64;
-}
-
-public data InvocationRow {
-    site_block: u64;
-    site_step: u64;
-    callee: Callee;
-    has_required_contract: bool8;
-    required_contract: u64;
-    actual_len: u64;
-    actuals: [Actual; 16];
-    requirement_len: u64;
-    requirements: [u64; 16];
 }
 
 public const DUP_STATUS_UNIQUE: u8 = 0u8;
@@ -313,107 +290,5 @@ public machine invocation_push_requirement_slice(
             PushSliceOutcome { ok: true, next_len: requirement_len + 1u64 }
         },
         false -> PushSliceOutcome { ok: false, next_len: requirement_len }
-    }
-}
-
-public machine edge_row_init(
-    row: @mutable EdgeRow,
-    source: u64,
-    destination: Destination
-) {
-    row.source = source;
-    row.destination = destination;
-    row.disposition_len = 0u64;
-}
-
-public machine edge_push_disposition(
-    row: @mutable EdgeRow,
-    obligation: u64,
-    fate: Fate
-) -> bool8 {
-    let outcome: PushSliceOutcome = edge_push_disposition_slice(@mutable row.dispositions[..], row.disposition_len, obligation, fate);
-    match outcome.ok {
-        true -> {
-            row.disposition_len = outcome.next_len;
-            true
-        },
-        false -> false
-    }
-}
-
-public machine edge_contains_obligation(
-    row: @EdgeRow,
-    obligation: u64
-) -> bool8 {
-    let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
-        true -> row.disposition_len,
-        _ -> EDGE_MAX_DISPOSITIONS
-    };
-    edge_contains_obligation_slice(@row.dispositions[..], limit, obligation)
-}
-
-public machine edge_has_duplicate_obligation(
-    row: @EdgeRow
-) -> bool8 {
-    let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
-        true -> row.disposition_len,
-        _ -> EDGE_MAX_DISPOSITIONS
-    };
-    mutable slots: [u64; 16];
-    edge_has_duplicate_obligation_indexed(@row.dispositions[..], limit, @mutable slots[..]) == DUP_STATUS_DUPLICATE
-}
-
-public machine edge_dispositions_match_destination(
-    row: @EdgeRow
-) -> bool8 {
-    let limit: u64 = match row.disposition_len <= EDGE_MAX_DISPOSITIONS {
-        true -> row.disposition_len,
-        _ -> EDGE_MAX_DISPOSITIONS
-    };
-    edge_dispositions_match_destination_slice(row.destination, @row.dispositions[..], limit)
-}
-
-public machine invocation_row_init(
-    row: @mutable InvocationRow,
-    site_block: u64,
-    site_step: u64,
-    callee: Callee,
-    has_required_contract: bool8,
-    required_contract: u64
-) {
-    row.site_block = site_block;
-    row.site_step = site_step;
-    row.callee = callee;
-    row.has_required_contract = has_required_contract;
-    row.required_contract = required_contract;
-    row.actual_len = 0u64;
-    row.requirement_len = 0u64;
-}
-
-public machine invocation_push_actual(
-    row: @mutable InvocationRow,
-    actual: Actual
-) -> bool8 {
-    let outcome: PushSliceOutcome = invocation_push_actual_slice(@mutable row.actuals[..], row.actual_len, actual);
-    match outcome.ok {
-        true -> {
-            row.actual_len = outcome.next_len;
-            true
-        },
-        false -> false
-    }
-}
-
-public machine invocation_push_requirement(
-    row: @mutable InvocationRow,
-    obligation: u64
-) -> bool8 {
-    let outcome: PushSliceOutcome = invocation_push_requirement_slice(@mutable row.requirements[..], row.requirement_len, obligation);
-    match outcome.ok {
-        true -> {
-            row.requirement_len = outcome.next_len;
-            true
-        },
-        false -> false
     }
 }

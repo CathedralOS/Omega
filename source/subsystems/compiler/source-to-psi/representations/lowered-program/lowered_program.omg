@@ -130,14 +130,6 @@ public machine lp_classify_formal_scalar(
     |sub|::lp_classify_formal_scalar(scalar, erased, has_borrow, borrowed_width)
 }
 
-public machine lp_edge_row_init(
-    row: @mutable |lp_edges|::EdgeRow,
-    source: u64,
-    destination: |lp_edges|::Destination
-) {
-    |sub|::lp_edge_row_init(row, source, destination);
-}
-
 public machine lp_edge_push_disposition_slice(
     dispositions: @mutable [|lp_edges|::Disposition],
     disposition_len: u64,
