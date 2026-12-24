@@ -340,7 +340,7 @@ machine close_scalar(
                     InspectionStatus::UnsupportedShape,
                 !|callbacks|::resolve(@scratch.graph, @scratch.summary, parameters, operations, arguments, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], @mutable links.formals[..]) ->
                     InspectionStatus::UnsupportedShape,
-                !call_rows(@scratch.graph, @scratch.summary, @mutable links, operations, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], 0) || !linked(bytes, @scratch.graph, @mutable links, @scratch.summary, parameters, operations, arguments, 0) ->
+                !call_rows(@scratch.graph, @scratch.summary, @mutable links, operations, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], 0) || !linked(bytes, @scratch.graph, @mutable links, @mutable scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
                 !|inputs|::resolve_loans(@links.loans, @mutable scratch.summary.blocks.records, |inputs|::MAX_INPUTS) -> InspectionStatus::UnsupportedShape,
                 !|components|::publish_groups(@mutable links.components, @mutable scratch.summary, 0) -> InspectionStatus::UnsupportedShape,
@@ -434,7 +434,7 @@ machine bodies(
                             false,
                         (native_admission && !|scalar|::supports_native_output(@body, machine_row.owns_obligations)) || (!native_admission && !|scalar|::supports_scalar_output(@body)) ->
                             false,
-                        body.has_safety_obligations && !bind_operation_seals(section, keys, goals, work, owner, @mutable operations[first_operation..first_operation + body.operation_count], 0) ->
+                        body.has_safety_obligations && !bind_operation_seals(section, keys, goals, work, owner, @mutable summary.blocks.proofs, @mutable operations[first_operation..first_operation + body.operation_count], 0) ->
                             false,
                         // Rust mints Trap coverage obligations at trapping operations
                         // as well as explicit exits. A declaration alone is insufficient.
@@ -494,6 +494,7 @@ machine bodies(
 machine bind_index(
     section: @[u8],
     link: |evidence|::GoalLink,
+    proofs: @mutable |scalar|::ProofWordPool,
     op: @mutable |scalar|::ScalarOperation
 ) -> bool8 {
     mutable expected: |integer|::Payload;
@@ -506,7 +507,7 @@ machine bind_index(
         !|records|::goal_matches(section, link, @expected) -> false,
         _ -> {
             let fingerprint: [u8; 32] = |loading|::read_bytes32_from(@section[start..start + 32]);
-            |scalar|::retain_proof_bundle(op, @fingerprint)
+            |scalar|::retain_proof_bundle(op, proofs, @fingerprint)
         }
     }
 }
@@ -517,6 +518,7 @@ machine bind_operation_seals(
     goals: @[|evidence|::GoalLink],
     work: @mutable |loading|::LoadAccount,
     owner: u64,
+    proofs: @mutable |scalar|::ProofWordPool,
     operations: @mutable [|scalar|::ScalarOperation],
     i: u64
 ) -> bool8
@@ -537,18 +539,18 @@ machine bind_operation_seals(
                         op.runtime_index.obligation,
                         work
                     );
-                    transition bind_index(section, link, @mutable operations[i]) {
-                        true -> bind_operation_seals(section, keys, goals, work, owner, operations, i + 1),
+                    transition bind_index(section, link, proofs, @mutable operations[i]) {
+                        true -> bind_operation_seals(section, keys, goals, work, owner, proofs, operations, i + 1),
                         false -> false
                     }
                 },
-                op.obligation == 0 -> bind_operation_seals(section, keys, goals, work, owner, operations, i + 1),
+                op.obligation == 0 -> bind_operation_seals(section, keys, goals, work, owner, proofs, operations, i + 1),
                 !|scalar|::native_checked_integer(op.kind) -> false,
                 _ ->
                     match |evidence|::integer_seal(section, keys, goals, owner, op.id, op.obligation, work) {
                         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
-                            transition |scalar|::retain_proof_bundle(@mutable operations[i], @fingerprint) {
-                                true -> bind_operation_seals(section, keys, goals, work, owner, operations, i + 1),
+                            transition |scalar|::retain_proof_bundle(@mutable operations[i], proofs, @fingerprint) {
+                                true -> bind_operation_seals(section, keys, goals, work, owner, proofs, operations, i + 1),
                                 false -> false
                             }
                         },
@@ -631,7 +633,7 @@ machine linked(
     bytes: @[u8],
     graph: @|scope|::ScalarGraph,
     links: @mutable CallLinks,
-    summary: @ScalarProgram,
+    summary: @mutable ScalarProgram,
     params: @[|scalar|::ScalarValue],
     ops: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
@@ -723,7 +725,7 @@ machine check_calls(
     bytes: @[u8],
     graph: @|scope|::ScalarGraph,
     links: @mutable CallLinks,
-    summary: @ScalarProgram,
+    summary: @mutable ScalarProgram,
     params: @[|scalar|::ScalarValue],
     caller_params: @[|scalar|::ScalarValue],
     caller_ops: @mutable [|scalar|::ScalarOperation],
@@ -754,13 +756,19 @@ machine check_calls(
                         @caller_ops[..operation_index],
                         caller_ops[operation_index]
                     );
-                    caller_ops[operation_index].result_interval = derived;
+                    match operation_index < summary.blocks.intervals.rows.length {
+                        true -> {
+                            summary.blocks.intervals.rows[operation_index] = derived;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
             // Initializers and stores can use earlier call results. Their
             // intervals are available only after checking those calls.
-            transition !|obligations|::pending(@caller_ops[operation_index].data_domain) || |obligations|::proves(
+            let cur_domain: |obligations|::Obligation = |obligations|::get_domain(@summary.blocks.domains, caller_ops[operation_index].domain_slot);
+            transition !|obligations|::pending(@cur_domain) || |obligations|::proves(
                     bytes,
                     @caller.body,
                     @summary.blocks,
@@ -796,7 +804,12 @@ machine check_calls(
                 source >= graph.rows.length -> false,
                 !runtime && !(op.external in |scalar|::ExternalCall::None) -> {
                     caller_ops[operation_index].preserves_inputs = false;
-                    caller_ops[operation_index].result_interval = |ranges|::full_range(op.result.scalar_type);
+                    match operation_index < summary.blocks.intervals.rows.length {
+                        true -> {
+                            summary.blocks.intervals.rows[operation_index] = |ranges|::full_range(op.result.scalar_type);
+                        },
+                        false -> {}
+                    };
                     check_calls(bytes, graph, links, summary, params, caller_params, caller_ops, arguments, caller, resolved, operation_index + 1, ordinal +| 1)
                 },
                 _ -> {
@@ -841,9 +854,10 @@ machine check_calls(
                                     // The whole graph must close, without circular guarantees.
                                     let linked: |scalar|::ScalarOperation = link_result(
                                         op,
+                                        operation_index,
                                         recursive,
                                         @callee,
-                                        @summary.blocks,
+                                        @mutable summary.blocks,
                                         @caller.body,
                                         params,
                                         caller_params,
@@ -884,9 +898,10 @@ machine check_calls(
 // the caller's argument values only after substituting every operand.
 machine link_result(
     op: |scalar|::ScalarOperation,
+    op_index: u64,
     recursive: bool8,
     callee: @LoadedMachine,
-    blocks: @|scalar|::ScalarBlocks,
+    blocks: @mutable |scalar|::ScalarBlocks,
     caller: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
     caller_params: @[|scalar|::ScalarValue],
@@ -903,7 +918,7 @@ machine link_result(
         false -> {}
     };
     let available: bool8 = !recursive && callee.body.result_bound.present;
-    result.result_interval = match available {
+    mutable out_interval: |ranges|::ScalarInterval = match available {
         true -> callee.body.result_bound.range,
         false -> |ranges|::full_range(op.result.scalar_type)
     };
@@ -911,10 +926,26 @@ machine link_result(
     let end: u64 = start +| callee.body.parameter_count;
     let stop: u64 = op.argument_start +| op.argument_count;
     transition {
-        !available || callee.body.result_bound.expression in |conditions|::Term::Invalid -> result,
-        start > end || end > params.length || op.argument_start > stop || stop > arguments.length -> result,
+        !available || callee.body.result_bound.expression in |conditions|::Term::Invalid -> {
+            match op_index < blocks.intervals.rows.length {
+                true -> {
+                    blocks.intervals.rows[op_index] = out_interval;
+                },
+                false -> {}
+            };
+            result
+        },
+        start > end || end > params.length || op.argument_start > stop || stop > arguments.length -> {
+            match op_index < blocks.intervals.rows.length {
+                true -> {
+                    blocks.intervals.rows[op_index] = out_interval;
+                },
+                false -> {}
+            };
+            result
+        },
         _ -> {
-            result.result_expression = |scalar|::substitute(
+            let expr: |conditions|::Term = |scalar|::substitute(
                 callee.body.result_bound.expression,
                 @params[start..end],
                 @arguments[op.argument_start..stop],
@@ -924,21 +955,20 @@ machine link_result(
                 op.record_arguments,
                 prior
             );
-            let derived: |ranges|::ScalarInterval = |scalar|::term_range(
-                result.result_expression,
-                op.result.scalar_type,
-                blocks,
-                caller,
-                arguments,
-                caller_params,
-                prior
-            );
+            let _stored: bool8 = |conditions|::set_expression(@mutable blocks.expressions, @mutable result.expression_slot, expr);
+            let derived: |ranges|::ScalarInterval = |scalar|::term_range(expr, op.result.scalar_type, blocks, caller, arguments, caller_params, prior);
             match derived.valid {
                 true -> {
-                    result.result_interval = |ranges|::intersection(callee.body.result_bound.range, derived);
+                    out_interval = |ranges|::intersection(callee.body.result_bound.range, derived);
                     // Intersecting the declared bounds cannot remove a
                     // factor guaranteed by this substituted equation.
-                    result.result_interval.divisor = derived.divisor;
+                    out_interval.divisor = derived.divisor;
+                },
+                false -> {}
+            };
+            match op_index < blocks.intervals.rows.length {
+                true -> {
+                    blocks.intervals.rows[op_index] = out_interval;
                 },
                 false -> {}
             };

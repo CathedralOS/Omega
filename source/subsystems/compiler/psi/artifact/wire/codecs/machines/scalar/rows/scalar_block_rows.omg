@@ -350,8 +350,7 @@ public machine read_blocks(
                                         body,
                                         @mutable row,
                                         @mutable guards,
-                                        @mutable table.cases,
-                                        @mutable table.records,
+                                        table,
                                         @mutable transfers
                                     ) {
                                     true -> {
@@ -505,8 +504,7 @@ machine read_exit(
     body: @mutable |scalar|::ScalarBodyResult,
     row: @mutable |scalar|::ScalarBlock,
     guards: @mutable |scalar|::CrashGuards,
-    dispatches: @mutable |cases|::Table,
-    records: @mutable |inputs|::Table,
+    table: @mutable |scalar|::ScalarBlocks,
     transfers: @mutable |inputs|::BlockInputs
 ) -> bool8 {
     let offset: u64 = pos.offset;
@@ -518,17 +516,17 @@ machine read_exit(
             locals.discard == 0 && locals.open_reference == 0 && read_external_completion_exit(bytes, pos, row),
         bytes[offset] == |terminator|::TAG_STRUCTURAL_CASE -> {
             // Payload projections do not create ArrivalInvariant obligations.
-            let dispatch: |cases|::Dispatch = |cases|::read(bytes, pos, locals, dispatches);
+            let dispatch: |cases|::Dispatch = |cases|::read(bytes, pos, locals, @mutable table.cases);
             row.exit = |scalar|::ScalarExit::StructuralCase { dispatch: dispatch };
             dispatch.count != 0
         },
         bytes[offset] == |terminator|::TAG_INVOKE_NO_NORMAL -> {
             transition index < sites.length && end < ops.length && |sets|::empty(locals.roots) && locals.discard == 0 && locals.open_reference == 0 {
-                true -> read_invoke(bytes, pos, locals, arguments, body, row, records, sites[index], ops, end),
+                true -> read_invoke(bytes, pos, locals, arguments, body, row, table, sites[index], ops, end),
                 false -> false
             }
         },
-        _ -> read_ordinary_exit(@ops[..end], locals, bytes, pos, arguments, body, row, records, transfers)
+        _ -> read_ordinary_exit(@ops[..end], locals, bytes, pos, arguments, body, row, @mutable table.records, transfers)
     }
 }
 
@@ -571,7 +569,7 @@ machine read_invoke(
     arguments: @mutable [u64],
     body: @mutable |scalar|::ScalarBodyResult,
     row: @mutable |scalar|::ScalarBlock,
-    records: @mutable |inputs|::Table,
+    table: @mutable |scalar|::ScalarBlocks,
     site: |scalar|::CallSite,
     ops: @mutable [|scalar|::ScalarOperation],
     end: u64
@@ -593,10 +591,10 @@ machine read_invoke(
             };
             let target: DecodedTarget = target_arguments(bytes, pos, arguments, op.argument_start, head.secondary_id);
             transition {
-                !|call_operands|::call_payload(bytes, pos, @mutable op, site, target, records, locals, row.id == body.entry_block) || !|row_fields|::byte_is(bytes, pos, 0) ->
+                !|call_operands|::call_payload(bytes, pos, @mutable table.routes, @mutable op, site, target, @mutable table.records, locals, row.id == body.entry_block) || !|row_fields|::byte_is(bytes, pos, 0) ->
                     false,
                 op.constant != (|scalar|::CRASH_MASK_TRAP as u64) && op.constant != (|scalar|::CRASH_MASK_ABORT as u64) -> false,
-                !|operation_rows|::admit_operation(body, op, arguments.length, false) -> false,
+                !|operation_rows|::admit_operation(body, table, op, arguments.length, false) -> false,
                 _ -> {
                     ops[end] = op;
                     row.op_count = row.op_count +| 1;

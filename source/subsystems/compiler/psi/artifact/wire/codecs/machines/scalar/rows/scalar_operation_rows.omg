@@ -123,13 +123,13 @@ public machine read_operations(
                         (result.scalar_type.tag == |places|::SCALAR_CALLABLE) != (op.kind == |scalar|::SELECT_MACHINE) -> false,
                         !kind.ok || (op.kind != |scalar|::CALL_MACHINE && unit != unit_operation(op.kind)) || storage != storage_operation(op.kind) || (!unit && !storage && result.id == 0) ->
                             false,
-                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !(match op.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, pos, @mutable op, locals, @mutable table.literals[..], @mutable table.literal_count), false -> read_operands(bytes, pos, @mutable op, site, @mutable table.records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, pos, 0) ->
+                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id) != call || !(match op.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, pos, @mutable op, locals, @mutable table.literals[..], @mutable table.literal_count), false -> read_operands(bytes, pos, @mutable table.routes, @mutable op, site, @mutable table.records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, pos, 0) ->
                             false,
                         !call && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.result.scalar_type.qualifications != 0 -> false,
-                        !|obligations|::retain(locals, @mutable op) -> false,
-                        !admit_operation(body, op, arguments.length, boundary) -> false,
+                        !|obligations|::retain(locals, @mutable table.domains, @mutable op) -> false,
+                        !admit_operation(body, table, op, arguments.length, boundary) -> false,
                         _ -> {
-                            |obligations|::join_stores(locals, rows, body.operation_count, op_index, @mutable op);
+                            |obligations|::join_stores(locals, @mutable table.domains, rows, body.operation_count, op_index, @mutable op);
                             rows[op_index] = op;
                             read_operations(qualifications, locals, bytes, pos, rows, sites, block_id, body, table, arguments, count, op_index + 1)
                         }
@@ -144,6 +144,7 @@ public machine read_operations(
 // proof order, and obligation numbering.
 public machine admit_operation(
     body: @mutable |scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
     op: |scalar|::ScalarOperation,
     capacity: u64,
     boundary: bool8
@@ -164,11 +165,13 @@ public machine admit_operation(
                 },
                 false -> {}
             };
-            body.has_data_obligations = body.has_data_obligations || |obligations|::pending(@op.data_domain);
+            let op_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, op.domain_slot);
+            body.has_data_obligations = body.has_data_obligations || |obligations|::pending(@op_domain);
             body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0 || op.runtime_index.obligation != 0;
             body.has_indirect_call = body.has_indirect_call || boundary || op.kind == |scalar|::CALL_MACHINE;
             body.has_opaque_local_write = body.has_opaque_local_write || op.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || op.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
-            body.has_guarded_call = body.has_guarded_call || !|crash_routes|::unconditional(op.routes);
+            let op_routes: |crash_routes|::RoutePredicates = |crash_routes|::get_route(@table.routes, op.route_slot);
+            body.has_guarded_call = body.has_guarded_call || !|crash_routes|::unconditional(op_routes);
             body.has_trapping_integer = body.has_trapping_integer || op.kind == |structural|::OP_TRAPPING_INTEGER;
             // EstablishReference creates one Loan before the operation.
             // Its access and source were checked by establish_reference.
@@ -203,6 +206,7 @@ public machine admit_operation(
 public machine read_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
+    routes: @mutable |crash_routes|::RoutePool,
     op: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     records: @mutable |inputs|::Table,
@@ -337,7 +341,7 @@ public machine read_operands(
         |call_operands|::returns_record(op.kind) -> {
             // Arguments cannot observe the destination of this call.
             transition {
-                !|call_operands|::call_operands(bytes, pos, op, site, records, arguments, locals, entry) -> false,
+                !|call_operands|::call_operands(bytes, pos, routes, op, site, records, arguments, locals, entry) -> false,
                 _ -> {
                     let place: u64 = produced.prefix.slot_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, op.id, locals);
@@ -382,10 +386,10 @@ public machine read_operands(
                 bytes,
                 pos,
                 4
-            ) && |call_operands|::call_evidence(bytes, pos, op, locals, false, false, 0)
+            ) && |call_operands|::call_evidence(bytes, pos, routes, op, locals, false, false, 0)
         },
         |scalar|::direct_call(op.kind) || op.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR ->
-            |call_operands|::call_operands(bytes, pos, op, site, records, arguments, locals, entry),
+            |call_operands|::call_operands(bytes, pos, routes, op, site, records, arguments, locals, entry),
         op.kind == |structural|::OP_BYTE_SEQUENCE_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || op.kind == |structural|::OP_FIXED_ARRAY_LENGTH || op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
             |element_views|::read_collection(bytes, pos, op, locals),
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> |projections|::read_membership(bytes, pos, op, locals),

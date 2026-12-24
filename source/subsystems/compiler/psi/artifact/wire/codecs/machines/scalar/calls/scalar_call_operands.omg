@@ -28,6 +28,7 @@ public machine returns_record(
 public machine call_operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
+    routes: @mutable |crash_routes|::RoutePool,
     op: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     records: @mutable |inputs|::Table,
@@ -47,7 +48,7 @@ public machine call_operands(
         false -> |block_rows|::read_target(bytes, pos, arguments, op.argument_start)
     };
     transition site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id {
-        true -> call_payload(bytes, pos, op, site, target, records, locals, entry),
+        true -> call_payload(bytes, pos, routes, op, site, target, records, locals, entry),
         false -> false
     }
 }
@@ -55,6 +56,7 @@ public machine call_operands(
 public machine call_payload(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
+    routes: @mutable |crash_routes|::RoutePool,
     op: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     target: |block_rows|::DecodedTarget,
@@ -77,13 +79,14 @@ public machine call_payload(
         !boundary && !compact && !|row_fields|::empty_lists(bytes, pos, 2) -> false,
         (boundary || op.kind != |scalar|::SCALAR_CALL) && (!record_arguments(bytes, pos, op, records, locals, entry) || !|row_fields|::count_is(bytes, pos, 0)) ->
             false,
-        _ -> call_evidence(bytes, pos, op, locals, boundary, record, site.boundary_crash_mask)
+        _ -> call_evidence(bytes, pos, routes, op, locals, boundary, record, site.boundary_crash_mask)
     }
 }
 
 public machine call_evidence(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
+    routes: @mutable |crash_routes|::RoutePool,
     op: @mutable |scalar|::ScalarOperation,
     locals: @mutable |local_records|::Locals,
     boundary: bool8,
@@ -100,9 +103,15 @@ public machine call_evidence(
             true
         },
         _ -> {
-            let mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable op.routes);
+            mutable decoded_routes: |crash_routes|::RoutePredicates = |crash_routes|::RoutePredicates { .. };
+            let mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable decoded_routes);
             op.constant = mask as u64;
-            mask != 255u8 && (!record || |row_fields|::count_is(bytes, pos, 0))
+            let stored: bool8 = mask != 255u8 && (|crash_routes|::unconditional(decoded_routes) || |crash_routes|::alloc_route(
+                routes,
+                @mutable op.route_slot,
+                decoded_routes
+            ));
+            stored && (!record || |row_fields|::count_is(bytes, pos, 0))
         }
     }
 }

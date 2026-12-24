@@ -164,7 +164,7 @@ public machine normal_clauses(
         body.record_result.reference -> false,
         body.record_result.storage != 0 -> {
             let start: u64 = pos.offset;
-            |range_evidence|::local_ranges(bytes, body, table, arguments, params, ops, 0);
+            |range_evidence|::local_ranges(bytes, body, table, arguments, params, @ops[..], 0);
             structural_returns(bytes, pos, locals, table, arguments, params, ops, body, start, 0, false)
         },
         !body.declared_must_crash && result.id != 0 && !full.valid -> false,
@@ -456,7 +456,7 @@ public machine matches_result(
     interval: |ranges|::ScalarInterval
 ) -> bool8 {
     transition {
-        !matches_expression(bound.expression, ops, value) -> false,
+        !matches_expression(@table.expressions, bound.expression, ops, value) -> false,
         bound.choices.count == 0 -> true,
         _ -> {
             let index: u64 = |crash_guards|::producer(ops, ops.length, value);
@@ -470,6 +470,7 @@ public machine matches_result(
 }
 
 machine matches_expression(
+    expressions: @|conditions|::ExpressionPool,
     expected: |conditions|::Term,
     ops: @[|scalar|::ScalarOperation],
     value: u64
@@ -485,7 +486,7 @@ machine matches_expression(
             };
             transition {
                 slot >= ops.length -> false,
-                |scalar|::direct_call(ops[slot].kind) -> |conditions|::same(expected, ops[slot].result_expression),
+                |scalar|::direct_call(ops[slot].kind) -> |conditions|::same(expected, |conditions|::get_expression(expressions, ops[slot].expression_slot)),
                 expected in |conditions|::Term::Affine ->
                     match expected {
                         |conditions|::Term::Affine { id, width, scale, offset } -> returns_affine(ops, slot, id, width, scale, offset),
@@ -752,6 +753,7 @@ machine valid_route(
 
 public machine contract_tail(
     table: @|inputs|::Table,
+    selections: @mutable |callbacks|::SelectionPool,
     header: @|declaration|::CheckedMachineDeclaration,
     operations: @mutable [|scalar|::ScalarOperation],
     contract: |scalar|::ContractSpans,
@@ -786,7 +788,7 @@ public machine contract_tail(
                 // Only the crash axis may carry a guarantee in this profile.
                 !|row_fields|::byte_is(bytes, pos, 0) || !|row_fields|::byte_is(bytes, pos, 0) || !crash_promise(bytes, pos, body) -> false,
                 // Published suspension and blocking, then the retained application.
-                !|row_fields|::byte_is(bytes, pos, 0) || !|row_fields|::byte_is(bytes, pos, blocking) || !|callbacks|::read(bytes, pos, header, operations, body, table, @mutable effects) ->
+                !|row_fields|::byte_is(bytes, pos, 0) || !|row_fields|::byte_is(bytes, pos, blocking) || !|callbacks|::read(bytes, pos, header, operations, body, table, selections, @mutable effects) ->
                     false,
                 // Checked service reach and synchronous entries, then optional writes.
                 !service_list(bytes, pos, contract.services, false) || !service_list(bytes, pos, contract.synchronous, false) || !published_writes(bytes, pos, locals, body) ->

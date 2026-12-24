@@ -795,12 +795,14 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
         };
         let body: |body|::ScalarBodyResult = |body|::ScalarBodyResult { operation_count: 1, site_count: 1, .. };
         mutable records: |inputs|::Table;
+        mutable selections: |callbacks|::SelectionPool;
         mutable effects: |callbacks|::Effects;
         transition {
             header.status != |decl|::CALLABLE_OK || header.next_offset != 112 -> |callbacks|::Selection { .. },
-            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable effects) -> |callbacks|::Selection { .. },
+            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable selections, @mutable effects) ->
+                |callbacks|::Selection { .. },
             pos.offset != input.length || !effects.terminates || effects.crashes != 0 -> |callbacks|::Selection { .. },
-            _ -> ops[0].selection
+            _ -> |callbacks|::get_selection(@selections, ops[0].selection_slot)
         }
     }
 }
@@ -875,12 +877,14 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
         body.site_count = 2;
         body.layout.parameters.start = 1;
         body.layout.parameters.span.count = 1;
+        mutable selections: |callbacks|::SelectionPool;
         mutable effects: |callbacks|::Effects;
         transition {
             header.status != |decl|::CALLABLE_OK || pos.offset != 113 -> |callbacks|::Selection { .. },
-            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable effects) -> |callbacks|::Selection { .. },
+            !|callbacks|::read(input, @mutable pos, @header.declaration, @mutable ops[..], @body, @records, @mutable selections, @mutable effects) ->
+                |callbacks|::Selection { .. },
             pos.offset != input.length || !effects.terminates || effects.crashes != 0 || effects.writes != 1 -> |callbacks|::Selection { .. },
-            _ -> ops[1].selection
+            _ -> |callbacks|::get_selection(@selections, ops[1].selection_slot)
         }
     }
 }

@@ -623,6 +623,7 @@ machine lower_one_scalar_op(
 // The proof belongs to the original operation, before instruction selection.
 machine bind_checked_integer(
     machine_id: u64,
+    proofs: @|scalar_body|::ProofWordPool,
     op: |scalar_body|::ScalarOperation,
     index: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
@@ -631,7 +632,7 @@ machine bind_checked_integer(
     transition {
         index >= OP_CAPACITY || !|scalar_body|::native_checked_integer(op.kind) -> false,
         out_input.operations[index].psi_operation != op.id || out_input.operations[index].obligation != op.obligation -> false,
-        !|scalar_body|::proof_bundle_bytes(@op, @mutable fingerprint) -> false,
+        !|scalar_body|::proof_bundle_bytes(@op, proofs, @mutable fingerprint) -> false,
         _ ->
             match out_input.entry {
                 |abstract_ir|::EntryInput::Published { entry } -> {
@@ -655,6 +656,7 @@ machine bind_checked_integer(
 
 machine translate_scalar_ops(
     types: @|value_types|::ValueTypeTable,
+    proofs: @|scalar_body|::ProofWordPool,
     machine_id: u64,
     ops: @[|scalar_body|::ScalarOperation],
     records: @|inputs|::Table,
@@ -689,6 +691,7 @@ machine translate_scalar_ops(
             );
             transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= OP_CAPACITY && (op.obligation == 0 || bind_checked_integer(
                     machine_id,
+                    proofs,
                     op,
                     dest_cursor,
                     out_input
@@ -697,6 +700,7 @@ machine translate_scalar_ops(
                 true ->
                     translate_scalar_ops(
                         types,
+                        proofs,
                         machine_id,
                         ops,
                         records,
@@ -1195,6 +1199,7 @@ machine translate_blocks(
                     };
                     let ops_out: ScalarOpEmitOutcome = translate_scalar_ops(
                         types,
+                        @blocks_table.proofs,
                         machine_id,
                         ops,
                         @blocks_table.records,
