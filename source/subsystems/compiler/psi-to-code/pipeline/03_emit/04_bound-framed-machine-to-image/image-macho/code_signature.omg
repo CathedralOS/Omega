@@ -186,7 +186,7 @@ machine copy_into(
                 dst[dst_pos] = src[i];
                 loop (src, dst, dst_pos + 1u64, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -213,7 +213,7 @@ machine zero_fill(
                 dst[i] = 0u8;
                 loop (dst, i + 1u64, end)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -580,7 +580,7 @@ public machine parse_code_signature_identifier(
                         },
                     false -> find_nul(bytes, start, end, i + 1u64)
                 },
-            _ -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
+            false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
         }
     }
 
@@ -726,7 +726,7 @@ machine hash_full_page(
                 compress_page_block(state, empty);
                 hash_blocks(state, @remaining[64..], consumed + 64u64, zero_prefix)
             },
-            _ -> {
+            false -> {
                 state.w[0] = 2147483648u32 as + |numeric_policy|::Wrapping;
                 state.w[1] = 0u32 as + |numeric_policy|::Wrapping;
                 state.w[2] = 0u32 as + |numeric_policy|::Wrapping;
@@ -770,7 +770,7 @@ machine hash_full_page(
                 state.w[index + 3u64] = (((x3 & 0xffu32) <<% 24u32) | ((x3 & 0xff00u32) <<% 8u32) | ((x3 >> 8u32) & 0xff00u32) | (x3 >> 24u32)) as + |numeric_policy|::Wrapping;
                 load(state, block, index + 4u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -813,7 +813,7 @@ machine hash_full_page(
 
                 expand(state, index + 4u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -830,7 +830,7 @@ machine hash_full_page(
                 |byte_obs|::store_u32_le(@mutable state.out32[..], index * 4u64, be);
                 write_digest(state, index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -922,7 +922,7 @@ machine compress_page_block(
 
                 rounds_data(state, constants, index + 8u64, na7, na6, na5, na4, ne7, ne6, ne5, ne4)
             },
-            _ -> {
+            false -> {
                 state.h[0] = state.h[0] + (((a & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
                 state.h[1] = state.h[1] + (((b & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
                 state.h[2] = state.h[2] + (((c & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
@@ -1002,7 +1002,7 @@ machine compress_page_block(
 
                 rounds_zero(state, constants, index + 8u64, na7, na6, na5, na4, ne7, ne6, ne5, ne4)
             },
-            _ -> {
+            false -> {
                 state.h[0] = state.h[0] + (((a & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
                 state.h[1] = state.h[1] + (((b & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
                 state.h[2] = state.h[2] + (((c & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);

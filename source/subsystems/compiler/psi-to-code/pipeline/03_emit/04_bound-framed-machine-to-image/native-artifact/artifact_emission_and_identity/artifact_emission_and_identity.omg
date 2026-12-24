@@ -75,20 +75,20 @@ machine bsearch_u64_loop(
     terminates by span {
     match span == 0u64 {
         true -> BSearchResult { found: false, idx: 0u64 },
-        _ -> {
+        false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             match half <= span_m1 && half < arr.length - lo {
                 false -> BSearchResult { found: false, idx: 0u64 },
-                _ -> {
+                true -> {
                     let mid: u64 = lo + half;
                     let v: u64 = arr[mid];
                     match v == needle {
                         true -> BSearchResult { found: true, idx: mid },
-                        _ ->
+                        false ->
                             match v < needle {
                                 true -> bsearch_u64_loop(arr, mid + 1u64, span_m1 - half, needle),
-                                _ -> bsearch_u64_loop(arr, lo, half, needle)
+                                false -> bsearch_u64_loop(arr, lo, half, needle)
                             }
                     }
                 }
@@ -124,7 +124,7 @@ machine count_ops_single_pass_loop(
     terminates by op_remaining {
     match op_remaining == 0u64 {
         true -> ERR_OK,
-        _ -> {
+        false -> {
             let op_idx: u64 = op_remaining - 1u64;
             let hit: BSearchResult = bsearch_u64_loop(sorted_targets, 0u64, sorted_targets.length, module_ops[op_idx]);
             match hit.found && hit.idx < sorted_targets.length {
@@ -132,13 +132,13 @@ machine count_ops_single_pass_loop(
                     let prev: u8 = counts[hit.idx];
                     match prev >= 1u8 {
                         true -> ERR_OP_REJOIN_NON_UNIQUE,
-                        _ -> {
+                        false -> {
                             counts[hit.idx] = prev + 1u8;
                             count_ops_single_pass_loop(sorted_targets, module_ops, op_idx, counts)
                         }
                     }
                 },
-                _ -> count_ops_single_pass_loop(sorted_targets, module_ops, op_idx, counts)
+                false -> count_ops_single_pass_loop(sorted_targets, module_ops, op_idx, counts)
             }
         }
     }
@@ -152,11 +152,11 @@ machine all_counts_one_loop(
     terminates by remaining {
     match remaining == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             let idx: u64 = remaining - 1u64;
             match counts[idx] == 1u8 {
                 true -> all_counts_one_loop(counts, idx),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -194,29 +194,29 @@ public machine validate_boundary_application_coverage_with_scratch(
 ) -> u8 {
     match !is_valid_evidence_scope_tag(scope_tag) {
         true -> ERR_MISSING_COVERAGE,
-        _ ->
+        false ->
             match !has_coverage {
                 true ->
                     match !demands_empty || scope_requires_coverage(scope_tag) {
                         true -> ERR_MISSING_COVERAGE,
-                        _ -> ERR_OK
+                        false -> ERR_OK
                     },
-                _ ->
+                false ->
                     match !coverage_terminal_matches {
                         true -> ERR_TERMINAL_MISMATCH,
-                        _ ->
+                        false ->
                             match !demands_match {
                                 true -> ERR_DEMANDS_MISMATCH,
-                                _ ->
+                                false ->
                                     match sorted_ref_targets.length == 0u64 {
                                         true -> ERR_OK,
-                                        _ ->
+                                        false ->
                                             match sorted_ref_targets.length > counts_scratch.length {
                                                 true -> ERR_CAPACITY,
-                                                _ ->
+                                                false ->
                                                     match !u64_arr_strictly_sorted(sorted_ref_targets, 0u64) {
                                                         true -> ERR_OP_REJOIN_NON_UNIQUE,
-                                                        _ -> {
+                                                        false -> {
                                                             let target_count: u64 = sorted_ref_targets.length;
                                                             zero_u8_prefix_loop(counts_scratch, target_count, 0u64);
                                                             let pass: u8 = count_ops_single_pass_loop(
@@ -227,10 +227,10 @@ public machine validate_boundary_application_coverage_with_scratch(
                                                             );
                                                             match pass != ERR_OK {
                                                                 true -> pass,
-                                                                _ ->
+                                                                false ->
                                                                     match all_counts_one_loop(counts_scratch, target_count) {
                                                                         true -> ERR_OK,
-                                                                        _ -> ERR_OP_REJOIN_NON_UNIQUE
+                                                                        false -> ERR_OP_REJOIN_NON_UNIQUE
                                                                     }
                                                             }
                                                         }
@@ -269,12 +269,12 @@ machine closed_row_conflicts_loop(
     terminates by remaining {
     match remaining == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let idx: u64 = remaining - 1u64;
             let row: ClosedRequirementRow = closed_rows[idx];
             match row.closed_id == requirement_id && row.selected_id != selected_id {
                 true -> true,
-                _ -> closed_row_conflicts_loop(closed_rows, idx, requirement_id, selected_id)
+                false -> closed_row_conflicts_loop(closed_rows, idx, requirement_id, selected_id)
             }
         }
     }
@@ -328,7 +328,7 @@ machine validate_ext_reqs_loop(
                     r.selected_id
                 )) {
                 true -> ERR_EXTERNAL_COORD_INVALID,
-                _ -> validate_ext_reqs_loop(rows, idx + 1u64, true, r.requirement_id, plan_report_id, plan_digest, sorted_req_ids, closed_rows)
+                false -> validate_ext_reqs_loop(rows, idx + 1u64, true, r.requirement_id, plan_report_id, plan_digest, sorted_req_ids, closed_rows)
             }
         }
     }
@@ -343,7 +343,7 @@ public machine validate_external_requirement_applications(
 ) -> u8 {
     match !u64_arr_strictly_sorted(sorted_req_ids, 0u64) || !closed_rows_valid_loop(closed_rows, 0u64) {
         true -> ERR_EXTERNAL_COORD_INVALID,
-        _ -> validate_ext_reqs_loop(rows, 0u64, false, 0u64, plan_report_id, plan_digest, sorted_req_ids, closed_rows)
+        false -> validate_ext_reqs_loop(rows, 0u64, false, 0u64, plan_report_id, plan_digest, sorted_req_ids, closed_rows)
     }
 }
 
@@ -370,22 +370,22 @@ public machine validate_retained_native_artifact(
 ) -> u8 {
     match s.object_psi != s.manifest_semantic || s.image_psi != s.manifest_semantic {
         true -> ERR_SEMANTIC_DISAGREES,
-        _ ->
+        false ->
             match s.object_target != s.artifact_target || s.image_target != s.artifact_target {
                 true -> ERR_TARGET_DISAGREES,
-                _ ->
+                false ->
                     match !s.closure_matches {
                         true -> ERR_CLOSURE_DRIFT,
-                        _ ->
+                        false ->
                             match s.has_exclusion_receipt && !s.exclusion_matches {
                                 true -> ERR_EXCLUSION_DRIFT,
-                                _ ->
+                                false ->
                                     match s.closure_report_id == 0u64 {
                                         true -> ERR_ZERO_CLOSURE_REPORT,
-                                        _ ->
+                                        false ->
                                             match !s.identity_matches {
                                                 true -> ERR_IDENTITY_DISAGREES,
-                                                _ -> ERR_OK
+                                                false -> ERR_OK
                                             }
                                     }
                             }
@@ -403,12 +403,12 @@ public machine validate_program_image_runtime(
         true ->
             match runtime_matches_image {
                 true -> ERR_OK,
-                _ -> ERR_RUNTIME_ROSTER
+                false -> ERR_RUNTIME_ROSTER
             },
-        _ ->
+        false ->
             match component_count == 0u64 {
                 true -> ERR_OK,
-                _ -> ERR_RUNTIME_ROSTER
+                false -> ERR_RUNTIME_ROSTER
             }
     }
 }
@@ -426,12 +426,12 @@ machine scan_fma_loop(
     terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
-        _ -> {
+        false -> {
             let idx: u64 = remaining - 1u64;
             let m: MachineFmaRow = machines[idx];
             match m.in_execution_scope && m.has_nearest_fma {
                 true -> ERR_FMA_UNSUPPORTED,
-                _ -> scan_fma_loop(machines, idx)
+                false -> scan_fma_loop(machines, idx)
             }
         }
     }

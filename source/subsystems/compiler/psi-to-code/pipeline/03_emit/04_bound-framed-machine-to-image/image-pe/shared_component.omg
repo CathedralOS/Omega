@@ -34,11 +34,11 @@ public machine directory_rva_of(
 ) -> |sec|::OptU32 {
     transition offset > 4294967295u64 {
         true -> |sec|::OptU32 { some: false, value: 0u32 },
-        _ -> {
+        false -> {
             let off32: u32 = offset as u32;
             transition directory_rva > 4294967295u32 - off32 {
                 true -> |sec|::OptU32 { some: false, value: 0u32 },
-                _ -> |sec|::OptU32 { some: true, value: directory_rva + off32 }
+                false -> |sec|::OptU32 { some: true, value: directory_rva + off32 }
             }
         }
     }
@@ -61,15 +61,15 @@ public machine assign_export_ordinals(
     };
     transition explicit_ordinals.length == 0u64 {
         true -> fail_res,
-        _ -> {
+        false -> {
             let copied: CopyExplicitResult = copy_explicit(explicit_ordinals, out_ordinals, 0u64, 0u16);
             transition copied.ok {
                 false -> fail_res,
-                _ -> {
+                true -> {
                     let assigned: bool8 = fill_named(named_order, 0u64, out_ordinals, 1u16, copied.max_explicit);
                     transition assigned {
                         false -> fail_res,
-                        _ -> summarize(out_ordinals, 0u64, 65535u16, 0u16)
+                        true -> summarize(out_ordinals, 0u64, 65535u16, 0u16)
                     }
                 }
             }
@@ -88,10 +88,10 @@ public machine assign_export_ordinals(
             true -> {
                 transition ords[ordinal_index] == needle {
                     true -> true,
-                    _ -> contains_ord_prefix(ords, ordinal_index + 1u64, limit, needle)
+                    false -> contains_ord_prefix(ords, ordinal_index + 1u64, limit, needle)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -108,7 +108,7 @@ public machine assign_export_ordinals(
                 let v: u16 = src[ordinal_index];
                 transition v != 0u16 && contains_ord_prefix(@dst[..], 0u64, ordinal_index, v) {
                     true -> CopyExplicitResult { ok: false, max_explicit: 0u16 },
-                    _ -> {
+                    false -> {
                         dst[ordinal_index] = v;
                         let next_max: u16 = match v > max_explicit {
                             true -> v,
@@ -118,7 +118,7 @@ public machine assign_export_ordinals(
                     }
                 }
             },
-            _ -> CopyExplicitResult { ok: true, max_explicit: max_explicit }
+            false -> CopyExplicitResult { ok: true, max_explicit: max_explicit }
         }
     }
 
@@ -133,10 +133,10 @@ public machine assign_export_ordinals(
             true -> {
                 transition ords[ordinal_index] == needle {
                     true -> true,
-                    _ -> contains_ord(ords, ordinal_index + 1u64, needle)
+                    false -> contains_ord(ords, ordinal_index + 1u64, needle)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -147,10 +147,10 @@ public machine assign_export_ordinals(
         terminates by 65535u16 - candidate {
         transition contains_ord(ords, 0u64, candidate) {
             false -> candidate as u32,
-            _ -> {
+            true -> {
                 transition candidate == 65535u16 {
                     true -> 65536u32, // exhausted sentinel
-                    _ -> find_free_ord(ords, candidate + 1u16)
+                    false -> find_free_ord(ords, candidate + 1u16)
                 }
             }
         }
@@ -170,22 +170,22 @@ public machine assign_export_ordinals(
                 let target_index: u64 = named_order[order_index];
                 transition target_index >= ords.length {
                     true -> false,
-                    _ -> {
+                    false -> {
                         transition ords[target_index] != 0u16 {
                             true -> fill_named(named_order, order_index + 1u64, ords, next_ord, max_explicit),
-                            _ -> {
+                            false -> {
                                 let chosen: u32 = match next_ord <= max_explicit {
                                     true -> find_free_ord(ords, next_ord),
                                     false -> next_ord as u32
                                 };
                                 transition chosen > 65535u32 {
                                     true -> false,
-                                    _ -> {
+                                    false -> {
                                         let ord16: u16 = chosen as u16;
                                         ords[target_index] = ord16;
                                         transition ord16 == 65535u16 {
                                             true -> fill_named(named_order, order_index + 1u64, ords, 65535u16, 65535u16),
-                                            _ -> fill_named(named_order, order_index + 1u64, ords, ord16 + 1u16, max_explicit)
+                                            false -> fill_named(named_order, order_index + 1u64, ords, ord16 + 1u16, max_explicit)
                                         }
                                     }
                                 }
@@ -194,7 +194,7 @@ public machine assign_export_ordinals(
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -216,20 +216,20 @@ public machine assign_export_ordinals(
                             max_ordinal: 0u16,
                             function_slots: 0u64
                         },
-                    _ -> {
+                    false -> {
                         let next_min: u16 = match v < min_v {
                             true -> v,
-                            _ -> min_v
+                            false -> min_v
                         };
                         let next_max: u16 = match v > max_v {
                             true -> v,
-                            _ -> max_v
+                            false -> max_v
                         };
                         summarize(ords, ordinal_index + 1u64, next_min, next_max)
                     }
                 }
             },
-            _ -> {
+            false -> {
                 transition max_v < min_v {
                     true -> OrdinalAssignResult {
                             ok: false,
@@ -237,7 +237,7 @@ public machine assign_export_ordinals(
                             max_ordinal: 0u16,
                             function_slots: 0u64
                         },
-                    _ -> {
+                    false -> {
                         let span: u64 = (max_v - min_v) as u64;
                         OrdinalAssignResult {
                             ok: true,
@@ -278,7 +278,7 @@ public machine plan_export_directory_layout(
     };
     transition function_slots == 0u64 || function_slots > 1000000u64 || named_count > 1000000u64 {
         true -> fail_res,
-        _ -> compute_layout(function_slots, named_count, directory_rva, fail_res)
+        false -> compute_layout(function_slots, named_count, directory_rva, fail_res)
     }
 
     machine compute_layout(
@@ -298,16 +298,16 @@ public machine plan_export_directory_layout(
         let f_rva: |sec|::OptU32 = directory_rva_of(directory_rva, functions_at);
         let n_rva: |sec|::OptU32 = match named_count == 0u64 {
             true -> |sec|::OptU32 { some: true, value: 0u32 },
-            _ -> directory_rva_of(directory_rva, names_at)
+            false -> directory_rva_of(directory_rva, names_at)
         };
         let o_rva: |sec|::OptU32 = match named_count == 0u64 {
             true -> |sec|::OptU32 { some: true, value: 0u32 },
-            _ -> directory_rva_of(directory_rva, ordinals_at)
+            false -> directory_rva_of(directory_rva, ordinals_at)
         };
         let s_rva: |sec|::OptU32 = directory_rva_of(directory_rva, strings_at);
         transition !f_rva.some || !n_rva.some || !o_rva.some || !s_rva.some {
             true -> fail_res,
-            _ ->
+            false ->
                 ExportDirectoryLayout {
                     ok: true,
                     functions_at: functions_at,
@@ -337,43 +337,43 @@ public machine write_export_directory_header(
     let r0: |cb|::WriteResult = |cb|::write_u32(buf, pos, 0u32);
     transition r0.ok {
         false -> r0,
-        _ -> {
+        true -> {
             let r1: |cb|::WriteResult = |cb|::write_u32(buf, r0.next_pos, 0u32);
             transition r1.ok {
                 false -> r1,
-                _ -> {
+                true -> {
                     let r2: |cb|::WriteResult = |cb|::write_u16(buf, r1.next_pos, 0u16);
                     transition r2.ok {
                         false -> r2,
-                        _ -> {
+                        true -> {
                             let r3: |cb|::WriteResult = |cb|::write_u16(buf, r2.next_pos, 0u16);
                             transition r3.ok {
                                 false -> r3,
-                                _ -> {
+                                true -> {
                                     let r4: |cb|::WriteResult = |cb|::write_u32(buf, r3.next_pos, dll_name_rva);
                                     transition r4.ok {
                                         false -> r4,
-                                        _ -> {
+                                        true -> {
                                             let r5: |cb|::WriteResult = |cb|::write_u32(buf, r4.next_pos, ordinal_base);
                                             transition r5.ok {
                                                 false -> r5,
-                                                _ -> {
+                                                true -> {
                                                     let r6: |cb|::WriteResult = |cb|::write_u32(buf, r5.next_pos, function_count);
                                                     transition r6.ok {
                                                         false -> r6,
-                                                        _ -> {
+                                                        true -> {
                                                             let r7: |cb|::WriteResult = |cb|::write_u32(buf, r6.next_pos, name_count);
                                                             transition r7.ok {
                                                                 false -> r7,
-                                                                _ -> {
+                                                                true -> {
                                                                     let r8: |cb|::WriteResult = |cb|::write_u32(buf, r7.next_pos, functions_rva);
                                                                     transition r8.ok {
                                                                         false -> r8,
-                                                                        _ -> {
+                                                                        true -> {
                                                                             let r9: |cb|::WriteResult = |cb|::write_u32(buf, r8.next_pos, names_rva);
                                                                             transition r9.ok {
                                                                                 false -> r9,
-                                                                                _ -> |cb|::write_u32(buf, r9.next_pos, ordinals_rva)
+                                                                                true -> |cb|::write_u32(buf, r9.next_pos, ordinals_rva)
                                                                             }
                                                                         }
                                                                     }

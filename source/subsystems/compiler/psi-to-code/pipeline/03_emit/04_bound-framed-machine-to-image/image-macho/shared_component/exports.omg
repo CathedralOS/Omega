@@ -71,7 +71,7 @@ public machine uleb128_encoded_len(
         terminates by 10u64 - acc {
         transition v >= 128u64 && acc < 10u64 {
             true -> loop (v >> 7u64, acc + 1u64),
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -385,7 +385,7 @@ public machine encode_export_trie(
                 arr[i] = 0u64;
                 zero_offsets(arr, count, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -875,7 +875,7 @@ public machine validate_export_trie_structure(
                 arr[i] = false;
                 clear_bools(arr, count, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 

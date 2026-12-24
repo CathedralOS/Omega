@@ -64,7 +64,7 @@ machine zero_range(
                 dst[i] = 0u8;
                 loop (dst, i + 1u64, end)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -98,7 +98,7 @@ machine copy_at(
                         dst[dst_pos] = src[i];
                         loop (src, dst, dst_pos + 1u64, i + 1u64)
                     },
-                    _ -> {}
+                    false -> {}
                 }
         }
     }

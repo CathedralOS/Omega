@@ -57,20 +57,20 @@ machine bsearch_u64_loop(
     terminates by span {
     match span == 0u64 {
         true -> BSearchHit { found: false, idx: 0u64 },
-        _ -> {
+        false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             match half <= span_m1 && half < arr.length - lo {
                 false -> BSearchHit { found: false, idx: 0u64 },
-                _ -> {
+                true -> {
                     let mid: u64 = lo + half;
                     let v: u64 = arr[mid];
                     match v == needle {
                         true -> BSearchHit { found: true, idx: mid },
-                        _ ->
+                        false ->
                             match v < needle {
                                 true -> bsearch_u64_loop(arr, mid + 1u64, span_m1 - half, needle),
-                                _ -> bsearch_u64_loop(arr, lo, half, needle)
+                                false -> bsearch_u64_loop(arr, lo, half, needle)
                             }
                     }
                 }
@@ -96,10 +96,10 @@ machine check_d29_refs_loop(
             let r: D29RefRow = refs[idx];
             match r.terminal != authority_terminal {
                 true -> ERR_DETACHED_D29_REF,
-                _ ->
+                false ->
                     match has_prev && prev_op >= r.operation {
                         true -> ERR_DUPLICATE_D29_REF,
-                        _ -> {
+                        false -> {
                             ops_out[idx] = r.operation;
                             check_d29_refs_loop(refs, idx + 1u64, authority_terminal, true, r.operation, ops_out)
                         }
@@ -138,11 +138,11 @@ machine has_pair_in_prefix_loop(
     terminates by remaining {
     match remaining == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let idx: u64 = remaining - 1u64;
             match machines[idx] == machine && ops[idx] == op {
                 true -> true,
-                _ -> has_pair_in_prefix_loop(machines, ops, idx, machine, op)
+                false -> has_pair_in_prefix_loop(machines, ops, idx, machine, op)
             }
         }
     }
@@ -179,18 +179,18 @@ machine scan_occurrences_loop(
             let row: SourceOccurrenceRow = occs[idx];
             let next_b: u64 = match row.has_boundary {
                 true -> boundary_hits + 1u64,
-                _ -> boundary_hits
+                false -> boundary_hits
             };
             match !row.has_operation {
                 true -> scan_occurrences_loop(occs, idx + 1u64, d29_ops, d29_count, surviving_d29, seen_machines, seen_ops, seen_count, op_hits, next_b),
-                _ ->
+                false ->
                     match has_pair_in_prefix_loop(seen_machines, seen_ops, seen_count, row.machine, row.operation) {
                         true -> ProjectionSummary {
                                 status: ERR_DUPLICATE_FINAL_OP,
                                 surviving_operators: 0u64,
                                 surviving_boundaries: 0u64
                             },
-                        _ -> {
+                        false -> {
                             seen_machines[seen_count] = row.
 
                             machine;
@@ -198,7 +198,7 @@ machine scan_occurrences_loop(
                             seen_ops[seen_count] = row.operation;
                             let hit: BSearchHit = match d29_count > 0u64 {
                                 true -> bsearch_u64_loop(d29_ops, 0u64, d29_count, row.operation),
-                                _ -> BSearchHit { found: false, idx: 0u64 }
+                                false -> BSearchHit { found: false, idx: 0u64 }
                             };
                             match hit.found && hit.idx < d29_count {
                                 true ->
@@ -208,7 +208,7 @@ machine scan_occurrences_loop(
                                                 surviving_operators: 0u64,
                                                 surviving_boundaries: 0u64
                                             },
-                                        _ -> {
+                                        false -> {
                                             surviving_d29[hit.idx] = true;
                                             scan_occurrences_loop(
                                                 occs,
@@ -224,7 +224,7 @@ machine scan_occurrences_loop(
                                             )
                                         }
                                     },
-                                _ ->
+                                false ->
                                     scan_occurrences_loop(
                                         occs,
                                         idx + 1u64,
@@ -261,7 +261,7 @@ public machine validate_optimized_projection_with_scratch(
                 surviving_operators: 0u64,
                 surviving_boundaries: 0u64
             },
-        _ ->
+        false ->
             match d29_ops_scratch.length < sorted_d29_refs.length || surviving_d29_scratch.length < sorted_d29_refs.length || seen_machines_scratch.length < occurrences.length
                     || seen_ops_scratch.length < occurrences.length {
                 true -> ProjectionSummary {
@@ -269,7 +269,7 @@ public machine validate_optimized_projection_with_scratch(
                         surviving_operators: 0u64,
                         surviving_boundaries: 0u64
                     },
-                _ -> {
+                false -> {
                     let ref_status: u8 = check_d29_refs_loop(sorted_d29_refs, 0u64, authority_terminal, false, 0u64, d29_ops_scratch);
                     match ref_status != ERR_OK {
                         true -> ProjectionSummary {
@@ -277,7 +277,7 @@ public machine validate_optimized_projection_with_scratch(
                                 surviving_operators: 0u64,
                                 surviving_boundaries: 0u64
                             },
-                        _ -> {
+                        false -> {
                             clear_bool_prefix_loop(surviving_d29_scratch, 0u64, sorted_d29_refs.length);
                             scan_occurrences_loop(
                                 occurrences,
@@ -309,7 +309,7 @@ public machine validate_private_original(
 ) -> u8 {
     match expected_psi != code_psi || !coverage_valid {
         true -> ERR_ORIGINAL_NAMESPACE,
-        _ -> ERR_OK
+        false -> ERR_OK
     }
 }
 
@@ -322,11 +322,11 @@ machine contains_u64_prefix_loop(
     terminates by remaining {
     match remaining == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let idx: u64 = remaining - 1u64;
             match arr[idx] == needle {
                 true -> true,
-                _ -> contains_u64_prefix_loop(arr, idx, needle)
+                false -> contains_u64_prefix_loop(arr, idx, needle)
             }
         }
     }
@@ -343,7 +343,7 @@ machine check_unique_ids_loop(
         true ->
             match contains_u64_prefix_loop(ids, idx, ids[idx]) {
                 true -> ERR_ORIGINAL_DUPLICATE,
-                _ -> check_unique_ids_loop(ids, idx + 1u64)
+                false -> check_unique_ids_loop(ids, idx + 1u64)
             }
     }
 }
@@ -354,7 +354,7 @@ public machine validate_originals_unique(
     // O(1) fast path for empty or singleton originals roster.
     match ids.length <= 1u64 {
         true -> ERR_OK,
-        _ -> check_unique_ids_loop(ids, 0u64)
+        false -> check_unique_ids_loop(ids, 0u64)
     }
 }
 
@@ -367,11 +367,11 @@ machine check_roster_subset_loop(
     terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
-        _ -> {
+        false -> {
             let idx: u64 = remaining - 1u64;
             match contains_u64_prefix_loop(emitted, emitted.length, originals[idx]) {
                 true -> check_roster_subset_loop(originals, idx, emitted),
-                _ -> ERR_ORIGINAL_ABSENT_BODY
+                false -> ERR_ORIGINAL_ABSENT_BODY
             }
         }
     }
@@ -383,7 +383,7 @@ public machine require_originals_roster(
 ) -> u8 {
     match originals.length == 0u64 {
         true -> ERR_OK,
-        _ -> check_roster_subset_loop(originals, originals.length, emitted_private)
+        false -> check_roster_subset_loop(originals, originals.length, emitted_private)
     }
 }
 
@@ -462,7 +462,7 @@ public machine nearest_float_builtin_tag(
     requires op_ordinal <= 100u8 {
     let fmt: u8 = match is_binary64 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     4u8 + (2u8 * op_ordinal) + fmt
 }

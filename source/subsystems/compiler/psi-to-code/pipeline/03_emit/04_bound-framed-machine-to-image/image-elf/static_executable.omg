@@ -74,10 +74,10 @@ public machine elf_page_size(
 ) -> u64 {
     match arch == |tp|::ARCH_X86_64 {
         true -> 4096u64,
-        _ ->
+        false ->
             match arch == |tp|::ARCH_AARCH64 {
                 true -> 65536u64,
-                _ -> 0u64
+                false -> 0u64
             }
     }
 }
@@ -87,10 +87,10 @@ public machine elf_machine_for_arch(
 ) -> u16 {
     match arch == |tp|::ARCH_X86_64 {
         true -> EM_X86_64,
-        _ ->
+        false ->
             match arch == |tp|::ARCH_AARCH64 {
                 true -> EM_AARCH64,
-                _ -> 0u16
+                false -> 0u16
             }
     }
 }
@@ -100,7 +100,7 @@ public machine is_power_of_two_u64(
 ) -> bool8 {
     match value == 0u64 {
         true -> false,
-        _ -> (value & (value - 1u64)) == 0u64
+        false -> (value & (value - 1u64)) == 0u64
     }
 }
 
@@ -158,11 +158,11 @@ public machine plan_elf_sections(
             let text_offset: u64 = offset.value;
             match !offset.some || text_len > 18446744073709551615u64 - text_offset {
                 true -> empty,
-                _ -> {
+                false -> {
                     let text_end: u64 = text_offset + text_len;
                     match text_end > 18446744073709551615u64 - IMAGE_BASE {
                         true -> empty,
-                        _ -> {
+                        false -> {
                             let text_address: u64 = IMAGE_BASE + text_offset;
                             plan_data_and_bss(empty, page_size, text_offset, text_end, text_address, data_len, bss_size, bss_alignment)
                         }
@@ -188,18 +188,18 @@ public machine plan_elf_sections(
                 let da_opt: |cb|::OptU64 = checked_align_u64(IMAGE_BASE + text_end, page_size);
                 match !da_opt.some {
                     true -> empty,
-                    _ -> finish_bss(empty, page_size, text_offset, 0u64, text_address, da_opt.value, 0u64, text_end, bss_size, bss_alignment)
+                    false -> finish_bss(empty, page_size, text_offset, 0u64, text_address, da_opt.value, 0u64, text_end, bss_size, bss_alignment)
                 }
             },
-            _ -> {
+            false -> {
                 let do_opt: |cb|::OptU64 = checked_align_u64(text_end, page_size);
                 match !do_opt.some {
                     true -> empty,
-                    _ -> {
+                    false -> {
                         let data_offset: u64 = do_opt.value;
                         match data_offset > 18446744073709551615u64 - IMAGE_BASE || data_len > 18446744073709551615u64 - data_offset {
                             true -> empty,
-                            _ ->
+                            false ->
                                 finish_bss(
                                     empty,
                                     page_size,
@@ -233,15 +233,15 @@ public machine plan_elf_sections(
     ) -> ElfSections {
         match data_len > 18446744073709551615u64 - data_address {
             true -> empty,
-            _ -> {
+            false -> {
                 let bss_opt: |cb|::OptU64 = checked_align_u64(data_address + data_len, bss_alignment);
                 match !bss_opt.some || bss_opt.value < data_address {
                     true -> empty,
-                    _ -> {
+                    false -> {
                         let data_to_bss: u64 = bss_opt.value - data_address;
                         match bss_size > 18446744073709551615u64 - data_to_bss {
                             true -> empty,
-                            _ ->
+                            false ->
                                 ElfSections {
                                     ok: true,
                                     text_offset: text_offset,
@@ -295,7 +295,7 @@ public machine write_elf_header(
     let r0: |cb|::WriteResult = |cb|::write_bytes(out, pos, @ident[..]);
     match !r0.ok {
         true -> r0,
-        _ -> {
+        false -> {
             let r1: |cb|::WriteResult = |cb|::write_u16(out, r0.next_pos, elf_type);
             let r2: |cb|::WriteResult = |cb|::write_u16(out, r1.next_pos, machine_id);
             let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, EV_CURRENT);
@@ -355,7 +355,7 @@ machine zero_range(
             out[start] = 0u8;
             zero_range(out, start + 1u64, end)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -377,7 +377,7 @@ public machine emit_static_elf_executable(
                 entry_address: 0u64,
                 sections: sections
             },
-        _ ->
+        false ->
             match !is_power_of_two_u64(bss_alignment) {
                 true -> StaticEmitResult {
                         status: ELF_ERR_INVALID_ALIGNMENT,
@@ -385,7 +385,7 @@ public machine emit_static_elf_executable(
                         entry_address: 0u64,
                         sections: sections
                     },
-                _ ->
+                false ->
                     match !sections.ok {
                         true -> StaticEmitResult {
                                 status: ELF_ERR_OVERFLOW,
@@ -393,7 +393,7 @@ public machine emit_static_elf_executable(
                                 entry_address: 0u64,
                                 sections: sections
                             },
-                        _ ->
+                        false ->
                             match entry_offset >= text.length || entry_offset > 18446744073709551615u64 - sections.text_address {
                                 true -> StaticEmitResult {
                                         status: ELF_ERR_INVALID_ENTRY,
@@ -401,7 +401,7 @@ public machine emit_static_elf_executable(
                                         entry_address: 0u64,
                                         sections: sections
                                     },
-                                _ ->
+                                false ->
                                     match text.length > 18446744073709551615u64 - sections.text_offset {
                                         true -> StaticEmitResult {
                                                 status: ELF_ERR_OVERFLOW,
@@ -409,7 +409,7 @@ public machine emit_static_elf_executable(
                                                 entry_address: 0u64,
                                                 sections: sections
                                             },
-                                        _ ->
+                                        false ->
                                             match sections.total_file_size > out.length || sections.text_offset > sections.total_file_size {
                                                 true ->
                                                     StaticEmitResult {
@@ -418,7 +418,7 @@ public machine emit_static_elf_executable(
                                                         entry_address: 0u64,
                                                         sections: sections
                                                     },
-                                                _ -> {
+                                                false -> {
                                                     let entry_address: u64 = sections.text_address + entry_offset;
                                                     let h0: |cb|::WriteResult = write_elf_header(
                                                         out,
@@ -460,7 +460,7 @@ public machine emit_static_elf_executable(
                                                     );
                                                     match h2.next_pos <= sections.text_offset {
                                                         true -> zero_range(out, h2.next_pos, sections.text_offset),
-                                                        _ -> {}
+                                                        false -> {}
                                                     };
                                                     let wt: |cb|::WriteResult = |cb|::write_bytes(out, sections.text_offset, text);
                                                     let wd: |cb|::WriteResult = match
@@ -468,10 +468,10 @@ public machine emit_static_elf_executable(
                                                         true -> {
                                                             match wt.next_pos <= sections.data_offset && sections.data_offset <= out.length {
                                                                 true -> zero_range(out, wt.next_pos, sections.data_offset),
-                                                                _ -> {}
+                                                                false -> {}
                                                             };
                                                             |cb|::write_bytes(out, sections.data_offset, data)
-                                                        }, _ -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
+                                                        }, false -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
                                                     }
                                                     ;
                                                     match h0.ok && h1.ok && h2.ok && wt.ok && wd.ok {
@@ -482,7 +482,7 @@ public machine emit_static_elf_executable(
                                                                 entry_address: entry_address,
                                                                 sections: sections
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             StaticEmitResult {
                                                                 status: ELF_ERR_BUFFER_TOO_SMALL,
                                                                 total_bytes: 0u64,

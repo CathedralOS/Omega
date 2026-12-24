@@ -37,9 +37,9 @@ public machine bytes32_eq_loop(
         true ->
             match a[i] != b[i] {
                 true -> false,
-                _ -> bytes32_eq_loop(a, b, i + 1u64)
+                false -> bytes32_eq_loop(a, b, i + 1u64)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -93,14 +93,14 @@ public machine native_publication_inputs_digest(
         enc,
         match has_boundary_report {
             true -> 1u8,
-            _ -> 0u8
+            false -> 0u8
         }
     );
     |de|::dde_u64(
         enc,
         match has_boundary_report {
             true -> boundary_report_fp,
-            _ -> 0u64
+            false -> 0u64
         }
     );
     |de|::dde_raw(enc, @inventory_digest[..]);
@@ -206,7 +206,7 @@ public machine encode_operator_occurrence_identity(
             write_u64_unchecked(out, 16u64, operation_ordinal);
             EncodeResult { ok: true, len: 24u64 }
         },
-        _ -> EncodeResult { ok: false, len: 0u64 }
+        false -> EncodeResult { ok: false, len: 0u64 }
     }
 }
 
@@ -235,9 +235,9 @@ public machine encode_boundary_occurrence_identity(
                             write_u64_unchecked(out, 29u64, operation_ordinal);
                             EncodeResult { ok: true, len: 37u64 }
                         },
-                        _ -> EncodeResult { ok: false, len: 0u64 }
+                        false -> EncodeResult { ok: false, len: 0u64 }
                     },
-                _ ->
+                false ->
                     match out.length >= 33u64 {
                         true -> {
                             write_u64_unchecked(out, 0u64, machine_id);
@@ -247,10 +247,10 @@ public machine encode_boundary_occurrence_identity(
                             write_u64_unchecked(out, 25u64, operation_ordinal);
                             EncodeResult { ok: true, len: 33u64 }
                         },
-                        _ -> EncodeResult { ok: false, len: 0u64 }
+                        false -> EncodeResult { ok: false, len: 0u64 }
                     }
             },
-        _ -> EncodeResult { ok: false, len: 0u64 }
+        false -> EncodeResult { ok: false, len: 0u64 }
     }
 }
 
@@ -277,7 +277,7 @@ machine copy_seals_check_strict_slice_loop(
             let next_strict: bool8 = strict && (i == 0u64 || prev_hash < cur.req_hash);
             copy_seals_check_strict_slice_loop(src, n, i + 1u64, cur.req_hash, next_strict, dst)
         },
-        _ -> strict
+        false -> strict
     }
 }
 
@@ -294,7 +294,7 @@ machine insert_seal_shift_slice(
             dst[j] = dst[j - 1u64];
             insert_seal_shift_slice(dst, item, j - 1u64)
         },
-        _ -> j
+        false -> j
     }
 }
 
@@ -312,7 +312,7 @@ machine sort_seals_slice_loop(
             dst[pos] = item;
             sort_seals_slice_loop(dst, s + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -330,13 +330,13 @@ machine dedup_seals_first_wins_slice(
             let cur: SealedProviderEntry = dst[r];
             match w > 0u64 && dst[w - 1u64].req_hash == cur.req_hash {
                 true -> dedup_seals_first_wins_slice(dst, r + 1u64, w, n),
-                _ -> {
+                false -> {
                     dst[w] = cur;
                     dedup_seals_first_wins_slice(dst, r + 1u64, w + 1u64, n)
                 }
             }
         },
-        _ -> w
+        false -> w
     }
 }
 
@@ -356,11 +356,11 @@ public machine build_sealed_provider_table_slice(
                     sort_seals_slice_loop(dst, 1u64, n);
                     dedup_seals_first_wins_slice(dst, 0u64, 0u64, n)
                 },
-                _ -> n
+                false -> n
             };
             SealedTableBuildResult { ok: true, count: final_count }
         },
-        _ -> SealedTableBuildResult { ok: false, count: 0u64 }
+        false -> SealedTableBuildResult { ok: false, count: 0u64 }
     }
 }
 
@@ -553,36 +553,36 @@ machine lookup_seal_slice_loop(
                             let row: SealedProviderEntry = entries[mid];
                             match row.req_hash == req_hash {
                                 true -> SealLookup { found: true, plan_digest: row.plan_digest },
-                                _ ->
+                                false ->
                                     match row.req_hash < req_hash {
                                         true -> {
                                             let right_lo: u64 = mid + 1u64;
                                             let right_span: u64 = rem - 1u64;
                                             match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
                                                 true -> lookup_seal_slice_loop(entries, req_hash, right_lo, right_span),
-                                                _ -> {
+                                                false -> {
                                                     mutable zero: [u8; 32];
                                                     SealLookup { found: false, plan_digest: zero }
                                                 }
                                             }
                                         },
-                                        _ -> lookup_seal_slice_loop(entries, req_hash, lo, half)
+                                        false -> lookup_seal_slice_loop(entries, req_hash, lo, half)
                                     }
                             }
                         },
-                        _ -> {
+                        false -> {
                             mutable zero: [u8; 32];
                             SealLookup { found: false, plan_digest: zero }
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     mutable zero: [u8; 32];
                     SealLookup { found: false, plan_digest: zero }
                 }
             }
         },
-        _ -> {
+        false -> {
             mutable zero: [u8; 32];
             SealLookup { found: false, plan_digest: zero }
         }
@@ -597,7 +597,7 @@ public machine lookup_sealed_provider_slice(
 ) -> SealLookup {
     match count <= entries.length {
         true -> lookup_seal_slice_loop(entries, req_hash, 0u64, count),
-        _ -> {
+        false -> {
             mutable zero: [u8; 32];
             SealLookup { found: false, plan_digest: zero }
         }

@@ -800,7 +800,9 @@ public machine validate_macho_container_mapping(
                                     sig_sz > 0u64 && sig_sz <= bytes.length && sig_off <= bytes.length - sig_sz
                                 }
                             },
-                        _ -> true
+                        0x1bu32 -> true,
+                        0x32u32 -> true,
+                        _ -> false
                     };
                     match !body_ok {
                         true -> fail_state(),

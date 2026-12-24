@@ -185,11 +185,11 @@ machine coalesce_sorted_loop(
                             rows[0u64] = cur;
                             coalesce_sorted_loop(rows, len, idx + 1u64, 1u64)
                         },
-                        _ -> {
+                        false -> {
                             let prev: SemanticAttributionRow = rows[written - 1u64];
                             match attribution_row_eq(prev, cur) {
                                 true -> coalesce_sorted_loop(rows, len, idx + 1u64, written),
-                                _ -> {
+                                false -> {
                                     match same_site(prev, cur) {
                                         true -> {
                                             match prev.code_offset <= 18446744073709551615u64 - prev.byte_count {
@@ -200,10 +200,10 @@ machine coalesce_sorted_loop(
                                                             rows[written] = cur;
                                                             coalesce_sorted_loop(rows, len, idx + 1u64, written + 1u64)
                                                         },
-                                                        _ -> {
+                                                        false -> {
                                                             match cur.code_offset < end {
                                                                 true -> CoalesceResult { status: 1u32, count: written },
-                                                                _ -> {
+                                                                false -> {
                                                                     match prev.byte_count <= 18446744073709551615u64 - cur.byte_count {
                                                                         true -> {
                                                                             rows[written - 1u64] = SemanticAttributionRow {
@@ -215,17 +215,17 @@ machine coalesce_sorted_loop(
                                                                             };
                                                                             coalesce_sorted_loop(rows, len, idx + 1u64, written)
                                                                         },
-                                                                        _ -> CoalesceResult { status: 2u32, count: written }
+                                                                        false -> CoalesceResult { status: 2u32, count: written }
                                                                     }
                                                                 }
                                                             }
                                                         }
                                                     }
                                                 },
-                                                _ -> CoalesceResult { status: 2u32, count: written }
+                                                false -> CoalesceResult { status: 2u32, count: written }
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             rows[written] = cur;
                                             coalesce_sorted_loop(rows, len, idx + 1u64, written + 1u64)
                                         }
@@ -236,7 +236,7 @@ machine coalesce_sorted_loop(
                     }
             }
         },
-        _ -> CoalesceResult { status: 0u32, count: written }
+        false -> CoalesceResult { status: 0u32, count: written }
     }
 }
 
@@ -252,9 +252,9 @@ machine attributions_sorted_loop(
         true ->
             match attribution_row_lt(rows[idx], rows[idx - 1u64], group_sites) {
                 true -> false,
-                _ -> attributions_sorted_loop(rows, len, idx + 1u64, group_sites)
+                false -> attributions_sorted_loop(rows, len, idx + 1u64, group_sites)
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -278,7 +278,7 @@ public machine coalesce_semantic_attributions(
                     // site's spans before restoring the published instruction order.
                     match attributions_sorted_loop(rows, len, 1u64, true) {
                         true -> {},
-                        _ -> {
+                        false -> {
                             sort_attributions_heapsort(rows, len, true);
                         }
                     };
@@ -287,11 +287,11 @@ public machine coalesce_semantic_attributions(
                         true ->
                             match attributions_sorted_loop(rows, result.count, 1u64, false) {
                                 true -> {},
-                                _ -> {
+                                false -> {
                                     sort_attributions_heapsort(rows, result.count, false);
                                 }
                             },
-                        _ -> {}
+                        false -> {}
                     };
                     result
                 }
@@ -317,16 +317,16 @@ machine prior_same_site_conflicts(
                             let end: u64 = prev.code_offset + prev.byte_count;
                             match end >= cur.code_offset {
                                 true -> true,
-                                _ -> prior_same_site_conflicts(rows, cur, limit, scan + 1u64)
+                                false -> prior_same_site_conflicts(rows, cur, limit, scan + 1u64)
                             }
                         },
-                        _ -> true
+                        false -> true
                     }
                 },
-                _ -> prior_same_site_conflicts(rows, cur, limit, scan + 1u64)
+                false -> prior_same_site_conflicts(rows, cur, limit, scan + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -342,17 +342,17 @@ machine validate_attributions_loop(
             let cur: SemanticAttributionRow = rows[idx];
             let order_ok: bool8 = match idx == 0u64 {
                 true -> true,
-                _ -> {
+                false -> {
                     let prev: SemanticAttributionRow = rows[idx - 1u64];
                     prev.operation_ordinal < cur.operation_ordinal || (prev.operation_ordinal == cur.operation_ordinal && prev.code_offset < cur.code_offset)
                 }
             };
             match order_ok && row_span_fits_u64(cur) && !prior_same_site_conflicts(rows, cur, idx, 0u64) {
                 true -> validate_attributions_loop(rows, len, idx + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -374,7 +374,7 @@ machine receipt_lt(
 ) -> bool8 {
     match a.argument_index != b.argument_index {
         true -> a.argument_index < b.argument_index,
-        _ -> a.claim_id < b.claim_id
+        false -> a.claim_id < b.claim_id
     }
 }
 
@@ -391,14 +391,14 @@ machine sources_strictly_sorted_canonical(
             let cur: ClaimSource = sources[idx];
             let prev_ok: bool8 = match idx == 0u64 {
                 true -> true,
-                _ -> sources[idx - 1u64].claim_id < cur.claim_id
+                false -> sources[idx - 1u64].claim_id < cur.claim_id
             };
             match cur.canonical && prev_ok {
                 true -> sources_strictly_sorted_canonical(sources, idx + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -414,10 +414,10 @@ machine receipt_claim_seen_earlier(
         true -> {
             match receipts[scan].claim_id == claim_id {
                 true -> true,
-                _ -> receipt_claim_seen_earlier(receipts, claim_id, limit, scan + 1u64)
+                false -> receipt_claim_seen_earlier(receipts, claim_id, limit, scan + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -432,15 +432,15 @@ machine receipts_strictly_sorted_unique(
             let cur: CompletionReceiptRow = receipts[idx];
             let prev_ok: bool8 = match idx == 0u64 {
                 true -> true,
-                _ -> receipt_lt(receipts[idx - 1u64], cur)
+                false -> receipt_lt(receipts[idx - 1u64], cur)
             };
             let dup: bool8 = receipt_claim_seen_earlier(receipts, cur.claim_id, idx, 0u64);
             match prev_ok && !dup {
                 true -> receipts_strictly_sorted_unique(receipts, idx + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -452,10 +452,10 @@ machine source_matches_argument(
         true -> {
             match src.has_entry {
                 true -> !arg.has_path || src.entry_path_hash == arg.path_hash,
-                _ -> true
+                false -> true
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -518,16 +518,16 @@ machine check_arg_sources_loop(
                         true -> {
                             match matched < 18446744073709551615u64 {
                                 true -> check_arg_sources_loop(arg, arg_idx, sources, receipts, s_idx + 1u64, matched + 1u64),
-                                _ -> MatchCheck { ok: false, matched_count: matched }
+                                false -> MatchCheck { ok: false, matched_count: matched }
                             }
                         },
-                        _ -> MatchCheck { ok: false, matched_count: matched }
+                        false -> MatchCheck { ok: false, matched_count: matched }
                     }
                 },
-                _ -> check_arg_sources_loop(arg, arg_idx, sources, receipts, s_idx + 1u64, matched)
+                false -> check_arg_sources_loop(arg, arg_idx, sources, receipts, s_idx + 1u64, matched)
             }
         },
-        _ -> MatchCheck { ok: true, matched_count: matched }
+        false -> MatchCheck { ok: true, matched_count: matched }
     }
 }
 
@@ -548,13 +548,13 @@ machine check_all_args_loop(
                     let step: MatchCheck = check_arg_sources_loop(args[a_idx], arg_idx_u32, sources, receipts, 0u64, total_expected);
                     match step.ok {
                         true -> check_all_args_loop(args, sources, receipts, a_idx + 1u64, step.matched_count),
-                        _ -> step
+                        false -> step
                     }
                 },
-                _ -> MatchCheck { ok: false, matched_count: total_expected }
+                false -> MatchCheck { ok: false, matched_count: total_expected }
             }
         },
-        _ -> MatchCheck { ok: true, matched_count: total_expected }
+        false -> MatchCheck { ok: true, matched_count: total_expected }
     }
 }
 
@@ -568,7 +568,7 @@ public machine completion_receipts_have_exact_custody(
             let checked: MatchCheck = check_all_args_loop(args, sources, receipts, 0u64, 0u64);
             checked.ok && checked.matched_count == receipts.length
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -588,10 +588,10 @@ machine bytes_equal_range(
         true -> {
             match a[start] == b[start] {
                 true -> bytes_equal_range(a, b, start + 1u64, end),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -623,11 +623,11 @@ public machine verify_entry_bridge_bytes_raw(
                     let word: u32 = read_u32_le(actual, call_field_offset);
                     (word & 4227858432u32) == 2483027968u32
                 },
-                _ -> true
+                false -> true
             };
             prefix_ok && suffix_ok && bl_ok
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -650,16 +650,16 @@ machine verify_stack_switch_fixups_loop(
                         true -> {
                             match bytes_equal_range(expected, actual, cursor, field) {
                                 true -> verify_stack_switch_fixups_loop(expected, actual, fixup_offsets, idx + 1u64, next_cursor),
-                                _ -> false
+                                false -> false
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> bytes_equal_range(expected, actual, cursor, actual.length)
+        false -> bytes_equal_range(expected, actual, cursor, actual.length)
     }
 }
 
@@ -670,6 +670,6 @@ public machine verify_stack_switch_bytes_raw(
 ) -> bool8 {
     match expected.length == actual.length {
         true -> verify_stack_switch_fixups_loop(expected, actual, fixup_offsets, 0u64, 0u64),
-        _ -> false
+        false -> false
     }
 }
