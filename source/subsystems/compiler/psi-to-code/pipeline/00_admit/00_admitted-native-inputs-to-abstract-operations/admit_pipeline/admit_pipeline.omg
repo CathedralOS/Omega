@@ -290,17 +290,22 @@ machine valid_constant(
 ) -> bool8 {
     let ty: u8 = op.result_scalar_type;
     let bits: u64 = op.immediate_magnitude;
-    let width: u16 = |abstract_ir|::integer_bits(ty);
     transition {
         !op.has_immediate || op.immediate_negative || op.register_class != |abstract_ir|::REG_CLASS_GPR64 -> false,
         op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL -> ty == |abstract_ir|::SCALAR_TYPE_BOOL && bits <= 1,
-        width == 0 -> false,
-        width >= 64 -> true,
-        |abstract_ir|::signed_integer(ty) -> {
-            let sign: u32 = (width - 1) as u32;
-            (bits >> sign) == 0 || ((~bits) >> sign) == 0
-        },
-        _ -> (bits >>(width as u32)) == 0
+        ty == |abstract_ir|::SCALAR_TYPE_U64 || ty == |abstract_ir|::SCALAR_TYPE_I64 -> true,
+        _ -> {
+            let width: u16 = |abstract_ir|::integer_bits(ty);
+            transition {
+                width == 0 -> false,
+                width >= 64 -> true,
+                |abstract_ir|::signed_integer(ty) -> {
+                    let sign: u32 = (width - 1) as u32;
+                    (bits >> sign) == 0 || ((~bits) >> sign) == 0
+                },
+                _ -> (bits >>(width as u32)) == 0
+            }
+        }
     }
 }
 
@@ -404,6 +409,59 @@ machine write_operation(
     row.storage_window_root_kind = window_root_kind;
 }
 
+machine write_plain_operation(
+    source_op: @|abstract_ir|::AdmittedOpInput,
+    operation_kind: u8,
+    arithmetic: bool8,
+    row: @mutable |abstract_ir|::AbstractOperationEntry
+) {
+    row.literal.start = source_op.literal.start;
+    row.literal.length = source_op.literal.length;
+    row.comparison.predicate = source_op.comparison.predicate;
+    row.comparison.left_type = source_op.comparison.left_type;
+    row.comparison.right_type = source_op.comparison.right_type;
+    row.operation_kind = operation_kind;
+    row.psi_machine = source_op.psi_machine;
+    row.psi_operation = source_op.psi_operation;
+    row.result_value_id = source_op.result_value_id;
+    row.result_scalar_type = source_op.result_scalar_type;
+    row.register_class = source_op.register_class;
+    row.left_value_id = source_op.left_value_id;
+    row.right_value_id = source_op.right_value_id;
+    row.has_immediate = source_op.has_immediate;
+    row.immediate_negative = source_op.immediate_negative;
+    row.immediate_magnitude = source_op.immediate_magnitude;
+    match arithmetic {
+        true -> {
+            row.arithmetic.policy = source_op.overflow_policy;
+            row.arithmetic.operator = to_arithmetic_operator(source_op.operation_kind);
+            row.arithmetic.obligation = source_op.obligation;
+        },
+        false -> {
+            row.arithmetic.policy = 0u8;
+            row.arithmetic.operator = 0u8;
+            row.arithmetic.obligation = 0u64;
+        }
+    };
+    row.conversion.source_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+    row.conversion.obligation = 0u64;
+    row.shift.kind = |integer|::SHIFT_POLICY_WRAPPING;
+    row.shift.obligation = 0u64;
+    row.shift_site.count_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+    row.shift_site.right = false;
+    row.trapping.primitive = 0u8;
+    row.trapping.operand_type = |abstract_ir|::SCALAR_TYPE_UNIT;
+    row.call_target_id = source_op.call_target_id;
+    row.result_field_count = 0u32;
+    row.arguments.start = source_op.arguments.start;
+    row.arguments.count = 0u32;
+    row.local_storage_bytes = 0u16;
+    row.storage_byte_offset = source_op.storage_byte_offset;
+    row.storage_access_bytes = source_op.storage_access_bytes;
+    row.storage_direct_offset_required = source_op.storage_direct_offset_required;
+    row.storage_window_root_kind = 0u8;
+}
+
 machine lower_operation_entry(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     operation_index: u64,
@@ -411,10 +469,12 @@ machine lower_operation_entry(
     out_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
     out_arguments: @mutable [u32],
     require_exact_spans: bool8,
+    has_obligation: @mutable bool8,
     state: @mutable AdmitState
 ) -> u32
     requires operation_index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS && dest_op_index < out_operations.length {
     let source_op: @|abstract_ir|::AdmittedOpInput = @input.operations[operation_index];
+    $has_obligation = source_op.obligation != 0u64;
     let op_kind: u8 = source_op.operation_kind;
     let plain_meta_ok: bool8 = source_op.local_storage_bytes == 0u64 && source_op.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT && source_op.shift_site.count_type == |abstract_ir|::SCALAR_TYPE_UNIT
         && !source_op.shift_site.right && source_op.trapping.primitive == 0u8 && source_op.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_UNIT
@@ -426,7 +486,7 @@ machine lower_operation_entry(
                 op_kind == |abstract_ir|::ADMIT_OP_CONST_INT ->
                     match source_op.obligation == 0u64 && source_op.overflow_policy == 0u8 && valid_constant(source_op) {
                         true -> {
-                            write_operation(source_op, op_kind, false, 0u64, false, 0u8, @mutable out_operations[dest_op_index]);
+                            write_plain_operation(source_op, op_kind, false, @mutable out_operations[dest_op_index]);
                             |abstract_ir|::ADMIT_OK
                         },
                         false -> 99u32
@@ -438,15 +498,7 @@ machine lower_operation_entry(
                             source_op.obligation != 0u64
                         ) {
                         true -> {
-                            write_operation(
-                                source_op,
-                                |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
-                                true,
-                                0u64,
-                                false,
-                                0u8,
-                                @mutable out_operations[dest_op_index]
-                            );
+                            write_plain_operation(source_op, |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC, true, @mutable out_operations[dest_op_index]);
                             |abstract_ir|::ADMIT_OK
                         },
                         false -> 99u32
@@ -454,7 +506,7 @@ machine lower_operation_entry(
                 op_kind >= |abstract_ir|::ADMIT_OP_BIT_AND && op_kind <= |abstract_ir|::ADMIT_OP_BIT_XOR ->
                     match source_op.obligation == 0u64 && source_op.overflow_policy == 0u8 {
                         true -> {
-                            write_operation(source_op, op_kind, false, 0u64, false, 0u8, @mutable out_operations[dest_op_index]);
+                            write_plain_operation(source_op, op_kind, false, @mutable out_operations[dest_op_index]);
                             |abstract_ir|::ADMIT_OK
                         },
                         false -> 99u32
@@ -466,7 +518,7 @@ machine lower_operation_entry(
                             source_op.has_immediate
                         ) {
                         true -> {
-                            write_operation(source_op, op_kind, false, 0u64, false, 0u8, @mutable out_operations[dest_op_index]);
+                            write_plain_operation(source_op, op_kind, false, @mutable out_operations[dest_op_index]);
                             |abstract_ir|::ADMIT_OK
                         },
                         false -> 99u32
@@ -733,10 +785,20 @@ machine lower_block_operations_loop(
             transition dest_op_cursor >= out_operations.length {
                 true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, operation_cursor),
                 false -> {
-                    let status: u32 = lower_operation_entry(input, operation_cursor, dest_op_cursor, out_operations, out_arguments, require_exact_spans, state);
+                    mutable has_obligation: bool8 = false;
+                    let status: u32 = lower_operation_entry(
+                        input,
+                        operation_cursor,
+                        dest_op_cursor,
+                        out_operations,
+                        out_arguments,
+                        require_exact_spans,
+                        @mutable has_obligation,
+                        state
+                    );
                     transition {
                         status != |abstract_ir|::ADMIT_OK -> status,
-                        input.operations[operation_cursor].obligation != 0u64 && !retain_operation_fact(input, machine_id, operation_cursor, out_facts, @mutable state.fact_count) ->
+                        has_obligation && !retain_operation_fact(input, machine_id, operation_cursor, out_facts, @mutable state.fact_count) ->
                             fail_state(state, |abstract_ir|::ADMIT_REFUSAL_OBLIGATION, operation_cursor),
                         _ ->
                             lower_block_operations_loop(
